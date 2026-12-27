@@ -1,0 +1,19 @@
+// 密钥、凭据、别的程序的私有数据：任务内临时授权永远不放这些。按路径里的名字认，软链先解成真实路径再来问。
+import { closeSync, openSync, readSync } from 'node:fs';
+import { sep } from 'node:path';
+
+const SECRET_DIRS = new Set(['.ssh', '.gnupg', '.aws', '.azure', '.kube', '.docker', '.gcloud', '.git', '.claude', '.codex', '.gemini', '.password-store', 'keychains', 'cookies', 'secrets', '.secrets', 'credentials']);
+const SECRET_PAIRS = [['.config', 'gcloud'], ['.config', 'gh'], ['.config', 'op'], ['library', 'application support'], ['library', 'containers'], ['library', 'group containers'], ['library', 'mail'], ['library', 'messages'], ['library', 'safari'], ['yuan-eval', 'heldout']];
+const SECRET_FILE = /^(?:\.env.*|.*\.env|\.envrc|id_(?:rsa|dsa|ecdsa|ed25519).*|.*\.(?:pem|key|p12|pfx|p8|ppk|jks|keystore|kdbx|keychain|keychain-db|mobileprovision)|\.netrc|_netrc|\.npmrc|\.pypirc|\.git-credentials|\.pgpass|\.htpasswd|\.mcp\.json|auth\.json|kaggle\.json|client_secret.*|service[-_]?account.*\.json|(?:.*[-_.])?(?:credentials?|secrets?|tokens?|passwords?|passwd|private[-_]?key|api[-_]?keys?|mnemonic|seed[-_]?phrase)(?:\.(?:json|ya?ml|toml|ini|txt|csv|conf|cfg|xml|md|plist))?)$/i;
+
+export function secretPath(path: string): boolean {
+  const parts = path.split(sep).filter(Boolean).map((p) => p.toLowerCase());
+  return parts.some((p) => SECRET_DIRS.has(p) || SECRET_FILE.test(p))
+    || SECRET_PAIRS.some(([a, b]) => parts.some((p, i) => p === a && parts[i + 1] === b));
+}
+/** 名字看不出来的私钥：看文件开头。 */
+export function holdsPrivateKey(file: string): boolean {
+  const fd = openSync(file, 'r');
+  try { const head = Buffer.alloc(4096); return head.toString('latin1', 0, readSync(fd, head, 0, head.length, 0)).includes('PRIVATE KEY-----'); }
+  finally { closeSync(fd); }
+}

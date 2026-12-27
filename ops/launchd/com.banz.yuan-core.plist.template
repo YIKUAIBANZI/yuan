@@ -1,0 +1,36 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<!-- 由 yuan launchd plist 生成；占位符换成本机绝对路径。只做 LaunchAgent（登录后自启），不做 LaunchDaemon。 -->
+<plist version="1.0">
+<dict>
+  <key>Label</key>
+  <string>{{LABEL}}</string>
+  <key>ProgramArguments</key>
+  <array>
+    <string>{{NODE}}</string>
+    <string>{{ENTRY}}</string>
+    <string>--data-dir</string>
+    <string>{{DATA_DIR}}</string>
+    <string>start</string>
+  </array>
+  <key>WorkingDirectory</key>
+  <string>{{DATA_DIR}}</string>
+  <key>RunAtLoad</key>
+  <true/>
+  <key>KeepAlive</key>
+  <dict>
+    <key>SuccessfulExit</key>
+    <false/>
+  </dict>
+  <key>ThrottleInterval</key>
+  <integer>5</integer>
+  <key>EnvironmentVariables</key>
+  <dict>
+{{ENV}}
+  </dict>
+  <key>StandardOutPath</key>
+  <string>{{LOG_DIR}}/launchd.out.log</string>
+  <key>StandardErrorPath</key>
+  <string>{{LOG_DIR}}/launchd.err.log</string>
+</dict>
+</plist>

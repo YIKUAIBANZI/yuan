@@ -1,0 +1,1 @@
+ALTER TABLE tickets ADD COLUMN origin_via TEXT NOT NULL DEFAULT 'web';

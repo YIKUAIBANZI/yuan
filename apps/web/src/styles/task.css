@@ -1,0 +1,67 @@
+/* ---------- 任务详情：过程一条线，交代一篇短文 ---------- */
+.task-cols { flex: 1 1 auto; min-height: 0; display: flex; }
+.task-main { flex: 1 1 auto; min-width: 0; min-height: 0; display: flex; flex-direction: column; }
+.task-main > .thread-body { gap: var(--s5); }
+.task-main > .thread-body[hidden] { display: none; }
+.thread-goal[data-clamp] { display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: var(--goal-lines); overflow: hidden; padding-bottom: 0; border-bottom: var(--s2) solid transparent; }
+
+/* 过程：图标串在一条细线上，标题是工人自己说要做的事。 */
+.trail-wrap { display: flex; flex-direction: column; align-items: flex-start; gap: var(--s1); align-self: stretch; min-width: 0; }
+.trail-fold { font-variant-numeric: tabular-nums; }
+.trail { align-self: stretch; margin: 0 calc(var(--s2) * -1); padding: 0; list-style: none; }
+.trail-node { position: relative; }
+/* 线从这一站的图标底下接到下一站的图标上面；展开后跟着变长。 */
+.trail-node:not(:last-child)::before {
+  content: ''; position: absolute; width: 1px; background: var(--line-2);
+  left: calc(var(--s2) + var(--trail-mark) / 2 - .5px); top: calc(var(--s15) + var(--trail-mark) + var(--s05)); bottom: calc(var(--s05) - var(--s15));
+}
+.trail-head {
+  display: flex; align-items: flex-start; gap: var(--s25); width: 100%; padding: var(--s15) var(--s2);
+  border: none; border-radius: var(--r-row); background: transparent; color: var(--ink); text-align: left; font-size: var(--f-sm); line-height: var(--trail-mark);
+  transition: background-color var(--t-1) ease;
+}
+button.trail-head:hover { background: var(--hover); }
+button.trail-head:active { background: var(--pressed); }
+.trail-head:is([aria-expanded="true"], [aria-current]) { background: var(--soft); }
+.trail-mark { flex: none; width: var(--trail-mark); height: var(--trail-mark); display: grid; place-items: center; color: var(--ink-2); }
+.trail-mark .icon { width: 15px; height: 15px; }
+.trail-node[data-tool="said"] .trail-mark .icon { width: 9px; height: 9px; color: var(--ink-3); }
+.trail-node[data-failed] .trail-mark { color: var(--bad); }
+.trail-title { min-width: 0; overflow-wrap: anywhere; display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; overflow: hidden; }
+.trail-node[data-now] .trail-title { font-weight: 600; }
+
+.trail-detail { display: flex; flex-direction: column; gap: var(--s2); min-width: 0; color: var(--ink-2); font-size: var(--f-sm); }
+.trail .trail-detail { padding: var(--s1) var(--s2) var(--s3) calc(var(--s2) + var(--trail-mark) + var(--s25)); animation: rise var(--t-2) var(--ease); }
+.trail-steps { margin: 0; padding: 0; list-style: none; }
+.trail-step { min-width: 0; }
+.trail-step .step-icon { color: var(--ink-3); }
+.trail-step[data-failed] .step-icon { color: var(--bad); }
+.trail-step .step-text { text-autospace: no-autospace; font-family: var(--mono); font-size: var(--f-xs); }
+.trail-step .step-row[aria-expanded="true"] { color: var(--ink); }
+.step-body { display: flex; flex-direction: column; gap: var(--s2); padding: var(--s1) 0 var(--s25); color: var(--ink); }
+.step-target { font-family: var(--mono); font-size: var(--f-xs); color: var(--ink-2); overflow-wrap: anywhere; }
+.step-body .md-pre pre { font-size: var(--f-xs); }
+.step-body .md-lang { display: none; }
+.step-body .diff { gap: 0; }
+.step-output { max-height: var(--step-output-max); overflow: auto; padding: 0 0 0 var(--s3); border-left: 2px solid var(--line-2); color: var(--ink-2); font-family: var(--mono); font-size: var(--f-xs); line-height: var(--lh); white-space: pre-wrap; overflow-wrap: anywhere; }
+
+/* 交代：不是气泡，是一篇短文，直接落在面上。 */
+.handback { display: flex; flex-direction: column; min-width: 0; overflow-wrap: anywhere; }
+.handback-by { color: var(--ink-2); font-size: var(--f-s); line-height: var(--lh); }
+.handback-lead { color: var(--ink); font-size: var(--f-xl); font-weight: 600; line-height: 1.45; text-wrap: pretty; }
+.handback > .md { margin-top: var(--s2); }
+.handback + .handback { padding-top: var(--s5); border-top: 1px solid var(--line); }
+
+/* 放大：左边一条过程，右边点哪站看哪站，不点就是交代和文件。 */
+.trail-side { flex: none; width: var(--trail-side); overflow-y: auto; padding: var(--s3) var(--s4) var(--s6); background: var(--side); display: flex; flex-direction: column; gap: var(--s15); }
+.trail-side .trail-wrap { flex: none; }
+.trail-side .trail-home { flex: none; width: calc(100% + var(--s4)); margin: 0 calc(var(--s2) * -1); font-weight: 600; }
+.trail-side .trail-home .trail-mark { color: var(--ink); }
+.task-page[data-zoom] .thread-body { padding: var(--s8) max(var(--s8), calc((100% - var(--trail-measure)) / 2)) var(--s10); }
+.task-page[data-zoom] .handback-lead { font-size: var(--f-2xl); }
+.handback-lead[data-long] { font-size: var(--f-l); }
+.task-page[data-zoom] .handback-lead[data-long] { font-size: var(--f-xl); }
+.task-page[data-zoom] .thread-input { align-self: center; width: calc(100% - var(--s8) * 2); max-width: var(--trail-measure); margin-inline: 0; }
+.task-page[data-zoom] .doc-cards { grid-template-columns: repeat(auto-fill, minmax(220px, 1fr)); }
+/* 窄窗口摆不下两栏，放大后还是上下一条。 */
+@media (max-width: 760px) { .task-zoom { display: none; } }

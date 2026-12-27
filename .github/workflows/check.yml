@@ -1,0 +1,30 @@
+name: check
+on:
+  push:
+  pull_request:
+
+# 用 macOS：元是 Mac 应用，srt 沙盒、剪贴板和转写助手的测试在别的系统上整组跳过，ubuntu 绿了也说明不了这些。
+jobs:
+  check:
+    runs-on: macos-latest
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v4
+      - uses: pnpm/action-setup@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 25
+          cache: pnpm
+      # 忘记流程的测试要 git filter-repo 和 rg，推送的测试要 gitleaks，缺了会跳过或红。
+      - run: brew install git-filter-repo ripgrep gitleaks
+      - run: pnpm install --frozen-lockfile
+      - run: pnpm typecheck
+      - run: pnpm lint
+      - run: pnpm test
+      - run: pnpm exec playwright install chromium
+      - run: pnpm e2e
+      - uses: actions/upload-artifact@v4
+        if: failure()
+        with:
+          name: test-results
+          path: test-results

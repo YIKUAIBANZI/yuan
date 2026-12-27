@@ -1,0 +1,58 @@
+/* 外部 AI：对话本身用主对话那一套（chat.css 的顶栏、气泡、派活卡、输入框），这里只有它自己多出来的几样。 */
+.bridge-mark { position: relative; flex: none; display: grid; place-items: center; width: var(--av-row); height: var(--av-row); border-radius: 50%; overflow: hidden; color: var(--brand-ink); background: var(--brand-tint); transition: filter var(--t-3) var(--ease), opacity var(--t-3) var(--ease); }
+.bridge-mark[data-id=dots] { background: light-dark(#dceee8,#203d36); color: light-dark(#216a58,#9ee4cb); }
+.bridge-mark[data-id=duet] { background: light-dark(#f9e5da,#452f28); color: light-dark(#984328,#ffc1a5); }
+.bridge-mark svg { width: 68%; height: 68%; }
+.bridge-mark img { width: 100%; height: 100%; object-fit: cover; }
+.bridge-mark[data-lit=false] { filter: grayscale(1); opacity: .66; }
+.who-main > .bridge-mark { width: var(--av-id); height: var(--av-id); }
+.handoff-head > .bridge-mark { width: var(--s5); height: var(--s5); }
+@media (prefers-reduced-motion: reduce) { .bridge-mark { transition: none; } }
+
+/* 元派的活是发出去的，和你的话站一边。 */
+.bridge .bridge-task { align-self: flex-end; }
+.bridge .bridge-state[data-tone="wait"] { color: var(--warn); }
+.bridge .bridge-state[data-tone="bad"] { color: var(--bad); }
+/* 它干到一半报的进度：不成一条消息，一行淡字。 */
+.bridge-progress { padding: 0 var(--s4); color: var(--ink-2); font-size: var(--f-s); white-space: pre-wrap; overflow-wrap: anywhere; }
+/* 元验收它的回信：挂在回信下面，比正文小一号；右沿照回信气泡让出旁边那条（复制和时间）的宽度，上下对齐。 */
+.bridge-verdict {
+  align-self: flex-start; max-width: calc(100% - (var(--s2) + var(--h-bar-btn) + var(--s05) + var(--s1) + var(--w-when))); display: flex; flex-direction: column; gap: var(--s05);
+  margin-top: var(--s1); padding: var(--s25) var(--s4); border-radius: var(--r-card);
+  background: var(--warn-tint); font-size: var(--f-s); overflow-wrap: anywhere;
+}
+.chat-column[data-tight] > .bridge-verdict { max-width: calc(100% - (var(--s2) + var(--h-bar-btn))); }
+.bridge-verdict strong { display: flex; align-items: center; gap: var(--s15); color: var(--warn); font-weight: 600; }
+.bridge-verdict strong .icon { width: var(--f-s); height: var(--f-s); }
+.bridge-verdict[data-tone="done"] { background: var(--ok-tint); }
+.bridge-verdict[data-tone="done"] strong { color: var(--ok); }
+.bridge-verdict[data-tone="run"] { background: none; }
+.bridge-verdict[data-tone="run"] strong { color: var(--ink-2); font-weight: 500; }
+/* 这个输入框左边没有加号，字自己让出一格。 */
+.bridge .bar-input.composer-input { padding-left: var(--s3); }
+
+/* ---------- 连接页 ---------- */
+.pair-flow button, .pair-flow a {
+  background: transparent; border: none; color: var(--brand-ink); font: inherit;
+  text-align: center; text-decoration: none; border-radius: 12px; padding: 9px 14px;
+}
+.pair-scroll { flex: 1; overflow-y: auto; display: flex; padding: calc(var(--h-id) + var(--s4)) 20px 42px; }
+.pair-flow { margin: auto; width: min(100%, 328px); min-width: 0; display: flex; flex-direction: column; align-items: stretch; text-align: center; gap: 9px; font-size: var(--f-sm); line-height: var(--lh); }
+.pair-flow .bridge-mark { width: 76px; height: 76px; margin: 0 auto 14px; }
+.pair-flow button:disabled { opacity: .45; }
+.pair-flow small { color: var(--ink-2); font-size: var(--f-xs); }
+.pair-flow h2 { font-size: 21px; font-weight: 600; overflow-wrap: anywhere; }
+.pair-flow ol { display: flex; align-items: center; justify-content: center; gap: 18px; font-size: 12px; color: var(--ink-2); margin-bottom: 14px; }
+.pair-flow li[aria-current] { color: var(--brand-ink); font-weight: 600; }
+.pair-flow p { color: var(--ink-2); margin: 0 0 12px; overflow-wrap: anywhere; }
+.pair-flow button:hover { background: var(--surface); }
+.pair-flow .pair-primary { background: var(--accent); color: var(--on-accent); font-weight: 500; }
+.pair-flow .pair-primary:hover { background: var(--accent); opacity: .88; }
+.pair-flow .pair-later { color: var(--ink-2); font-size: 13px; }
+.pair-flow details { padding-block: 8px; }
+.pair-flow summary { cursor: pointer; color: var(--brand-ink); margin-bottom: 10px; }
+.pair-flow label { text-align: left; }
+.pair-flow input { display: block; width: 100%; min-height: var(--h-l); border-radius: var(--r-control); margin-block: 6px; border: none; padding: 0 var(--s3); background: var(--well); transition: background-color var(--t-1) ease, box-shadow var(--t-2) var(--ease); }
+.pair-flow input:focus { background: var(--well-on); box-shadow: var(--glow); }
+.pair-flow .mail-auto { display: flex; gap: 8px; align-items: center; font-size: 13px; }
+.pair-flow .mail-auto input { width: auto; accent-color: var(--accent); }

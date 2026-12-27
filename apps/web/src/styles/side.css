@@ -1,0 +1,242 @@
+/* 左栏：元和固定的对话、下区其余对话、旁聊缩进挂着、底下的钮；头像。 */
+/* 左栏一直浮着，对话前面垫一块和它等宽的空白；开合时空白和左栏同一条曲线走，对话被推开而不是跳。
+   空白的宽度自己过渡：WebKit 里伪元素继承来的自定义属性不跟着过渡走，对话栏会等到最后才跳。 */
+.board::before { content: ''; flex: none; width: 0; transition: width var(--t-3) var(--ease-sheet); }
+.board[data-side="open"]::before { width: var(--side-width); }
+/* 列宽不变的开合：空白钉在 --glide-space、不过渡，对话那几块用位移滑（use-moving.ts）。 */
+.board[data-glide]::before { width: var(--glide-space); transition: none; }
+.side {
+  position: absolute; z-index: 20; top: 0; left: 0;
+  width: var(--side-width); height: 100%;
+  display: flex; flex-direction: column;
+  padding: var(--s2) var(--s3) var(--s3);
+  background: var(--side);
+  /* visibility 不带时长：展开的同一刻就得可见，⌘K 紧跟着聚焦搜索框才接得住；收起时才延后，等滑出去了再藏。 */
+  transition: transform var(--t-3) var(--ease-sheet), visibility 0s, box-shadow var(--t-3) var(--ease-sheet);
+}
+/* Mac 壳：窗口底下是系统毛玻璃，页面整体透明，左栏只罩一层；对话和右栏那块照旧是纸。 */
+html[data-mac-vibrant], html[data-mac-vibrant] body { background: transparent; }
+html[data-mac-vibrant] .side { background: var(--side-glass); }
+/* 纸是垫在最底下的一张，开合时整张平移：走合成器，不用每帧重画整窗背景。 */
+html[data-mac-vibrant] .board { isolation: isolate; background: transparent; }
+html[data-mac-vibrant] .board::after { content: ''; position: absolute; inset: 0; z-index: -1; background: var(--page); transition: transform var(--t-3) var(--ease-sheet); }
+html[data-mac-vibrant] .board[data-side="open"]::after { transform: translateX(var(--side-width)); }
+/* 顶行和对话头的钮同一条线，Mac 壳的红绿灯就落在这一行左边。 */
+.side-top { flex: none; height: var(--h-bar); display: flex; align-items: center; justify-content: flex-end; padding: 0 var(--s1); }
+.side-toggle { width: var(--h-bar); height: var(--h-bar); }
+/* 收起：左栏藏到窗外，指针停在对话头的展开钮上把它滑出来，浮在对话上；移开就回去。浮着时不透明。 */
+.board[data-side="collapsed"] .side { transform: translateX(-100%); visibility: hidden; transition-delay: 0s, var(--t-3), 0s; }
+/* 减弱动效时全局把时长压成 1ms，visibility 也会被拉进过渡、展开第一帧又是 hidden：干脆不过渡它。 */
+@media (prefers-reduced-motion: reduce) { .side, .board[data-side="collapsed"] .side { transition-property: transform, box-shadow; transition-delay: 0s; } }
+.board[data-side="peek"] .side, html[data-mac-vibrant] .board[data-side="peek"] .side { background: var(--side); box-shadow: var(--shadow-peek); }
+.board[data-side="open"] .chat-head-lead { padding-left: var(--s2); }
+/* 右边缘：拖着改宽度，往左拖过最窄就收起，双击还原。拖的时候垫的空白和纸跟手走、不过渡。 */
+.side-resize {
+  position: absolute; z-index: 3; top: 0; bottom: 0; right: -4px; width: 8px;
+  cursor: col-resize;
+}
+.side-resize::after { content: ''; position: absolute; top: 50%; left: 2px; width: 4px; height: 36px; translate: 0 -50%; border-radius: var(--r-full); background: var(--ink-3); opacity: 0; transition: opacity var(--t-2) ease; }
+.side-resize:hover::after, .side-resize:focus-visible::after, .board[data-resizing] .side-resize::after { opacity: .6; }
+.side-resize:focus-visible { outline: none; }
+.board[data-resizing]::before, html[data-mac-vibrant] .board[data-resizing]::after { transition: none; }
+
+/* ---------- 搜索、新建 ---------- */
+.side-find { flex: none; display: flex; align-items: center; gap: var(--s1); margin-top: var(--s2); }
+.side-search {
+  flex: 1 1 auto; min-width: 0; height: var(--h-m);
+  display: flex; align-items: center; gap: var(--s2); padding: 0 var(--s25);
+  border-radius: var(--r-control); background: var(--hover); color: var(--ink-3);
+  transition: background-color var(--t-1) ease, box-shadow var(--t-1) ease;
+}
+.side-search:focus-within { background: var(--side-on); box-shadow: var(--shadow-card); }
+.side-search input { flex: 1 1 auto; min-width: 0; padding: 0; border: none; outline: none; background: transparent; color: var(--ink); font-size: var(--f-sm); }
+.side-search input::placeholder { color: var(--ink-3); }
+.side-search input::-webkit-search-cancel-button { display: none; }
+/* 「＋」的菜单出在钮右边、顶边对齐：悬停出菜单时指针往右移就进去了，也不压住搜索框。 */
+#side-plus-menu { position-area: right span-bottom; margin: 0 0 0 var(--s1); transform-origin: top left; }
+
+/* ---------- 列表 ---------- */
+/* 选中行的影子要露出来：列表往外让一点再补回内边距。 */
+.side-list {
+  flex: 1 1 auto; min-height: 0; overflow-y: auto;
+  display: flex; flex-direction: column; gap: var(--s05);
+  margin: var(--s3) calc(-1 * var(--s1)) 0; padding: var(--s05) var(--s1);
+}
+.side-row {
+  width: 100%; height: var(--h-side); flex: none;
+  display: flex; align-items: center; gap: var(--s3);
+  padding: 0 var(--s25); border: none; border-radius: var(--r-side);
+  background: transparent; color: var(--ink); text-align: left;
+  transition: background-color var(--t-1) ease, box-shadow var(--t-1) ease;
+}
+.side-row:hover, .side-row[data-active] { background: var(--hover); }
+.side-row:active { background: var(--pressed); }
+.side-row[aria-current] { background: var(--side-on); box-shadow: var(--shadow-card); }
+.side-row-main { flex: 1 1 auto; min-width: 0; display: flex; flex-direction: column; gap: var(--s05); line-height: var(--lh-tight); }
+.side-row-line { display: flex; align-items: baseline; gap: var(--s2); }
+.side-row-name { flex: 1 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: var(--f-m); font-weight: 500; }
+.side-row-time { flex: none; color: var(--ink-2); font-family: var(--round); font-size: var(--f-xs); font-variant-numeric: tabular-nums; }
+.side-row-sub { flex: 1 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--ink-2); font-size: var(--f-s); }
+.side-row-line:has(> .side-row-sub:empty:only-child) { display: none; }
+/* 点在第二行末尾：时间都贴右缘，一列对齐。 */
+.side-row-line > .side-dot { align-self: center; }
+.side-row-sub[data-bad] { color: var(--warn); }
+.side-dot { flex: none; width: var(--dot); height: var(--dot); border-radius: 50%; background: var(--brand); }
+.side-dot[data-tone="warn"] { background: var(--warn-dot); }
+.side-count { flex: none; color: var(--ink-2); font-family: var(--round); font-size: var(--f-s); font-variant-numeric: tabular-nums; }
+
+.side-group { display: flex; flex-direction: column; gap: var(--s05); margin-top: var(--s3); }
+.side-group-title { padding: 0 var(--s25) var(--s1); color: var(--ink-2); font-size: var(--f-xs); font-weight: 500; line-height: var(--lh); }
+.side-item { position: relative; }
+.side-zone { display: flex; flex-direction: column; gap: var(--s05); }
+.side-zone > li { position: relative; }
+/* 直连对话能拖着排、拖过两区分界；拖着的那行变淡，落点画一条线。 */
+.side-item[data-kind="agent"] > .side-row { user-select: none; cursor: grab; }
+.side-zone > li[data-dragging] { opacity: .5; }
+.side-zone > li[data-drop-line]::before, .side-zone[data-drop-empty]::before {
+  content: ''; position: absolute; left: var(--s25); right: var(--s25); z-index: 1;
+  height: var(--side-drop-w); border-radius: var(--side-drop-w); background: var(--side-drop);
+}
+.side-zone > li[data-drop-line="before"]::before { top: calc(-1 * (var(--s05) + var(--side-drop-w)) / 2); }
+.side-zone > li[data-drop-line="after"]::before { bottom: calc(-1 * (var(--s05) + var(--side-drop-w)) / 2); }
+.side-zone[data-drop-empty] { position: relative; min-height: var(--h-m); }
+.side-zone[data-drop-empty]::before { top: 50%; }
+/* 下区：贴底，内容多高就多高，最高半栏，再多在里面滚。 */
+.side-lower {
+  flex: none; max-height: var(--side-lower-max); overflow-y: auto;
+  display: flex; flex-direction: column; gap: var(--s05);
+  margin: var(--s2) calc(-1 * var(--s1)) 0; padding: var(--s05) var(--s1);
+}
+.side-lower .side-group-title { padding-top: var(--s1); }
+/* 「⋯」悬停才出，盖在时间那里。 */
+.side-more { position: absolute; top: var(--s15); right: var(--s15); width: var(--h-xs); height: var(--h-xs); opacity: 0; }
+.side-item:hover > .side-more, .side-more:focus-visible, .side-item:has(> .side-menu:popover-open) > .side-more { opacity: 1; }
+.side-item:hover > .side-row .side-row-time, .side-item:has(> .side-menu:popover-open) > .side-row .side-row-time { visibility: hidden; }
+@media (hover: none) { .side-more { opacity: 1; } }
+/* 折叠钮在第二行末尾，和时间同一条右缘；只有第二行给它让位。折着是一枚带条数的小签，展开着悬停才出箭头。 */
+.side-item[data-fold] { --fold-w: var(--s45); }
+.side-item[data-fold]:has(> .side-fold[aria-expanded="false"]) { --fold-w: var(--s8); }
+.side-item[data-fold] .side-row-line:last-child { padding-right: calc(var(--fold-w) + var(--s15)); }
+.side-fold {
+  position: absolute; right: var(--s25); bottom: var(--s2); height: var(--s45); min-width: var(--fold-w);
+  display: inline-flex; align-items: center; justify-content: center; gap: var(--s05); padding: 0 var(--s1);
+  border: none; border-radius: var(--r-full); background: transparent; color: var(--ink-2);
+  transition: background-color var(--t-1) ease, color var(--t-1) ease, opacity var(--t-1) ease;
+}
+.side-fold[aria-expanded="false"] { background: var(--hover); }
+.side-fold[aria-expanded="true"] { opacity: 0; }
+.side-item:hover > .side-fold, .side-fold:focus-visible { opacity: 1; }
+@media (hover: none) { .side-fold[aria-expanded="true"] { opacity: 1; } }
+/* 展开着时点和箭头用同一格：平时是点，停上去换成箭头。 */
+@media (hover: hover) {
+  .side-item:has(> .side-fold[aria-expanded="true"]) .side-dot { translate: calc(var(--fold-w) + var(--s15)) 0; }
+  .side-item:has(> .side-fold[aria-expanded="true"]):is(:hover, :has(> .side-fold:focus-visible)) .side-dot { visibility: hidden; }
+}
+.side-fold:hover { background: var(--pressed); color: var(--ink); }
+.side-fold svg { width: var(--s25); height: var(--s25); transform: rotate(0deg); transition: transform var(--t-2) var(--ease); }
+.side-fold[aria-expanded="true"] svg { transform: rotate(90deg); }
+.side-fold .side-count { font-size: var(--f-2xs); font-weight: 600; line-height: 1; }
+/* 旁聊：缩进挂在上一级下面，一条细线从上一级头像正下方拐过来。 */
+.side-subs { display: flex; flex-direction: column; padding-left: var(--side-indent); }
+.side-sub { position: relative; padding: var(--s05) 0; }
+.side-sub::before, .side-sub:not(:last-child)::after {
+  content: ''; position: absolute; left: calc(var(--s25) + var(--av-row) / 2 - var(--side-indent)); top: 0;
+  border-left: 1px solid var(--side-tree);
+}
+.side-sub::before { width: calc(var(--side-indent) - var(--s25) - var(--av-row) / 2); height: 50%; border-bottom: 1px solid var(--side-tree); border-bottom-left-radius: var(--s15); }
+.side-sub:not(:last-child)::after { bottom: 0; }
+.side-sub .side-row { height: var(--h-side-sub); gap: var(--s2); padding-right: calc(var(--s25) + var(--h-xs)); }
+.side-sub .side-row-name { font-size: var(--f-sm); font-weight: 400; }
+.side-sub .side-more { top: calc((var(--h-side-sub) - var(--h-xs)) / 2 + var(--s05)); }
+.side-dot[data-run] { animation: breathe 1.6s ease-in-out infinite; }
+.side-rename { width: 100%; height: var(--h-side); border-radius: var(--r-side); }
+.side-sub .side-rename { height: var(--h-side-sub); }
+.side-error { padding: var(--s1) var(--s25) 0; }
+.menu-item[data-danger] { color: var(--bad); }
+.side-hit {
+  width: 100%; min-height: var(--h-m); padding: 0 var(--s25);
+  border: none; border-radius: var(--r-control); background: transparent; color: var(--ink);
+  font-size: var(--f-sm); text-align: left; overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
+  transition: background-color var(--t-1) ease;
+}
+/* 设置里的一条：名字在左，它在哪个分区在右。 */
+.side-hit:has(> .side-hit-note) { display: flex; align-items: center; gap: var(--s2); }
+.side-hit > span:first-child { flex: 1 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; }
+.side-hit-note { flex: none; color: var(--ink-2); font-size: var(--f-xs); }
+/* 聊过的话：上面哪条对话和时间，下面那一句最多两行。 */
+.side-hit[data-wide] { display: flex; flex-direction: column; gap: var(--s05); padding-block: var(--s15); white-space: normal; }
+.side-hit[data-wide] > .side-msg-head { flex: none; display: flex; align-items: baseline; gap: var(--s2); color: var(--ink-2); font-size: var(--f-xs); }
+.side-msg-conv { flex: 1 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.side-msg-head > time { flex: none; font-variant-numeric: tabular-nums; }
+.side-msg-text { display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; overflow: hidden; overflow-wrap: anywhere; }
+.side-msg-text mark { padding: 0; }
+.side-hit:hover, .side-hit[data-active] { background: var(--hover); }
+.side-hit:active { background: var(--pressed); }
+.side-empty { padding: var(--s4) var(--s25); color: var(--ink-2); font-size: var(--f-s); }
+
+/* ---------- 底下靠右一个设置钮：仍占四分之一宽，图标在字上面 ---------- */
+.side-dock { flex: none; display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: var(--s1); margin-top: var(--s2); }
+.side-dock > .dock-btn { grid-column: -2; }
+.dock-btn {
+  position: relative; min-width: 0; height: var(--h-side);
+  display: flex; flex-direction: column; align-items: center; justify-content: center; gap: var(--s05);
+  border: none; border-radius: var(--r-control); background: transparent; color: var(--ink-2);
+  font-size: var(--f-2xs); line-height: var(--lh-tight);
+  transition: background-color var(--t-1) ease, color var(--t-1) ease, transform var(--t-1) var(--ease);
+}
+.dock-btn > span { max-width: 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.dock-btn:hover { background: var(--hover); color: var(--ink); }
+.dock-btn:active { transform: scale(.96); }
+
+/* ---------- 头像 ---------- */
+.avatar { position: relative; flex: none; display: block; }
+.avatar-m { width: var(--av-m); height: var(--av-m); }
+.avatar-row { width: var(--av-row); height: var(--av-row); }
+.avatar-id { width: var(--av-id); height: var(--av-id); }
+.avatar-l { width: var(--av-l); height: var(--av-l); }
+/* 画（look.tsx）：壳和圆底跟着颜色走；一张脸一组，data-face 是哪张就露哪组。 */
+.look { --shell: var(--look-lilac); --disc: var(--look-lilac-bg); --look-w: var(--look-w-l); display: block; width: 100%; height: 100%; overflow: visible; }
+.look[data-size="id"] { --look-w: var(--look-w-m); }
+.look[data-size="row"], .look[data-size="m"] { --look-w: var(--look-w-s); }
+[data-tint="mint"] { --shell: var(--look-mint); --disc: var(--look-mint-bg); }
+[data-tint="sky"] { --shell: var(--look-sky); --disc: var(--look-sky-bg); }
+[data-tint="peach"] { --shell: var(--look-peach); --disc: var(--look-peach-bg); }
+[data-tint="butter"] { --shell: var(--look-butter); --disc: var(--look-butter-bg); }
+[data-tint="rose"] { --shell: var(--look-rose); --disc: var(--look-rose-bg); }
+.look-disc { fill: var(--disc); }
+.look-ink { fill: var(--look-ink); }
+.look-blush { fill: var(--look-blush); }
+.look-ring, .look-line { fill: none; }
+.look-shell { fill: var(--shell); }
+.look-screen { fill: var(--look-screen); }
+.look-ring, .look-line, .look-shell, .look-screen { stroke: var(--look-ink); stroke-width: var(--look-w); stroke-linecap: round; stroke-linejoin: round; }
+.look-pulse { fill: none; stroke: var(--brand); stroke-width: 2; }
+/* 悬着的整机：外圈只留一道浅线，机身不裁；右上角的符号和散热孔线细一点，指示灯跟着状态变色。 */
+.look[data-float] .look-ring { stroke-width: 1.8; stroke-opacity: .18; }
+.look stop { stop-color: var(--look-ink); }
+.look-mark, .look-mark .look-line { stroke: var(--look-mark); stroke-width: 3.1; }
+.look-mark .look-ink { fill: var(--look-mark); stroke: none; }
+.look-line.look-fine { stroke-width: 2.2; }
+.look-led { fill: var(--look-ink); }
+.look[data-mood="working"] .look-led { fill: var(--look-led-on); }
+.look[data-mood="done"] .look-led { fill: var(--look-led-ok); }
+.look[data-mood="stuck"] .look-led, .look-rec { fill: var(--look-led-bad); }
+.look:not([data-mood="working"]) .look-rec { opacity: 0; }
+.look [data-f] { display: none; }
+.look[data-face="idle"] [data-f~="idle"], .look[data-face="working"] [data-f~="working"], .look[data-face="waiting"] [data-f="waiting"], .look[data-face="done"] [data-f="done"],
+.look[data-face="stuck"] [data-f="stuck"], .look[data-face="shy"] [data-f="shy"], .look[data-face="wink"] [data-f="wink"], .look[data-face="dizzy"] [data-f="dizzy"] { display: inline; }
+/* 自己的图：牌子只在有状态时挂。 */
+.look[data-mood="idle"] .look-badge { display: none; }
+/* 右下角的状态点：一圈底色把它和头像隔开。 */
+.avatar-dot {
+  position: absolute; right: 0; bottom: 0;
+  width: var(--dot); height: var(--dot); border-radius: 50%;
+  box-shadow: 0 0 0 2px var(--page);
+}
+.side .avatar-dot { box-shadow: 0 0 0 2px var(--side); }
+.side-row[aria-current] .avatar-dot { box-shadow: 0 0 0 2px var(--side-on); }
+.avatar-dot[data-dot="run"] { background: var(--brand); animation: breathe 1.6s ease-in-out infinite; }
+.avatar-dot[data-dot="off"] { background: var(--ink-3); }
+.avatar-dot[data-dot="wait"] { background: var(--warn-dot); }
+@keyframes breathe { 50% { opacity: .45; transform: scale(.8); } }
+

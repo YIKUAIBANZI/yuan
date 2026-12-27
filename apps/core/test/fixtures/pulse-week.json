@@ -1,0 +1,746 @@
+[
+  {
+    "id": 3,
+    "at": "2026-12-06T00:00:05.502Z",
+    "kind": "do",
+    "outcome": "silent",
+    "facts": [
+      {
+        "ticketId": "receipt-3",
+        "title": "整理任务材料",
+        "goal": "整理数据成一份草稿。未核实前不作定论。",
+        "worker": "worker-a",
+        "continued": false
+      }
+    ],
+    "finishedAt": "2026-12-06T00:01:10.669Z"
+  },
+  {
+    "id": 4,
+    "at": "2026-12-06T01:00:05.821Z",
+    "kind": "idle",
+    "outcome": null,
+    "facts": [],
+    "finishedAt": null
+  },
+  {
+    "id": 5,
+    "at": "2026-12-06T02:00:05.946Z",
+    "kind": "idle",
+    "outcome": null,
+    "facts": [],
+    "finishedAt": null
+  },
+  {
+    "id": 6,
+    "at": "2026-12-06T03:00:06.170Z",
+    "kind": "idle",
+    "outcome": null,
+    "facts": [],
+    "finishedAt": null
+  },
+  {
+    "id": 7,
+    "at": "2026-12-06T04:00:06.308Z",
+    "kind": "do",
+    "outcome": "silent",
+    "facts": [],
+    "finishedAt": "2026-12-06T04:00:46.153Z"
+  },
+  {
+    "id": 8,
+    "at": "2026-12-06T05:00:06.441Z",
+    "kind": "idle",
+    "outcome": null,
+    "facts": [],
+    "finishedAt": null
+  },
+  {
+    "id": 9,
+    "at": "2026-12-06T06:00:54.775Z",
+    "kind": "idle",
+    "outcome": null,
+    "facts": [],
+    "finishedAt": null
+  },
+  {
+    "id": 10,
+    "at": "2026-12-06T07:00:54.852Z",
+    "kind": "do",
+    "outcome": "silent",
+    "facts": [],
+    "finishedAt": "2026-12-06T07:01:13.656Z"
+  },
+  {
+    "id": 11,
+    "at": "2026-12-07T00:00:45.393Z",
+    "kind": "do",
+    "outcome": "silent",
+    "facts": [],
+    "finishedAt": "2026-12-07T00:01:03.985Z"
+  },
+  {
+    "id": 12,
+    "at": "2026-12-07T01:00:45.602Z",
+    "kind": "idle",
+    "outcome": null,
+    "facts": [],
+    "finishedAt": null
+  },
+  {
+    "id": 13,
+    "at": "2026-12-07T02:00:45.852Z",
+    "kind": "idle",
+    "outcome": null,
+    "facts": [],
+    "finishedAt": null
+  },
+  {
+    "id": 14,
+    "at": "2026-12-07T03:00:46.100Z",
+    "kind": "idle",
+    "outcome": null,
+    "facts": [],
+    "finishedAt": null
+  },
+  {
+    "id": 15,
+    "at": "2026-12-07T04:00:46.391Z",
+    "kind": "idle",
+    "outcome": null,
+    "facts": [],
+    "finishedAt": null
+  },
+  {
+    "id": 16,
+    "at": "2026-12-07T05:00:46.532Z",
+    "kind": "idle",
+    "outcome": null,
+    "facts": [],
+    "finishedAt": null
+  },
+  {
+    "id": 17,
+    "at": "2026-12-07T06:00:46.677Z",
+    "kind": "idle",
+    "outcome": null,
+    "facts": [],
+    "finishedAt": null
+  },
+  {
+    "id": 18,
+    "at": "2026-12-07T07:00:46.694Z",
+    "kind": "idle",
+    "outcome": null,
+    "facts": [],
+    "finishedAt": null
+  },
+  {
+    "id": 19,
+    "at": "2026-12-07T08:00:46.753Z",
+    "kind": "idle",
+    "outcome": null,
+    "facts": [],
+    "finishedAt": null
+  },
+  {
+    "id": 20,
+    "at": "2026-12-07T09:00:46.903Z",
+    "kind": "idle",
+    "outcome": null,
+    "facts": [],
+    "finishedAt": null
+  },
+  {
+    "id": 21,
+    "at": "2026-12-07T10:00:47.149Z",
+    "kind": "idle",
+    "outcome": null,
+    "facts": [],
+    "finishedAt": null
+  },
+  {
+    "id": 22,
+    "at": "2026-12-07T11:00:47.267Z",
+    "kind": "idle",
+    "outcome": null,
+    "facts": [],
+    "finishedAt": null
+  },
+  {
+    "id": 23,
+    "at": "2026-12-07T12:00:47.408Z",
+    "kind": "idle",
+    "outcome": null,
+    "facts": [],
+    "finishedAt": null
+  },
+  {
+    "id": 24,
+    "at": "2026-12-07T13:01:47.332Z",
+    "kind": "idle",
+    "outcome": null,
+    "facts": [],
+    "finishedAt": null
+  },
+  {
+    "id": 25,
+    "at": "2026-12-07T14:49:05.667Z",
+    "kind": "idle",
+    "outcome": null,
+    "facts": [],
+    "finishedAt": null
+  },
+  {
+    "id": 26,
+    "at": "2026-12-08T00:00:24.550Z",
+    "kind": "do",
+    "outcome": "sent",
+    "facts": [
+      {
+        "ticketId": "receipt-26",
+        "title": "整理任务材料",
+        "goal": "整理数据成一份草稿。未核实前不作定论。",
+        "worker": "worker-b",
+        "continued": true
+      }
+    ],
+    "finishedAt": "2026-12-08T00:04:26.121Z"
+  },
+  {
+    "id": 27,
+    "at": "2026-12-08T01:00:24.792Z",
+    "kind": "do",
+    "outcome": "silent",
+    "facts": [],
+    "finishedAt": "2026-12-08T01:03:58.269Z"
+  },
+  {
+    "id": 28,
+    "at": "2026-12-08T02:00:24.951Z",
+    "kind": "idle",
+    "outcome": null,
+    "facts": [],
+    "finishedAt": null
+  },
+  {
+    "id": 29,
+    "at": "2026-12-08T03:00:25.032Z",
+    "kind": "watch",
+    "outcome": "silent",
+    "facts": [],
+    "finishedAt": null
+  },
+  {
+    "id": 30,
+    "at": "2026-12-08T04:00:25.165Z",
+    "kind": "idle",
+    "outcome": null,
+    "facts": [],
+    "finishedAt": null
+  },
+  {
+    "id": 31,
+    "at": "2026-12-08T05:00:25.204Z",
+    "kind": "idle",
+    "outcome": null,
+    "facts": [],
+    "finishedAt": null
+  },
+  {
+    "id": 32,
+    "at": "2026-12-08T06:00:25.394Z",
+    "kind": "idle",
+    "outcome": null,
+    "facts": [],
+    "finishedAt": null
+  },
+  {
+    "id": 33,
+    "at": "2026-12-08T07:01:16.034Z",
+    "kind": "idle",
+    "outcome": null,
+    "facts": [],
+    "finishedAt": null
+  },
+  {
+    "id": 34,
+    "at": "2026-12-08T08:02:31.387Z",
+    "kind": "idle",
+    "outcome": null,
+    "facts": [],
+    "finishedAt": null
+  },
+  {
+    "id": 35,
+    "at": "2026-12-08T09:02:49.493Z",
+    "kind": "idle",
+    "outcome": null,
+    "facts": [],
+    "finishedAt": null
+  },
+  {
+    "id": 36,
+    "at": "2026-12-08T10:02:56.130Z",
+    "kind": "idle",
+    "outcome": null,
+    "facts": [],
+    "finishedAt": null
+  },
+  {
+    "id": 37,
+    "at": "2026-12-08T11:05:10.191Z",
+    "kind": "do",
+    "outcome": "silent",
+    "facts": [
+      {
+        "ticketId": "receipt-37",
+        "title": "整理任务材料",
+        "goal": "整理数据成一份草稿。未核实前不作定论。",
+        "worker": "worker-a",
+        "continued": false
+      }
+    ],
+    "finishedAt": "2026-12-08T11:06:18.606Z"
+  },
+  {
+    "id": 38,
+    "at": "2026-12-09T00:08:22.659Z",
+    "kind": "idle",
+    "outcome": null,
+    "facts": [],
+    "finishedAt": null
+  },
+  {
+    "id": 39,
+    "at": "2026-12-09T06:15:16.404Z",
+    "kind": "idle",
+    "outcome": null,
+    "facts": [],
+    "finishedAt": null
+  },
+  {
+    "id": 40,
+    "at": "2026-12-09T07:16:16.145Z",
+    "kind": "watch",
+    "outcome": "silent",
+    "facts": [],
+    "finishedAt": null
+  },
+  {
+    "id": 41,
+    "at": "2026-12-09T08:16:16.288Z",
+    "kind": "idle",
+    "outcome": null,
+    "facts": [],
+    "finishedAt": null
+  },
+  {
+    "id": 42,
+    "at": "2026-12-09T09:16:16.361Z",
+    "kind": "idle",
+    "outcome": null,
+    "facts": [],
+    "finishedAt": null
+  },
+  {
+    "id": 43,
+    "at": "2026-12-09T10:16:16.487Z",
+    "kind": "idle",
+    "outcome": null,
+    "facts": [],
+    "finishedAt": null
+  },
+  {
+    "id": 44,
+    "at": "2026-12-09T11:16:16.577Z",
+    "kind": "do",
+    "outcome": "silent",
+    "facts": [
+      {
+        "ticketId": "receipt-44",
+        "title": "整理任务材料",
+        "goal": "整理数据成一份草稿。未核实前不作定论。",
+        "worker": "worker-a",
+        "continued": false
+      }
+    ],
+    "finishedAt": "2026-12-09T11:18:04.360Z"
+  },
+  {
+    "id": 45,
+    "at": "2026-12-09T12:16:16.642Z",
+    "kind": "idle",
+    "outcome": null,
+    "facts": [],
+    "finishedAt": null
+  },
+  {
+    "id": 46,
+    "at": "2026-12-09T13:16:16.826Z",
+    "kind": "idle",
+    "outcome": null,
+    "facts": [],
+    "finishedAt": null
+  },
+  {
+    "id": 47,
+    "at": "2026-12-09T14:16:16.952Z",
+    "kind": "idle",
+    "outcome": null,
+    "facts": [],
+    "finishedAt": null
+  },
+  {
+    "id": 48,
+    "at": "2026-12-09T15:16:17.137Z",
+    "kind": "idle",
+    "outcome": null,
+    "facts": [],
+    "finishedAt": null
+  },
+  {
+    "id": 49,
+    "at": "2026-12-10T00:00:18.205Z",
+    "kind": "idle",
+    "outcome": null,
+    "facts": [],
+    "finishedAt": null
+  },
+  {
+    "id": 50,
+    "at": "2026-12-10T01:00:18.313Z",
+    "kind": "idle",
+    "outcome": null,
+    "facts": [],
+    "finishedAt": null
+  },
+  {
+    "id": 51,
+    "at": "2026-12-10T02:00:18.468Z",
+    "kind": "idle",
+    "outcome": null,
+    "facts": [],
+    "finishedAt": null
+  },
+  {
+    "id": 52,
+    "at": "2026-12-10T03:00:18.676Z",
+    "kind": "idle",
+    "outcome": null,
+    "facts": [],
+    "finishedAt": null
+  },
+  {
+    "id": 53,
+    "at": "2026-12-10T04:00:18.894Z",
+    "kind": "do",
+    "outcome": "silent",
+    "facts": [
+      {
+        "ticketId": "receipt-53",
+        "title": "整理任务材料",
+        "goal": "整理数据成一份草稿。未核实前不作定论。",
+        "worker": "worker-a",
+        "continued": false
+      }
+    ],
+    "finishedAt": "2026-12-10T04:01:20.785Z"
+  },
+  {
+    "id": 54,
+    "at": "2026-12-10T05:00:39.257Z",
+    "kind": "do",
+    "outcome": "silent",
+    "facts": [
+      {
+        "ticketId": "receipt-54",
+        "title": "整理任务材料",
+        "goal": "整理数据成一份草稿。未核实前不作定论。",
+        "worker": "worker-a",
+        "continued": false
+      }
+    ],
+    "finishedAt": "2026-12-10T05:01:13.786Z"
+  },
+  {
+    "id": 55,
+    "at": "2026-12-10T06:00:39.428Z",
+    "kind": "watch",
+    "outcome": "silent",
+    "facts": [],
+    "finishedAt": null
+  },
+  {
+    "id": 56,
+    "at": "2026-12-10T07:00:39.559Z",
+    "kind": "idle",
+    "outcome": null,
+    "facts": [],
+    "finishedAt": null
+  },
+  {
+    "id": 57,
+    "at": "2026-12-10T08:00:39.801Z",
+    "kind": "idle",
+    "outcome": null,
+    "facts": [],
+    "finishedAt": null
+  },
+  {
+    "id": 58,
+    "at": "2026-12-10T09:00:39.946Z",
+    "kind": "idle",
+    "outcome": null,
+    "facts": [],
+    "finishedAt": null
+  },
+  {
+    "id": 59,
+    "at": "2026-12-10T10:00:40.742Z",
+    "kind": "idle",
+    "outcome": null,
+    "facts": [],
+    "finishedAt": null
+  },
+  {
+    "id": 60,
+    "at": "2026-12-10T11:00:44.688Z",
+    "kind": "idle",
+    "outcome": null,
+    "facts": [],
+    "finishedAt": null
+  },
+  {
+    "id": 61,
+    "at": "2026-12-10T12:00:46.060Z",
+    "kind": "idle",
+    "outcome": null,
+    "facts": [],
+    "finishedAt": null
+  },
+  {
+    "id": 62,
+    "at": "2026-12-10T13:00:49.697Z",
+    "kind": "idle",
+    "outcome": null,
+    "facts": [],
+    "finishedAt": null
+  },
+  {
+    "id": 63,
+    "at": "2026-12-10T14:01:09.715Z",
+    "kind": "idle",
+    "outcome": null,
+    "facts": [],
+    "finishedAt": null
+  },
+  {
+    "id": 64,
+    "at": "2026-12-10T15:01:09.790Z",
+    "kind": "idle",
+    "outcome": null,
+    "facts": [],
+    "finishedAt": null
+  },
+  {
+    "id": 65,
+    "at": "2026-12-11T00:00:27.446Z",
+    "kind": "do",
+    "outcome": "silent",
+    "facts": [
+      {
+        "ticketId": "receipt-65",
+        "title": "整理任务材料",
+        "goal": "整理数据成一份草稿。未核实前不作定论。",
+        "worker": "worker-a",
+        "continued": false
+      }
+    ],
+    "finishedAt": "2026-12-11T00:01:05.453Z"
+  },
+  {
+    "id": 66,
+    "at": "2026-12-11T01:00:27.654Z",
+    "kind": "do",
+    "outcome": "silent",
+    "facts": [
+      {
+        "ticketId": "receipt-66",
+        "title": "整理任务材料",
+        "goal": "整理数据成一份草稿。未核实前不作定论。",
+        "worker": "worker-a",
+        "continued": false
+      }
+    ],
+    "finishedAt": "2026-12-11T01:01:13.629Z"
+  },
+  {
+    "id": 67,
+    "at": "2026-12-11T02:00:27.749Z",
+    "kind": "idle",
+    "outcome": null,
+    "facts": [],
+    "finishedAt": null
+  },
+  {
+    "id": 68,
+    "at": "2026-12-11T03:00:27.869Z",
+    "kind": "watch",
+    "outcome": "silent",
+    "facts": [],
+    "finishedAt": null
+  },
+  {
+    "id": 69,
+    "at": "2026-12-11T04:00:27.984Z",
+    "kind": "idle",
+    "outcome": null,
+    "facts": [],
+    "finishedAt": null
+  },
+  {
+    "id": 70,
+    "at": "2026-12-11T05:05:03.526Z",
+    "kind": "idle",
+    "outcome": null,
+    "facts": [],
+    "finishedAt": null
+  },
+  {
+    "id": 71,
+    "at": "2026-12-11T06:05:23.957Z",
+    "kind": "idle",
+    "outcome": null,
+    "facts": [],
+    "finishedAt": null
+  },
+  {
+    "id": 72,
+    "at": "2026-12-11T07:14:58.778Z",
+    "kind": "idle",
+    "outcome": null,
+    "facts": [],
+    "finishedAt": null
+  },
+  {
+    "id": 73,
+    "at": "2026-12-11T08:27:02.256Z",
+    "kind": "idle",
+    "outcome": null,
+    "facts": [],
+    "finishedAt": null
+  },
+  {
+    "id": 74,
+    "at": "2026-12-11T10:12:23.176Z",
+    "kind": "idle",
+    "outcome": null,
+    "facts": [],
+    "finishedAt": null
+  },
+  {
+    "id": 75,
+    "at": "2026-12-11T11:13:11.381Z",
+    "kind": "watch",
+    "outcome": "sent",
+    "facts": [],
+    "finishedAt": "2026-12-11T11:14:43.694Z"
+  },
+  {
+    "id": 76,
+    "at": "2026-12-12T00:00:56.325Z",
+    "kind": "do",
+    "outcome": "silent",
+    "facts": [],
+    "finishedAt": "2026-12-12T00:01:23.701Z"
+  },
+  {
+    "id": 77,
+    "at": "2026-12-12T01:00:56.463Z",
+    "kind": "idle",
+    "outcome": null,
+    "facts": [],
+    "finishedAt": null
+  },
+  {
+    "id": 78,
+    "at": "2026-12-12T02:00:56.654Z",
+    "kind": "idle",
+    "outcome": null,
+    "facts": [],
+    "finishedAt": null
+  },
+  {
+    "id": 79,
+    "at": "2026-12-12T03:00:56.756Z",
+    "kind": "watch",
+    "outcome": "silent",
+    "facts": [],
+    "finishedAt": null
+  },
+  {
+    "id": 80,
+    "at": "2026-12-12T04:00:56.912Z",
+    "kind": "idle",
+    "outcome": null,
+    "facts": [],
+    "finishedAt": null
+  },
+  {
+    "id": 81,
+    "at": "2026-12-12T05:00:57.037Z",
+    "kind": "do",
+    "outcome": "silent",
+    "facts": [],
+    "finishedAt": "2026-12-12T05:01:31.059Z"
+  },
+  {
+    "id": 82,
+    "at": "2026-12-12T06:00:57.379Z",
+    "kind": "idle",
+    "outcome": null,
+    "facts": [],
+    "finishedAt": null
+  },
+  {
+    "id": 83,
+    "at": "2026-12-12T07:00:57.718Z",
+    "kind": "idle",
+    "outcome": null,
+    "facts": [],
+    "finishedAt": null
+  },
+  {
+    "id": 84,
+    "at": "2026-12-12T08:00:57.890Z",
+    "kind": "watch",
+    "outcome": "silent",
+    "facts": [],
+    "finishedAt": "2026-12-12T08:01:45.824Z"
+  },
+  {
+    "id": 85,
+    "at": "2026-12-12T09:00:57.934Z",
+    "kind": "idle",
+    "outcome": null,
+    "facts": [],
+    "finishedAt": null
+  },
+  {
+    "id": 86,
+    "at": "2026-12-12T10:00:58.086Z",
+    "kind": "do",
+    "outcome": "silent",
+    "facts": [
+      {
+        "ticketId": "receipt-86",
+        "title": "整理任务材料",
+        "goal": "整理数据成一份草稿。未核实前不作定论。",
+        "worker": "worker-b",
+        "continued": true
+      }
+    ],
+    "finishedAt": "2026-12-12T10:01:42.208Z"
+  }
+]

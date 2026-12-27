@@ -1,0 +1,180 @@
+import { useEffect, useState } from 'react';
+import type { ReactNode } from 'react';
+import type { BotBrain, BotView, BrainResponse, McpResponse, SkillsResponse, WorkerView } from '@yuan/shared';
+import { NameEdit, ProfileCard, ProfileSwitch, type ProfileTabs } from './agent-pane.tsx';
+import { Avatar } from './avatar.tsx';
+import { botBrain, pickBrain, pickEffort, pickModel } from './bot-brain.ts';
+import type { Bots } from './bots.ts';
+import { excerpt } from './format.ts';
+import { Icon } from './icon.tsx';
+import type { Mood } from './look.tsx';
+import { LookButton } from './look-page.tsx';
+import { ProviderIcon } from './provider-icon.tsx';
+import type { BotPage } from './route.ts';
+import { Switch } from './settings/parts.tsx';
+import type { BoardRead } from './task-thread.tsx';
+import type { WorkerLabel } from './workers.ts';
+import { YuanAvatar } from './yuan-avatar.tsx';
+
+export const BOT_TITLES: Record<BotPage, string> = { 'bot-role': '岗位说明', 'bot-skills': '技能', 'bot-mcp': '连接器', 'bot-worker': '默认工人', 'bot-model': '模型', 'bot-pulse': '主动', 'bot-schedules': '定时', 'bot-look': '头像' };
+const said = (e: unknown) => e instanceof Error ? e.message : String(e);
+
+/** bot 的资料：大头像（点它去换）、名字（点上去就能改）；「配置」里岗位说明一张宽卡，技能、连接器、先派给、模型、主动、定时各一张小卡。 */
+export function BotProfile({ bot, bots, brain, tabs, schedules, read, onPage, workerLabel, mood }: {
+  bot: BotView; mood: Mood; bots: Bots; brain: BrainResponse | null; tabs: ProfileTabs;
+  /** 它的定时叫什么；还没读到是 null。 */
+  schedules: string[] | null; read: BoardRead; onPage: (page: BotPage) => void; workerLabel: WorkerLabel;
+}) {
+  const [error, setError] = useState('');
+  const mcpLabels = useMcp(read)?.filter(m => bot.mcp.includes(m.name)).map(m => m.label ?? m.name).join('、');
+  const model = brain && botBrain(bot.brain, brain);
+  const head = model && (model.head ?? model.yuan);
+  // 重名 core 回 409 和一句话：框里留着主人打的字，下面摆那句话。
+  const rename = (name: string) => { setError(''); return bots.patch(bot.id, { name }).catch((e: unknown) => { setError(said(e)); throw e; }); };
+  return <div className="profile" aria-label={`${bot.name}的资料`}>
+    <div className="profile-who" aria-label={`${bot.name}的名字`}>
+      <LookButton onClick={() => onPage('bot-look')}><Avatar name={bot.name} size="l" mood={mood} live /></LookButton>
+      <NameEdit key={bot.name} name={bot.name} onRename={rename} />
+    </div>
+    {error && <p className="form-error" role="alert">{error}</p>}
+    <ProfileSwitch {...tabs} />
+    {tabs.tab === 'runs' ? tabs.runs : <ul className="profile-cards">
+      <ProfileCard wide icon="badge" tone={2} label={BOT_TITLES['bot-role']} body={excerpt(bot.role) || '未设置'} page="bot-role" onClick={() => onPage('bot-role')} />
+      <ProfileCard icon="skills" tone={4} label={BOT_TITLES['bot-skills']} body={bot.skills.join('、') || '未设置'} page="bot-skills" onClick={() => onPage('bot-skills')} />
+      <ProfileCard icon="connectors" tone={5} label={BOT_TITLES['bot-mcp']} body={bot.mcp.length ? mcpLabels : '跟随元'} page="bot-mcp" onClick={() => onPage('bot-mcp')} />
+      <ProfileCard icon={bot.worker === null ? <YuanAvatar state="idle" size="row" animated={false} /> : <Avatar name={bot.worker} size="row" />} label={BOT_TITLES['bot-worker']} body={bot.worker === null ? '由元选择' : workerLabel(bot.worker)} page="bot-worker" onClick={() => onPage('bot-worker')} />
+      <ProfileCard icon={head ? <ProviderIcon icon={head.icon} name={head.label} /> : 'models'} label={BOT_TITLES['bot-model']} body={model?.short} page="bot-model" onClick={() => onPage('bot-model')} />
+      <ProfileCard icon="runtime" tone={1} label={BOT_TITLES['bot-pulse']} body={bot.pulse.enabled ? '每日检查' : '已关闭'} page="bot-pulse" onClick={() => onPage('bot-pulse')} />
+      <ProfileCard icon="clock" tone={3} label={BOT_TITLES['bot-schedules']} body={schedules ? schedules.join('、') || '暂无' : undefined} page="bot-schedules" onClick={() => onPage('bot-schedules')} />
+    </ul>}
+  </div>;
+}
+
+/** 接着的外部服务：进来读一次。 */
+function useMcp(read: BoardRead) {
+  const [servers, setServers] = useState<McpResponse['servers'] | null>(null);
+  useEffect(() => {
+    let on = true;
+    void read('/api/settings/mcp').then(async r => { if (r.ok && on) setServers((await r.json() as McpResponse).servers); });
+    return () => { on = false; };
+  }, [read]);
+  return servers;
+}
+
+/** 技能：技能库里在用的全列，开着的排前面。排序按进来那一刻定，拨开关时行不跳。 */
+export function BotSkills({ bot, bots, read }: { bot: BotView; bots: Bots; read: BoardRead }) {
+  const [live, setLive] = useState<SkillsResponse['live'] | null>(null);
+  const [first] = useState(() => new Set(bot.skills));
+  const [error, setError] = useState('');
+  // 进来读一次：这一页开着时技能库很少变，变了退出来再进就是新的。
+  useEffect(() => {
+    let on = true;
+    void read('/api/skills').then(async r => { if (r.ok && on) setLive((await r.json() as SkillsResponse).live); });
+    return () => { on = false; };
+  }, [read]);
+  if (live === null) return null;
+  const rows = [...live].sort((a, b) => Number(first.has(b.name)) - Number(first.has(a.name)));
+  const toggle = (name: string) => {
+    const next = bot.skills.includes(name) ? bot.skills.filter(s => s !== name) : [...bot.skills, name];
+    setError('');
+    void bots.patch(bot.id, { skills: next }).catch((e: unknown) => setError(said(e)));
+  };
+  return <>
+    {error && <p className="form-error" role="alert">{error}</p>}
+    <ul className="set-rows">
+      {rows.map(s => <li key={s.name} className="set-row" data-skill={s.name}>
+        <span className="skill-text"><span className="skill-title">{s.name}</span><span className="skill-line">{s.description}</span></span>
+        <Switch on={bot.skills.includes(s.name)} label={s.name} onToggle={() => toggle(s.name)} />
+      </li>)}
+    </ul>
+  </>;
+}
+
+/** 连接器：接着的外部服务全列。打开就归它，元不再直接用；别的专岗也带着的，行里写谁在用。 */
+export function BotConnectors({ bot, bots, read, onConnect }: { bot: BotView; bots: Bots; read: BoardRead; onConnect: () => void }) {
+  const servers = useMcp(read);
+  const [error, setError] = useState('');
+  if (servers === null) return null;
+  const toggle = (name: string) => {
+    setError('');
+    void bots.patch(bot.id, { mcp: bot.mcp.includes(name) ? bot.mcp.filter(s => s !== name) : [...bot.mcp, name] }).catch((e: unknown) => setError(said(e)));
+  };
+  const others = (name: string) => bots.list.filter(b => b.id !== bot.id && b.mcp.includes(name)).map(b => b.name).join('、');
+  return <>
+    {error && <p className="form-error" role="alert">{error}</p>}
+    {servers.length === 0 && <button type="button" className="link-btn" onClick={onConnect}>去连接</button>}
+    <ul className="set-rows">
+      {servers.map(s => {
+        const label = s.label ?? s.name, on = bot.mcp.includes(s.name);
+        const line = [others(s.name), on && '仅由此 bot 使用'].filter(Boolean).join(' · ');
+        return <li key={s.name} className="set-row" data-mcp={s.name}>
+          <span className="skill-text"><span className="skill-title">{label}</span>{line && <span className="skill-line">{line}</span>}</span>
+          <Switch on={on} label={label} onToggle={() => toggle(s.name)} />
+        </li>;
+      })}
+    </ul>
+  </>;
+}
+
+/** 先派给：元来挑，或者某个工人。单选，点了就存。 */
+export function BotWorker({ bot, bots, workers, workerLabel }: { bot: BotView; bots: Bots; workers: WorkerView[]; workerLabel: WorkerLabel }) {
+  const [error, setError] = useState('');
+  const pick = (worker: string | null) => {
+    if (worker === bot.worker) return;
+    setError('');
+    void bots.patch(bot.id, { worker }).catch((e: unknown) => setError(said(e)));
+  };
+  const row = (worker: string | null, avatar: ReactNode, label: string, word?: string) =>
+    <button key={worker ?? ''} type="button" role="radio" className="new-conv-agent" aria-checked={bot.worker === worker} onClick={() => pick(worker)}>
+      {avatar}
+      <span className="new-conv-agent-name">{label}</span>
+      {word && <span className="new-conv-agent-word">{word}</span>}
+      {bot.worker === worker && <Icon name="check" />}
+    </button>;
+  return <>
+    <div className="new-conv-agents" role="radiogroup" aria-label={BOT_TITLES['bot-worker']}>
+      {row(null, <YuanAvatar state="idle" size="row" animated={false} />, '由元选择')}
+      {workers.map(w => row(w.name, <Avatar name={w.name} size="row" />, workerLabel(w.name), w.status.ok ? undefined : w.status.word))}
+    </div>
+    {error && <p className="form-error" role="alert">{error}</p>}
+  </>;
+}
+
+/** 模型：跟元或某一家；挑了一家再挑型号（「默认」跟这家在模型页的默认走）和档位。单选，点了就存。 */
+export function BotModel({ bot, bots, brain }: { bot: BotView; bots: Bots; brain: BrainResponse }) {
+  const [error, setError] = useState('');
+  const s = botBrain(bot.brain, brain);
+  const save = (next: BotBrain | null) => {
+    setError('');
+    void bots.patch(bot.id, { brain: next }).catch((e: unknown) => setError(said(e)));
+  };
+  // 勾着的再点不存；只有「跟元」例外：挑的那家连不上时它已经勾着，点它把旧的清掉。
+  const row = (key: string, on: boolean, pick: () => void, label: string, avatar?: ReactNode, word?: string) =>
+    <button key={key} type="button" role="radio" className="new-conv-agent" aria-checked={on} onClick={() => { if (!on || (key === 'yuan' && bot.brain)) pick(); }}>
+      {avatar}
+      <span className="new-conv-agent-name">{label}</span>
+      {word && <span className="new-conv-agent-word">{word}</span>}
+      {on && <Icon name="check" />}
+    </button>;
+  const { head, model, using, effort } = s;
+  return <>
+    <div className="new-conv-agents" role="radiogroup" aria-label={BOT_TITLES['bot-model']}>
+      {row('yuan', head === null, () => save(null), '跟随元', <YuanAvatar state="idle" size="row" animated={false} />, s.yuan?.label)}
+      {s.usable.map(b => row(b.id, b.id === head?.id, () => save(pickBrain(b.id)), b.label, <ProviderIcon icon={b.icon} name={b.label} />, b.down))}
+    </div>
+    {s.models.length > 1 && <div className="ws-group bot-model-group">
+      <h3 className="ws-group-title">型号</h3>
+      <div className="new-conv-agents" role="radiogroup" aria-label="型号">
+        {row('', model === null, () => save(pickModel(s, null)), '默认', undefined, [s.fallback?.label, head?.pick?.effort].filter(Boolean).join(' · '))}
+        {s.models.map(m => row(m.id, m.id === model?.id, () => save(pickModel(s, m)), m.label))}
+      </div>
+    </div>}
+    {using && using.efforts.length > 0 && <div className="ws-group bot-model-group">
+      <h3 className="ws-group-title">档位</h3>
+      <div className="new-conv-agents" role="radiogroup" aria-label="档位">
+        {using.efforts.map(e => row(e, e === effort, () => save(pickEffort(s, e)), e))}
+      </div>
+    </div>}
+    {error && <p className="form-error" role="alert">{error}</p>}
+  </>;
+}

@@ -1,0 +1,363 @@
+<!doctype html>
+<html lang="zh-CN">
+<meta charset="utf-8">
+<title>元</title>
+<style>
+:root {
+  color-scheme: light dark;
+  /* tokens */
+}
+body { margin: 0; height: 100vh; display: grid; place-items: center; background: var(--page); user-select: none; }
+main { display: grid; justify-items: center; }
+button { position: relative; width: 112px; height: 112px; padding: 0; border: none; background: none; cursor: pointer;
+  animation: rise 340ms 300ms var(--ease) backwards; }
+@keyframes rise { from { opacity: 0; transform: translateY(14px) scale(.92); } }
+@media (prefers-color-scheme: dark) {
+  button::before { content: ""; position: absolute; inset: -26px; background: var(--splash-halo); }
+}
+svg { position: relative; display: block; width: 100%; height: 100%; overflow: visible; }
+.look-shell { fill: var(--look-sky); }
+.look-screen { fill: var(--look-screen); transition: fill .28s var(--ease); }
+[data-screen-dim] .look-screen { fill: var(--splash-dim); }
+.look-ink { fill: var(--look-ink); }
+.look-blush { fill: var(--look-blush); }
+.look-line { fill: none; }
+.look-line, .look-shell, .look-screen { stroke: var(--look-ink); stroke-width: var(--look-w-l); stroke-linecap: round; stroke-linejoin: round; }
+.look-fine { stroke-width: 2.2; }
+stop { stop-color: var(--look-ink); }
+[data-f] { display: none; }
+[data-face="sleep"] [data-f="sleep"], [data-face="idle"] [data-f="idle"],
+[data-face="shy"] [data-f="shy"], [data-face="wink"] [data-f="wink"], [data-face="dizzy"] [data-f="dizzy"] { display: inline; }
+#hint { margin-top: 14px; height: 24px; font: 13px/24px var(--sans); color: var(--ink-2); letter-spacing: .01em;
+  opacity: 0; transform: translateY(5px); transition: opacity .38s var(--ease), transform .38s var(--ease); }
+#hint.visible { opacity: 1; transform: none; }
+@media (prefers-reduced-motion: reduce) {
+  button { animation: none; }
+  #hint, .look-screen { transition: none; transform: none; }
+}
+</style>
+<body data-drag="">
+<main>
+  <button type="button" aria-label="戳一戳元">
+    <svg class="look" viewBox="3 3 114 114" data-tint="sky" data-face="sleep" data-screen-dim aria-hidden="true">
+      <defs>
+        <radialGradient id="shade">
+          <stop offset="0" stop-opacity=".25"/><stop offset=".54" stop-opacity=".11"/><stop offset="1" stop-opacity="0"/>
+        </radialGradient>
+      </defs>
+      <g data-p="shade" transform="translate(60 93)" opacity=".86" fill="url(#shade)">
+        <ellipse rx="32.1" ry="4.8"/><ellipse rx="19.6" ry="2.7"/>
+      </g>
+      <g data-p="body" transform="rotate(-7 60 60)">
+        <g transform="translate(60 51) scale(.86) translate(-60 -69)">
+          <rect data-p="knob-l" class="look-shell" x="14" y="59" width="11" height="21" rx="5" />
+          <rect data-p="knob-r" class="look-shell" x="95" y="59" width="11" height="21" rx="5" />
+          <rect class="look-shell" x="21" y="35" width="78" height="70" rx="17" />
+          <rect class="look-screen" x="29.5" y="43.5" width="61" height="53" rx="11" />
+          <g transform="translate(60 69)">
+            <g data-p="face">
+              <g data-f="sleep">
+                <path class="look-line" d="M-15.5 0.5Q-10.5 4.2-5.5 0.5" />
+                <path class="look-line" d="M5.5 0.5Q10.5 4.2 15.5 0.5" />
+              </g>
+              <g data-f="idle">
+                <g transform="translate(-10.5 0)"><g data-p="eye"><rect class="look-ink" x="-3.2" y="-7.5" width="6.4" height="15" rx="3.2" /></g></g>
+                <g transform="translate(10.5 0)"><g data-p="eye"><rect class="look-ink" x="-3.2" y="-7.5" width="6.4" height="15" rx="3.2" /></g></g>
+              </g>
+              <g data-f="shy">
+                <ellipse class="look-blush" cx="-18" cy="7.5" rx="4.5" ry="2.4" /><ellipse class="look-blush" cx="18" cy="7.5" rx="4.5" ry="2.4" />
+                <path class="look-line" d="M-15.5-5-7 0-15.5 5M15.5-5 7 0 15.5 5" />
+              </g>
+              <g data-f="wink">
+                <g transform="translate(-10.5 0)"><rect class="look-ink" x="-3.2" y="-7.5" width="6.4" height="15" rx="3.2" /></g>
+                <path class="look-line" d="M14.5-5.5 7 0 14.5 5.5" />
+              </g>
+              <g data-f="dizzy">
+                <ellipse class="look-blush" cx="-18" cy="7.5" rx="4.5" ry="2.4" /><ellipse class="look-blush" cx="18" cy="7.5" rx="4.5" ry="2.4" />
+                <g transform="translate(-10.5 0)"><path data-p="swirl" class="look-line look-fine" d="M0 0C.4 0 .6 .7 0 1.1C-.6 1.4-1.8 1.1-2.1 0C-2.5-1.1-1.7-2.9 0-3.2C1.7-3.6 3.9-2.2 4.3 0C4.6 2.2 2.8 5 0 5.4C-2.8 5.7-6.1 3.4-6.4 0C-6.8-3.4-3.9-7.1 0-7.5" /></g>
+                <g transform="translate(10.5 0) scale(-1 1)"><path data-p="swirl" class="look-line look-fine" d="M0 0C.4 0 .6 .7 0 1.1C-.6 1.4-1.8 1.1-2.1 0C-2.5-1.1-1.7-2.9 0-3.2C1.7-3.6 3.9-2.2 4.3 0C4.6 2.2 2.8 5 0 5.4C-2.8 5.7-6.1 3.4-6.4 0C-6.8-3.4-3.9-7.1 0-7.5" /></g>
+                <path class="look-line" d="M-4 10Q-2 8 0 10Q2 12 4 10" />
+              </g>
+            </g>
+          </g>
+        </g>
+      </g>
+    </svg>
+  </button>
+  <div id="hint" role="status" aria-label="元在启动"></div>
+</main>
+<script>
+  const clamp = (v, min, max) => Math.max(min, Math.min(max, v));
+
+  /** 眨眼曲线：闭得快，睁得慢（同 look-motion.ts） */
+  const lid = p => p < 0.28 ? 1 - 0.92 * (p / 0.28) : p < 0.42 ? 0.08 : 0.08 + 0.92 * (1 - Math.pow(1 - (p - 0.42) / 0.58, 2.2));
+
+  const CONFIG = {
+    stiff: 220,
+    damp: 15,
+  };
+
+  class Spring {
+    constructor(x, kMul = 1, dMul = 1) {
+      this.x = x;
+      this.v = 0;
+      this.kMul = kMul;
+      this.dMul = dMul;
+    }
+    to(target, dt) {
+      const k = CONFIG.stiff * this.kMul;
+      const d = CONFIG.damp * this.dMul;
+      this.v += (-k * (this.x - target) - d * this.v) * dt;
+      this.x += this.v * dt;
+      return this.x;
+    }
+  }
+
+  class LiveAvatarRig {
+    constructor(svg) {
+      this.svg = svg;
+      this.tilt = -7;
+      this.pivot = 60;
+      this.floatAmp = { y: 2.5, x: 2.4, lift: 5.2, eyeX: 5.2, eyeY: 3.6 };
+      this.body = svg.querySelector('[data-p="body"]');
+      this.face = svg.querySelector('[data-p="face"]');
+      this.shade = svg.querySelector('[data-p="shade"]');
+      this.knobL = svg.querySelector('[data-p="knob-l"]');
+      this.knobR = svg.querySelector('[data-p="knob-r"]');
+      this.eyes = [...svg.querySelectorAll('[data-p="eye"]')];
+      this.swirls = [...svg.querySelectorAll('[data-p="swirl"]')];
+
+      this.s = {
+        x: new Spring(0, 0.92, 1),
+        y: new Spring(0, 0.95, 1),
+        lift: new Spring(0, 0.88, 1.05),
+        turn: new Spring(this.tilt, 0.85, 0.92),
+        w: new Spring(1, 1.22, 0.88),
+        h: new Spring(1, 1.22, 0.88),
+        lookX: new Spring(0, 1.15, 1.15),
+        lookY: new Spring(0, 1.15, 1.15),
+        sway: new Spring(0, 0.58, 0.58),
+      };
+
+      this.mode = 'sleep';
+      this.eyeOpen = this.eyeOpenTarget = 0.08;
+      this.phase = Math.random() * Math.PI * 2;
+      this.pointer = { dx: 0, dy: 0, near: 0, at: -9999 };
+      this.glance = { x: 0, y: 0, next: performance.now() + 1400 + Math.random() * 2000 };
+      this.blink = { at: 0, kind: 'blink', ms: 185, next: performance.now() + 1800 + Math.random() * 3200 };
+      this.poked = { face: null, until: 0, count: 0, at: 0 };
+      this._onMove = e => {
+        const r = this.svg.getBoundingClientRect();
+        if (!r.width || !r.height) return;
+        const dx = e.clientX - r.left - r.width / 2;
+        const dy = e.clientY - r.top - r.height / 2;
+        const dist = Math.hypot(dx, dy);
+        const pull = Math.min(1, dist / 95) / Math.max(dist, 36);
+        this.pointer = {
+          dx: dx * pull,
+          dy: dy * pull,
+          near: dist < 340 ? Math.pow(1 - dist / 340, 1.35) : 0,
+          at: performance.now(),
+        };
+      };
+      this._onPoke = () => {
+        if (this.mode === 'sleep') return;
+        const now = performance.now();
+        if (reduce.matches) {
+          svg.dataset.face = svg.dataset.face === 'wink' ? 'idle' : 'wink';
+          return;
+        }
+        const way = Math.random() > 0.5 ? 1 : -1;
+        const count = now - this.poked.at < 900 ? this.poked.count + 1 : 1;
+        this.s.w.v += 2.4;
+        this.s.h.v -= 2.6;
+        this.s.y.v += 68;
+        this.s.turn.v += way * 180;
+        this.s.sway.v -= way * 300;
+        this.poked = count >= 3
+          ? { face: 'dizzy', until: now + 1600, count: 0, at: now }
+          : { face: Math.random() > 0.4 ? 'shy' : 'wink', until: now + 680, count, at: now };
+      };
+      window.addEventListener('pointermove', this._onMove, { passive: true });
+      svg.closest('button').addEventListener('click', this._onPoke);
+    }
+
+    step(now, dt) {
+      const t = now / 1000 + this.phase;
+      const seen = (now - this.pointer.at < 2600) && this.pointer.near > 0.08;
+
+      if (!seen && now >= this.glance.next) {
+        const home = Math.random() < 0.36;
+        this.glance = {
+          x: home ? 0 : (Math.random() * 2 - 1) * 0.78,
+          y: home ? 0 : (Math.random() * 2 - 1) * 0.44,
+          next: now + 1800 + Math.random() * 3000,
+        };
+      }
+
+      let x = 0;
+      let y = Math.sin(t * 2) * this.floatAmp.y;
+      let lift = 0;
+      let turn = Math.sin(t * 1.45) * 1.3;
+      let puff = Math.sin(t * 2 + Math.PI / 2) * 0.014;
+      let lookX = seen ? this.pointer.dx : this.glance.x;
+      let lookY = seen ? this.pointer.dy : this.glance.y;
+      let sway = Math.sin(t * 2 - 0.6) * 3.5;
+
+      if (seen && (this.mode === 'idle' || this.mode === 'slow')) {
+        lift = -this.pointer.near * this.floatAmp.lift;
+        turn += this.pointer.dx * 7.2;
+        x = this.pointer.dx * this.floatAmp.x;
+      }
+
+      if (this.mode === 'sleep') {
+        y = 5.5 + Math.sin(t * 1.3) * 0.8;
+        turn = -2.2;
+        puff = Math.sin(t * 1.3) * 0.008;
+        lookX = 0;
+        lookY = 0;
+        sway = -2;
+      } else if (this.mode === 'slow') {
+        // 慢启动：更轻柔的好奇微歪头与张望
+        y = Math.sin(t * 1.75) * 2.2;
+        turn = Math.sin(t * 1.3) * 4.4;
+        sway = Math.sin(t * 1.3 - 0.7) * 7.5;
+      }
+      // 选择当前表情
+      let shown = 'idle';
+      if (this.mode === 'sleep') {
+        shown = 'sleep';
+      } else if (now < this.poked.until && this.poked.face) {
+        shown = this.poked.face;
+      } else {
+        if (now >= this.blink.next) {
+          const roll = Math.random();
+          const kind = roll < 0.12 ? 'wink' : roll < 0.30 ? 'double' : 'blink';
+          this.blink = {
+            at: now,
+            kind,
+            ms: kind === 'wink' ? 320 : kind === 'double' ? 340 : 185,
+            next: now + 2200 + Math.random() * 4000,
+          };
+        }
+        shown = (this.blink.kind === 'wink' && now - this.blink.at < this.blink.ms) ? 'wink' : 'idle';
+      }
+
+      if (shown === 'dizzy') {
+        turn += Math.sin(t * 12) * 7.5;
+        x += Math.cos(t * 12) * 2.0;
+      }
+
+      // 物理积分
+      const angle = this.s.turn.to(this.tilt + turn, dt);
+      const w = clamp(this.s.w.to(1 + puff, dt), 0.78, 1.26);
+      const h = clamp(this.s.h.to(1 - puff, dt), 0.78, 1.26);
+      const atX = this.s.x.to(x, dt);
+      const atY = this.s.y.to(y, dt) + this.s.lift.to(lift, dt);
+      const swung = this.s.sway.to(sway, dt);
+
+      if (this.body) {
+        this.body.setAttribute(
+          'transform',
+          `translate(${atX.toFixed(2)} ${atY.toFixed(2)}) translate(60 ${this.pivot}) rotate(${angle.toFixed(2)}) scale(${w.toFixed(3)} ${h.toFixed(3)}) translate(-60 ${-this.pivot})`
+        );
+      }
+
+      if (this.svg.dataset.face !== shown) this.svg.dataset.face = shown;
+
+      // 阴影实时联动：升高影变小变淡，落下影变大变实
+      if (this.shade) {
+        const sx = clamp((1 + atY * 0.019) * (1 + (w - 1) * 0.38), 0.62, 1.22);
+        const sy = clamp(1 + atY * 0.016, 0.68, 1.16);
+        const shadeX = 60 + clamp(atX * 0.72 + (angle - this.tilt) * 0.16, -9, 9);
+        this.shade.setAttribute('transform', `translate(${shadeX.toFixed(2)} 93) scale(${sx.toFixed(3)} ${sy.toFixed(3)})`);
+        this.shade.setAttribute('opacity', clamp(0.86 * (1 + atY * 0.026), 0.34, 1).toFixed(3));
+      }
+
+      // 眼神位移 + 眨眼/睁眼开度
+      const gx = this.s.lookX.to(clamp(lookX, -1.2, 1.2), dt);
+      const gy = this.s.lookY.to(clamp(lookY, -1.1, 1.1), dt);
+      if (this.face) {
+        this.face.setAttribute(
+          'transform',
+          `translate(${(gx * this.floatAmp.eyeX).toFixed(2)} ${(gy * this.floatAmp.eyeY).toFixed(2)}) rotate(${(gx * 3.4).toFixed(2)}) scale(${(1 - Math.abs(gx) * 0.065).toFixed(3)} 1)`
+        );
+      }
+
+      // 平滑睁眼开度插值（从闭眼唤醒睁开时丝滑展开）
+      this.eyeOpen += (this.eyeOpenTarget - this.eyeOpen) * Math.min(1, dt * 16);
+      if (shown === 'idle') {
+        const p = (now - this.blink.at) / this.blink.ms;
+        const blinkOpen = (p >= 1 || this.blink.kind === 'wink')
+          ? 1
+          : lid(this.blink.kind === 'double' ? (p * 2) % 1 : p);
+        const finalOpen = clamp(blinkOpen * this.eyeOpen, 0.06, 1.05);
+        this.eyes.forEach((el, i) => {
+          const sx = 1 - Math.max(0, i === 0 ? gx : -gx) * 0.1;
+          el.setAttribute('transform', `scale(${sx.toFixed(3)} ${finalOpen.toFixed(3)})`);
+        });
+      }
+
+      if (shown === 'dizzy') {
+        this.swirls.forEach(el => el.setAttribute('transform', `rotate(${((now * 0.45) % 360).toFixed(1)})`));
+      }
+
+      // 双旋钮惯性跟动
+      if (this.knobL && this.knobR) {
+        const knobY = clamp(swung * 0.16, -3.5, 3.5);
+        this.knobL.setAttribute('transform', `translate(0 ${knobY.toFixed(2)})`);
+        this.knobR.setAttribute('transform', `translate(0 ${(-knobY).toFixed(2)})`);
+      }
+    }
+  }
+
+  const svg = document.querySelector('svg');
+  const rig = new LiveAvatarRig(svg);
+  const reduce = matchMedia('(prefers-reduced-motion: reduce)');
+  const hint = document.querySelector('#hint');
+  let last = performance.now();
+  let frameId;
+  function frame(now) {
+    if (reduce.matches) return;
+    if (now - last >= 14) {
+      rig.step(now, Math.min((now - last) / 1000, .033));
+      last = now;
+    }
+    frameId = requestAnimationFrame(frame);
+  }
+
+  reduce.addEventListener('change', () => {
+    cancelAnimationFrame(frameId);
+    if (!reduce.matches) frameId = requestAnimationFrame(frame);
+  });
+  setTimeout(() => {
+    cancelAnimationFrame(frameId);
+    rig.s.y.v = -52;
+    rig.s.turn.v = 26;
+    rig.s.sway.v = 45;
+    frameId = requestAnimationFrame(frame);
+  }, 300);
+  setTimeout(() => svg.removeAttribute('data-screen-dim'), 500);
+  setTimeout(() => {
+    rig.mode = 'idle';
+    rig.eyeOpenTarget = 1;
+    rig.s.y.v -= 78;
+    rig.s.w.v -= .95;
+    rig.s.h.v += 1.38;
+    rig.s.turn.v += 64;
+    rig.s.sway.v += 120;
+    svg.dataset.face = 'idle';
+  }, 600);
+  setTimeout(() => {
+    rig.mode = 'slow';
+    hint.textContent = '这次久一点，马上好…';
+    hint.classList.add('visible');
+  }, 2500);
+  setTimeout(() => hint.classList.remove('visible'), 3900);
+  setTimeout(() => {
+    hint.textContent = '正在连回本地核心，请稍候…';
+    hint.classList.add('visible');
+  }, 4120);
+</script>
+</body>
+</html>

@@ -1,0 +1,16 @@
+{
+  "name": "@yuan/shared",
+  "private": true,
+  "type": "module",
+  "exports": {
+    ".": "./src/index.ts",
+    "./memory": "./src/memory.ts",
+    "./receipts": "./src/receipts.ts",
+    "./forget": "./src/forget.ts",
+    "./bubbles": "./src/bubbles.ts",
+    "./choices": "./src/choices.ts"
+  },
+  "scripts": {
+    "typecheck": "tsc --noEmit -p ."
+  }
+}

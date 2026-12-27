@@ -1,0 +1,32 @@
+import { randomUUID } from 'node:crypto';
+import type { Ledger } from '../ledger/db.ts';
+import type { DreamJob, DreamResult } from './types.ts';
+
+export type DreamRun = { id: string; job: DreamJob; day: string; started_at: string; ended_at: string | null; status: DreamResult['status']; changes: number; to_seq: number | null };
+
+export function saveRun(ledger: Ledger, run: { job: DreamJob; day: string; startedAt: string; endedAt: string; result: DreamResult }): void {
+  ledger.db.prepare('INSERT INTO dream_runs (id,job,day,started_at,ended_at,status,changes,to_seq,report) VALUES (?,?,?,?,?,?,?,?,?)')
+    .run(randomUUID(), run.job, run.day, run.startedAt, run.endedAt, run.result.status, run.result.changes, run.result.toSeq ?? null, JSON.stringify(run.result.lines));
+}
+
+/** 最近一次跑完的（ok 或 noop）；失败的不算，下次从原处重来。 */
+export function lastRun(ledger: Ledger, job: DreamJob): DreamRun | undefined {
+  return ledger.db.prepare("SELECT id,job,day,started_at,ended_at,status,changes,to_seq FROM dream_runs WHERE job=? AND status IN ('ok','noop') ORDER BY started_at DESC, rowid DESC LIMIT 1").get(job) as DreamRun | undefined;
+}
+
+// 每分钟一拍：模型全都不通时不能每拍重来（12-26 凌晨整理连着白试 180 次）。
+const RETRY_MIN = [5, 15, 30, 60];
+/** 连着失败的这件事最早什么时候再试；上次成了或没跑过给 null。重启也算得出来。 */
+export function retryAt(ledger: Ledger, job: 'consolidate' | 'repo_notes'): number | null {
+  const rows = (job === 'consolidate'
+    ? ledger.db.prepare('SELECT status, started_at FROM consolidation_runs ORDER BY started_at DESC, rowid DESC LIMIT ?').all(RETRY_MIN.length)
+    : ledger.db.prepare('SELECT status, started_at FROM dream_runs WHERE job=? ORDER BY started_at DESC, rowid DESC LIMIT ?').all(job, RETRY_MIN.length)) as { status: string; started_at: string }[];
+  const ok = rows.findIndex((r) => r.status !== 'failed');
+  const failed = ok < 0 ? rows.length : ok;
+  return failed ? Date.parse((rows[0] as { started_at: string }).started_at) + (RETRY_MIN[failed - 1] as number) * 60_000 : null;
+}
+
+/** 这一天已经跑过的任务。失败的也算：一天只试一次，不然每一拍都重调模型。 */
+export function doneOn(ledger: Ledger, day: string): DreamJob[] {
+  return (ledger.db.prepare('SELECT DISTINCT job FROM dream_runs WHERE day=?').all(day) as { job: DreamJob }[]).map((r) => r.job);
+}

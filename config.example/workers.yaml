@@ -1,0 +1,31 @@
+# 工人就是模型页连着、没停用的提供方（Claude Code、Codex、接上的 agent 和 API 模型），不在这里写。
+# Claude Code 命令行不在 PATH 里时写它的路径：
+# claude: /opt/homebrew/bin/claude
+# 元和工人都在沙盒里干活：只能写自己的工作区和任务目录，读不到密钥和登录信息。看板 设置 › 权限 里能关，关了以后以那里为准。
+sandbox: true
+# 把要严管的仓库父目录列进下面，那里的仓库只放行下列命令开头。
+# strict_dirs: [/Users/me/work]
+bash_allow:
+  - git add
+  - git commit
+  - git status
+  - git diff
+  - git log
+  - git show
+  - git rm
+  - git mv
+  - git grep
+  - git ls-files
+  - pnpm test
+  - npm test
+  - pytest
+  - pnpm install
+  - npm ci
+  - python3 -m venv
+  - .venv/bin/pip install
+  - .venv/bin/pytest
+
+completion:
+  default_code_criteria: [new_commit, clean_tree, tests_pass]
+  ignore: [__pycache__/, .pytest_cache/, node_modules/, .DS_Store]
+repo_test_commands: {}

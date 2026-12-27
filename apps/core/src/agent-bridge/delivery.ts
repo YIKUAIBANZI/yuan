@@ -1,0 +1,99 @@
+import { randomBytes, randomUUID } from 'node:crypto';
+import type Database from 'better-sqlite3';
+import { z } from 'zod';
+
+export const cloud = z.enum(['dots','muse']);
+export type Cloud = z.infer<typeof cloud>;
+export const connect = z.strictObject({ provider: cloud, address: z.email().max(254), automatic: z.boolean().default(false) })
+  .refine(x => x.provider === 'muse' ? /@muse\.ai$/i.test(x.address) : /@([a-z0-9-]+\.)?dotmail\.com$/i.test(x.address));
+type Route = { provider: Cloud; address: string; automatic: number; state: 'waiting'|'verified'|'failed'; probe: string; expires: number };
+export type Delivery = { provider: Cloud; address: string; message_id: string; token: string; text: string;
+  criteria: string | null; phase: string; expires: number; kind: string };
+export function deliveryQueue(db: Database.Database, now: () => number) {
+  db.exec(`CREATE TABLE IF NOT EXISTS bridge_routes (
+    provider TEXT PRIMARY KEY, address TEXT NOT NULL, automatic INTEGER NOT NULL, state TEXT NOT NULL, probe TEXT NOT NULL, expires INTEGER NOT NULL);
+    CREATE TABLE IF NOT EXISTS bridge_delivery (
+    message_id TEXT PRIMARY KEY REFERENCES bridge_messages(message_id),token TEXT UNIQUE NOT NULL,phase TEXT NOT NULL,expires INTEGER NOT NULL);
+    CREATE INDEX IF NOT EXISTS bridge_delivery_phase ON bridge_delivery(phase);`);
+  const route = (p: string) => db.prepare('SELECT * FROM bridge_routes WHERE provider=?').get(p) as Route | undefined;
+  const select = `SELECT m.provider,r.address,m.message_id,d.token,m.text,j.criteria,d.phase,d.expires,m.kind
+    FROM bridge_delivery d JOIN bridge_messages m USING(message_id) JOIN bridge_routes r USING(provider)
+    LEFT JOIN bridge_jobs j USING(message_id) WHERE m.state='dispatching' AND d.expires>?
+    AND (r.state='verified' OR (r.state='waiting' AND r.probe=m.message_id))`;
+  function enqueue(id: string) {
+    const row = db.prepare("SELECT provider FROM bridge_messages WHERE message_id=? AND state='pending' AND channel='default'").get(id) as {provider:string}|undefined;
+    if (!row || route(row.provider)?.state !== 'verified') return;
+    db.prepare("UPDATE bridge_messages SET state='dispatching' WHERE message_id=?").run(id);
+    db.prepare("INSERT INTO bridge_delivery VALUES(?,?,'queued',?)").run(id,randomBytes(32).toString('hex'),now()+3600000);
+  }
+  const start = db.transaction((input: z.input<typeof connect>) => {
+    const {provider,address,automatic} = connect.parse(input);
+    const old=route(provider);
+    if(old && old.state!=='failed') throw Error('already_connected');
+    const id=randomUUID();
+    db.prepare("INSERT INTO bridge_messages(message_id,provider,channel,kind,text,created_at,dispatch_key) VALUES(?,?,'verification','probe',?,?,?)")
+      .run(id,provider,'YUAN-'+randomBytes(12).toString('hex'),now(),id);
+    db.prepare("INSERT OR REPLACE INTO bridge_routes VALUES(?,?,?,'waiting',?,?)").run(provider,address,+automatic,id,now()+600000);
+    // Probes are never visible through the regular inbox.
+    db.prepare("UPDATE bridge_messages SET state='dispatching' WHERE message_id=?").run(id);
+    db.prepare("INSERT INTO bridge_delivery VALUES(?,?,'queued',?)").run(id,randomBytes(32).toString('hex'),now()+600000);
+  }).immediate;
+  // A cancelled or completed Muse entry may still be resident at the relay.
+  // Persist the revocation until the relay acknowledges it or the ID expires.
+  function revokeNext(){
+    return db.prepare(`SELECT m.provider,'' AS address,m.message_id,d.token,'' AS text,NULL AS criteria,d.phase,d.expires,m.kind
+      FROM bridge_delivery d JOIN bridge_messages m USING(message_id)
+      WHERE m.provider='muse' AND m.state!='dispatching' AND d.phase NOT IN ('queued','closed') AND d.expires>?
+      ORDER BY m.seq LIMIT 1`).get(now()) as Delivery|undefined;
+  }
+  function revoked(id:string){
+    db.prepare("UPDATE bridge_delivery SET phase='closed' WHERE message_id=?").run(id);
+  }
+  const disconnect=db.transaction((p:string)=>{
+    db.prepare("UPDATE bridge_messages SET state='cancelled' WHERE provider=? AND state='dispatching'").run(p);
+    db.prepare('DELETE FROM bridge_routes WHERE provider=?').run(p);
+  }).immediate;
+  function contact(p:string) {
+    const r=route(p);
+    if(!r)return;
+    return {state:r.state, address:r.address, automatic:!!r.automatic, transport:'mail', connection:r.probe, expires:r.expires,
+      name:p==='dots'?'小 d':'Muse', greeting:r.state==='verified'?'邮件和 MCP 已验证':undefined};
+  }
+  function recover(){
+    // Only the dispatcher calls this once at startup. Sending is ambiguous after a crash.
+    db.prepare(`UPDATE bridge_delivery SET phase=CASE phase WHEN 'preparing' THEN 'queued' ELSE 'unknown' END
+      WHERE phase IN ('preparing','sending') AND message_id IN (SELECT message_id FROM bridge_messages WHERE state='dispatching')`).run();
+  }
+  const expire=db.transaction(()=>{
+    db.prepare("UPDATE bridge_messages SET state='failed' WHERE state='dispatching' AND message_id IN (SELECT message_id FROM bridge_delivery WHERE expires<=?)").run(now());
+    db.prepare("UPDATE bridge_routes SET state='failed' WHERE state='waiting' AND expires<=?").run(now());
+  });
+  function active(p:Cloud) {
+    return db.prepare(select+' AND m.provider=? ORDER BY m.seq LIMIT 1').get(now(),p) as Delivery|undefined;
+  }
+  function phase(id:string,from:string,to:string) {
+    return db.prepare("UPDATE bridge_delivery SET phase=? WHERE message_id=? AND phase=? AND expires>? AND message_id IN (SELECT message_id FROM bridge_messages WHERE state='dispatching')")
+      .run(to,id,from,now()).changes===1;
+  }
+  const finish=db.transaction((p:Cloud,token:string,answer:string,failed=false)=>{
+    const row=db.prepare(select+" AND m.provider=? AND d.token=? AND d.phase IN ('sending','sent','unknown')").get(now(),p,token) as Delivery|undefined;
+    if(!row) return false;
+    const text=z.string().trim().min(1).max(16000).parse(answer);
+    const probe=row.kind==='probe';
+    if(probe && text!==row.text) failed=true;
+    const state=failed?'failed':'done';
+    if(probe) db.prepare('UPDATE bridge_routes SET state=? WHERE provider=? AND probe=?').run(failed?'failed':'verified',p,row.message_id);
+    db.prepare('UPDATE bridge_messages SET state=? WHERE message_id=?').run(state,row.message_id);
+    db.prepare("INSERT INTO bridge_updates(message_id,request_key,lease_id,status,text,created_at) VALUES(?,'mail','mail',?,?,?)")
+      .run(row.message_id,state,text,now());
+    return !failed;
+  }).immediate;
+  function inbox() {
+    const row=active('dots');
+    return row && ['sending','sent','unknown'].includes(row.phase)?[packet(row)]:[];
+  }
+  return { start,recover,revokeNext,revoked,disconnect,contact,enqueue,active,phase,finish,expire,inbox };
+}
+export function packet(row:Delivery) {
+  return {message_id:row.token,kind:row.kind,text:row.text,criteria:row.criteria,expires:row.expires};
+}

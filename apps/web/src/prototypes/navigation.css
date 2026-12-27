@@ -1,0 +1,66 @@
+* { box-sizing: border-box; }
+body { margin: 0; background: var(--side); color: var(--ink); font: var(--proto-body)/1.6 system-ui, sans-serif; }
+button, select { font: inherit; color: inherit; }
+button, select, summary { cursor: pointer; }
+button, select { border: var(--proto-line) solid var(--line-2); border-radius: var(--proto-space); background: var(--raised); padding: var(--proto-space); min-height: var(--proto-hit); }
+button:hover { background: var(--surface-hover); }
+button:disabled { opacity: .45; cursor: default; }
+:focus-visible { outline: var(--proto-focus) solid var(--brand); outline-offset: var(--proto-half); }
+h1, h2, h3, p { margin: 0; }
+h1 { font-size: var(--proto-title); font-weight: 600; }
+h2, h3 { font-size: var(--proto-subtitle); font-weight: 600; }
+small { display: block; color: var(--ink-2); font-size: var(--proto-small); }
+.proto-head, .proto-main { max-width: var(--proto-max); margin: auto; padding: var(--proto-pad); }
+.proto-head { display: flex; align-items: center; justify-content: space-between; gap: var(--proto-gap); padding-bottom: 0; }
+.proto-kicker, .proto-badge, .proto-keyhint { color: var(--ink-2); font-size: var(--proto-small); }
+.proto-badge { background: var(--surface); border-radius: var(--proto-space); padding: var(--proto-space); }
+.proto-controls { display: flex; align-items: center; justify-content: space-between; gap: var(--proto-gap); margin-bottom: var(--proto-gap); }
+.proto-tabs { display: flex; gap: var(--proto-half); }
+.proto-tabs button { background: transparent; border-color: transparent; }
+.proto-tabs [aria-selected="true"] { background: var(--raised); border-color: var(--line-2); }
+.proto-preview { background: var(--page); border: var(--proto-line) solid var(--line-2); border-radius: var(--proto-radius); height: var(--proto-height); display: grid; grid-template-rows: auto minmax(0, 1fr) auto; overflow: hidden; }
+.proto-chat-head, .proto-footer { display: flex; justify-content: space-between; align-items: center; padding: var(--proto-space) var(--proto-gap); border-bottom: var(--proto-line) solid var(--line); gap: var(--proto-space); }
+.proto-chat-head span, .proto-history { font-size: var(--proto-small); color: var(--ink-2); }
+.proto-conversation { display: grid; grid-template-columns: minmax(0, 1fr) var(--proto-aside); min-height: 0; }
+.proto-flow { display: grid; grid-template-rows: auto minmax(0, 1fr); min-height: 0; min-width: 0; }
+.proto-history { display: flex; justify-content: space-between; align-items: center; padding: var(--proto-space) var(--proto-gap); gap: var(--proto-space); }
+.proto-transcript { position: relative; overflow-y: auto; overscroll-behavior: contain; overflow-anchor: none; }
+.proto-segment { padding: var(--proto-gap) var(--proto-pad); min-height: max(100%, var(--proto-section)); }
+.proto-segment h2 { color: var(--ink-2); font-size: var(--proto-small); margin-bottom: var(--proto-gap); }
+.proto-message { margin-bottom: var(--proto-gap); max-width: 90%; }
+.proto-message[data-who="你"] { margin-left: auto; background: var(--bubble-me); border-radius: var(--proto-space); padding: var(--proto-space); }
+.proto-message p { margin-top: var(--proto-half); }
+.proto-aside { border-left: var(--proto-line) solid var(--line); padding: var(--proto-gap); overflow-y: auto; }
+.proto-aside h2 { margin-bottom: var(--proto-space); }
+.proto-keyhint { margin-top: var(--proto-gap); }
+.proto-nav-actions { display: flex; justify-content: space-between; align-items: center; gap: var(--proto-half); font-size: var(--proto-small); margin-bottom: var(--proto-space); }
+.proto-nav-actions button { padding: var(--proto-half); }
+.proto-dots { display: grid; gap: var(--proto-half); }
+.proto-dot, .proto-day-row { display: flex; text-align: left; align-items: center; gap: var(--proto-space); border-color: transparent; background: transparent; width: 100%; }
+.proto-dot { padding-block: var(--proto-half); }
+.proto-dot-mark { display: inline-grid; place-content: center; min-width: var(--proto-tick); height: var(--proto-tick); border-radius: 50%; background: var(--surface); font-size: var(--proto-small); }
+[aria-current="location"] { background: var(--brand-tint); color: var(--brand-ink); }
+[aria-current="location"] .proto-dot-mark { background: var(--brand); color: var(--on-brand); }
+.proto-scale { position: relative; height: var(--proto-scale); margin: 0 var(--proto-space); }
+.proto-scale::before { content: ''; position: absolute; left: 0; right: 0; top: var(--proto-gap); border-top: var(--proto-line) solid var(--ink-3); }
+.proto-scale button { position: absolute; left: calc(var(--position) * 100%); transform: translateX(-50%); top: 0; width: var(--proto-space); min-height: var(--proto-hit); padding: 0; border: 0; border-radius: 0; background: transparent; color: var(--ink-2); }
+.proto-scale button small { position: absolute; top: var(--proto-hit); left: 50%; transform: translateX(-50%); }
+.proto-scale [aria-pressed="true"] { color: var(--brand-ink); background: var(--brand-tint); }
+.proto-day-picker { display: flex; align-items: center; gap: var(--proto-space); margin-bottom: var(--proto-gap); }
+.proto-day-list { margin-top: var(--proto-space); }
+.proto-footer { border-bottom: 0; border-top: var(--proto-line) solid var(--line); font-size: var(--proto-small); }
+.proto-verdict { margin-top: var(--proto-pad); }
+.proto-verdict h2, .proto-verdict > p { margin-bottom: var(--proto-space); }
+.proto-comparison { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: var(--proto-gap); margin: var(--proto-gap) 0; }
+.proto-comparison p { padding: var(--proto-gap); border-radius: var(--proto-space); background: var(--surface); }
+details { padding: var(--proto-gap); border: var(--proto-line) solid var(--line-2); border-radius: var(--proto-space); }
+/* 断点是原型视口约束，不参与产品布局。 */
+@media (max-width: 760px) {
+  .proto-head, .proto-controls { align-items: flex-start; flex-direction: column; }
+  .proto-tabs { flex-wrap: wrap; }
+  .proto-preview { height: var(--proto-narrow-height); }
+  .proto-conversation { grid-template-columns: minmax(0, 1fr); grid-template-rows: minmax(0, 1fr) var(--proto-aside); }
+  .proto-aside { border-left: 0; border-top: var(--proto-line) solid var(--line); }
+  .proto-dots { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  .proto-comparison { grid-template-columns: minmax(0, 1fr); }
+}

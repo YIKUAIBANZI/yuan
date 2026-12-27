@@ -1,0 +1,7 @@
+#!/bin/sh
+# 装在元.app 里的命令行入口：用包里带的 node，不靠这台 Mac 装没装。壳起 core、给人复制的命令都走它。
+here=$(dirname "$(realpath "$0")")
+# 包里带的工具排在最后，主人自己装的优先。Claude Code 的安装脚本把 claude 放进 ~/.local/bin，不保证它在 PATH 里。
+PATH="$PATH:$HOME/.local/bin:$here/tools"
+export PATH
+exec "$here/runtime/bin/node" "$here/apps/core/bin/yuan.mjs" "$@"

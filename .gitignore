@@ -1,0 +1,15 @@
+node_modules
+.DS_Store
+*.log
+coverage
+dist
+test-results
+# 假大脑替身在当前目录记的调用日志
+fake-log.jsonl
+apps/mac/build
+
+# Obsidian 本地界面状态
+docs/.obsidian/
+
+# 数据目录误指到仓库根时，元会在这里生成配对码
+/secrets/

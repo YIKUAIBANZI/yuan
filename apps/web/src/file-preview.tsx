@@ -1,0 +1,197 @@
+import { useEffect, useLayoutEffect, useRef, useState } from 'react';
+import type { FormEvent, KeyboardEvent } from 'react';
+import type { FileView } from '@yuan/shared';
+import { MAX_TEXT_LENGTH } from '@yuan/shared';
+import { revealFile } from './file-card.tsx';
+import { fileUrl, filesChanged } from './file-url.ts';
+import { Icon } from './icon.tsx';
+import { fileSize, previewKind } from './format.ts';
+import { Markdown } from './markdown.tsx';
+import { useImageZoom } from './image-zoom.ts';
+import { quoteBody, type Quote } from './quote-body.ts';
+import { useZoom } from './use-zoom.ts';
+
+type Read = (path: string, init?: RequestInit) => Promise<Response>;
+/** 选中的一段和它在 .preview-scroll 里的位置：x 是末尾的横坐标，below 是末行底，above 是首行顶。 */
+type Pick = { text: string; x: number; below: number; above: number };
+
+let quoteSeq = 0;
+
+/** 网页里报上来的消息是外面来的，在这儿验一次形状。 */
+function framePick(data: unknown): Pick | null | undefined {
+  if (typeof data !== 'object' || data === null || !('yuanPick' in data)) return undefined;
+  const p = data.yuanPick;
+  if (p === null) return null;
+  if (typeof p !== 'object') return undefined;
+  const { text, x, below, above } = p as Record<string, unknown>;
+  return typeof text === 'string' && typeof x === 'number' && typeof below === 'number' && typeof above === 'number' ? { text, x, below, above } : undefined;
+}
+
+/**
+ * 右栏文件预览。Markdown 排好版，别的文本原样等宽，网页放进沙盒里跑，图片直接看，其余去访达。
+ * 能放大到盖住整个窗口；文本和网页里选中一段能「加到对话」，带着评论和底下那句一起发给元。
+ */
+export function FilePreview({ id, read, open, onBack, onSay, quotes, onQuotes }: {
+  id: string; read: Read; open: boolean; onBack: () => void; onSay: (name: string, text: string) => void;
+  quotes: Quote[]; onQuotes: (update: (quotes: Quote[]) => Quote[]) => void;
+}) {
+  const [got, setGot] = useState<FileView | 'fail' | null>(null);
+  const [revealError, setRevealError] = useState(false);
+  const file = got === 'fail' ? null : got;
+  const [say, setSay] = useState('');
+  const [text, setText] = useState<{ body: string; cut: boolean } | 'fail' | null>(null);
+  const [pick, setPick] = useState<Pick | null>(null);
+  const scrollRef = useRef<HTMLDivElement>(null);
+  const bodyRef = useRef<HTMLDivElement>(null);
+  const frameRef = useRef<HTMLIFrameElement>(null);
+  const pillRef = useRef<HTMLButtonElement>(null);
+  const inputRef = useRef<HTMLInputElement>(null);
+  const formRef = useRef<HTMLFormElement>(null);
+  const fresh = useRef<string | null>(null);
+  const [big, setBig] = useZoom(scrollRef, () => inputRef.current?.focus());
+  // 换了一份文件后，上一份晚到的回应不认。
+  useEffect(() => {
+    let current = true;
+    setGot(null); setText(null); setRevealError(false);
+    void read(fileUrl(id)).then(async r => {
+      const v = r.ok ? await r.json() as FileView : 'fail';
+      if (!current) return;
+      setGot(v);
+      if (v === 'fail' || !v.exists || previewKind(v.name) !== 'text') return;
+      const raw = await read(fileUrl(id, '/raw')).catch(() => null);
+      const body = raw?.ok ? { body: await raw.text(), cut: raw.headers.get('x-truncated') === '1' } : 'fail';
+      if (current) setText(body);
+    }).catch(() => { if (current) setGot('fail'); });
+    return () => { current = false; };
+  }, [id, read]);
+  // 收起右栏就退出放大，下次打开回到右栏里。
+  useEffect(() => { if (!open) setBig(false); }, [open]);
+  // 放大和缩回去版面全变了，选区的位置作废。
+  useEffect(() => { setPick(null); }, [big]);
+
+  // 文本预览的选区：松手或松键时看一眼，只认碰到正文的；选区没了药丸就走。
+  useEffect(() => {
+    // 网页的选区不在这个文档里，由下面的 message 管。
+    const look = () => {
+      if (frameRef.current) return;
+      const sel = document.getSelection();
+      const body = bodyRef.current, box = scrollRef.current;
+      if (!sel || sel.isCollapsed || !body || !box || !sel.getRangeAt(0).intersectsNode(body)) { setPick(null); return; }
+      let range = sel.getRangeAt(0);
+      // 三击末段、拖过了头，选区的一头会落到正文外面：收回正文里再读，不然会把底下引用卡的字也带上。
+      if (!body.contains(range.startContainer) || !body.contains(range.endContainer)) {
+        range = range.cloneRange();
+        if (!body.contains(range.startContainer)) range.setStart(body, 0);
+        if (!body.contains(range.endContainer)) range.setEnd(body, body.childNodes.length);
+        sel.removeAllRanges(); sel.addRange(range);
+      }
+      const words = sel.toString().trim();
+      if (words === '') { setPick(null); return; }
+      const all = range.getClientRects(), whole = range.getBoundingClientRect();
+      const end = all[all.length - 1] ?? whole, frame = box.getBoundingClientRect();
+      const dy = box.scrollTop - frame.top, dx = box.scrollLeft - frame.left;
+      setPick({ text: words, x: end.right + dx, below: end.bottom + dy, above: whole.top + dy });
+    };
+    const drop = () => { const sel = document.getSelection(); if (!frameRef.current && (!sel || sel.isCollapsed)) setPick(null); };
+    document.addEventListener('pointerup', look);
+    document.addEventListener('keyup', look);
+    document.addEventListener('selectionchange', drop);
+    return () => { document.removeEventListener('pointerup', look); document.removeEventListener('keyup', look); document.removeEventListener('selectionchange', drop); };
+  }, []);
+  // 网页预览的选区由沙盒里的脚本报上来，只收这个 iframe 发的。
+  useEffect(() => {
+    const onMessage = (event: MessageEvent) => {
+      if (!frameRef.current || event.source !== frameRef.current.contentWindow) return;
+      if (typeof event.data === 'object' && event.data !== null && 'yuanEsc' in event.data) { setBig(false); return; }
+      const p = framePick(event.data);
+      if (p !== undefined) setPick(p);
+    };
+    window.addEventListener('message', onMessage);
+    return () => window.removeEventListener('message', onMessage);
+  }, []);
+  // 药丸放在选区末尾下面；底下放不下就翻到首行上面；左右不出框。
+  useLayoutEffect(() => {
+    const pill = pillRef.current, box = scrollRef.current;
+    if (!pill || !box || !pick) return;
+    const left = Math.min(Math.max(pick.x - pill.offsetWidth / 2, box.scrollLeft), box.scrollLeft + box.clientWidth - pill.offsetWidth);
+    const flip = pick.below + pill.offsetHeight * 2 > box.scrollTop + box.clientHeight;
+    pill.style.left = `${left}px`;
+    pill.style.top = `${flip ? pick.above : pick.below}px`;
+    pill.toggleAttribute('data-flip', flip);
+  }, [pick]);
+
+  const kind = file ? previewKind(file.name) : 'none';
+  useImageZoom(scrollRef, kind === 'image');
+  const md = file !== null && /\.(md|markdown)$/i.test(file.name);
+  const reveal = () => { setRevealError(false); void revealFile(read, id).then(ok => setRevealError(!ok)); };
+  // 归档了就不在任务详情里列，预览跟着关掉。
+  const archive = () => void read(fileUrl(id, '/archive'), { method: 'POST' }).then(r => { if (r.ok) { filesChanged(); onBack(); } });
+  const add = () => {
+    if (!pick) return;
+    const quote = { id: `q${++quoteSeq}`, text: pick.text, note: '' };
+    fresh.current = quote.id;
+    onQuotes(qs => [...qs, quote]);
+    document.getSelection()?.removeAllRanges();
+    frameRef.current?.contentWindow?.postMessage('yuan-clear', '*');
+    setPick(null);
+  };
+  const note = (qid: string, value: string) => onQuotes(qs => qs.map(q => q.id === qid ? { ...q, note: value } : q));
+  const noteKey = (event: KeyboardEvent<HTMLTextAreaElement>) => {
+    if (event.key !== 'Enter' || event.nativeEvent.isComposing || event.keyCode === 229) return;
+    if (event.metaKey || event.ctrlKey) { event.preventDefault(); formRef.current?.requestSubmit(); return; }
+    if (!event.shiftKey) { event.preventDefault(); inputRef.current?.focus(); }
+  };
+  const ready = say.trim() !== '' || quotes.length > 0;
+  const submit = (event: FormEvent) => {
+    event.preventDefault();
+    if (!ready || !file) return;
+    onSay(file.name, quoteBody(quotes, say.trim()));
+    setSay(''); onQuotes(() => []); setBig(false);
+  };
+  return <section className="thread file-preview" aria-label={file?.name ?? '文件'} data-zoom={big || undefined}>
+    <header className="thread-head" data-drag={big ? '' : undefined}>
+      <button type="button" className="icon-btn" aria-label="返回" title="返回" onClick={onBack}><Icon name="back" /></button>
+      <div className="thread-heading">
+        <h2 className="thread-title"><span className="thread-title-text">{file?.name ?? ''}</span></h2>
+        {file && <p className="thread-sub" role={revealError ? 'alert' : undefined}>{file.exists ? (revealError ? '无法打开' : fileSize(file.size)) : '已不存在'}</p>}
+      </div>
+      {file?.exists && <button type="button" className="icon-btn" aria-label={big ? '缩小' : '放大'} title={big ? '缩小' : '放大'} onClick={() => setBig(b => !b)}><Icon name={big ? 'shrink' : 'expand'} /></button>}
+      {file?.exists && <button type="button" className="icon-btn" aria-label="在访达中显示" title="在访达中显示" onClick={reveal}><Icon name="folder" /></button>}
+      {file?.archived_at === null && <button type="button" className="icon-btn" aria-label="归档" title="归档" onClick={archive}><Icon name="archive" /></button>}
+    </header>
+    <div className="preview-scroll" ref={scrollRef} data-kind={file?.exists ? kind : undefined}>
+      {got === 'fail' && <p className="preview-note" role="alert">读取失败</p>}
+      {file?.exists && kind === 'image' && text !== 'fail' && <img className="preview-image" src={fileUrl(id, '/raw')} alt={file.name} onError={() => setText('fail')} />}
+      {file?.exists && kind === 'none' && <div className="preview-note">
+        <p>不支持预览此类文件</p>
+        <button type="button" className="btn" onClick={reveal}>在访达中显示</button>
+      </div>}
+      {file?.exists && kind !== 'none' && text === 'fail' && <p className="preview-note" role="alert">读取失败</p>}
+      {file?.exists && kind === 'text' && text && text !== 'fail' && <div ref={bodyRef} className={md ? 'preview' : 'preview preview-plain'}>
+        {md ? <Markdown text={text.body} /> : text.body}
+        {text.cut && <p className="preview-more">内容未完，请在访达中查看</p>}
+      </div>}
+      {file?.exists && file.page && <iframe ref={frameRef} className="preview-web" title={file.name} sandbox="allow-scripts" src={file.page} />}
+      {pick && <button ref={pillRef} type="button" className="quote-pick" onPointerDown={event => event.preventDefault()} onClick={add}><Icon name="quote" />加到对话</button>}
+    </div>
+    {file && <form ref={formRef} className="thread-input preview-form" onSubmit={submit}>
+      <div className="bar preview-bar">
+        {quotes.length > 0 && <ul className="quotes">
+          {quotes.map(q => <li key={q.id} className="quote-card" data-quote-id={q.id}>
+            <div className="quote-main">
+              <p className="quote-text">{q.text}</p>
+              <textarea className="quote-note" aria-label="评论" placeholder="评论" rows={1} value={q.note} maxLength={MAX_TEXT_LENGTH}
+                ref={el => { if (el && fresh.current === q.id) { fresh.current = null; el.focus(); } }}
+                onChange={event => note(q.id, event.target.value)} onKeyDown={noteKey} />
+            </div>
+            <button type="button" className="chip-x quote-remove" aria-label="去掉这条" title="去掉这条" onClick={() => onQuotes(qs => qs.filter(x => x.id !== q.id))}><Icon name="close" /></button>
+          </li>)}
+        </ul>}
+        <div className="preview-row">
+          <input ref={inputRef} className="bar-input" aria-label="对这份产出说一句" placeholder="对这份产出说一句" value={say} maxLength={MAX_TEXT_LENGTH} onChange={event => setSay(event.target.value)} />
+          {ready && <button className="bar-go" type="submit" aria-label="发送" title="发送"><Icon name="send" /></button>}
+        </div>
+      </div>
+    </form>}
+  </section>;
+}

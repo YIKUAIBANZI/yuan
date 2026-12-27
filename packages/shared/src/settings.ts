@@ -1,0 +1,293 @@
+// 设置页的接口（/api/settings/*）。每一页的选项、标签、示例都由 core 给，看板不自己编。
+import type { ChannelId } from './channels.ts';
+import type { ReportMode } from './index.ts';
+import type { BuiltinPolicyPreset, PermissionPolicy, PolicyAction, PolicyEffect } from './policy.ts';
+
+// —— 统一权限策略（执行权限） ——
+export type PolicyPresetItem = { id: BuiltinPolicyPreset; label: string; description: string };
+export type PolicyActionItem = { id: PolicyAction; label: string; description: string; effect: PolicyEffect; locked?: true };
+export type PolicyResponse = {
+  policy: PermissionPolicy;
+  presets: PolicyPresetItem[];
+  effects: { id: PolicyEffect; label: string }[];
+  actions: PolicyActionItem[];
+};
+export type PolicyUpdateRequest =
+  | { preset: BuiltinPolicyPreset }
+  | { action: PolicyAction; effect: PolicyEffect }
+  | { allow_tmp_delete: boolean };
+
+// —— 元能碰哪里 ——
+export type AccessLevel = 'read' | 'write' | 'push';
+export type AccessCard = {
+  /** 绝对路径，改和删都拿它当键。 */
+  path: string;
+  /** 给人看的写法：家目录写成 ~。 */
+  label: string;
+  /** folder 普通文件夹；repos 里面放着仓库；repo 自己就是仓库。只有 repo 有「推」这一格；沙盒关着时没有「看」，folder 不列。 */
+  kind: 'folder' | 'repos' | 'repo';
+  level: AccessLevel;
+  /** 这张卡的阶梯有哪几格，从低到高。level 不在里面时一格都不亮。 */
+  steps: { id: AccessLevel; label: string }[];
+  /** 元自带的（桌面、文稿、下载）：拿不掉，最低是「看」。 */
+  builtin?: true;
+  /** 工作区：一直能改，阶梯不能动。 */
+  locked?: true;
+  /** 路径已经不在了。 */
+  missing?: true;
+};
+/** sandbox：工人和元的手进不进沙盒。关着时读写哪里都不拦，只列仓库。 */
+export type AccessResponse = { sandbox: boolean; cards: AccessCard[] };
+
+// —— 规则：哪些事先问我 ——
+export type RuleRow = { id: string; text: string };
+/** floor 是地板三条，只读；rules 是主人写的。 */
+export type RulesResponse = { floor: RuleRow[]; rules: RuleRow[]; /** 新规则输入框里的那句示例。 */ hint: string };
+
+// —— 外部工具 ——
+export type McpToolMode = 'direct' | 'ask';
+export type McpToolChip = {
+  name: string;
+  description: string;
+  mode: McpToolMode;
+  /** 往外发或花钱的工具：只能「先问我」，拖不走。 */
+  locked?: true;
+};
+export type McpServerView = {
+  name: string;
+  /** 目录里的那一家：显示用的名字和图标（24×24 单色标的 path d）。贴进来的没有。 */
+  label?: string;
+  icon?: string;
+  /** 怎么连的：命令名，或链接的主机。不带参数、环境变量和请求头。 */
+  via: string;
+  /** auth：网页授权没了或续不上，要主人重新连接。 */
+  /** connecting：刚启动，还在后台连。 */
+  state: 'on' | 'off' | 'failed' | 'auth' | 'connecting';
+  /** failed 时的那句原因。 */
+  why?: string;
+  tools: McpToolChip[];
+};
+/** 目录里一家要主人填的一格；secret 的是令牌、key 这类。 */
+export type McpCatalogField = { id: string; label: string; secret?: true };
+/** 目录里的一家。available 还没连；pending 授权页开着在等主人；connected 已经在「已连接」里；auth 要重新连接。 */
+export type McpCatalogItem = {
+  id: string;
+  name: string;
+  blurb: string;
+  category: string;
+  /** 24×24 单色标的 path d；没有就画名字头一个字。 */
+  icon?: string;
+  /** 有就是填了再连（POST /api/settings/mcp/:id/join），空数组是点了就连；没有是网页授权。 */
+  fields?: McpCatalogField[];
+  /** 钥匙去哪拿的网页。 */
+  keyUrl?: string;
+  /** 有就是填完还要去网页授权；这个地址要登记到主人建的那个客户端上。 */
+  callback?: string;
+  state: 'available' | 'pending' | 'connected' | 'auth';
+  /** 上一次没连上的那句原因；再点连接就清掉。 */
+  why?: string;
+};
+export type McpResponse = {
+  servers: McpServerView[];
+  /** 目录，按分类第一次出现的顺序分组。 */
+  catalog: McpCatalogItem[];
+  modes: { id: McpToolMode; label: string }[];
+  /** 加服务那个输入框里的提示。 */
+  hint: string;
+};
+/** POST /api/settings/mcp/:id/authorize：目录里的一家，或一台要重新连接的。有 url 就打开它等主人授权；没有就是已经连上了。 */
+export type McpAuthorizeResponse = McpResponse & { url?: string };
+
+// —— 搜索 ——
+/** GET /api/settings/search：样子和连接器目录里的一家一样，排在「可用」最上面。PUT /:id { key } 验过才存，DELETE /:id 移除，都回整份。 */
+export type SearchResponse = { providers: SearchProvider[] };
+/** fixed：key 写在配置文件指的环境变量里，看板上不给改。 */
+export type SearchProvider = McpCatalogItem & { fixed?: true };
+
+// —— 浏览器：core 自带的那台，按网站定权限 ——
+/** allow 直接用；ask 进这个站时问一次；block 不许去。 */
+export type SiteMode = 'allow' | 'ask' | 'block';
+/** site 是主机名，连带它的子域；多条都中取最长的。都不中按 default。 */
+export type BrowserSites = { default: Exclude<SiteMode, 'block'>; rules: { site: string; mode: SiteMode }[] };
+/** GET /api/settings/browser；core 没带浏览器时 404。 */
+export type BrowserResponse = {
+  state: 'on' | 'off' | 'failed';
+  /** failed 时的那句原因。 */
+  why?: string;
+  sites: BrowserSites;
+  modes: { id: SiteMode; label: string }[];
+  /** 默认档那一行的名字。 */
+  other: string;
+  /** 加网站那个输入框里的提示。 */
+  hint: string;
+  /** 登录窗口：有窗口的 Chrome，和元的浏览器同一个资料夹，主人在里面登录；开着时元用不了浏览器。core 没带时没有。
+   *  title 是分组标题，state 是「开着 / 关着」，action 是按钮上的字。 */
+  window?: { title: string; label: string; open: boolean; state: string; action: string };
+  /** 主人自己的 Chrome：元认他开着的标签页，自己开的收进一个标签组。core 没带时没有。
+   *  link 是扩展那一行，开着才有；没连上时带去安装的按钮和照着做的那一句。 */
+  chrome?: { title: string; label: string; on: boolean; why?: string; link?: { label: string; ok: boolean; state: string; action?: string; hint?: string } };
+};
+/** PUT /api/settings/browser：元自己那台的开关、主人的 Chrome 的开关，或整份网站权限；site 可以是主机名或整个网址，core 取主机名。
+ *  POST /api/settings/browser/extension：打开 Chrome 的扩展页，在访达里选中要拖进去的文件夹，回整页。 */
+export type BrowserRequest = { on: boolean } | { chrome: boolean } | { sites: BrowserSites };
+/** POST /api/settings/browser/window：开或关登录窗口，回整页 BrowserResponse；开不起来回 500 带原因。 */
+export type BrowserWindowRequest = { open: boolean };
+
+// —— 电脑操控：core 自带的那台，截图加按坐标点，按应用定权限 ——
+/** bundle 是应用的 bundle id，name 是主人看得见的名字。 */
+export type ComputerApp = { bundle: string; name: string };
+/** 一项系统权限：granted 时 state 是「已授予」；没授予时 action 是去要的那个按钮上的字。 */
+export type ComputerPermission = { id: 'screen' | 'accessibility'; label: string; granted: boolean; state: string; action?: string };
+/** GET /api/settings/computer；core 没带这台时 404。permissions 只在开着时有。 */
+export type ComputerResponse = {
+  state: 'on' | 'off' | 'failed';
+  /** failed 时的那句原因（编不了助手、连不上）。 */
+  why?: string;
+  permissions?: ComputerPermission[];
+  /** 先问我的应用：进这个应用时问一次，别的直接用。 */
+  apps: ComputerApp[];
+  titles: { permissions: string; apps: string };
+};
+/** PUT /api/settings/computer：开关、或整份先问我的应用。 */
+export type ComputerRequest = { on: boolean } | { apps: ComputerApp[] };
+/** GET /api/settings/computer/apps：本机装的全部应用，按名字排；挑和搜都在看板里做。图标在 /api/settings/computer/apps/<bundle>/icon（PNG）。 */
+export type ComputerAppsResponse = { apps: (ComputerApp & { running: boolean })[] };
+
+// —— 汇报方式、主动消息发到哪 ——
+export type ReportOption = { id: ReportMode; label: string; /** 示例气泡里元会说的几句；一句都不说就是空的。 */ sample: string[] };
+export type NotifyChannel = { id: ChannelId; label: string };
+export type NotifyResponse = {
+  report: { mode: ReportMode; options: ReportOption[] };
+  /** 已连上的渠道，按主动消息的先后。 */
+  channels: NotifyChannel[];
+};
+
+// —— 主人 ——
+/** GET、PUT /api/settings/owner：怎么称呼主人，最多 20 字；空串是没设。 */
+export type OwnerResponse = { name: string };
+
+// —— 用量和上限 ——
+export type UsageRangeId = '24h' | '7d' | '30d' | '90d';
+/** 谁用的：all 全部；yuan 元自己的模型调用（对话加后台）；workers 工人干活。 */
+export type UsageSourceId = 'all' | 'yuan' | 'workers';
+/** 四种词元各多少（或各花多少美元）。input 是没走缓存的输入。 */
+export type UsageSplit = { input: number; cache_read: number; cache_write: number; output: number };
+/** 一家（Claude、Codex、DeepSeek…）：图里一条线、一种颜色。 */
+export type UsageFamily = {
+  id: string;
+  label: string;
+  /** 用第几种数据色（从 0 起）。同一家不管怎么筛、选哪段时间都是同一个。 */
+  tone: number;
+  tokens: number;
+  /** 这家花了多少；一个词元都没有单价时是 null。 */
+  usd: number | null;
+  /** 几轮对话、几张票。 */
+  turns: number;
+  tickets: number;
+  /** 和 buckets 一一对应。 */
+  points: { tokens: number; usd: number }[];
+};
+export type UsageRow = { key: string; label: string; /** 属于哪一家的 tone，上色用；「每天」那张表没有。 */ tone?: number; tokens: number; usd: number | null };
+/** 明细表的一页：模型、工人、用途、每天。没有行的那页不给。 */
+export type UsageBreakdown = { id: string; label: string; rows: UsageRow[] };
+/** 订阅的一条额度。 */
+export type UsageQuota = {
+  /** 这家自己的窗口名，当键。 */
+  window: string;
+  /** 给人看的：「5 小时」「每周」「每周 · Opus」。 */
+  label: string;
+  /** 还剩百分之几，0–100。 */
+  left_pct: number;
+  /** 这个周期已经走过多少，0–1；不知道窗口多长时没有。 */
+  elapsed?: number;
+  resets_at: string | null;
+  /** 这个数是什么时候读到的。 */
+  read_at: string;
+};
+export type UsageQuotaGroup = { id: string; label: string; tone: number; quotas: UsageQuota[] };
+export type UsageLimit = {
+  /** 现在的上限；没设是 null。 */
+  tokens: number | null;
+  /** 这条刻度尺画到多大。 */
+  max: number;
+  /** 刻度吸附的步长。 */
+  step: number;
+  /** 条上实心那一段：今天用了多少（每天），或最近最大的一张票用了多少（每张票）。 */
+  used: number;
+};
+/** 每月最多花多少，美元。只算走 API 密钥真花出去的，订阅的不算。 */
+export type UsageMonthLimit = {
+  usd: number | null;
+  max: number;
+  step: number;
+  /** 这个自然月（本地时区）花了多少。 */
+  used: number;
+  /** 走 API 但没有单价、没算进 used 的词元。 */
+  unpriced_tokens: number;
+};
+/** GET /api/settings/usage?range=&source=：两个参数都可以不给（7d、all）。POST /api/settings/usage/refresh 向能按需读额度的那几家重读一次，读完回 204，页面自己再 GET。 */
+export type UsageResponse = {
+  range: UsageRangeId;
+  ranges: { id: UsageRangeId; label: string }[];
+  source: UsageSourceId;
+  /** 只列这 90 天里有数据的来源；只有一种时不给筛选（长度 0）。 */
+  sources: { id: UsageSourceId; label: string }[];
+  /** 每一格的起点，旧的在前。按天是 YYYY-MM-DD，24 小时那档按小时是 YYYY-MM-DDTHH。本地时区。 */
+  buckets: string[];
+  total: {
+    tokens: number;
+    /** 一个词元都没有单价时是 null。 */
+    usd: number | null;
+    /** 里面有按公开单价估的（订阅的那几家）。 */
+    estimated: boolean;
+    /** 没有单价、没算进 usd 的词元。 */
+    unpriced_tokens: number;
+    turns: number;
+    tickets: number;
+  };
+  /** 用得多的在前。 */
+  families: UsageFamily[];
+  split: { tokens: UsageSplit; usd: UsageSplit | null; /** 走缓存比按输入价少花的；没有单价时是 null。 */ saved_usd: number | null };
+  breakdown: UsageBreakdown[];
+  limits: { ticket: UsageLimit; day: UsageLimit; month: UsageMonthLimit };
+  /** 订阅额度：读到几条给几条，周期已经过了的不给。一条都没有是空数组。 */
+  quotas: UsageQuotaGroup[];
+};
+/** PUT /api/settings/usage/limits：给哪个改哪个，null 是不设上限。ticket、day 是词元，month 是美元。 */
+export type UsageLimitsRequest = { ticket?: number | null; day?: number | null; month?: number | null };
+
+// —— 设备和登录 ——
+export type DeviceView = { id: string; label: string; current: boolean; online: boolean; last_seen: string | null; created_at: string };
+/** pair 是在新设备上打开看板的那条命令；phone 是配了中继，能连手机。 */
+export type DevicesResponse = { devices: DeviceView[]; pair: string; phone?: true };
+/** POST /api/settings/devices/phone：手机相机扫的那张码里的链接。 */
+export type PhoneInvite = { link: string; expires_at: string };
+
+// —— 这台 Mac ——
+export type MacResponse = {
+  autostart: boolean;
+  /** on 是开关；awake 是这会儿真的在撑着不睡。 */
+  keep_awake: { on: boolean; awake: boolean };
+  awake_plugged: boolean;
+};
+
+// —— 版本 ——
+/** GET /api/settings/update：有比这份新的才给 latest 和 url（下载页）；没有新的、没问到都只有 current。 */
+export type UpdateResponse = { current: string; latest?: string; url?: string };
+
+// —— 元在聊天里替主人改的设置 ——
+export type SettingChangeView = {
+  id: number;
+  /** 是哪一轮对话里改的：这一行挂在那句回话下面。 */
+  turn_id: string | null;
+  /** 改了什么，一句话：「汇报方式改成：全做完再说」。 */
+  text: string;
+  undone: boolean;
+};
+/** GET /api/settings/changes：元最近改的；POST /api/settings/changes/:id/undo 改回去。 */
+export type SettingChangesResponse = { changes: SettingChangeView[] };
+
+/** 改设置没成时统一的回法。 */
+export type SettingsError = { error: string };
+/** 设置改了（看板上改的，或元在聊天里改的）：开着的设置页重新拉一次。 */
+export type SettingsStreamEvent = { type: 'settings.changed'; data: { key: string } };

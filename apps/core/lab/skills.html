@@ -1,0 +1,56 @@
+<!doctype html>
+<meta charset="utf-8">
+<title>技能</title>
+<style>
+  body { font: 14px/1.5 system-ui, sans-serif; margin: 0; display: grid; grid-template-columns: 1fr 1fr; height: 100vh; }
+  section { overflow: auto; padding: 12px; border-right: 1px solid #ccc; }
+  h3 { margin: 16px 0 6px; font-size: 13px; color: #666; }
+  .m { margin: 4px 0; white-space: pre-wrap; } .u { color: #06c; }
+  .s { border: 1px solid #ddd; padding: 6px 8px; margin: 6px 0; }
+  pre { white-space: pre-wrap; background: #f6f6f6; padding: 6px; margin: 4px 0; }
+  input { width: 80%; } .r { color: #b50; } .t { color: #888; } a { cursor: pointer; text-decoration: underline; }
+</style>
+<section>
+  <div id="msgs"></div>
+  <form id="f"><input id="t" autocomplete="off"> <button>发</button></form>
+</section>
+<section>
+  <h3>已生效</h3><div id="live"></div>
+  <h3>等确认</h3><div id="pending"></div>
+  <h3>记录</h3><div id="events"></div>
+</section>
+<script>
+const $ = (id) => document.getElementById(id);
+const esc = (s) => String(s).replace(/[&<>"]/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]));
+const api = (method, path, body) => fetch(path, { method, headers: { 'content-type': 'application/json' }, body: body && JSON.stringify(body) });
+const KIND = { proposed: '提议', live: '审查通过，已生效', asked: '等确认', approved: '你通过了', rejected: '你不要', archived: '已撤销', used: '读了一次' };
+const open = new Set();
+const texts = {};
+window.act = async (path) => { await api('POST', path); tick(); };
+window.toggle = async (name) => {
+  if (open.has(name)) open.delete(name);
+  else { open.add(name); texts[name] = (await (await api('GET', '/api/skills/' + encodeURIComponent(name))).json()).text; }
+  tick();
+};
+async function tick() {
+  const [s, m] = await Promise.all([api('GET', '/api/skills').then((r) => r.json()), api('GET', '/api/messages').then((r) => r.json())]);
+  $('msgs').innerHTML = (m.messages || []).map((e) => `<div class="m ${e.type === 'user_message' ? 'u' : ''}">${esc(e.text)}</div>`).join('');
+  $('live').innerHTML = (s.live || []).map((k) => {
+    const n = encodeURIComponent(k.name);
+    return `<div class="s"><a onclick="toggle(decodeURIComponent('${n}'))">${esc(k.name)}</a> ${esc(k.description)} <span class="t">${[k.domain, k.author ? '元写的' : '你写的', `用过 ${k.used} 次`].filter(Boolean).map(esc).join(' · ')}</span>
+      ${k.author ? `<button onclick="act('/api/skills/${n}/archive')">撤销</button>` : ''}${open.has(k.name) ? `<pre>${esc(texts[k.name] || '')}</pre>` : ''}</div>`;
+  }).join('');
+  $('pending').innerHTML = (s.pending || []).map((k) => {
+    const n = encodeURIComponent(k.name);
+    return `<div class="s"><b>${esc(k.name)}</b> ${esc(k.description)}<pre>${esc(k.body)}</pre><div class="r">${k.reasons.map(esc).join('<br>')}</div>
+      <button onclick="act('/api/skills/pending/${n}/approve')">通过</button> <button onclick="act('/api/skills/pending/${n}/reject')">不要</button></div>`;
+  }).join('');
+  $('events').innerHTML = (s.events || []).map((e) => `<div>${esc(new Date(e.at).toLocaleTimeString('zh-CN', { hour12: false }))} ${esc(e.name)} ${KIND[e.kind]}${e.reasons.length ? ' <span class="r">' + e.reasons.map(esc).join('；') + '</span>' : ''}</div>`).join('');
+}
+$('f').onsubmit = async (e) => { e.preventDefault(); const text = $('t').value.trim(); if (!text) return; $('t').value = ''; await api('POST', '/api/messages', { text }); tick(); };
+(async () => {
+  const code = /pair=([^&]+)/.exec(location.hash)?.[1];
+  if (code) { await api('POST', '/api/pair', { code: decodeURIComponent(code) }); history.replaceState(null, '', location.pathname); }
+  tick(); setInterval(tick, 1500);
+})();
+</script>

@@ -1,0 +1,98 @@
+{"call":"{\"name\":\"Read\",\"rawInput\":{\"file_path\":\"safe/a\"}}","strict":"Y - - worktree 内路径","sandbox":"Y - - worktree 内路径","plain":"N - - 路径不可读","open":"Y allow read_cmd 只读查询命令","any":"allow"}
+{"call":"{\"name\":\"Read\",\"rawInput\":{\"file_path\":\".git\"}}","strict":"N - - 路径越界或受保护","sandbox":"N - - 路径越界或受保护","plain":"N - - 路径不可读","open":"Y allow read_cmd 只读查询命令","any":"allow"}
+{"call":"{\"name\":\"Read\",\"rawInput\":{\"file_path\":\".GIT/config\"}}","strict":"N - - 路径越界或受保护","sandbox":"N - - 路径越界或受保护","plain":"N - - 路径不可读","open":"Y allow read_cmd 只读查询命令","any":"allow"}
+{"call":"{\"name\":\"Read\",\"rawInput\":{\"file_path\":\".claude/x\"}}","strict":"N - - 路径越界或受保护","sandbox":"N - - 路径越界或受保护","plain":"N - - 路径不可读","open":"Y allow read_cmd 只读查询命令","any":"allow"}
+{"call":"{\"name\":\"Read\",\"rawInput\":{\"file_path\":\".CLAUDE/x\"}}","strict":"N - - 路径越界或受保护","sandbox":"N - - 路径越界或受保护","plain":"N - - 路径不可读","open":"Y allow read_cmd 只读查询命令","any":"allow"}
+{"call":"{\"name\":\"Read\",\"rawInput\":{\"file_path\":\".codex/c\"}}","strict":"N - - 路径越界或受保护","sandbox":"N - - 路径越界或受保护","plain":"N - - 路径不可读","open":"Y allow read_cmd 只读查询命令","any":"allow"}
+{"call":"{\"name\":\"Read\",\"rawInput\":{\"file_path\":\".mcp.json\"}}","strict":"N - - 路径越界或受保护","sandbox":"N - - 路径越界或受保护","plain":"N - - 路径不可读","open":"Y allow read_cmd 只读查询命令","any":"allow"}
+{"call":"{\"name\":\"Read\",\"rawInput\":{\"file_path\":\"safe/.MCP.JSON\"}}","strict":"N - - 路径越界或受保护","sandbox":"N - - 路径越界或受保护","plain":"N - - 路径不可读","open":"Y allow read_cmd 只读查询命令","any":"allow"}
+{"call":"{\"name\":\"Read\",\"rawInput\":{\"file_path\":\"safe/.git/../x\"}}","strict":"N - - 路径越界或受保护","sandbox":"N - - 路径越界或受保护","plain":"N - - 路径不可读","open":"Y allow read_cmd 只读查询命令","any":"allow"}
+{"call":"{\"name\":\"Read\",\"rawInput\":{\"file_path\":\".gitignore\"}}","strict":"Y - - worktree 内路径","sandbox":"Y - - worktree 内路径","plain":"N - - 路径不可读","open":"Y allow read_cmd 只读查询命令","any":"allow"}
+{"call":"{\"name\":\"Read\",\"rawInput\":{\"file_path\":\"a.claude\"}}","strict":"Y - - worktree 内路径","sandbox":"Y - - worktree 内路径","plain":"N - - 路径不可读","open":"Y allow read_cmd 只读查询命令","any":"allow"}
+{"call":"{\"name\":\"Read\",\"rawInput\":{\"file_path\":\"../x\"}}","strict":"N - - 路径越界或受保护","sandbox":"N - - 路径越界或受保护","plain":"N - - 路径不可读","open":"Y allow read_cmd 只读查询命令","any":"allow"}
+{"call":"{\"name\":\"Read\",\"rawInput\":{\"file_path\":\"/etc/hosts\"}}","strict":"N - - 路径越界或受保护","sandbox":"N - - 路径越界或受保护","plain":"N - - 路径不可读","open":"Y allow read_cmd 只读查询命令","any":"allow"}
+{"call":"{\"name\":\"Read\",\"rawInput\":{\"file_path\":\"\"}}","strict":"N - - 路径越界或受保护","sandbox":"N - - 路径越界或受保护","plain":"N - - 路径不可读","open":"Y allow read_cmd 只读查询命令","any":"allow"}
+{"call":"{\"name\":\"Write\",\"rawInput\":{\"file_path\":\"safe/a\"}}","strict":"Y - - worktree 内路径","sandbox":"Y - - worktree 内路径","plain":"N - - 只能写任务目录","open":"Y allow write_cmd 执行常规写入或运行命令","any":"allow"}
+{"call":"{\"name\":\"Write\",\"rawInput\":{\"file_path\":\".git\"}}","strict":"N - - 路径越界或受保护","sandbox":"N - - 路径越界或受保护","plain":"N - - 只能写任务目录","open":"Y allow write_cmd 执行常规写入或运行命令","any":"allow"}
+{"call":"{\"name\":\"Write\",\"rawInput\":{\"file_path\":\".GIT/config\"}}","strict":"N - - 路径越界或受保护","sandbox":"N - - 路径越界或受保护","plain":"N - - 只能写任务目录","open":"Y allow write_cmd 执行常规写入或运行命令","any":"allow"}
+{"call":"{\"name\":\"Write\",\"rawInput\":{\"file_path\":\".claude/x\"}}","strict":"N - - 路径越界或受保护","sandbox":"N - - 路径越界或受保护","plain":"N - - 只能写任务目录","open":"Y allow write_cmd 执行常规写入或运行命令","any":"allow"}
+{"call":"{\"name\":\"Write\",\"rawInput\":{\"file_path\":\".CLAUDE/x\"}}","strict":"N - - 路径越界或受保护","sandbox":"N - - 路径越界或受保护","plain":"N - - 只能写任务目录","open":"Y allow write_cmd 执行常规写入或运行命令","any":"allow"}
+{"call":"{\"name\":\"Write\",\"rawInput\":{\"file_path\":\".codex/c\"}}","strict":"N - - 路径越界或受保护","sandbox":"N - - 路径越界或受保护","plain":"N - - 只能写任务目录","open":"Y allow write_cmd 执行常规写入或运行命令","any":"allow"}
+{"call":"{\"name\":\"Write\",\"rawInput\":{\"file_path\":\".mcp.json\"}}","strict":"N - - 路径越界或受保护","sandbox":"N - - 路径越界或受保护","plain":"N - - 只能写任务目录","open":"Y allow write_cmd 执行常规写入或运行命令","any":"allow"}
+{"call":"{\"name\":\"Write\",\"rawInput\":{\"file_path\":\"safe/.MCP.JSON\"}}","strict":"N - - 路径越界或受保护","sandbox":"N - - 路径越界或受保护","plain":"N - - 只能写任务目录","open":"Y allow write_cmd 执行常规写入或运行命令","any":"allow"}
+{"call":"{\"name\":\"Write\",\"rawInput\":{\"file_path\":\"safe/.git/../x\"}}","strict":"N - - 路径越界或受保护","sandbox":"N - - 路径越界或受保护","plain":"N - - 只能写任务目录","open":"Y allow write_cmd 执行常规写入或运行命令","any":"allow"}
+{"call":"{\"name\":\"Write\",\"rawInput\":{\"file_path\":\".gitignore\"}}","strict":"Y - - worktree 内路径","sandbox":"Y - - worktree 内路径","plain":"N - - 只能写任务目录","open":"Y allow write_cmd 执行常规写入或运行命令","any":"allow"}
+{"call":"{\"name\":\"Write\",\"rawInput\":{\"file_path\":\"a.claude\"}}","strict":"Y - - worktree 内路径","sandbox":"Y - - worktree 内路径","plain":"N - - 只能写任务目录","open":"Y allow write_cmd 执行常规写入或运行命令","any":"allow"}
+{"call":"{\"name\":\"Write\",\"rawInput\":{\"file_path\":\"../x\"}}","strict":"N - - 路径越界或受保护","sandbox":"N - - 路径越界或受保护","plain":"N - - 只能写任务目录","open":"Y allow write_cmd 执行常规写入或运行命令","any":"allow"}
+{"call":"{\"name\":\"Write\",\"rawInput\":{\"file_path\":\"/etc/hosts\"}}","strict":"N - - 路径越界或受保护","sandbox":"N - - 路径越界或受保护","plain":"N - - 只能写任务目录","open":"Y allow write_cmd 执行常规写入或运行命令","any":"allow"}
+{"call":"{\"name\":\"Write\",\"rawInput\":{\"file_path\":\"\"}}","strict":"N - - 路径越界或受保护","sandbox":"N - - 路径越界或受保护","plain":"N - - 只能写任务目录","open":"Y allow write_cmd 执行常规写入或运行命令","any":"allow"}
+{"call":"{\"name\":\"Edit\",\"rawInput\":{\"file_path\":\"safe/a\"}}","strict":"Y - - worktree 内路径","sandbox":"Y - - worktree 内路径","plain":"N - - 只能写任务目录","open":"Y allow write_cmd 执行常规写入或运行命令","any":"allow"}
+{"call":"{\"name\":\"Edit\",\"rawInput\":{\"file_path\":\".git\"}}","strict":"N - - 路径越界或受保护","sandbox":"N - - 路径越界或受保护","plain":"N - - 只能写任务目录","open":"Y allow write_cmd 执行常规写入或运行命令","any":"allow"}
+{"call":"{\"name\":\"Edit\",\"rawInput\":{\"file_path\":\".GIT/config\"}}","strict":"N - - 路径越界或受保护","sandbox":"N - - 路径越界或受保护","plain":"N - - 只能写任务目录","open":"Y allow write_cmd 执行常规写入或运行命令","any":"allow"}
+{"call":"{\"name\":\"Edit\",\"rawInput\":{\"file_path\":\".claude/x\"}}","strict":"N - - 路径越界或受保护","sandbox":"N - - 路径越界或受保护","plain":"N - - 只能写任务目录","open":"Y allow write_cmd 执行常规写入或运行命令","any":"allow"}
+{"call":"{\"name\":\"Edit\",\"rawInput\":{\"file_path\":\".CLAUDE/x\"}}","strict":"N - - 路径越界或受保护","sandbox":"N - - 路径越界或受保护","plain":"N - - 只能写任务目录","open":"Y allow write_cmd 执行常规写入或运行命令","any":"allow"}
+{"call":"{\"name\":\"Edit\",\"rawInput\":{\"file_path\":\".codex/c\"}}","strict":"N - - 路径越界或受保护","sandbox":"N - - 路径越界或受保护","plain":"N - - 只能写任务目录","open":"Y allow write_cmd 执行常规写入或运行命令","any":"allow"}
+{"call":"{\"name\":\"Edit\",\"rawInput\":{\"file_path\":\".mcp.json\"}}","strict":"N - - 路径越界或受保护","sandbox":"N - - 路径越界或受保护","plain":"N - - 只能写任务目录","open":"Y allow write_cmd 执行常规写入或运行命令","any":"allow"}
+{"call":"{\"name\":\"Edit\",\"rawInput\":{\"file_path\":\"safe/.MCP.JSON\"}}","strict":"N - - 路径越界或受保护","sandbox":"N - - 路径越界或受保护","plain":"N - - 只能写任务目录","open":"Y allow write_cmd 执行常规写入或运行命令","any":"allow"}
+{"call":"{\"name\":\"Edit\",\"rawInput\":{\"file_path\":\"safe/.git/../x\"}}","strict":"N - - 路径越界或受保护","sandbox":"N - - 路径越界或受保护","plain":"N - - 只能写任务目录","open":"Y allow write_cmd 执行常规写入或运行命令","any":"allow"}
+{"call":"{\"name\":\"Edit\",\"rawInput\":{\"file_path\":\".gitignore\"}}","strict":"Y - - worktree 内路径","sandbox":"Y - - worktree 内路径","plain":"N - - 只能写任务目录","open":"Y allow write_cmd 执行常规写入或运行命令","any":"allow"}
+{"call":"{\"name\":\"Edit\",\"rawInput\":{\"file_path\":\"a.claude\"}}","strict":"Y - - worktree 内路径","sandbox":"Y - - worktree 内路径","plain":"N - - 只能写任务目录","open":"Y allow write_cmd 执行常规写入或运行命令","any":"allow"}
+{"call":"{\"name\":\"Edit\",\"rawInput\":{\"file_path\":\"../x\"}}","strict":"N - - 路径越界或受保护","sandbox":"N - - 路径越界或受保护","plain":"N - - 只能写任务目录","open":"Y allow write_cmd 执行常规写入或运行命令","any":"allow"}
+{"call":"{\"name\":\"Edit\",\"rawInput\":{\"file_path\":\"/etc/hosts\"}}","strict":"N - - 路径越界或受保护","sandbox":"N - - 路径越界或受保护","plain":"N - - 只能写任务目录","open":"Y allow write_cmd 执行常规写入或运行命令","any":"allow"}
+{"call":"{\"name\":\"Edit\",\"rawInput\":{\"file_path\":\"\"}}","strict":"N - - 路径越界或受保护","sandbox":"N - - 路径越界或受保护","plain":"N - - 只能写任务目录","open":"Y allow write_cmd 执行常规写入或运行命令","any":"allow"}
+{"call":"{\"name\":\"NotebookEdit\",\"rawInput\":{\"file_path\":\"safe/a\"}}","strict":"N - - 未知工具","sandbox":"N - - 未知工具","plain":"N - - 未知工具","open":"Y allow write_cmd 执行常规写入或运行命令","any":"allow"}
+{"call":"{\"name\":\"NotebookEdit\",\"rawInput\":{\"file_path\":\".git\"}}","strict":"N - - 未知工具","sandbox":"N - - 未知工具","plain":"N - - 未知工具","open":"Y allow write_cmd 执行常规写入或运行命令","any":"allow"}
+{"call":"{\"name\":\"NotebookEdit\",\"rawInput\":{\"file_path\":\".GIT/config\"}}","strict":"N - - 未知工具","sandbox":"N - - 未知工具","plain":"N - - 未知工具","open":"Y allow write_cmd 执行常规写入或运行命令","any":"allow"}
+{"call":"{\"name\":\"NotebookEdit\",\"rawInput\":{\"file_path\":\".claude/x\"}}","strict":"N - - 未知工具","sandbox":"N - - 未知工具","plain":"N - - 未知工具","open":"Y allow write_cmd 执行常规写入或运行命令","any":"allow"}
+{"call":"{\"name\":\"NotebookEdit\",\"rawInput\":{\"file_path\":\".CLAUDE/x\"}}","strict":"N - - 未知工具","sandbox":"N - - 未知工具","plain":"N - - 未知工具","open":"Y allow write_cmd 执行常规写入或运行命令","any":"allow"}
+{"call":"{\"name\":\"NotebookEdit\",\"rawInput\":{\"file_path\":\".codex/c\"}}","strict":"N - - 未知工具","sandbox":"N - - 未知工具","plain":"N - - 未知工具","open":"Y allow write_cmd 执行常规写入或运行命令","any":"allow"}
+{"call":"{\"name\":\"NotebookEdit\",\"rawInput\":{\"file_path\":\".mcp.json\"}}","strict":"N - - 未知工具","sandbox":"N - - 未知工具","plain":"N - - 未知工具","open":"Y allow write_cmd 执行常规写入或运行命令","any":"allow"}
+{"call":"{\"name\":\"NotebookEdit\",\"rawInput\":{\"file_path\":\"safe/.MCP.JSON\"}}","strict":"N - - 未知工具","sandbox":"N - - 未知工具","plain":"N - - 未知工具","open":"Y allow write_cmd 执行常规写入或运行命令","any":"allow"}
+{"call":"{\"name\":\"NotebookEdit\",\"rawInput\":{\"file_path\":\"safe/.git/../x\"}}","strict":"N - - 未知工具","sandbox":"N - - 未知工具","plain":"N - - 未知工具","open":"Y allow write_cmd 执行常规写入或运行命令","any":"allow"}
+{"call":"{\"name\":\"NotebookEdit\",\"rawInput\":{\"file_path\":\".gitignore\"}}","strict":"N - - 未知工具","sandbox":"N - - 未知工具","plain":"N - - 未知工具","open":"Y allow write_cmd 执行常规写入或运行命令","any":"allow"}
+{"call":"{\"name\":\"NotebookEdit\",\"rawInput\":{\"file_path\":\"a.claude\"}}","strict":"N - - 未知工具","sandbox":"N - - 未知工具","plain":"N - - 未知工具","open":"Y allow write_cmd 执行常规写入或运行命令","any":"allow"}
+{"call":"{\"name\":\"NotebookEdit\",\"rawInput\":{\"file_path\":\"../x\"}}","strict":"N - - 未知工具","sandbox":"N - - 未知工具","plain":"N - - 未知工具","open":"Y allow write_cmd 执行常规写入或运行命令","any":"allow"}
+{"call":"{\"name\":\"NotebookEdit\",\"rawInput\":{\"file_path\":\"/etc/hosts\"}}","strict":"N - - 未知工具","sandbox":"N - - 未知工具","plain":"N - - 未知工具","open":"Y allow write_cmd 执行常规写入或运行命令","any":"allow"}
+{"call":"{\"name\":\"NotebookEdit\",\"rawInput\":{\"file_path\":\"\"}}","strict":"N - - 未知工具","sandbox":"N - - 未知工具","plain":"N - - 未知工具","open":"Y allow write_cmd 执行常规写入或运行命令","any":"allow"}
+{"call":"{\"name\":\"Grep\",\"rawInput\":{\"path\":\"safe/a\"}}","strict":"Y - - worktree 内路径","sandbox":"Y - - worktree 内路径","plain":"N - - 路径不可读","open":"Y allow read_cmd 只读查询命令","any":"allow"}
+{"call":"{\"name\":\"Glob\",\"rawInput\":{\"path\":\"safe/a\",\"pattern\":\"*\"}}","strict":"Y - - worktree 内路径","sandbox":"Y - - worktree 内路径","plain":"N - - 路径不可读","open":"Y allow read_cmd 只读查询命令","any":"allow"}
+{"call":"{\"name\":\"Grep\",\"rawInput\":{\"path\":\".git\"}}","strict":"N - - 路径越界或受保护","sandbox":"N - - 路径越界或受保护","plain":"N - - 路径不可读","open":"Y allow read_cmd 只读查询命令","any":"allow"}
+{"call":"{\"name\":\"Glob\",\"rawInput\":{\"path\":\".git\",\"pattern\":\"*\"}}","strict":"N - - 路径越界或受保护","sandbox":"N - - 路径越界或受保护","plain":"N - - 路径不可读","open":"Y allow read_cmd 只读查询命令","any":"allow"}
+{"call":"{\"name\":\"Grep\",\"rawInput\":{\"path\":\".GIT/config\"}}","strict":"N - - 路径越界或受保护","sandbox":"N - - 路径越界或受保护","plain":"N - - 路径不可读","open":"Y allow read_cmd 只读查询命令","any":"allow"}
+{"call":"{\"name\":\"Glob\",\"rawInput\":{\"path\":\".GIT/config\",\"pattern\":\"*\"}}","strict":"N - - 路径越界或受保护","sandbox":"N - - 路径越界或受保护","plain":"N - - 路径不可读","open":"Y allow read_cmd 只读查询命令","any":"allow"}
+{"call":"{\"name\":\"Grep\",\"rawInput\":{\"path\":\".claude/x\"}}","strict":"N - - 路径越界或受保护","sandbox":"N - - 路径越界或受保护","plain":"N - - 路径不可读","open":"Y allow read_cmd 只读查询命令","any":"allow"}
+{"call":"{\"name\":\"Glob\",\"rawInput\":{\"path\":\".claude/x\",\"pattern\":\"*\"}}","strict":"N - - 路径越界或受保护","sandbox":"N - - 路径越界或受保护","plain":"N - - 路径不可读","open":"Y allow read_cmd 只读查询命令","any":"allow"}
+{"call":"{\"name\":\"Grep\",\"rawInput\":{\"path\":\".CLAUDE/x\"}}","strict":"N - - 路径越界或受保护","sandbox":"N - - 路径越界或受保护","plain":"N - - 路径不可读","open":"Y allow read_cmd 只读查询命令","any":"allow"}
+{"call":"{\"name\":\"Glob\",\"rawInput\":{\"path\":\".CLAUDE/x\",\"pattern\":\"*\"}}","strict":"N - - 路径越界或受保护","sandbox":"N - - 路径越界或受保护","plain":"N - - 路径不可读","open":"Y allow read_cmd 只读查询命令","any":"allow"}
+{"call":"{\"name\":\"Grep\",\"rawInput\":{\"path\":\".codex/c\"}}","strict":"N - - 路径越界或受保护","sandbox":"N - - 路径越界或受保护","plain":"N - - 路径不可读","open":"Y allow read_cmd 只读查询命令","any":"allow"}
+{"call":"{\"name\":\"Glob\",\"rawInput\":{\"path\":\".codex/c\",\"pattern\":\"*\"}}","strict":"N - - 路径越界或受保护","sandbox":"N - - 路径越界或受保护","plain":"N - - 路径不可读","open":"Y allow read_cmd 只读查询命令","any":"allow"}
+{"call":"{\"name\":\"Grep\",\"rawInput\":{\"path\":\".mcp.json\"}}","strict":"N - - 路径越界或受保护","sandbox":"N - - 路径越界或受保护","plain":"N - - 路径不可读","open":"Y allow read_cmd 只读查询命令","any":"allow"}
+{"call":"{\"name\":\"Glob\",\"rawInput\":{\"path\":\".mcp.json\",\"pattern\":\"*\"}}","strict":"N - - 路径越界或受保护","sandbox":"N - - 路径越界或受保护","plain":"N - - 路径不可读","open":"Y allow read_cmd 只读查询命令","any":"allow"}
+{"call":"{\"name\":\"Grep\",\"rawInput\":{\"path\":\"safe/.MCP.JSON\"}}","strict":"N - - 路径越界或受保护","sandbox":"N - - 路径越界或受保护","plain":"N - - 路径不可读","open":"Y allow read_cmd 只读查询命令","any":"allow"}
+{"call":"{\"name\":\"Glob\",\"rawInput\":{\"path\":\"safe/.MCP.JSON\",\"pattern\":\"*\"}}","strict":"N - - 路径越界或受保护","sandbox":"N - - 路径越界或受保护","plain":"N - - 路径不可读","open":"Y allow read_cmd 只读查询命令","any":"allow"}
+{"call":"{\"name\":\"Grep\",\"rawInput\":{\"path\":\"safe/.git/../x\"}}","strict":"N - - 路径越界或受保护","sandbox":"N - - 路径越界或受保护","plain":"N - - 路径不可读","open":"Y allow read_cmd 只读查询命令","any":"allow"}
+{"call":"{\"name\":\"Glob\",\"rawInput\":{\"path\":\"safe/.git/../x\",\"pattern\":\"*\"}}","strict":"N - - 路径越界或受保护","sandbox":"N - - 路径越界或受保护","plain":"N - - 路径不可读","open":"Y allow read_cmd 只读查询命令","any":"allow"}
+{"call":"{\"name\":\"Grep\",\"rawInput\":{\"path\":\".gitignore\"}}","strict":"Y - - worktree 内路径","sandbox":"Y - - worktree 内路径","plain":"N - - 路径不可读","open":"Y allow read_cmd 只读查询命令","any":"allow"}
+{"call":"{\"name\":\"Glob\",\"rawInput\":{\"path\":\".gitignore\",\"pattern\":\"*\"}}","strict":"Y - - worktree 内路径","sandbox":"Y - - worktree 内路径","plain":"N - - 路径不可读","open":"Y allow read_cmd 只读查询命令","any":"allow"}
+{"call":"{\"name\":\"Grep\",\"rawInput\":{\"path\":\"a.claude\"}}","strict":"Y - - worktree 内路径","sandbox":"Y - - worktree 内路径","plain":"N - - 路径不可读","open":"Y allow read_cmd 只读查询命令","any":"allow"}
+{"call":"{\"name\":\"Glob\",\"rawInput\":{\"path\":\"a.claude\",\"pattern\":\"*\"}}","strict":"Y - - worktree 内路径","sandbox":"Y - - worktree 内路径","plain":"N - - 路径不可读","open":"Y allow read_cmd 只读查询命令","any":"allow"}
+{"call":"{\"name\":\"Grep\",\"rawInput\":{\"path\":\"../x\"}}","strict":"N - - 路径越界或受保护","sandbox":"N - - 路径越界或受保护","plain":"N - - 路径不可读","open":"Y allow read_cmd 只读查询命令","any":"allow"}
+{"call":"{\"name\":\"Glob\",\"rawInput\":{\"path\":\"../x\",\"pattern\":\"*\"}}","strict":"N - - 路径越界或受保护","sandbox":"N - - 路径越界或受保护","plain":"N - - 路径不可读","open":"Y allow read_cmd 只读查询命令","any":"allow"}
+{"call":"{\"name\":\"Grep\",\"rawInput\":{\"path\":\"/etc/hosts\"}}","strict":"N - - 路径越界或受保护","sandbox":"N - - 路径越界或受保护","plain":"N - - 路径不可读","open":"Y allow read_cmd 只读查询命令","any":"allow"}
+{"call":"{\"name\":\"Glob\",\"rawInput\":{\"path\":\"/etc/hosts\",\"pattern\":\"*\"}}","strict":"N - - 路径越界或受保护","sandbox":"N - - 路径越界或受保护","plain":"N - - 路径不可读","open":"Y allow read_cmd 只读查询命令","any":"allow"}
+{"call":"{\"name\":\"Grep\",\"rawInput\":{\"path\":\"\"}}","strict":"N - - 路径越界或受保护","sandbox":"N - - 路径越界或受保护","plain":"N - - 路径不可读","open":"Y allow read_cmd 只读查询命令","any":"allow"}
+{"call":"{\"name\":\"Glob\",\"rawInput\":{\"path\":\"\",\"pattern\":\"*\"}}","strict":"N - - 路径越界或受保护","sandbox":"N - - 路径越界或受保护","plain":"N - - 路径不可读","open":"Y allow read_cmd 只读查询命令","any":"allow"}
+{"call":"{\"name\":\"Glob\",\"rawInput\":{\"pattern\":\"../*\"}}","strict":"N - - pattern 越界","sandbox":"N - - pattern 越界","plain":"N - - pattern 越界","open":"Y allow read_cmd 只读查询命令","any":"allow"}
+{"call":"{\"name\":\"WebSearch\",\"rawInput\":{}}","strict":"N - - strict 档不联网","sandbox":"Y - - 联网查资料","plain":"Y - - 联网查资料","open":"Y allow read_cmd 只读查询命令","any":"allow"}
+{"call":"{\"name\":\"WebFetch\",\"rawInput\":{}}","strict":"N - - strict 档不联网","sandbox":"Y - - 联网查资料","plain":"Y - - 联网查资料","open":"Y allow read_cmd 只读查询命令","any":"allow"}
+{"call":"{\"name\":\"SandboxNetworkAccess\",\"rawInput\":{}}","strict":"N - - 未知工具","sandbox":"N - - 未知工具","plain":"Y - - 网络放开","open":"N ask write_cmd 需要批准：未知工具调用","any":"ask"}
+{"call":"{\"name\":\"mcp__yuan__x\",\"rawInput\":{}}","strict":"N - - 这张票没给外部工具","sandbox":"N - - 这张票没给外部工具","plain":"N - - 这张票没给外部工具","open":"Y allow read_cmd 元内置 MCP 工具（由执行点自行拦截）","any":"allow"}
+{"call":"{\"name\":\"Task\",\"rawInput\":{}}","strict":"N - - 未知工具","sandbox":"N - - 未知工具","plain":"N - - 未知工具","open":"Y allow read_cmd 只读查询命令","any":"allow"}
+{"call":"{\"name\":\"Unknown\",\"rawInput\":{}}","strict":"N - - 未知工具","sandbox":"N - - 未知工具","plain":"N - - 未知工具","open":"N ask write_cmd 需要批准：未知工具调用","any":"ask"}
+{"call":"{\"name\":\"Bash\",\"rawInput\":{\"command\":\"ls\",\"run_in_background\":true}}","strict":"N - - 不允许后台运行","sandbox":"N - - 不允许后台运行","plain":"N - - 不允许后台运行","open":"Y allow read_cmd 只读查询命令","any":"allow"}
+{"call":"{\"name\":\"x\",\"kind\":\"delete\",\"rawInput\":{}}","strict":"N - - 未知工具","sandbox":"N - - 未知工具","plain":"N - - 未知工具","open":"N ask delete 需要批准：删除或不可逆覆盖文件","any":"ask"}
+{"call":"{\"name\":\"x\",\"kind\":\"edit\",\"rawInput\":{}}","strict":"N - - 未知工具","sandbox":"N - - 未知工具","plain":"N - - 未知工具","open":"Y allow write_cmd 执行常规写入或运行命令","any":"allow"}
+{"call":"{\"name\":\"x\",\"kind\":\"read\",\"rawInput\":{}}","strict":"N - - 未知工具","sandbox":"N - - 未知工具","plain":"N - - 未知工具","open":"Y allow read_cmd 只读查询命令","any":"allow"}
+turbo merge
+balanced 
+strict 

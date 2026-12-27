@@ -1,0 +1,100 @@
+/* 压在整页上的卡：设置、新建工人。原生 dialog，背后一层幕。 */
+.sheet {
+  max-width: calc(100vw - var(--s8)); max-height: calc(100vh - var(--s8));
+  margin: auto; padding: 0; border: none; overflow: hidden;
+  border-radius: var(--r-sheet); background: var(--raised); color: var(--ink); box-shadow: var(--shadow-sheet);
+}
+/* 关的时候先挂 data-closing、内容留着，卡和幕一起淡出，等卡自己 opacity 的 transitionend 再真关。退场比进场快、缩得浅。 */
+.sheet[open] {
+  display: flex; flex-direction: column;
+  transition: opacity var(--t-3) var(--ease-sheet), transform var(--t-3) var(--ease-sheet);
+}
+.sheet[open]::backdrop { background: var(--veil); transition: opacity var(--t-3) var(--ease-sheet); }
+@starting-style {
+  .sheet[open] { opacity: 0; transform: scale(.96); }
+  .sheet[open]::backdrop { opacity: 0; }
+}
+.sheet[open][data-closing] {
+  opacity: 0; transform: scale(.98);
+  transition: opacity var(--t-2) var(--ease-sheet), transform var(--t-2) var(--ease-sheet);
+}
+.sheet[open][data-closing]::backdrop { opacity: 0; transition: opacity var(--t-2) var(--ease-sheet); }
+.sheet:focus-visible { outline: none; }
+.sheet-wide { width: var(--sheet-wide); height: var(--sheet-tall); }
+.sheet-narrow { width: var(--sheet-narrow); max-height: min(var(--sheet-tall), calc(100vh - var(--s8))); }
+
+.sheet-head { flex: none; height: var(--h-head); display: flex; align-items: center; gap: var(--s2); padding: 0 var(--s3) 0 var(--s6); }
+.sheet-title { flex: 1 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: var(--f-l); font-weight: 600; }
+.sheet-body {
+  flex: 1 1 auto; min-height: 0; overflow-y: auto;
+  display: flex; flex-direction: column; gap: var(--s4);
+  padding: var(--s2) var(--s6) var(--s6);
+  font-size: var(--f-sm); line-height: var(--lh);
+}
+
+/* ---------- 设置：左边分区，右边内容 ---------- */
+.settings-sheet { flex: 1 1 auto; min-height: 0; display: grid; grid-template-columns: var(--settings-nav) minmax(0, 1fr); }
+.settings-nav {
+  display: flex; flex-direction: column; gap: var(--s05);
+  padding: calc(var(--h-head) - var(--s2)) var(--s3) var(--s3);
+  background: var(--side);
+}
+.settings-tab {
+  height: var(--h-row); display: flex; align-items: center; gap: var(--s25);
+  padding: 0 var(--s25); border: none; border-radius: var(--r-side);
+  background: transparent; color: var(--ink-2); font-size: var(--f-sm); text-align: left;
+  transition: background-color var(--t-1) ease, color var(--t-1) ease, box-shadow var(--t-1) ease;
+}
+.settings-tab:hover { background: var(--hover); color: var(--ink); }
+.settings-tab:active { background: var(--pressed); }
+.settings-tab[aria-current] { background: var(--side-on); color: var(--ink); box-shadow: var(--shadow-card); }
+.settings-main { min-width: 0; min-height: 0; display: flex; flex-direction: column; }
+
+.settings-rows { display: flex; flex-direction: column; }
+.settings-row {
+  display: grid; grid-template-columns: minmax(0, 1fr) auto; align-items: center; gap: var(--s1) var(--s4);
+  min-height: var(--h-row-l); padding: var(--s2) 0;
+}
+.settings-label { color: var(--ink); font-size: var(--f-sm); }
+.settings-hotkey { display: flex; align-items: center; gap: var(--s1); }
+.settings-notices { display: flex; align-items: center; gap: var(--s3); }
+.hotkey { min-width: calc(var(--h-m) * 3); font-family: var(--round); font-variant-numeric: tabular-nums; }
+.hotkey[data-recording] { background: var(--well-on); box-shadow: var(--glow); color: var(--ink-2); }
+.settings-error { grid-column: 1 / -1; }
+
+/* ---------- 新建对话：一列 agent，下面一个选文件夹的框 ---------- */
+.new-conv-agents { display: flex; flex-direction: column; gap: var(--s05); }
+.new-conv-agent {
+  display: flex; align-items: center; gap: var(--s3); min-height: var(--h-row-l); padding: 0 var(--s3);
+  border: none; border-radius: var(--r-control); background: transparent; color: var(--ink); font-size: var(--f-m); text-align: left;
+  transition: background-color var(--t-1) ease;
+}
+.new-conv-agent:hover:not([aria-disabled="true"]) { background: var(--hover); }
+.new-conv-agent:active:not([aria-disabled="true"], [aria-checked="true"]) { background: var(--pressed); }
+.new-conv-agent[aria-checked="true"] { background: var(--side-on); box-shadow: var(--shadow-card); }
+.new-conv-agent[aria-checked="true"]:active { background-image: linear-gradient(var(--pressed), var(--pressed)); }
+.new-conv-agent[aria-disabled="true"] { cursor: default; color: var(--ink-3); }
+.new-conv-agent[aria-disabled="true"] .avatar { opacity: .5; }
+.new-conv-agent-name { flex: 1 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.new-conv-agent-word { flex: none; color: var(--ink-2); font-size: var(--f-s); }
+.new-conv-agent > .icon { color: var(--brand-ink); }
+.new-conv-folder { gap: var(--s2); padding: 0 var(--s3); color: var(--ink); font-size: var(--f-m); text-align: left; }
+.new-conv-folder:active { background-image: linear-gradient(var(--pressed), var(--pressed)); }
+.new-conv-folder > .icon { color: var(--ink-2); }
+.new-conv-folder > span { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.new-conv-folder > span[data-empty] { color: var(--ink-2); }
+/* bot 的模型页：各家的图标块和元的头像一样大；型号、档位两组的标题对齐行里的字。 */
+.new-conv-agent > .prov-icon { width: var(--av-row); height: var(--av-row); }
+.bot-model-group > .ws-group-title { padding-inline: var(--s3); }
+
+@media (max-width: 760px) {
+  .sheet-wide { width: 100vw; height: 100vh; max-width: 100vw; max-height: 100vh; border-radius: 0; }
+  .settings-sheet { grid-template-columns: minmax(0, 1fr); grid-template-rows: auto minmax(0, 1fr); }
+  .settings-nav { flex-direction: row; overflow-x: auto; padding: calc(var(--s2) + var(--lights-band)) var(--s3) var(--s2); }
+  .settings-tab { flex: none; }
+  .sheet-head { padding-left: var(--s4); }
+  .sheet-body { padding-left: var(--s4); padding-right: var(--s4); }
+}
+
+/* 卡里的输入格比卡亮一档，空着也看得出能写。 */
+.set-card .field:not(:focus) { background: var(--raised); }

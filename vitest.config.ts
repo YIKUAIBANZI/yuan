@@ -1,0 +1,19 @@
+import { defineConfig } from 'vitest/config';
+
+// 核实器和工人注入的 Git 署名只属于外层任务；单测自行设置身份，不能被继承的名字、邮箱或日期覆盖。
+for (const key of Object.keys(process.env)) if (/^GIT_(AUTHOR|COMMITTER)_/.test(key)) Reflect.deleteProperty(process.env, key);
+
+// 第27条①：TMPDIR 是工人的票目录时，就是在工人沙盒里跑，票目录只能落在它下面。
+const tmpdir = process.env.TMPDIR?.replace(/\/$/, '');
+const inWorker = tmpdir !== undefined && /^(\/private)?\/tmp\/yuan-[-a-z0-9_]+$/.test(tmpdir);
+
+export default defineConfig({
+  test: {
+    ...(inWorker && { env: { YUAN_TEST_TICKET_TMP_ROOT: tmpdir } }),
+    include: ['apps/*/test/**/*.test.ts', 'packages/*/test/**/*.test.ts'],
+    globalSetup: ['apps/core/test/tmp-root.ts'],
+    // 整套并行跑时机器负载高，默认 5 秒会随机超时。
+    testTimeout: 30_000,
+    hookTimeout: 30_000,
+  },
+});

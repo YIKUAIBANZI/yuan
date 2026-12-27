@@ -1,0 +1,46 @@
+{
+  "name": "yuan",
+  "version": "0.2.0",
+  "private": true,
+  "license": "MIT",
+  "type": "module",
+  "packageManager": "pnpm@10.32.1",
+  "engines": {
+    "node": ">=22.19"
+  },
+  "scripts": {
+    "lint": "eslint .",
+    "typecheck": "pnpm -r typecheck",
+    "test": "vitest run",
+    "e2e": "pnpm --filter @yuan/web build && playwright test",
+    "check": "pnpm lint && pnpm typecheck && pnpm test",
+    "hooks": "git config core.hooksPath scripts/hooks",
+    "yuan": "node apps/core/bin/yuan.mjs",
+    "release:mac": "apps/mac/release.sh",
+    "try": "node --no-warnings apps/core/scripts/try.ts",
+    "sandbox-regress": "node --no-warnings apps/core/scripts/sandbox-regress.ts",
+    "accept:v1": "node --no-warnings apps/core/accept/run.ts",
+    "eval:intent-export": "node --no-warnings apps/core/scripts/eval/intent-export.ts"
+  },
+  "devDependencies": {
+    "@eslint/js": "10.0.1",
+    "@playwright/test": "1.64.1",
+    "@types/node": "22.20.5",
+    "eslint": "10.14.0",
+    "typescript": "6.0.3",
+    "typescript-eslint": "8.72.1",
+    "vitest": "4.1.12"
+  },
+  "pnpm": {
+    "ignoredOptionalDependencies": [
+      "@anthropic-ai/claude-agent-sdk-darwin-arm64",
+      "@anthropic-ai/claude-agent-sdk-darwin-x64",
+      "@anthropic-ai/claude-agent-sdk-linux-arm64",
+      "@anthropic-ai/claude-agent-sdk-linux-arm64-musl",
+      "@anthropic-ai/claude-agent-sdk-linux-x64",
+      "@anthropic-ai/claude-agent-sdk-linux-x64-musl",
+      "@anthropic-ai/claude-agent-sdk-win32-arm64",
+      "@anthropic-ai/claude-agent-sdk-win32-x64"
+    ]
+  }
+}

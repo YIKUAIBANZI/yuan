@@ -1,0 +1,11 @@
+# 工人巡检阈值；修改后重启元生效。分钟可用小数。
+scan_interval_ms: 60000
+no_events_min: 10
+repeat_tool_calls: 5
+test_failures: 5
+timeout_min: 60
+permission_wait_min: 30
+# 按单任务的工人回报核对；null 表示尚未设置上限，不代表已计用量。
+budget:
+  tokens: null
+  cost_usd: null

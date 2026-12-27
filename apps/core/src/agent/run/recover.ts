@@ -1,0 +1,115 @@
+import { isVia, MAIN_CONV } from '@yuan/shared';
+import type { Inbound } from '../../ledger/db.ts';
+import { settleAssign, workersPending, type TicketEnd } from '../../bots/assign.ts';
+import { inRelay } from '../../bots/relay.ts';
+import { replayStates } from '../replay-tools.ts';
+import { endTurn, failRunningSteps, interruptedText } from '../turns.ts';
+import { interruptedPrompt } from '../voice.ts';
+import type { TurnEnd, TurnOutcome, TurnSource } from '../types.ts';
+import type { ReplayState } from './turn.ts';
+import type { RunState } from './state.ts';
+import type { Publisher } from './publish.ts';
+
+// 断了多久以内自动重跑：重启、换包几分钟就回来；隔了几个钟头的早报、过了点的事不补，只说一声。
+// 重跑不改 started_at，所以一轮要是每次都把 core 弄崩，最多也只折腾这么久。
+const REDO_MS = 60 * 60_000;
+
+/** 启动时收拾上次没收尾的轮。 */
+export class Recovery {
+  private readonly recovering = new Set<string>();
+  private readonly state: RunState;
+  private readonly publisher: Publisher;
+  constructor(publisher: Publisher) {
+    this.publisher = publisher;
+    this.state = publisher.state;
+  }
+  /** H7：上次没收尾的轮。可反复跑，结果不变。 */
+  async run(): Promise<void> {
+    const { ledger } = this.state.options;
+    const at = this.state.now().toISOString();
+    // 启动时定时器、看板来话可能已经开了新轮：本进程在跑的不是遗留，由它自己收尾。
+    const live = new Set([...this.state.turns.values()].map((t) => t.id));
+    const rows = (ledger.db.prepare("SELECT id,source,conv,via,started_at FROM turns WHERE status='running' ORDER BY rowid").all() as { id: string; source: TurnSource; conv: string | null; via: string; started_at: string }[]).filter((r) => !live.has(r.id));
+    // 清单叫醒那一轮被打断、这一步还没判：叫醒放回去，pump 再叫一次；判过的不再叫。
+    const rewake = ledger.db.prepare("UPDATE inbound SET processed=0,turn_id=NULL WHERE turn_id=? AND source='plan' AND EXISTS (SELECT 1 FROM plan_steps s WHERE s.status='judging' AND s.ticket_id=inbound.ticket_id)");
+    // 大脑说汇报、专岗到岗那一轮被打断，还没说出口：放回去，pump 再说一次，不能丢。
+    const rereport = ledger.db.prepare("UPDATE inbound SET processed=0,turn_id=NULL WHERE turn_id=? AND source IN ('report','opener')");
+    // 清单里专岗在做的那一步、在答的那句问话、主人刚说的话、到点的定时和元交给专岗的活：放回去接着做，做过的工具照回执跳过。
+    const redo = ledger.db.prepare('UPDATE inbound SET processed=0,turn_id=NULL WHERE turn_id=?');
+    for (const row of rows) {
+      if (this.recovering.has(row.id)) continue;
+      this.recovering.add(row.id);
+      try {
+        failRunningSteps(ledger, row.id, at);
+        const inbound = ledger.db.prepare('SELECT * FROM inbound WHERE turn_id=? ORDER BY rowid').all(row.id) as Inbound[];
+        const saved = this.state.savedReply(row.id);
+        const chat = inbound.find((b) => b.source === 'chat');
+        const schedule = inbound.find((b) => b.source === 'schedule');
+        // bot 做交来的活那一轮：说完了的照常交回；没说完、又断得太久的告诉元断了。
+        const assign = inbound.find((b) => b.source === 'assign');
+        const ticketId = assign?.ticket_id;
+        const past = replayStates<ReplayState>(ledger.db, row.id);
+        const asked = ticketId ? past.findLast((s) => s.asked !== undefined) : undefined;
+        const question: TicketEnd | undefined = asked?.asked === undefined ? undefined : { kind: 'question', text: asked.asked, peer: asked.peer };
+        const hand = past.findLast((s) => s.hand)?.hand;
+        const settle = (end: TicketEnd) => { if (assign) settleAssign(ledger, assign, question ?? end); };
+        const files = (ledger.db.prepare('SELECT path FROM agent_files WHERE turn_id=? ORDER BY rowid').all(row.id) as { path: string }[]).map((f) => f.path);
+        // 定时运行、主动一拍的记录只靠轮结束的通知收尾：遗留轮在这里补一次。
+        const ended = (outcome: TurnOutcome, text: string | null) => {
+          const end: TurnEnd = { turnId: row.id, source: row.source, via: isVia(row.via) ? row.via : 'web', outcome, scheduleName: schedule?.schedule_name ?? null, inboundIds: inbound.map((b) => b.id), text };
+          for (const cb of this.state.endCbs) cb(end);
+        };
+        // 没经 publishReply 收尾的，活动日志在这里记。
+        const closed = (outcome: TurnOutcome, text: string | null) => { this.publisher.background.activityLater(row.id, outcome, text); ended(outcome, text); };
+        // 回复已入账（启动重放 reconcile 补的，或别的恢复先一步）：没走 publishReply 的交回在这里补上。
+        const replied = () => {
+          ledger.db.transaction(() => {
+            if (ticketId && saved && (question || !workersPending(ledger, ticketId))) settle({ kind: 'result', text: saved.text, files, hand });
+            endTurn(ledger, row.id, 'replied', at);
+          })();
+          closed('replied', saved?.text ?? null);
+        };
+        if (ledger.hasReply(row.id)) { replied(); continue; }
+        if (!saved && ledger.db.prepare('SELECT 1 FROM brain_waits WHERE conv=?').get(row.conv ?? MAIN_CONV)) {
+          ledger.db.transaction(() => {
+            ledger.db.prepare('UPDATE inbound SET turn_id=NULL WHERE turn_id=? AND processed=0').run(row.id);
+            endTurn(ledger, row.id, 'failed', at);
+          })();
+          closed('failed', null);
+          continue;
+        }
+        const interrupt = saved ? null : row.source === 'chat' && chat ? { quote: chat.body }
+          : row.source === 'schedule' && schedule ? { schedule: schedule.schedule_name ?? '' } : null;
+        if (!saved && !question && ticketId && inRelay(ledger, ticketId)) {
+          ledger.db.transaction(() => { redo.run(row.id); endTurn(ledger, row.id, 'interrupted', at); })();
+          ended('interrupted', null);
+          continue;
+        }
+        // 不叫 ended：定时、先做的运行记录留着，等重跑那次收。
+        if (!saved && !question && (interrupt || assign) && this.state.now().getTime() - Date.parse(row.started_at) < REDO_MS) {
+          ledger.db.transaction(() => { redo.run(row.id); endTurn(ledger, row.id, 'interrupted', at); })();
+          continue;
+        }
+        if ((!saved && !interrupt) || !inbound.length) {
+          ledger.db.transaction(() => {
+            ledger.db.prepare('UPDATE inbound SET processed=1 WHERE turn_id=?').run(row.id);
+            rewake.run(row.id);
+            rereport.run(row.id);
+            settle({ kind: 'failed', text: 'core 重启，这件活断了' });
+            endTurn(ledger, row.id, 'interrupted', at);
+          })();
+          closed('interrupted', null);
+          continue;
+        }
+        const text = saved ? saved.text : interrupt ? await this.state.voice({ prompt: interruptedPrompt(interrupt), fallback: interruptedText(interrupt), turnId: row.id }) : '';
+        if (ledger.hasReply(row.id)) { replied(); continue; }
+        const conv = row.conv ?? undefined;
+        this.publisher.publishReply({ turnId: row.id, text, inboundIds: inbound.map((b) => b.id), threadId: inbound[0]?.thread_id ?? 'thr-main', via: this.state.proactiveVia(conv), proactive: true, files: [], hand, status: saved ? 'replied' : 'interrupted', conv,
+          // 话说完了、名下工人还在跑的，照常等汇报出来再交回。
+          ...(ticketId && { also: () => { if (!saved || question || !workersPending(ledger, ticketId)) settle(saved ? { kind: 'result', text, files, hand } : { kind: 'failed', text: 'core 重启，这件活断了' }); } }) });
+        ledger.db.transaction(() => { ledger.db.prepare('UPDATE inbound SET processed=1 WHERE turn_id=?').run(row.id); rewake.run(row.id); })();
+        ended(saved ? 'replied' : 'interrupted', text);
+      } finally { this.recovering.delete(row.id); }
+    }
+  }
+}

@@ -1,0 +1,149 @@
+{"c":"git push","shim":"push"}
+{"c":"git push origin main","shim":"push"}
+{"c":"git push --force","shim":"push"}
+{"c":"git push -n","shim":"push"}
+{"c":"git -C repo push","shim":"push"}
+{"c":"git -C a -c x=y push","shim":"push"}
+{"c":"git --git-dir=.git push","shim":"push"}
+{"c":"git --git-dir .git push","shim":"push"}
+{"c":"git --work-tree . push","shim":"push"}
+{"c":"git --namespace n push","shim":"push"}
+{"c":"git --no-pager push","shim":"push"}
+{"c":"git merge feat","shim":"merge"}
+{"c":"git merge --abort","shim":"merge"}
+{"c":"git merge-base a b","shim":""}
+{"c":"git pushx","shim":""}
+{"c":"git stash push","shim":""}
+{"c":"git remote add o u","shim":""}
+{"c":"git remote -v","shim":""}
+{"c":"git commit -m merge","shim":""}
+{"c":"git log --grep=push","shim":""}
+{"c":"git","shim":""}
+{"c":"git -C","shim":""}
+{"c":"npm publish","shim":"publish"}
+{"c":"npm publish --dry-run","shim":"publish"}
+{"c":"pnpm publish --no-git-checks","shim":"publish"}
+{"c":"yarn publish","shim":"publish"}
+{"c":"npm --prefix x publish","shim":"publish"}
+{"c":"pnpm -r publish","shim":"publish"}
+{"c":"npm run publish","shim":""}
+{"c":"vercel deploy","shim":"deploy"}
+{"c":"vercel deploy --prod","shim":"deploy"}
+{"c":"vercel","shim":""}
+{"c":"vercel --prod","shim":""}
+{"c":"vercel ls","shim":""}
+{"c":"wrangler deploy","shim":"deploy"}
+{"c":"wrangler publish","shim":""}
+{"c":"npx vercel deploy","shim":"deploy"}
+{"c":"npm deploy","shim":"deploy"}
+{"c":"pnpm deploy","shim":"deploy"}
+{"c":"npm run deploy","shim":"deploy"}
+{"c":"pnpm run deploy","shim":"deploy"}
+{"c":"npm run deploy:prod","shim":""}
+{"c":"npm run build","shim":""}
+{"c":"yarn deploy","shim":""}
+{"c":"gh pr create","shim":"external_send"}
+{"c":"gh pr create --title x","shim":"external_send"}
+{"c":"gh pr comment 1 -b x","shim":"external_send"}
+{"c":"gh issue create","shim":"external_send"}
+{"c":"gh issue comment 3 -b hi","shim":"external_send"}
+{"c":"gh pr view 1","shim":""}
+{"c":"gh pr list","shim":""}
+{"c":"gh pr merge 1","shim":"merge"}
+{"c":"gh pr review 1","shim":""}
+{"c":"gh issue list","shim":""}
+{"c":"gh repo create x","shim":""}
+{"c":"gh repo create x --source .","shim":""}
+{"c":"gh repo create x --push","shim":"push"}
+{"c":"gh repo create x --source . --push","shim":"push"}
+{"c":"gh repo create x -s ./x --push","shim":"push"}
+{"c":"gh repo create x --source=sub --push","shim":"push"}
+{"c":"gh repo view","shim":""}
+{"c":"gh auth status","shim":""}
+{"c":"gh auth login","shim":""}
+{"c":"gh run list","shim":""}
+{"c":"gh api repos/a/b -X POST","shim":""}
+{"c":"gh release create v1","shim":"publish"}
+{"c":"gh -R a/b pr create","shim":"external_send"}
+{"c":"npm -C x publish","shim":"publish"}
+{"c":"npm --prefix=x publish","shim":"publish"}
+{"c":"npm -w p publish","shim":"publish"}
+{"c":"npm --loglevel silent publish","shim":"publish"}
+{"c":"pnpm -w publish","shim":"publish"}
+{"c":"pnpm --filter p publish","shim":"publish"}
+{"c":"pnpm -C x deploy","shim":"deploy"}
+{"c":"npm --prefix x run deploy","shim":"deploy"}
+{"c":"npm --prefix x run publish","shim":""}
+{"c":"yarn --cwd x publish","shim":"publish"}
+{"c":"yarn publish --tag next","shim":"publish"}
+{"c":"yarn add x","shim":""}
+{"c":"npx -y vercel@latest deploy","shim":"deploy"}
+{"c":"npx --yes wrangler deploy","shim":"deploy"}
+{"c":"npx -p vercel vercel deploy","shim":"deploy"}
+{"c":"npx -- vercel deploy","shim":"deploy"}
+{"c":"pnpm dlx vercel deploy","shim":"deploy"}
+{"c":"yarn dlx wrangler deploy","shim":"deploy"}
+{"c":"npx vercel ls","shim":""}
+{"c":"npx vitest","shim":""}
+{"c":"npx @scope/pkg vercel deploy","shim":""}
+{"c":"pnpm dlx cowsay deploy","shim":""}
+{"c":"gh pr merge 1 --squash","shim":"merge"}
+{"c":"gh -R a/b pr merge 1","shim":"merge"}
+{"c":"gh --repo a/b pr create","shim":"external_send"}
+{"c":"gh --repo=a/b issue comment 1 -b x","shim":"external_send"}
+{"c":"gh pr -R a/b create","shim":"external_send"}
+{"c":"gh -R a/b release create v1","shim":"publish"}
+{"c":"gh -R a/b pr view 1","shim":""}
+{"c":"gh release list","shim":""}
+{"c":"gh release view v1","shim":""}
+{"c":"security","shim":"credentials"}
+{"c":"security find-generic-password -s x","shim":"credentials"}
+{"c":"git clean -fd","shim":""}
+{"c":"git clean -n","shim":""}
+{"c":"git clean --force","shim":""}
+{"c":"git reset --hard","shim":""}
+{"c":"git reset --soft HEAD~1","shim":""}
+{"c":"git branch -D x","shim":""}
+{"c":"git branch -d x","shim":""}
+{"c":"git branch -m a b","shim":""}
+{"c":"git branch","shim":""}
+{"c":"git checkout -- .","shim":""}
+{"c":"git checkout .","shim":""}
+{"c":"git checkout main","shim":""}
+{"c":"git status","shim":""}
+{"c":"git diff","shim":""}
+{"c":"git config --get a","shim":""}
+{"c":"git config -l","shim":""}
+{"c":"git config user.name x","shim":""}
+{"c":"git rev-parse HEAD","shim":""}
+{"c":"npm install","shim":""}
+{"c":"pnpm test","shim":""}
+{"c":"git -C ~/r push","shim":"push"}
+{"c":"git push origin HEAD:refs/heads/x","shim":"push"}
+{"c":"git status --short","shim":""}
+{"c":"git status --porcelain=v2","shim":""}
+{"c":"git diff --stat HEAD~1","shim":""}
+{"c":"git diff HEAD..main -- safe","shim":""}
+{"c":"git diff ../x","shim":""}
+{"c":"git diff --output=x","shim":""}
+{"c":"git diff --no-index a b","shim":""}
+{"c":"git log --oneline -5","shim":""}
+{"c":"git log -n 5 --format=%h","shim":""}
+{"c":"git show HEAD","shim":""}
+{"c":"git show HEAD:../x","shim":""}
+{"c":"git grep -e foo","shim":""}
+{"c":"git grep -nO./evil.sh x","shim":""}
+{"c":"git ls-files -m","shim":""}
+{"c":"git add -A","shim":""}
+{"c":"git add safe/a.ts","shim":""}
+{"c":"git add .git/config","shim":""}
+{"c":"git commit -F ../x","shim":""}
+{"c":"git rm -r safe/a","shim":""}
+{"c":"git mv safe/a .claude/x","shim":""}
+{"c":"pnpm install --frozen-lockfile","shim":""}
+{"c":"pnpm install","shim":""}
+{"c":"pnpm install x --frozen-lockfile","shim":""}
+{"c":"npm ci","shim":""}
+{"c":"npm ci x","shim":""}
+{"c":"pnpm test --reporter=x","shim":""}
+{"c":"git statusx","shim":""}

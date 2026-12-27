@@ -1,0 +1,173 @@
+/* ================= 设置 → 用量 ================= */
+.usage-top { display: flex; flex-direction: column; gap: var(--s3); }
+.usage-controls { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: var(--s3); }
+.usage-range { margin-left: auto; }
+/* 转满一圈才停，由 usage.tsx 在每圈末尾看请求回没回来。 */
+.usage-refresh[data-turning] .icon { animation: spin var(--usage-spin) var(--ease) infinite; }
+
+.usage-swatch { flex: none; width: var(--dot); height: var(--dot); border-radius: 50%; background: var(--c); }
+.usage-title { color: var(--ink-2); font-size: var(--f-xs); font-weight: 500; }
+.usage-num { font-family: var(--round); font-size: var(--f-num); font-weight: 600; line-height: 1; font-variant-numeric: tabular-nums; letter-spacing: -.01em; white-space: nowrap; }
+
+/* —— 头：左边总数和每家，右边每天的线 —— */
+.usage-head .set-card { display: grid; grid-template-columns: var(--usage-side) minmax(0, 1fr); gap: var(--s6); padding: var(--s5); }
+.usage-sum { display: flex; flex-direction: column; min-width: 0; }
+.usage-big { display: flex; align-items: center; gap: var(--s2); }
+.usage-tag { padding: var(--s05) var(--s15); border-radius: var(--r-chip); background: var(--tint); color: var(--ink-2); font-size: var(--f-2xs); font-weight: 500; }
+.usage-sub { margin-top: var(--s2); color: var(--ink-2); font-size: var(--f-xs); }
+.usage-families { display: flex; flex-direction: column; gap: var(--s25); margin: var(--s4) 0 0; padding: var(--s35) 0 0; border-top: 1px solid var(--line); list-style: none; }
+.usage-family { display: flex; flex-direction: column; gap: var(--s05); }
+.usage-family-line { display: flex; align-items: center; gap: var(--s15); font-size: var(--f-s); }
+.usage-family-name { flex: 0 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-weight: 500; }
+/* 名字和金额先占，几轮几张票挤不下就省略。 */
+.usage-family-count { flex: 1 1 0; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--ink-2); font-size: var(--f-2xs); font-variant-numeric: tabular-nums; }
+.usage-family-num { flex: none; font-family: var(--round); font-weight: 600; font-variant-numeric: tabular-nums; }
+.usage-family-sub { padding-left: calc(var(--dot) + var(--s15)); color: var(--ink-2); font-size: var(--f-xs); font-variant-numeric: tabular-nums; }
+
+.usage-trend { display: flex; flex-direction: column; gap: var(--s3); min-width: 0; }
+/* 右边让出一溜给纵轴的数，横线和提示都只占画图那块。 */
+/* 左边家数多时图跟着拉高，不在下面留空。 */
+.usage-chart { position: relative; flex: 1; display: flex; flex-direction: column; padding-right: var(--usage-axis); }
+.usage-plot { position: relative; flex: 1; min-height: var(--usage-plot); border-radius: var(--r-chip); outline-offset: var(--s1); touch-action: pan-y; }
+.usage-grid { position: absolute; left: 0; right: 0; top: calc(var(--y) * 100%); border-top: 1px solid var(--line); }
+.usage-grid:first-child { border-top-color: var(--line-on); }
+.usage-y {
+  position: absolute; left: 100%; top: 0; padding-left: var(--s2); transform: translateY(-50%);
+  color: var(--ink-2); font-size: var(--f-2xs); line-height: 1; font-variant-numeric: tabular-nums; white-space: nowrap;
+}
+.usage-lines { position: absolute; inset: 0; width: 100%; height: 100%; overflow: visible; animation: usage-draw var(--t-3) var(--ease) both; }
+.usage-line { fill: none; stroke: var(--c); stroke-width: var(--usage-line); stroke-linecap: round; stroke-linejoin: round; }
+.usage-fill-top { stop-color: var(--c); stop-opacity: var(--usage-fill); }
+.usage-fill-end { stop-color: var(--c); stop-opacity: 0; }
+.usage-cursor { position: absolute; top: 0; bottom: 0; left: calc(var(--x) * 100%); width: 1px; background: var(--line-on); pointer-events: none; transition: left var(--t-1) var(--ease); }
+.usage-dot {
+  position: absolute; left: calc(var(--x) * 100%); top: calc(var(--y) * 100%);
+  width: var(--usage-dot); height: var(--usage-dot); margin: calc(var(--usage-dot) / -2) 0 0 calc(var(--usage-dot) / -2);
+  border-radius: 50%; background: var(--c); box-shadow: 0 0 0 var(--usage-gap) var(--set-card); pointer-events: none;
+  transition: left var(--t-1) var(--ease), top var(--t-1) var(--ease);
+}
+/* 横轴只写头、中、尾：头靠左、尾靠右，中间那个居中。 */
+.usage-x { position: relative; height: calc(var(--f-2xs) * var(--lh)); margin-top: var(--s15); color: var(--ink-2); font-size: var(--f-2xs); font-variant-numeric: tabular-nums; }
+.usage-x span { position: absolute; left: calc(var(--x) * 100%); transform: translateX(calc(var(--x) * -100%)); white-space: nowrap; }
+.usage-tip {
+  position: absolute; z-index: 2; top: 0; left: calc(var(--x) * (100% - var(--usage-axis)));
+  display: grid; gap: var(--s05); padding: var(--s15) var(--s25);
+  border-radius: var(--r-control); background: var(--raised); box-shadow: var(--shadow-raised);
+  color: var(--ink-2); font-size: var(--f-2xs); line-height: var(--lh-tight); white-space: nowrap;
+  opacity: 0; transform: translateX(var(--s3)); pointer-events: none;
+  transition: opacity var(--t-1) ease, left var(--t-1) var(--ease);
+}
+.usage-tip[data-on] { opacity: 1; }
+.usage-tip[data-flip] { transform: translateX(calc(-100% - var(--s3))); }
+.usage-tip-row { display: flex; align-items: center; gap: var(--s15); }
+.usage-tip-row b { margin-left: auto; padding-left: var(--s3); color: var(--ink); font-family: var(--round); font-size: var(--f-xs); font-weight: 600; font-variant-numeric: tabular-nums; }
+
+/* —— 合计 —— */
+.usage-stats { display: grid; grid-template-columns: repeat(auto-fit, minmax(calc(var(--s10) * 2.5), 1fr)); gap: var(--s3) var(--s2); margin: 0; padding: var(--s3) var(--s4) var(--s35); }
+.usage-stats dt { color: var(--ink-2); font-size: var(--f-xs); }
+.usage-stats dd { margin: var(--s05) 0 0; font-family: var(--round); font-size: var(--f-l); font-weight: 600; font-variant-numeric: tabular-nums; white-space: nowrap; }
+
+/* —— 钱 / 词元分在哪：一根圆头条切四段，段间留缝，再小的段也有一条缝宽 —— */
+.usage-split .set-card { gap: var(--s35); padding: var(--s4); }
+.usage-split-bar { display: flex; gap: var(--usage-gap); height: var(--usage-split); border-radius: var(--r-full); overflow: hidden; animation: usage-draw var(--t-3) var(--ease) both; }
+.usage-split-bar i { flex: var(--w) 1 0; min-width: var(--usage-gap); background: var(--c); }
+.usage-legend { display: flex; flex-wrap: wrap; gap: var(--s2) var(--s5); margin: 0; padding: 0; list-style: none; color: var(--ink-2); font-size: var(--f-xs); }
+.usage-legend li { display: flex; align-items: center; gap: var(--s15); }
+.usage-legend .usage-swatch { border-radius: var(--usage-gap); }
+.usage-legend b { color: var(--ink); font-family: var(--round); font-weight: 600; font-variant-numeric: tabular-nums; }
+
+/* —— 明细 —— */
+.usage-detail .set-card { padding: var(--s1) var(--s4) var(--s2); }
+.usage-table { width: 100%; border-collapse: collapse; font-size: var(--f-sm); font-variant-numeric: tabular-nums; }
+.usage-table th { padding: var(--s25) 0 var(--s2); color: var(--ink-2); font-size: var(--f-xs); font-weight: 400; text-align: right; }
+.usage-table td { padding: var(--s25) 0; text-align: right; white-space: nowrap; }
+.usage-table :is(th, td) + :is(th, td) { padding-left: var(--s4); }
+.usage-table :is(th, td):is(:first-child, :nth-child(2)) { text-align: left; }
+.usage-table tbody tr { border-top: 1px solid var(--line); }
+.usage-table td:nth-child(n + 3) { font-family: var(--round); font-weight: 500; }
+.usage-rank { width: var(--s6); color: var(--ink-2); font-size: var(--f-xs); }
+/* 名字那栏吃掉剩下的宽，太长就省略。 */
+.usage-name { width: 100%; max-width: 0; }
+.usage-name span { display: block; overflow: hidden; text-overflow: ellipsis; }
+.usage-row-bar {
+  display: block; width: max(calc(var(--w) * 100%), var(--usage-row-bar)); height: var(--usage-row-bar); margin-top: var(--s1);
+  border-radius: var(--r-full); background: var(--c);
+  transform-origin: left; animation: usage-reach var(--t-3) var(--ease) both;
+}
+.usage-more { align-self: flex-start; margin: var(--s1) 0 var(--s1) calc(var(--s2) * -1); }
+
+/* —— 额度：左边名字和还剩多少，右边一根粗条 —— */
+.usage-group-title { display: flex; align-items: center; gap: var(--s15); }
+.usage-quota { display: grid; grid-template-columns: var(--usage-quota-label) minmax(0, 1fr); align-items: center; column-gap: var(--s5); padding: var(--s35) var(--s4); border-radius: var(--r-card); background: var(--set-card); }
+.usage-quota-head { display: flex; flex-direction: column; gap: var(--s05); min-width: 0; }
+.usage-quota-label { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: var(--f-sm); font-weight: 500; }
+.usage-quota-left { display: flex; align-items: baseline; gap: var(--s1); color: var(--ink-2); font-size: var(--f-xs); }
+.usage-quota-left b { color: var(--ink); font-family: var(--round); font-size: var(--f-2xl); font-weight: 600; line-height: var(--lh-tight); font-variant-numeric: tabular-nums; }
+.usage-quota-read { color: var(--ink-2); font-size: var(--f-2xs); }
+/* 整根条铺斜纹（用掉的），实心那段盖在左边（还剩的），中间留一条缝。 */
+.usage-meter {
+  position: relative; height: var(--usage-meter); border-radius: var(--r-control); overflow: hidden;
+  background: repeating-linear-gradient(-45deg, color-mix(in oklab, var(--c) var(--usage-hatch-mix), transparent) 0 calc(var(--usage-hatch) / 2), transparent calc(var(--usage-hatch) / 2) var(--usage-hatch)), var(--tint);
+}
+.usage-meter-left {
+  position: absolute; inset: 0 auto 0 0; width: calc(var(--left) * 100%);
+  border-radius: inherit; background: var(--c); box-shadow: var(--usage-gap) 0 0 var(--set-card);
+  transform-origin: left; animation: usage-reach var(--t-3) var(--ease) both;
+}
+.usage-meter-now { position: absolute; top: 0; bottom: 0; left: calc(var(--now) * 100%); width: var(--usage-tick); margin-left: calc(var(--usage-tick) / -2); background: var(--ink); }
+.usage-meter-pill {
+  position: absolute; top: 50%; right: var(--s1); display: flex; align-items: center; gap: var(--s1);
+  height: calc(var(--usage-meter) - var(--s2)); padding: 0 var(--s2); border-radius: var(--r-full);
+  background: var(--raised); box-shadow: var(--shadow-thumb); color: var(--ink-2);
+  font-size: var(--f-2xs); font-weight: 500; font-variant-numeric: tabular-nums; white-space: nowrap; transform: translateY(-50%);
+}
+.usage-meter-pill .icon { width: var(--s3); height: var(--s3); }
+
+/* 元的上限：和额度卡同一副骨架；圆钮是上限，实心那段是用掉的，拖到最右是不设。 */
+.ruler { grid-template-rows: auto auto; row-gap: var(--s05); }
+.ruler-label { grid-column: 1; font-size: var(--f-sm); font-weight: 500; }
+.ruler-value { grid-column: 1; color: var(--ink); font-family: var(--round); font-size: var(--f-sm); font-weight: 600; font-variant-numeric: tabular-nums; }
+.ruler-used-num { color: var(--ink-2); font-weight: 500; }
+.ruler-of { margin: 0 var(--s1); color: var(--ink-3); font-weight: 400; }
+.ruler[data-over] .ruler-used-num { color: var(--warn); }
+.ruler-note { display: block; color: var(--ink-3); font-family: var(--sans); font-size: var(--f-xs); font-weight: 400; }
+.ruler-track { grid-column: 2; grid-row: 1 / 3; position: relative; height: var(--ruler-thumb); margin-inline: calc(var(--ruler-thumb) / 2); cursor: pointer; touch-action: none; }
+.ruler-rail, .ruler-used { position: absolute; top: 50%; left: calc(var(--ruler-thumb) / -2); height: var(--ruler-track); border-radius: var(--r-full); transform: translateY(-50%); }
+.ruler-rail { right: calc(var(--ruler-thumb) / -2); background: var(--switch-off); }
+.ruler-used { width: calc(var(--used) * 100% + var(--ruler-thumb) / 2); background: var(--brand); transition: width var(--t-2) var(--ease); }
+.ruler[data-over] .ruler-used { background: var(--warn-dot); }
+.ruler-tick {
+  position: absolute; top: 0; left: calc(var(--at) * 100%);
+  width: var(--ruler-thumb); height: var(--ruler-thumb); margin-left: calc(var(--ruler-thumb) / -2);
+  border-radius: 50%; background: var(--knob); box-shadow: var(--shadow-thumb), 0 0 0 .5px var(--line-on);
+  outline-offset: 2px; cursor: grab;
+  transition: left var(--t-2) var(--ease), transform var(--t-1) var(--ease);
+}
+.ruler-tick:active, .ruler[data-live] .ruler-tick { transform: scale(1.12); cursor: grabbing; }
+.ruler[data-live] :is(.ruler-tick, .ruler-used) { transition: none; }
+
+/* —— 一周 —— */
+.week-nav { display: flex; align-items: center; gap: var(--s05); margin-right: calc(var(--s2) * -1); }
+.week-range { margin-right: var(--s1); color: var(--ink-2); font-size: var(--f-xs); font-variant-numeric: tabular-nums; }
+.week-nav .icon-btn { width: var(--h-xs); height: var(--h-xs); }
+.week-prev .icon { transform: rotate(180deg); }
+.week-metrics .set-card { padding: var(--s1) var(--s4); }
+.week-table { width: 100%; border-collapse: collapse; font-size: var(--f-sm); }
+.week-table tr + tr { border-top: 1px solid var(--line); }
+.week-table th { padding: var(--s25) var(--s3) var(--s25) 0; color: var(--ink-2); font-weight: 400; text-align: left; }
+.week-table td { padding: var(--s25) 0; font-family: var(--round); font-weight: 600; font-variant-numeric: tabular-nums; text-align: right; white-space: nowrap; }
+.week-unit { margin-left: var(--s05); color: var(--ink-2); font-family: var(--sans); font-size: var(--f-xs); font-weight: 400; }
+
+/* 进场：线从左往右画出来，条从左长出来；减少动效时 base.css 统一关掉。四周放出一个点的余量，免得裁到线头和点。 */
+@keyframes usage-draw {
+  from { clip-path: inset(calc(var(--usage-dot) * -1) 100% calc(var(--usage-dot) * -1) calc(var(--usage-dot) * -1)); }
+  to { clip-path: inset(calc(var(--usage-dot) * -1)); }
+}
+@keyframes usage-reach { from { transform: scaleX(0); } }
+
+/* 内容区窄了：头和额度卡都改成上下排。 */
+@container (max-width: 560px) {
+  .usage-head .set-card { grid-template-columns: minmax(0, 1fr); }
+  .usage-quota { grid-template-columns: minmax(0, 1fr); row-gap: var(--s25); }
+  .ruler-track { grid-column: 1; grid-row: auto; }
+}

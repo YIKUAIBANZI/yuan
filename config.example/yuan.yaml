@@ -1,0 +1,38 @@
+# yuan.yaml
+agent:
+  name: 元              # 可改（D04）
+  device_id: mac        # v1 云端为 cloud
+# hands.write 里的目录元可写，也可读（工作区本来就可写）
+hands: { write: [] }
+providers: {}
+# 示例：
+#  my-gateway:
+#    base_url: https://example.invalid/v1
+#    api: openai-completions        # 或 anthropic-messages
+#    key: { source: env, name: YUAN_MY_GATEWAY_KEY }
+#    # 或 { source: keychain, service: yuan, account: my-gateway }
+# DeepSeek 示例（填入 providers 和 models 对应位置）：
+#  deepseek:
+#    base_url: https://api.deepseek.com
+#    api: openai-completions
+#    key: {source: keychain, service: yuan, account: deepseek}
+#  router: {provider: deepseek, model: deepseek-flash, thinking: off}
+models:
+  router: null        # { provider: my-gateway, model: <id> }
+  fallback: null
+  consolidate: null
+  # 意图分类（Jev，旁路只记账）：不写这一项就不判。key 默认取钥匙串 service yuan、account jev-key。
+  # intent: { model: jev-1.14.0 }
+report:
+  default_mode: phase   # phase | all_done | mute
+  digest_every_min: 15
+memory:
+  consolidate_idle_min: 30      # D64：当天没整理过、已联网、闲置 ≥ 30 分钟才整理，不按钟点
+  consolidate_daily_max: 1      # D64：每天最多整理一次
+model_rules:
+  fallback_other_vendor: true   # D65：备用档必须换厂商（比较 provider 名和 base_url 主机）
+# proxy: http://127.0.0.1:7890  # Telegram、WhatsApp 走代理；飞书不走
+http:
+  bind: 127.0.0.1
+  port: 7788
+# timezone: Asia/Shanghai      # 不写就跟这台电脑的系统时区走

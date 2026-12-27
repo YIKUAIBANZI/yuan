@@ -1,0 +1,66 @@
+import { mkdirSync } from 'node:fs';
+import { join } from 'node:path';
+import { git } from '../../core/src/workers/worktree.ts';
+import { test, expect } from './fixture.ts';
+import { present } from '../../core/test/helpers.ts';
+
+// 真 HTTP / SQLite / React 菜单到接手票，模型、工人与凭据沿用隔离夹具。
+test('失败行右键和更多共用接手入口，选原工人续做后开接手票并保留链', async ({ page, yuan }) => {
+  const dir = join(yuan.data, 'workspace', 'handover'); mkdirSync(dir, { recursive: true });
+  const from = yuan.tickets.dispatch('integration-takeover', { title: '组合接手测试', goal: '继续原目录', taskDir: dir, worker: 'claude-code', threadId: 'thr-main', nodeId: 'test' });
+  const assignment = present(yuan.tickets.latest(from.id));
+  yuan.ledger.db.prepare("UPDATE assignments SET status='failed',error='测试工人中断' WHERE id=?").run(assignment.id);
+  yuan.tickets.setState(from.id, 'ended', 'failed');
+  yuan.tickets.event(assignment.id, 'stop', { status: 'failed', reason: 'error' });
+  yuan.ledger.db.prepare("UPDATE effects SET status='done' WHERE json_extract(payload,'$.ticketId')=?").run(from.id);
+  await yuan.open(page);
+  const toggle = page.locator('.chat-head button.head-toggle[aria-label="任务"]');
+  if (await toggle.getAttribute('aria-pressed') !== 'true') await toggle.click();
+  const row = page.locator(`[data-panel-item="task:${from.id}"]`);
+  await expect(row).toBeVisible();
+  await row.click({ button: 'right' });
+  const menu = page.getByRole('menu', { name: '任务操作' });
+  await expect(menu.getByRole('menuitem', { name: '重新执行', exact: true })).toHaveCount(1);
+  await page.keyboard.press('Escape');
+  await row.locator('[data-row-task]').click();
+  await page.locator('.thread-head').getByRole('button', { name: '更多任务操作' }).click();
+  await expect(menu.getByRole('menuitem', { name: '重新执行', exact: true })).toHaveCount(1);
+  await page.keyboard.press('Escape');
+  const card = page.locator(`[data-takeover="${from.id}"]`);
+  await expect(card).toContainText('测试工人中断');
+  await expect(card.locator('[data-takeover-worker="claude-code"]')).toBeVisible();
+  const response = page.waitForResponse(r => r.url().endsWith(`/api/tasks/${from.id}/takeover`) && r.request().method() === 'POST');
+  await card.locator('[data-takeover-worker="claude-code"]').click();
+  const result = await response; expect(result.status()).toBe(202);
+  const { ticket_id: next } = await result.json() as { ticket_id: string };
+  expect(next).not.toBe(from.id);
+  expect(yuan.tickets.view(from.id)?.taken_over_by?.id).toBe(next);
+  expect(yuan.tickets.view(next)?.handover).toMatchObject({ from: from.id, worker: 'claude-code', reason: '测试工人中断' });
+  await expect(page.locator('.thread-body')).toContainText('接手');
+  await page.screenshot({ path: test.info().outputPath('takeover.png') });
+});
+
+test('核实未通过不压在输入框上，右栏只报一句，任务页头能标记完成', async ({ page, yuan }) => {
+  const from = yuan.tickets.dispatch('integration-retry', { title: '组合核实测试', goal: '按原标准修复', repo: yuan.repo, worker: 'claude-code', threadId: 'thr-main', nodeId: 'test' });
+  const assignment = present(yuan.tickets.latest(from.id));
+  yuan.ledger.db.prepare("UPDATE assignments SET status='completed' WHERE id=?").run(assignment.id);
+  yuan.ledger.db.prepare("UPDATE sessions SET cwd=?,baseline=?,external_id='fake-session' WHERE id=?").run(yuan.repo, git(yuan.repo, ['rev-parse', 'HEAD']), assignment.session_id);
+  yuan.tickets.setState(from.id, 'running', null);
+  yuan.tickets.setState(from.id, 'waiting_user', null);
+  const id = `completion:${assignment.id}`;
+  const body = { type: 'completion_failed', assignment_id: assignment.id, evidence: { verdict: 'unknown', tamper: ['old.test.ts'], reason: '测试删改来源存疑' } };
+  yuan.ledger.db.prepare('INSERT INTO inbox_items VALUES(?,?,?,?,?,?)').run(id, 'alert', from.id, JSON.stringify(body), 'open', new Date().toISOString());
+  yuan.ledger.db.prepare("UPDATE effects SET status='done' WHERE json_extract(payload,'$.ticketId')=?").run(from.id);
+  await yuan.open(page);
+  const toggle = page.locator('.chat-head button.head-toggle[aria-label="任务"]');
+  if (await toggle.getAttribute('aria-pressed') !== 'true') await toggle.click();
+  await page.locator(`[data-row-task="${from.id}"]`).click();
+  const detail = page.locator(`[data-task-detail="${from.id}"]`);
+  const card = detail.locator(`[data-inbox-id="${id}"]`);
+  await expect(card).toBeVisible();
+  await expect(card.getByRole('button')).toHaveCount(0);
+  await expect(page.locator(`.waiting-card [data-inbox-id="${id}"]`)).toHaveCount(0);
+  const response = page.waitForResponse(r => r.url().endsWith(`/api/privileged/tasks/${from.id}/accepted`) && r.request().method() === 'POST');
+  await detail.locator('.thread-head').getByRole('button', { name: '标记为已完成', exact: true }).click();
+  expect((await response).ok()).toBe(true);
+});

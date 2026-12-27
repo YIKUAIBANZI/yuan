@@ -1,0 +1,125 @@
+<!doctype html>
+<!--
+  元的网页版式。拷一份，换掉 <body> 里的字，用不上的块整块删掉。样式不用改，也不用加。
+  块：header 结论 · .figures 关键数字 · .callout 要主人看的（data-kind="act" 要他动手，不写是提醒）· table 对比 · .bars 横条图
+      .steps 经过或步骤（data-state="bad" 没成，"todo" 没做）· .checks 核对过的（data-open 没核对）· figure 图 · .sources 来源
+  数字列给 th、td 加 class="n"；推荐的那一列或那一行加 class="pick"。
+-->
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>一句话写出结论</title>
+<style>
+:root {
+  color-scheme: light dark;
+  --paper: light-dark(#FCFBFD, #17161C); --card: light-dark(#F5F3F9, #24222C); --line: light-dark(#E3DFEA, rgba(255,255,255,.13));
+  --ink: light-dark(#2B2733, #EFEDF5); --ink-2: light-dark(#65606F, #A7A2B4);
+  --brand: light-dark(#7C83FD, #8E94FF); --brand-ink: light-dark(#5158D6, #B3B7FF); --brand-tint: light-dark(#F0F0FF, #282A45);
+  --warn: light-dark(#A8510F, #F0A46A); --warn-tint: light-dark(#FBF1EA, #362A24);
+  --ok: light-dark(#2F9E6E, #5CC596); --bad: light-dark(#A2352A, #EB9D8A);
+  --sans: -apple-system, BlinkMacSystemFont, 'PingFang SC', 'Hiragino Sans GB', 'Noto Sans SC', 'Microsoft YaHei', sans-serif;
+  --round: ui-rounded, 'SF Pro Rounded', -apple-system, 'PingFang SC', sans-serif;
+  --mono: ui-monospace, 'SF Mono', Menlo, monospace;
+}
+* { box-sizing: border-box; margin: 0; }
+body { background: var(--paper); color: var(--ink); font: 16px/1.75 var(--sans); text-autospace: normal; -webkit-font-smoothing: antialiased; }
+main { max-width: 760px; margin: 0 auto; padding: clamp(32px, 8vw, 80px) 24px 96px; }
+main > * + * { margin-top: 20px; }
+header .meta { color: var(--ink-2); font-size: 13px; }
+h1 { margin-top: 10px; font-size: clamp(26px, 5.2vw, 38px); line-height: 1.28; font-weight: 650; letter-spacing: -.01em; text-wrap: balance; }
+.lead { margin-top: 16px; font-size: 18px; color: var(--ink-2); text-wrap: pretty; }
+main > h2 { margin-top: 52px; font-size: 21px; line-height: 1.4; font-weight: 650; text-wrap: balance; }
+h2 + * { margin-top: 12px; }
+h3 { margin-top: 28px; font-size: 16px; font-weight: 650; }
+a { color: var(--brand-ink); text-underline-offset: 3px; text-decoration-thickness: 1px; }
+strong { font-weight: 650; }
+code { padding: 1px 5px; border-radius: 6px; background: var(--card); font: .88em var(--mono); }
+pre { padding: 14px 18px; border-radius: 14px; background: var(--card); overflow-x: auto; font: 13px/1.65 var(--mono); }
+pre code { padding: 0; background: none; font: inherit; }
+main > ul, main > ol { padding-left: 1.4em; } main > ul li + li, main > ol li + li { margin-top: 6px; } ::marker { color: var(--ink-2); }
+
+.figures { display: grid; grid-template-columns: repeat(auto-fit, minmax(140px, 1fr)); margin-top: 36px; border-block: 1px solid var(--line); }
+.figures > div { padding: 18px 20px 16px 0; } .figures > div + div { padding-left: 20px; border-left: 1px solid var(--line); }
+.figures b { display: block; font: 600 32px/1.15 var(--round); font-variant-numeric: tabular-nums; } .figures b small { margin-left: 3px; font-size: 15px; font-weight: 500; color: var(--ink-2); }
+.figures span { display: block; margin-top: 6px; color: var(--ink-2); font-size: 13px; line-height: 1.5; }
+
+.callout { padding: 16px 20px; border-radius: 16px; background: var(--brand-tint); } .callout > b { display: block; margin-bottom: 2px; color: var(--brand-ink); font-size: 14px; }
+.callout[data-kind="act"] { background: var(--warn-tint); } .callout[data-kind="act"] > b { color: var(--warn); }
+
+.scroll { overflow-x: auto; }
+table { width: 100%; border-collapse: collapse; font-size: 15px; line-height: 1.6; }
+th, td { padding: 11px 16px 11px 0; border-bottom: 1px solid var(--line); text-align: left; vertical-align: top; }
+thead th { color: var(--ink-2); font-size: 13px; font-weight: 500; white-space: nowrap; } tbody th { font-weight: 500; }
+.n { text-align: right; font-variant-numeric: tabular-nums; } th.pick, td.pick { padding-inline: 14px; background: var(--brand-tint); } thead th.pick { color: var(--brand-ink); border-radius: 12px 12px 0 0; } tr.pick > * { background: var(--brand-tint); } table:has(tr.pick) tr > :first-child { padding-left: 14px; }
+
+.bars { display: grid; grid-template-columns: max-content 1fr max-content; gap: 10px 14px; align-items: center; padding: 0; list-style: none; font-size: 15px; }
+main > .bars { padding: 0; } .bars li { display: contents; }
+.bars i { height: 12px; border-radius: 3px 6px 6px 3px; background: light-dark(#D3CDE2, #4A4560); width: calc(var(--v) * 1%); } .bars .pick i { background: var(--brand); } .bars b { font-weight: 600; font-variant-numeric: tabular-nums; }
+
+main > .steps, main > .checks { padding: 0; list-style: none; }
+.steps li { position: relative; padding: 0 0 20px 28px; } main > .steps li + li { margin-top: 0; }
+.steps li::before { content: ''; position: absolute; left: 4px; top: .62em; width: 9px; height: 9px; border-radius: 50%; background: var(--ink); }
+.steps li:not(:last-child)::after { content: ''; position: absolute; left: 8px; top: 1.5em; bottom: -.3em; width: 1px; background: var(--line); }
+.steps li[data-state="bad"]::before { background: var(--bad); } .steps li[data-state="todo"]::before { background: var(--paper); box-shadow: inset 0 0 0 1.5px var(--ink-2); }
+.steps b { display: block; font-weight: 600; } .steps p { color: var(--ink-2); font-size: 15px; } .steps time { float: right; color: var(--ink-2); font-size: 13px; font-variant-numeric: tabular-nums; }
+.checks li { position: relative; padding-left: 28px; } .checks li::before { content: ''; position: absolute; left: 4px; top: .48em; width: 6px; height: 11px; border: solid var(--ok); border-width: 0 2px 2px 0; transform: rotate(42deg); }
+.checks li[data-open] { color: var(--ink-2); } .checks li[data-open]::before { left: 2px; top: .56em; width: 11px; height: 11px; border: 1.5px solid var(--ink-2); border-radius: 50%; transform: none; }
+figure img, figure svg { display: block; width: 100%; height: auto; border-radius: 16px; } figcaption { margin-top: 8px; color: var(--ink-2); font-size: 13px; }
+.sources { padding-left: 1.4em; color: var(--ink-2); font-size: 14px; }
+@media (max-width: 520px) { .figures { grid-template-columns: 1fr 1fr; } .figures > div:nth-child(odd) { padding-left: 0; border-left: 0; } .figures > div:nth-child(n+3) { border-top: 1px solid var(--line); } }
+@media print { main { padding: 0; max-width: none; } .callout, table, figure { break-inside: avoid; } }
+</style>
+</head>
+<body>
+<main>
+  <header>
+    <p class="meta">这份东西是什么 · 2026 年 1 月 1 日</p>
+    <h1>一句话写出结论</h1>
+    <p class="lead">两三句话说清为什么。读到这儿就够做决定。</p>
+  </header>
+
+  <section class="figures">
+    <div><b>4<small>分钟</small></b><span>这个数字是什么</span></div>
+    <div><b>−67<small>%</small></b><span>和什么比</span></div>
+    <div><b>3<small>家</small></b><span>范围有多大</span></div>
+  </section>
+
+  <aside class="callout" data-kind="act"><b>要你定</b>要他定的事，带上建议。</aside>
+
+  <h2>小标题直接写这一节的结论</h2>
+  <p>正文写成句子，一段一个意思。</p>
+  <div class="scroll"><table>
+    <thead><tr><th>对比</th><th class="n">方案甲</th><th class="n pick">方案乙</th></tr></thead>
+    <tbody>
+      <tr><th>每次用时</th><td class="n">12 分钟</td><td class="n pick">4 分钟</td></tr>
+      <tr><th>每月花费</th><td class="n">0 元</td><td class="n pick">30 元</td></tr>
+    </tbody>
+  </table></div>
+
+  <h2>一眼看出谁多谁少时用横条</h2>
+  <ul class="bars">
+    <li class="pick"><span>方案乙</span><i style="--v:92"></i><b>92</b></li>
+    <li><span>方案甲</span><i style="--v:58"></i><b>58</b></li>
+  </ul>
+
+  <h2>有先后的事排成一条线</h2>
+  <ol class="steps">
+    <li><time>10:20</time><b>做成的一步</b><p>补一句细节。</p></li>
+    <li data-state="bad"><time>10:31</time><b>没成的一步</b><p>错在哪。</p></li>
+    <li data-state="todo"><b>还没做的一步</b></li>
+  </ol>
+
+  <aside class="callout"><b>你该知道</b>前提、限制、过期时间。</aside>
+
+  <h2>核对过的</h2>
+  <ul class="checks">
+    <li>怎么核对的，看到了什么</li>
+    <li data-open>没核对的，为什么</li>
+  </ul>
+
+  <h2>来源</h2>
+  <ol class="sources"><li><a href="https://example.com">标题</a>，日期，用了它的哪一点</li></ol>
+</main>
+</body>
+</html>

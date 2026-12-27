@@ -1,0 +1,85 @@
+# 核实分级规则（TECH B11「按改动分级」）。core 读本单基线上的这份：工人改了它不影响本单判级，改它本身判 L4。
+# 每个改动文件从上往下找第一条匹配的规则定级；一条都不匹配的按 L2（比代码默认的 L1 高一级）。
+# 级别：0 只交文档 · 1 小改动 · 2 中改动（加全量单测）· 3 界面（加 e2e 冒烟和截图）· 4 高风险（L2 全套，过了也停下等元 review）。
+# paths 用 glob：* 不跨目录，** 跨目录。
+
+# 非测试、非文档的文件超过这么多个，或改动行数（增+删）超过这么多，就不算小改动，至少 L2。
+small_files: 8
+small_lines: 400
+# 非测试、非文档的改动落在两个以上模块里算跨模块，至少 L2。
+modules: [apps/core, apps/web, apps/mac, packages/shared]
+
+commands:
+  typecheck: pnpm typecheck
+  lint: pnpm lint
+  # 跑引用了这些源文件的测试（vitest 按 import 关系找）；没有一个测试引用到时按「没人测」升到 L2。
+  affected: pnpm vitest related --run --passWithNoTests
+
+# 按改动行的内容判（只看代码文件增删的行，不看测试和文档）：凭据散在渠道、大脑、连接器各处，路径表兜不住。
+# 重放里两张判成 L1 的单都碰了凭据（Chrome 的 cookie 和系统钥匙串、Google 连接器的 OAuth），只按路径就判轻了。
+content:
+  - level: 4
+    why: 凭据相关
+    pattern: 'keychain|钥匙串|cookie|oauth|authorization|bearer|password|密码|secret|credential|凭据|api[_-]?key|access_token|refresh_token|令牌'
+
+rules:
+  - level: 4
+    why: 判级规则本身
+    paths: [verify-levels.yaml]
+  - level: 4
+    why: 数据库迁移
+    paths: [apps/core/migrations/**]
+  - level: 4
+    why: 审批与权限
+    paths: [apps/core/src/ledger/approval-*.ts, apps/core/src/ledger/accept.ts, apps/core/src/policy/**, apps/core/src/settings/policy.ts, apps/core/src/settings/access.ts, apps/core/src/agent/mcp-gate.ts, apps/core/src/agent/hands/**, apps/core/src/workers/permission-policy.ts, apps/core/src/workers/pending-permissions.ts, apps/core/src/workers/sandbox.ts, apps/core/src/workers/srt.ts, apps/core/src/workers/env.ts, apps/core/src/workers/floor-shims.ts, apps/core/src/workers/shims/**]
+  - level: 4
+    why: 推送合并
+    paths: [apps/core/src/ops/push.ts, apps/core/src/ops/secret-scan.ts, apps/core/src/workers/refs-snapshot.ts, apps/core/src/workers/worktree.ts]
+  - level: 4
+    why: 忘掉与删除
+    paths: [apps/core/src/memory/forget.ts, apps/core/src/ledger/redactions.ts, apps/core/src/workers/tmp-cleanup.ts]
+  - level: 4
+    why: 凭据
+    paths: [apps/core/src/secrets.ts, apps/core/src/agent/mcp-oauth.ts, apps/core/src/agent/mcp-browser.ts, apps/core/src/settings/browser.ts, apps/core/src/channels/**/keychain*.ts]
+
+  - level: 2
+    why: 工人、核实与调度核心
+    paths: [apps/core/src/workers/**, apps/core/src/verify/**, apps/core/src/scheduler/**, apps/core/src/pulse/**, apps/core/src/agent/yuan.ts, apps/core/src/agent/run/**, apps/core/src/agent/turns.ts, apps/core/src/agent/plans.ts]
+  - level: 2
+    why: 账本与存储
+    paths: [apps/core/src/ledger/**, apps/core/src/memory/**]
+  - level: 2
+    why: 接口与启动
+    paths: [apps/core/src/http/**, apps/core/src/start.ts, apps/core/src/config.ts]
+  - level: 2
+    why: 公共类型
+    paths: [packages/shared/**]
+  - level: 2
+    why: 构建、依赖与测试配置
+    paths: [package.json, '*/package.json', '**/package.json', pnpm-lock.yaml, pnpm-workspace.yaml, 'tsconfig*.json', '**/tsconfig*.json', vitest.config.ts, eslint.config.js, playwright.config.ts, apps/web/vite.config.ts]
+  - level: 2
+    why: 测试共用件
+    paths: [apps/core/test/helpers.ts, apps/core/test/tmp-root.ts, apps/core/test/fakes/**]
+
+  - level: 3
+    why: 界面
+    paths: [apps/web/src/**, apps/web/*.html, apps/web/public/**]
+    e2e: [apps/web/e2e/board.spec.ts, apps/web/e2e/chat-send.spec.ts]
+  - level: 3
+    why: e2e 测试与夹具
+    paths: [apps/web/e2e/**]
+    e2e: [apps/web/e2e/board.spec.ts]
+
+  - level: 1
+    why: core 其余代码
+    paths: [apps/core/src/**]
+  - level: 1
+    why: 单测
+    paths: [apps/*/test/**, packages/*/test/**]
+  - level: 1
+    why: 评测、验收脚本与出厂配置
+    paths: [eval/**, apps/core/scripts/**, apps/core/accept/**, apps/core/bin/**, config.example/**]
+
+  - level: 0
+    why: 文档
+    paths: [docs/**, '*.md', '**/*.md', '**/*.mdx', '**/*.markdown']

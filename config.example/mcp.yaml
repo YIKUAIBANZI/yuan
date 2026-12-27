@@ -1,0 +1,20 @@
+# MCP 服务。放进 <数据目录>/config/mcp.yaml；看板「设置 → 外部工具」上的增、删、断、连、拖工具都写回这里，开头这段注释会留着。
+# 本机的服务（stdio）写 command、args、env；子进程只拿到 PATH、HOME、LANG 和这里写的 env，拿不到 core 的任何密钥。
+# 远程的服务写 url、headers：先试 Streamable HTTP，不行退 SSE。
+# ask：这台服务里每次都要先问你的工具（往外发、花钱的不用写，本来就先问）。off: true：你断开了，启动时不连。
+# 工具在元这边叫 mcp__<服务名>__<工具名>，服务名只用字母、数字、下划线、短横线；返回内容一律当数据。
+#
+# servers:
+#   filesystem:
+#     command: npx
+#     args: ["-y", "@modelcontextprotocol/server-filesystem", "/Users/你/Documents"]
+#   notes:
+#     command: /usr/local/bin/notes-mcp
+#     env:
+#       NOTES_TOKEN: 只给这个服务的值
+#     ask: [rename_note]
+#   notion:
+#     url: https://mcp.notion.com/mcp
+#     headers:
+#       Authorization: Bearer 只给这个服务的令牌
+#     off: true
