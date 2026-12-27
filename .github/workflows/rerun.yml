@@ -1,0 +1,27 @@
+name: rerun
+on:
+  workflow_run:
+    workflows: [check]
+    types: [completed]
+
+permissions:
+  actions: write
+
+# macOS 机器排不上时 GitHub 把那个 job 判成 cancelled，一步没跑，整次就红了。只有这一种情况替它再排；
+# 测试真红的不重跑。这里不取代码，只调接口。
+jobs:
+  requeue:
+    if: github.event.workflow_run.conclusion != 'success' && github.event.workflow_run.run_attempt < 6
+    runs-on: ubuntu-latest
+    env:
+      GH_TOKEN: ${{ github.token }}
+      GH_REPO: ${{ github.repository }}
+      RUN: ${{ github.event.workflow_run.id }}
+    steps:
+      - run: |
+          for job in $(gh api "repos/$GH_REPO/actions/runs/$RUN/jobs" --paginate --jq '.jobs[] | select(.conclusion == "cancelled" and (.steps | length) == 0) | .id'); do
+            if gh api "repos/$GH_REPO/check-runs/$job/annotations" --jq '.[].message' | grep -q 'not acquired by Runner'; then
+              gh api -X POST "repos/$GH_REPO/actions/jobs/$job/rerun"
+              exit 0
+            fi
+          done

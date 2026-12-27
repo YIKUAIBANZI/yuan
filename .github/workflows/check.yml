@@ -1,30 +1,70 @@
 name: check
 on:
   push:
+    branches: [main]
   pull_request:
 
-# 用 macOS：元是 Mac 应用，srt 沙盒、剪贴板和转写助手的测试在别的系统上整组跳过，ubuntu 绿了也说明不了这些。
+# 同一个 PR 又推了新的，旧的那次不用跑完；main 上每个提交都跑完。
+concurrency:
+  group: check-${{ github.event.pull_request.number || github.sha }}
+  cancel-in-progress: true
+
+permissions:
+  contents: read
+
 jobs:
-  check:
+  # 单测留在 macOS：元是 Mac 应用，srt 沙盒、剪贴板和转写助手的测试在别的系统上整组跳过，ubuntu 绿了也说明不了这些。
+  # 只占一台：GitHub 的 macOS 机器常常不够，排 15 分钟分不到就整个判红（rerun.yml 会再排）。
+  unit:
     runs-on: macos-latest
-    timeout-minutes: 60
+    timeout-minutes: 45
     steps:
-      - uses: actions/checkout@v4
-      - uses: pnpm/action-setup@v4
-      - uses: actions/setup-node@v4
+      - uses: actions/checkout@v7
+      - uses: pnpm/action-setup@v6
+      - uses: actions/setup-node@v7
         with:
           node-version: 25
           cache: pnpm
       # 忘记流程的测试要 git filter-repo 和 rg，推送的测试要 gitleaks，缺了会跳过或红。
       - run: brew install git-filter-repo ripgrep gitleaks
       - run: pnpm install --frozen-lockfile
+      - run: pnpm test
+
+  static:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v7
+      - uses: pnpm/action-setup@v6
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 25
+          cache: pnpm
+      - run: pnpm install --frozen-lockfile
       - run: pnpm typecheck
       - run: pnpm lint
-      - run: pnpm test
-      - run: pnpm exec playwright install chromium
-      - run: pnpm e2e
-      - uses: actions/upload-artifact@v4
+
+  # 看板的测试跑在 ubuntu：Mac 接口和钥匙串在这里都是替身。每台内部还是一条一条跑，和本机一样。
+  e2e:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    strategy:
+      fail-fast: false
+      matrix:
+        shard: [1, 2, 3, 4]
+    steps:
+      - uses: actions/checkout@v7
+      - uses: pnpm/action-setup@v6
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 25
+          cache: pnpm
+      - run: pnpm install --frozen-lockfile
+      - run: pnpm exec playwright install --with-deps chromium
+      - run: pnpm --filter @yuan/web build
+      - run: pnpm exec playwright test --shard=${{ matrix.shard }}/4
+      - uses: actions/upload-artifact@v7
         if: failure()
         with:
-          name: test-results
+          name: test-results-${{ matrix.shard }}
           path: test-results

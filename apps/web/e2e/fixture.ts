@@ -198,7 +198,8 @@ export const test = base.extend<{ yuan: Yuan; workerScene: string; brainScene: B
         try{await close();}catch(error){failures.push(error);}
       }
       try{if(ledger){for(const row of ledger.db.prepare('SELECT id FROM tickets').all() as {id:string}[])removeTicketTmp(row.id);ledger.close();}}catch(error){failures.push(error);}
-      try{rmSync(root,{recursive:true,force:true});}catch(error){failures.push(error);}
+      // 刚关掉的子进程可能还在写最后几个文件，删到一半目录又不空了：隔一会儿再删。
+      try{rmSync(root,{recursive:true,force:true,maxRetries:5,retryDelay:200});}catch(error){failures.push(error);}
     }
     if(failures.length)throw new AggregateError(failures,'E2E场景或临时服务失败');
   },
