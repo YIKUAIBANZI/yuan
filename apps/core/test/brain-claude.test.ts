@@ -271,19 +271,19 @@ describe('前台提速：不变段只给一次、默认快档、预热', () => {
     f.input.pending = [{ id, role: 'user', text: id, at: 3, seq: top + 2 }]; f.input.turnId = turnId;
   };
   it('连接器接上或断开，工具名变了：换进程重拉清单，接回原会话只补增量；只改描述不换', async () => {
-    const f = fixture('models-mcp'); await f.brain.startTurn(f.input).done;
+    const f = fixture('models-mcp'); expect((await f.brain.startTurn(f.input).done).status).toBe('finished');
     const lists = () => f.logs().flatMap((l) => {
       const m = l.stdin ? JSON.parse(l.stdin) as { response?: { request_id: string; response: { mcp_response: { result: { tools: { name: string }[] } } } } } : undefined;
       return m?.response?.request_id === 'req-2' ? [m.response.response.mcp_response.result.tools.map((t) => t.name)] : [];
     });
     const session = required(f.store.get('web')).session_id;
-    next(f, 'u2', 't2'); f.input.tools = [{ ...echo, description: '回声·工人手上 3 件' }]; await f.brain.startTurn(f.input).done;
+    next(f, 'u2', 't2'); f.input.tools = [{ ...echo, description: '回声·工人手上 3 件' }]; expect((await f.brain.startTurn(f.input).done).status).toBe('finished');
     expect(f.logs().filter((l) => l.argv)).toHaveLength(1);
-    next(f, 'u3', 't3'); f.input.tools = [echo, { ...echo, name: 'mcp__amap__route' }]; await f.brain.startTurn(f.input).done;
+    next(f, 'u3', 't3'); f.input.tools = [echo, { ...echo, name: 'mcp__amap__route' }]; expect((await f.brain.startTurn(f.input).done).status).toBe('finished');
     const boots = f.logs().filter((l) => l.argv); expect(boots).toHaveLength(2);
     expect(required(boots[1]).argv).toEqual(expect.arrayContaining(['--resume', session]));
     expect(required(userLines(f.logs()).at(-1)?.message).content).not.toContain('第一轮独有');
-    next(f, 'u4', 't4'); f.input.tools = [echo]; await f.brain.startTurn(f.input).done;
+    next(f, 'u4', 't4'); f.input.tools = [echo]; expect((await f.brain.startTurn(f.input).done).status).toBe('finished');
     expect(lists()).toEqual([['echo'], ['echo', 'mcp__amap__route'], ['echo']]);
   });
   it('不变段进启动参数的系统提示，用户消息只带记忆块和现场', async () => {

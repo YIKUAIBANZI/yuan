@@ -17,6 +17,8 @@ export function testConfig(dataDir: string, baseUrl: string) {
   initDataDir(dataDir);
   const file = join(dataDir, 'config/yuan.yaml');
   const config = loadConfig(file);
+  // 测试中的日期和流水都按 +08:00 构造，不能继承 CI/宿主机的时区。
+  config.timezone = 'Asia/Shanghai';
   config.providers.local = { base_url: baseUrl, api: 'openai-completions', key: { source: 'env', name: 'YUAN_TEST_KEY' } };
   config.models.router = { provider: 'local', model: 'deepseek-flash', thinking: 'off' };
   // 三家搜索都指向关着的端口、key 走没设的环境变量，测试永远碰不到钥匙串和真网络。

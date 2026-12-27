@@ -26,7 +26,7 @@ it('lane 假时钟三个 tick 只整理一次；按配置时区取当天成功�
   await vi.advanceTimersByTimeAsync(60_000); expect(f.fake.requests).toHaveLength(1);
 });
 it('tick 未完成时后续 tick 共用一次工作；stop 等待退出，不让 SQLite 提前关闭', async () => {
-  const f = memoryFixture(); f.writer.user('中文'); vi.useFakeTimers(); vi.setSystemTime(now);
+  vi.useFakeTimers(); vi.setSystemTime(ready.lastEventAt); const f = memoryFixture(); f.writer.user('中文'); vi.setSystemTime(now);
   let release: (ready: boolean) => void = () => {}; const probe = new Promise<boolean>(resolve => { release = resolve; }); const online = vi.fn(() => probe);
   f.fake.plan.push({ text: '{"actions":[]}' }); const lane = startLane({ ...f, env: { YUAN_TEST_KEY: 'fake' }, online });
   const first = lane.tick(); const next = lane.tick(); expect(first).toBe(next); expect(online).toHaveBeenCalledTimes(1);
