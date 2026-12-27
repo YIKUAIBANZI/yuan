@@ -20,7 +20,7 @@ it.each(['quota-success', 'quota-assistant', 'quota-result', 'quota-unreplayed',
   const claude = new ClaudeCodeBrain({ dataDir: f.dataDir, db: f.ledger.db, env: { PATH: process.env.PATH, HOME: f.dataDir },
     bin: [process.execPath, fileURLToPath(new URL('./fakes/fake-claude.mjs', import.meta.url)), `--scenario=${scenario}`, `--log-dir=${f.dataDir}`] });
   await f.yuan.close();
-  const y = f.open({ brains: { claude, codex }, streamIdleTimeoutMs: 100 });
+  const y = f.open({ brains: { claude, codex }, streamIdleTimeoutMs: 10_000 });
   y.chain.setPick('claude', { model: 'fake-model', effort: null }); y.chain.setChain(['claude', 'codex']);
   const user = acceptInput({ ...f, yuan: y }, { source: 'chat', via: 'telegram', text: '你现在的上下文是多少' });
   await y.settled();

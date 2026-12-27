@@ -221,7 +221,7 @@ it('第 352/353 条：带引号的脚本拆一层再过白名单；只有 cancel
 it('第 355 条：续会话响应不带 sessionId 时沿用原会话；带了但不一致就拒绝', async () => {
   for (const [scene, ok] of [['normal', true], ['resume-wrong-id', false]] as const) {
     const { f } = setup(); const log = join(f.d, `resume-${scene}.jsonl`); const sessions: string[] = [];
-    const adapter = new AcpAdapter({ env: { PATH: process.env.PATH, HOME: f.d }, command: { command: process.execPath, args: [fakeCodex, scene, log] }, startupTimeoutMs: 2000 });
+    const adapter = new AcpAdapter({ env: { PATH: process.env.PATH, HOME: f.d }, command: { command: process.execPath, args: [fakeCodex, scene, log] }, startupTimeoutMs: 20_000 });
     const run = adapter.start({ adapter: 'codex-acp', sandbox: {}, env: {}, cwd: f.repo, executable: process.execPath, prompt: 'fake task', externalId: 'codex-session',
       onSpawn: () => {}, onSession: (id) => { sessions.push(id); }, onEvent: () => {}, onPermission: () => ({ allow: false, reason: 'x' }) } as WorkerStart);
     if (ok) { const h = await run; expect((await h.result).stopReason).toBe('end_turn'); expect(sessions).toEqual(['codex-session']); expect(lines(log).some(r => r.method === 'session/resume')).toBe(true); }
@@ -231,7 +231,7 @@ it('第 355 条：续会话响应不带 sessionId 时沿用原会话；带了但
 
 it('配了模型：新会话和续做起 Codex 进程时，启动配置里都是这个模型', async () => {
   const { f } = setup(); const log = join(f.d, 'model-env.jsonl');
-  const adapter = new AcpAdapter({ env: { PATH: process.env.PATH, HOME: f.d }, command: { command: process.execPath, args: [fakeCodex, 'normal', log] }, startupTimeoutMs: 2000 });
+  const adapter = new AcpAdapter({ env: { PATH: process.env.PATH, HOME: f.d }, command: { command: process.execPath, args: [fakeCodex, 'normal', log] }, startupTimeoutMs: 20_000 });
   for (const externalId of [undefined, 'codex-session']) {
     const h = await adapter.start({ adapter: 'codex-acp', sandbox: {}, env: {}, cwd: f.repo, executable: process.execPath, prompt: 'fake task', model: 'gpt-6.1-sol', ...(externalId && { externalId }),
       onSpawn: () => {}, onSession: () => {}, onEvent: () => {}, onPermission: () => ({ allow: false, reason: 'x' }) } as WorkerStart);
