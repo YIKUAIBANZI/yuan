@@ -1,7 +1,7 @@
 // 元照别人写的存技能：话下面一张卡，点「学」才生效，卡收成一行，技能出现在设置「技能 → 在用」。真 core + 假模型。
 import type { Page } from '@playwright/test';
 import { test, expect } from './fixture.ts';
-import { openSettings, sectionOf } from './shared.ts';
+import { closeSettings, openSettings, sectionOf } from './shared.ts';
 
 const URL = 'https://example.test/post/42';
 const NAME = '拆解选题';
@@ -17,6 +17,11 @@ test('照文章存的技能：卡上有正文和出处；点「学」卡收成�
     { text: '我照这篇存了个技能，你看看。' },
   );
   await yuan.open(page);
+  // 这里不测沙盒，先关掉：Linux 的沙盒不许读家目录，CI 的仓库就在家目录里，它自己的辅助程序也读不到。
+  await openSettings(page, 'access');
+  await sectionOf(page, 'access').locator('#access-sandbox').click();
+  await expect(sectionOf(page, 'access').locator('#access-sandbox')).toHaveAttribute('aria-checked', 'false');
+  await closeSettings(page);
   await yuan.send(page, `照 ${URL} 存成技能`);
   await expect(log(page)).toContainText('你看看');
   const open = card(page, 'open');

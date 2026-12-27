@@ -15,9 +15,14 @@ permissions:
 jobs:
   # 单测留在 macOS：元是 Mac 应用，srt 沙盒、剪贴板和转写助手的测试在别的系统上整组跳过，ubuntu 绿了也说明不了这些。
   # 用 Intel 的：ARM 那批机器常常不够，排 15 分钟分不到就整个判红（rerun.yml 会再排）。
+  # Intel 的 GitHub 2027 年停，到时换回 macos-latest。
   unit:
     runs-on: macos-26-intel
     timeout-minutes: 45
+    strategy:
+      fail-fast: false
+      matrix:
+        shard: [1, 2]
     steps:
       - uses: actions/checkout@v7
       - uses: pnpm/action-setup@v6
@@ -26,9 +31,24 @@ jobs:
           node-version: 25
           cache: pnpm
       # 忘记流程的测试要 git filter-repo 和 rg，推送的测试要 gitleaks，缺了会跳过或红。
-      - run: brew install git-filter-repo ripgrep gitleaks
+      # brew 不再给 Intel 出编好的包，rg 和 gitleaks 装一次要现场编译四十多分钟，直接拿官方编好的。
+      - run: |
+          brew install git-filter-repo
+          cd "$RUNNER_TEMP" && mkdir tools
+          curl -fsSLO --retry 3 https://github.com/BurntSushi/ripgrep/releases/download/16.0.0/ripgrep-16.0.0-x86_64-apple-darwin.tar.gz
+          curl -fsSLO --retry 3 https://github.com/gitleaks/gitleaks/releases/download/v8.30.1/gitleaks_8.30.1_darwin_x64.tar.gz
+          shasum -a 256 -c <<'SUMS'
+          aa9183b0e0bfac03c5818895ad18b75001c402d230063898abfe5a58cd413caa  ripgrep-16.0.0-x86_64-apple-darwin.tar.gz
+          dfe101a4db2255fc85120ac7f3d25e4342c3c20cf749f2c20a18081af1952709  gitleaks_8.30.1_darwin_x64.tar.gz
+          SUMS
+          tar xzf ripgrep-*.tar.gz --strip-components 1 -C tools
+          tar xzf gitleaks_*.tar.gz -C tools gitleaks
+          sudo install -m 755 tools/rg tools/gitleaks /usr/local/bin/
+          rg --version && gitleaks version && git filter-repo --version
+        env:
+          HOMEBREW_NO_AUTO_UPDATE: 1
       - run: pnpm install --frozen-lockfile
-      - run: pnpm test
+      - run: pnpm exec vitest run --shard=${{ matrix.shard }}/2
 
   static:
     runs-on: ubuntu-latest
@@ -59,11 +79,8 @@ jobs:
         with:
           node-version: 25
           cache: pnpm
-      # 命令沙盒在 Linux 上靠 bwrap 和 socat；ubuntu 默认不许普通用户建命名空间，bwrap 起不来。记忆搜索要 rg，忘记流程要 filter-repo。
-      - run: |
-          sudo apt-get update -q
-          sudo apt-get install -yq bubblewrap socat ripgrep git-filter-repo
-          sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0
+      # 删除记忆要用 rg 搜、用 filter-repo 擦。
+      - run: sudo apt-get update -q && sudo apt-get install -yq ripgrep git-filter-repo
       - run: pnpm install --frozen-lockfile
       - run: pnpm exec playwright install --with-deps chromium
       - run: pnpm --filter @yuan/web build
