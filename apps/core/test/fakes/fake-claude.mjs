@@ -45,12 +45,16 @@ const say = (value) => { start(); text(value); end(); };
 const request = (id, method, params = {}) => send({ type: 'control_request', request_id: 'req-' + id,
   request: { subtype: 'mcp_message', server_name: 'yuan', message: { jsonrpc: '2.0', id, method, params } } });
 const SAYS = { 'says-401': '验签不过回 401，不要跳到 /login', 'says-ratelimit': '调用方要处理 rate limit 的情况', 'says-noconv': '报错 No conversation found 是说会话没了' };
-let users = 0; let initId;
-const models = () => send({ type: 'control_response', response: { subtype: 'success', request_id: initId,
+let users = 0; let initId; let initialized = false;
+const models = () => {
+  send({ type: 'control_response', response: { subtype: 'success', request_id: initId,
   response: { models: logDir && existsSync(join(logDir, 'models.json')) ? JSON.parse(readFileSync(join(logDir, 'models.json'), 'utf8')) : scenario === 'three-models'
     ? ['opus', 'sonnet', 'haiku'].map((value) => ({ value, displayName: value[0].toUpperCase() + value.slice(1), supportsEffort: true, supportedEffortLevels: ['low', 'medium', 'high'] }))
     : [{ value: 'fake-model', displayName: '假模型', supportsEffort: true, supportedEffortLevels: ['low', 'high'] },
       { value: 'simple', displayName: '简单', supportsEffort: false }] } } });
+  initialized = true;
+  const next = queued.shift(); if (next) turn(next);
+};
 const lines = createInterface({ input: process.stdin });
 lines.on('line', (line) => {
   log({ stdin: line });
@@ -67,7 +71,8 @@ lines.on('line', (line) => {
     if (scenario === 'hang') return;
     end(); result(); if (scenario === 'stop') setTimeout(() => process.exit(0), 10);
   } else if (m.type === 'user') {
-    if (busy) queued.push(m); else turn(m);
+    // 初始化期间来的话先排队：MCP 清单回来了才开始模型轮。
+    if (!initialized || busy) queued.push(m); else turn(m);
   } else if (m.type === 'control_response') {
     if (scenario === 'models-mcp' && m.response.request_id === 'req-2') models();
     if (m.response.request_id === 'req-4') {

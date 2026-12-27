@@ -185,11 +185,20 @@ it('做完的单让它接着做：票结束时本票临时目录已清，子 age
 const usageOf = (total: number) => ({ prompt_tokens: total - 10, completion_tokens: 10, total_tokens: total });
 const messagesOf = (body: string) => (JSON.parse(body) as { messages: { role: string; content: unknown }[] }).messages;
 
+// 每份约 45 KB（ASCII 约 11k token），两份才超过保留窗口。用真实 Read 工具，
+// 不依赖 macOS/Linux 的 seq、xargs 或 shell 输出截断行为。
+function longResults(cwd: string) {
+  for (const [path, marker] of [['old.txt', '老结果'], ['new.txt', '新结果']] as const) {
+    writeFileSync(join(cwd, path), marker + '\n' + ('x'.repeat(99) + '\n').repeat(450));
+  }
+  return [tool('Read', { path: 'old.txt' }), tool('Read', { path: 'new.txt' })] as const;
+}
+
 it('长活：历史快满时折成摘要接着做，交代的话原样还在，折过以后不会每次都再折', async () => {
   const { d, input } = direct();
+  const [old, recent] = longResults(input({}).cwd);
   const { llm, apiModel } = await fakeModel([
-    { ...tool('Bash', { command: 'seq 1 12000 | xargs -n 20; echo 老结果' }) },
-    { ...tool('Bash', { command: 'seq 1 12000 | xargs -n 20; echo 新结果' }), usage: usageOf(110_000) },
+    old, { ...recent, usage: usageOf(110_000) },
     { text: '摘要：第一步做完了，还差第二步' },
     { ...tool('Bash', { command: 'echo 再做一步' }), usage: usageOf(30_000) },
     { text: '都做完了', usage: usageOf(31_000) },
@@ -212,7 +221,7 @@ it('服务商说超长：折一次接着做，不当成做不下去', async () =
   const { d, input } = direct();
   const tooLong = 'data: {"error":{"message":"This model\'s maximum context length is 32000 tokens. However, your messages resulted in 40000 tokens."}}\n\n';
   const { llm, apiModel } = await fakeModel([
-    tool('Bash', { command: 'seq 1 12000 | xargs -n 20; echo 老结果' }), tool('Bash', { command: 'seq 1 12000 | xargs -n 20; echo 新结果' }),
+    ...longResults(input({}).cwd),
     { rawSSE: tooLong }, { text: '摘要：第一步做完了' }, { text: '接上了' },
   ]);
   const adapter = new AcpAdapter({ env: { PATH: process.env.PATH, HOME: d }, dataDir: d, apiModel, startupTimeoutMs: 30000 });

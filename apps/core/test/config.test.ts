@@ -6,6 +6,7 @@ import { dump, load } from 'js-yaml';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { ConfigError, configSchema, loadConfig } from '../src/config.ts';
 import { resolveDataDir } from '../src/paths.ts';
+import { testConfig } from './helpers.ts';
 
 const templatePath = fileURLToPath(new URL('../../../config.example/yuan.yaml', import.meta.url));
 let home: string;
@@ -37,6 +38,12 @@ function expectInvalid(value: unknown, field: string) {
 }
 
 describe('config', () => {
+  it('测试夹具显式保存上海时区，不继承系统时区', () => {
+    const dataDir = join(home, 'data');
+    const config = testConfig(dataDir, 'http://127.0.0.1:9');
+    expect(config.timezone).toBe('Asia/Shanghai');
+    expect(loadConfig(join(dataDir, 'config/yuan.yaml')).timezone).toBe('Asia/Shanghai');
+  });
   it('旧配置里的 idle_note_min 照常加载', () => {
     const old = validConfig() as { memory: Record<string, unknown> }; old.memory.idle_note_min = 10;
     writeFileSync(file, dump(old));
