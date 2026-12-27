@@ -59,10 +59,16 @@ test('大卡关的时候内容留到退场结束：Esc 那一刻还开着、带 
   await yuan.open(page);
   await page.keyboard.press(mod(','));
   await expect(page.locator('#settings')).toBeVisible();
+  // 按之前就盯着：机器慢时按完再问，退场已经走完了。
+  const watch = await page.evaluateHandle(() => {
+    const d = document.getElementById('settings') as HTMLDialogElement;
+    return { closing: new Promise<{ open: boolean; kids: number }>(ok => {
+      new MutationObserver((_, o) => { if (!d.hasAttribute('data-closing')) return; o.disconnect(); ok({ open: d.open, kids: d.childElementCount }); }).observe(d, { attributes: true });
+    }) };
+  });
   await page.keyboard.press('Escape');
-  const now = await page.evaluate(() => { const d = document.getElementById('settings') as HTMLDialogElement; return { open: d.open, closing: d.hasAttribute('data-closing'), kids: d.childElementCount }; });
+  const now = await watch.evaluate(w => w.closing);
   expect(now.open).toBe(true);
-  expect(now.closing).toBe(true);
   expect(now.kids).toBeGreaterThan(0);
   await expect.poll(() => page.evaluate(() => { const d = document.getElementById('settings') as HTMLDialogElement; return [d.open, d.hasAttribute('data-closing')]; })).toEqual([false, false]);
 });

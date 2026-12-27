@@ -14,9 +14,9 @@ permissions:
 
 jobs:
   # 单测留在 macOS：元是 Mac 应用，srt 沙盒、剪贴板和转写助手的测试在别的系统上整组跳过，ubuntu 绿了也说明不了这些。
-  # 只占一台：GitHub 的 macOS 机器常常不够，排 15 分钟分不到就整个判红（rerun.yml 会再排）。
+  # 用 Intel 的：ARM 那批机器常常不够，排 15 分钟分不到就整个判红（rerun.yml 会再排）。
   unit:
-    runs-on: macos-latest
+    runs-on: macos-26-intel
     timeout-minutes: 45
     steps:
       - uses: actions/checkout@v7
@@ -59,6 +59,11 @@ jobs:
         with:
           node-version: 25
           cache: pnpm
+      # 命令沙盒在 Linux 上靠 bwrap 和 socat；ubuntu 默认不许普通用户建命名空间，bwrap 起不来。记忆搜索要 rg，忘记流程要 filter-repo。
+      - run: |
+          sudo apt-get update -q
+          sudo apt-get install -yq bubblewrap socat ripgrep git-filter-repo
+          sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0
       - run: pnpm install --frozen-lockfile
       - run: pnpm exec playwright install --with-deps chromium
       - run: pnpm --filter @yuan/web build

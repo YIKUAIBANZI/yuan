@@ -32,16 +32,21 @@ export function TaskPanelMenu({ anchor, actions, close }: { anchor: MenuAnchor; 
   const leaving = useRef(0);
   // 焦点当场还回去，样子淡出完再拆：连着点下一处不用等它。
   const fade = () => {
+    window.clearTimeout(leaving.current);
     const shown = [menu.current, sub.current].filter(el => el !== null);
     if (!shown[0]?.animate || window.matchMedia('(prefers-reduced-motion: reduce)').matches) { close(); return; }
     for (const el of shown) { el.style.pointerEvents = 'none'; el.inert = true; el.animate({ opacity: 0 }, { duration: OUT_MS, easing: 'ease-out', fill: 'forwards' }); }
     leaving.current = window.setTimeout(close, OUT_MS);
   };
   const dismiss = () => { fade(); anchor.trigger.focus({ preventScroll: true }); };
+  // 淡出到一半又在同一行右键：接着用，不让上一次的收尾把它拆了。只认又点了一次；
+  // 动作做完任务状态变了、菜单项跟着增减，那不算，不然菜单会留在原地挡着这一行。
+  useLayoutEffect(() => {
+    const el = menu.current; if (!el || !leaving.current) return;
+    window.clearTimeout(leaving.current); leaving.current = 0; el.inert = false; el.style.pointerEvents = ''; for (const a of el.getAnimations?.() ?? []) a.cancel(); setOpen(null);
+  }, [anchor]);
   useLayoutEffect(() => {
     const el = menu.current; if (!el) return;
-    // 淡出到一半又在同一行右键：接着用，不让上一次的收尾把它拆了。
-    if (leaving.current) { window.clearTimeout(leaving.current); leaving.current = 0; el.inert = false; el.style.pointerEvents = ''; for (const a of el.getAnimations?.() ?? []) a.cancel(); setOpen(null); }
     // 量布局尺寸：弹出动画从缩小开始，getBoundingClientRect 量到的偏小，贴边时会出屏。
     const x = Math.max(EDGE, Math.min(anchor.x, window.innerWidth - el.offsetWidth - EDGE)); const y = Math.max(EDGE, Math.min(anchor.y, window.innerHeight - el.offsetHeight - EDGE));
     el.style.left = `${x}px`; el.style.top = `${y}px`;
