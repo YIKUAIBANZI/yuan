@@ -13,7 +13,7 @@ permissions:
   contents: read
 
 jobs:
-  # 单测留在 macOS：元是 Mac 应用，srt 沙盒、剪贴板和转写助手的测试在别的系统上整组跳过，ubuntu 绿了也说明不了这些。
+  # 单测留在 macOS：元是 Mac 应用，srt 沙盒的测试在别的系统上整组跳过，ubuntu 绿了也说明不了这些。
   # 用 Intel 的：ARM 那批机器常常不够，排 15 分钟分不到就整个判红（rerun.yml 会再排）。
   # Intel 的 GitHub 2027 年停，到时换回 macos-latest。
   unit:
@@ -22,7 +22,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        shard: [1, 2]
+        shard: [1, 2, 3]
     steps:
       - uses: actions/checkout@v7
       - uses: pnpm/action-setup@v6
@@ -48,7 +48,12 @@ jobs:
         env:
           HOMEBREW_NO_AUTO_UPDATE: 1
       - run: pnpm install --frozen-lockfile
-      - run: pnpm exec vitest run --shard=${{ matrix.shard }}/2
+      # 直接跑 Swift 的三个在 Intel 上跑不了（本机听写引擎出错，电脑助手那个挂住），归 native.yml。
+      - run: >-
+          pnpm exec vitest run --shard=${{ matrix.shard }}/3
+          --exclude apps/core/test/speech-native.test.ts
+          --exclude apps/core/test/channels-transcribe.test.ts
+          --exclude apps/core/test/computer-helper.test.ts
 
   static:
     runs-on: ubuntu-latest

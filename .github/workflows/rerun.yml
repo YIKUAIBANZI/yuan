@@ -1,13 +1,13 @@
 name: rerun
 on:
   workflow_run:
-    workflows: [check]
+    workflows: [check, native]
     types: [completed]
 
 permissions:
   actions: write
 
-# macOS 机器排不上时 GitHub 把那个 job 判成 cancelled，一步没跑，整次就红了。只有这一种情况替它再排；
+# ARM 的 macOS 机器排不上时 GitHub 把那个 job 判成 cancelled，一步没跑，整次就红了。只有这一种情况替它再排；
 # 测试真红的不重跑。这里不取代码，只调接口。
 jobs:
   requeue:

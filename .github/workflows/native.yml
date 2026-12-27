@@ -1,0 +1,37 @@
+name: native
+# 直接跑 Swift 的测试（听写、语音条转写、电脑助手）只能上 ARM 的 macOS。那批机器常常不够，所以只在相关的代码动了才跑。
+on:
+  push:
+    branches: [main]
+    paths: &paths
+      - '**/*.swift'
+      - apps/mac/**
+      - apps/core/src/channels/transcribe.ts
+      - apps/core/test/speech-native.test.ts
+      - apps/core/test/channels-transcribe.test.ts
+      - apps/core/test/computer-helper.test.ts
+      - apps/core/test/fixtures/voice-zh.ogg
+      - .github/workflows/native.yml
+  pull_request:
+    paths: *paths
+
+concurrency:
+  group: native-${{ github.event.pull_request.number || github.sha }}
+  cancel-in-progress: true
+
+permissions:
+  contents: read
+
+jobs:
+  native:
+    runs-on: macos-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v7
+      - uses: pnpm/action-setup@v6
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 25
+          cache: pnpm
+      - run: pnpm install --frozen-lockfile
+      - run: pnpm exec vitest run apps/core/test/speech-native.test.ts apps/core/test/channels-transcribe.test.ts apps/core/test/computer-helper.test.ts
