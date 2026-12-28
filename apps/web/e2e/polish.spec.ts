@@ -59,10 +59,16 @@ test('大卡关的时候内容留到退场结束：Esc 那一刻还开着、带 
   await yuan.open(page);
   await page.keyboard.press(mod(','));
   await expect(page.locator('#settings')).toBeVisible();
+  // 按之前就盯着：机器慢时按完再问，退场已经走完了。
+  const watch = await page.evaluateHandle(() => {
+    const d = document.getElementById('settings') as HTMLDialogElement;
+    return { closing: new Promise<{ open: boolean; kids: number }>(ok => {
+      new MutationObserver((_, o) => { if (!d.hasAttribute('data-closing')) return; o.disconnect(); ok({ open: d.open, kids: d.childElementCount }); }).observe(d, { attributes: true });
+    }) };
+  });
   await page.keyboard.press('Escape');
-  const now = await page.evaluate(() => { const d = document.getElementById('settings') as HTMLDialogElement; return { open: d.open, closing: d.hasAttribute('data-closing'), kids: d.childElementCount }; });
+  const now = await watch.evaluate(w => w.closing);
   expect(now.open).toBe(true);
-  expect(now.closing).toBe(true);
   expect(now.kids).toBeGreaterThan(0);
   await expect.poll(() => page.evaluate(() => { const d = document.getElementById('settings') as HTMLDialogElement; return [d.open, d.hasAttribute('data-closing')]; })).toEqual([false, false]);
 });
@@ -331,17 +337,21 @@ for (const [name, close, label] of [
   test(`${name}开合时对话列宽会变，挂 data-moving、停稳后摘掉`, async ({ page, yuan }) => {
     test.setTimeout(180_000);
     await openLongChat(page, yuan);
-    const frames = () => page.evaluate(() => new Promise<boolean[]>(done => {
+    // 点之前就开始记：机器慢时点完再记，动画已经走完了。记到挂上又摘掉为止。
+    const frames = () => page.evaluateHandle(() => {
       const b = document.querySelector('.chat-column') as HTMLElement;
       const out: boolean[] = [];
-      const tick = () => { out.push(b.hasAttribute('data-moving')); if (out.length < 40) requestAnimationFrame(tick); else done(out); };
-      requestAnimationFrame(tick);
-    }));
+      const done = new Promise<boolean[]>(ok => {
+        const tick = () => { out.push(b.hasAttribute('data-moving')); if (out.includes(true) && !out.at(-1)) ok(out); else requestAnimationFrame(tick); };
+        requestAnimationFrame(tick);
+      });
+      return { done };
+    });
     const run = async (click: () => Promise<void>) => {
+      const watch = await frames();
       await click();
-      const out = await frames();
-      expect(out.filter(Boolean).length, `data-moving 为真的帧数 ${out.filter(Boolean).length}/40`).toBeGreaterThan(3);
-      expect(out.at(-1)).toBe(false);
+      const out = await watch.evaluate(w => w.done);
+      expect(out.filter(Boolean).length, 'data-moving 为真的帧数').toBeGreaterThan(3);
     };
     await run(() => page.getByRole('button', { name: close, exact: true }).click());
     await settle(page);

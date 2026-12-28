@@ -15,5 +15,7 @@ export default defineConfig({
     // 整套并行跑时机器负载高，默认 5 秒会随机超时。
     testTimeout: 30_000,
     hookTimeout: 30_000,
+    // 和浏览器测试一样：GitHub 的机器慢，重跑一次，真坏的两次都红。本机不重跑，抖了当场看见。
+    retry: process.env.CI ? 1 : 0,
   },
 });

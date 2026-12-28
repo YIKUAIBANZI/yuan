@@ -25,7 +25,9 @@ const headModelRadios = async (page: Page) => {
   await openOrder(page);
   return headModels(page).getByRole('radio');
 };
-const bin = { 'darwin-aarch64': { cmd: './fake-bin-agent' }, 'darwin-x86_64': { cmd: './fake-bin-agent' } };
+/** 登记处按平台给安装包；CI 的看板测试跑在 ubuntu。 */
+const everywhere = <T>(target: T) => Object.fromEntries(['darwin-aarch64', 'darwin-x86_64', 'linux-aarch64', 'linux-x86_64'].map(p => [p, target]));
+const bin = everywhere({ cmd: './fake-bin-agent' });
 const entries = (version: string) => [
   { id: 'fake-npx', name: 'Fake Npx', version, description: '命令来自 npx 的测试 agent', distribution: { npx: { package: '@fake/npx-agent' } } },
   { id: 'fake-bin', name: 'Fake Binary', version: '0.3.0', description: '只有二进制的测试 agent', distribution: { binary: bin } },
@@ -256,8 +258,8 @@ test.describe('添加页', () => {
       yuan.downloads.set(archive, bytes);
       const target = { archive, cmd: './pack-agent', sha256: createHash('sha256').update(bytes).digest('hex') };
       yuan.registry.agents = [
-        { id: 'pack-ok', name: 'Pack Ok', version: '1.2.0', description: '只给安装包、带校验值', distribution: { binary: { 'darwin-aarch64': target, 'darwin-x86_64': target } } },
-        { id: 'pack-bare', name: 'Pack Bare', version: '1.0.0', description: '只给安装包、没校验值', distribution: { binary: { 'darwin-aarch64': { ...target, sha256: undefined }, 'darwin-x86_64': { ...target, sha256: undefined } } } },
+        { id: 'pack-ok', name: 'Pack Ok', version: '1.2.0', description: '只给安装包、带校验值', distribution: { binary: everywhere(target) } },
+        { id: 'pack-bare', name: 'Pack Bare', version: '1.0.0', description: '只给安装包、没校验值', distribution: { binary: everywhere({ ...target, sha256: undefined }) } },
       ];
       await yuan.open(page);
       await openModels(page);
@@ -280,7 +282,7 @@ test.describe('添加页', () => {
       const target = { archive, cmd: './agy_acp_server.par', sha256: createHash('sha256').update(bytes).digest('hex') };
       yuan.registry.agents = [
         { id: 'antigravity-acp', name: 'Google Antigravity', version: '1.5.2', description: 'Google AI coding agent',
-          distribution: { binary: { 'darwin-aarch64': target, 'darwin-x86_64': target } } },
+          distribution: { binary: everywhere(target) } },
       ];
       await yuan.open(page);
       await openModels(page);

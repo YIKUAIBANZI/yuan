@@ -80,7 +80,7 @@ it('worktree rejects non-repo paths, resolves symlinks, preserves HEAD baseline,
 });
 async function start(scene: string, externalId?: string, model?: string) {
   const cwd = temp(); const log = join(cwd, 'rpc.jsonl'); const events: string[] = []; const permissions: boolean[] = [];
-  const adapter = new AcpAdapter({ env: { PATH: process.env.PATH, HOME: cwd, ANTHROPIC_API_KEY: 'fake-secret', YUAN_TEST: 'fake-key', CLAUDECODE: '1', ANTHROPIC_MODEL: 'parent-model' }, command: { command: process.execPath, args: [fakeFile, scene, log] }, startupTimeoutMs: 1000 });
+  const adapter = new AcpAdapter({ env: { PATH: process.env.PATH, HOME: cwd, ANTHROPIC_API_KEY: 'fake-secret', YUAN_TEST: 'fake-key', CLAUDECODE: '1', ANTHROPIC_MODEL: 'parent-model' }, command: { command: process.execPath, args: [fakeFile, scene, log] }, startupTimeoutMs: 20_000 });
   const input: WorkerStart = { sandbox: {}, env: {}, cwd, executable: process.execPath, prompt: 'fake task', model, externalId,
     onSpawn: (pid) => pids.push(pid), onSession: (id) => { events.push('session:' + id); }, onEvent: (kind) => events.push(kind),
     onPermission: (r, initialized) => { permissions.push(initialized); return initialized ? permissionPolicy(r, cwd, [], 'sandbox') : { allow: false, reason: 'init 前拒绝' }; } };

@@ -16,7 +16,7 @@ for (const width of [1360,390,320]) test('随记与待办 · 聊天和面板 '+w
   await click('转为待办');
   await pane.getByLabel('待办内容').fill('验证蓝牙断连恢复');
   await pane.getByRole('button',{name:/^截止日期/}).click();
-  await pane.getByRole('group',{name:'常用日期'}).getByRole('button',{name:'一周后',exact:true}).click();
+  await pane.getByRole('group',{name:'常用日期'}).getByRole('button',{name:/^(?:下周一|一周后)$/}).last().click(); // 周一那天两个是同一天，只留「下周一」
   await pane.getByRole('button',{name:/^提醒/}).click();
   await click('明天 09:00');
   await click('保存');

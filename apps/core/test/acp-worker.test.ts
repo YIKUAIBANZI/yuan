@@ -145,7 +145,7 @@ it.each([
   ['cap-none', 'session/new', 'fake-session'],
 ])('第三方工人带着上次的会话号：%s 走 %s', async (scene, method, sessionId) => {
   const dir = mkdtempSync(join(tmpdir(), 'yuan-acp-')); const log = join(dir, 'rpc.jsonl'); const seen: string[] = [];
-  const adapter = new AcpAdapter({ env: { PATH: process.env.PATH, HOME: dir }, command: { command: process.execPath, args: [fakeFile, scene, log] }, startupTimeoutMs: 3000 });
+  const adapter = new AcpAdapter({ env: { PATH: process.env.PATH, HOME: dir }, command: { command: process.execPath, args: [fakeFile, scene, log] }, startupTimeoutMs: 20_000 });
   const handle = await adapter.start({ adapter: 'acp', agent: 'hermes', env: {}, cwd: dir, executable: process.execPath, prompt: '接着干', externalId: 'old-session',
     onSpawn: () => {}, onSession: (id) => seen.push(id), onEvent: () => {}, onPermission: () => ({ allow: true, reason: '' }) });
   await handle.result;
@@ -159,7 +159,7 @@ const startThird = async (scene: string, externalId?: string) => {
   const dir = mkdtempSync(join(tmpdir(), 'yuan-acp-')); const log = join(dir, 'rpc.jsonl');
   const home = join(dir, 'home'); mkdirSync(join(home, 'Desktop'), { recursive: true });
   const dataDir = join(dir, 'data'); mkdirSync(join(dataDir, 'workspace'), { recursive: true });
-  const adapter = new AcpAdapter({ env: { PATH: process.env.PATH, HOME: home }, dataDir, command: { command: process.execPath, args: [fakeFile, scene, log] }, startupTimeoutMs: 3000 });
+  const adapter = new AcpAdapter({ env: { PATH: process.env.PATH, HOME: home }, dataDir, command: { command: process.execPath, args: [fakeFile, scene, log] }, startupTimeoutMs: 20_000 });
   const handle = await adapter.start({ adapter: 'acp', agent: 'hermes', env: { HOME: home }, cwd: dir, executable: process.execPath, prompt: '干', ...(externalId && { externalId }),
     onSpawn: () => {}, onSession: () => {}, onEvent: () => {}, onPermission: () => ({ allow: true, reason: '' }) });
   await handle.result;

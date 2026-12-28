@@ -1,4 +1,5 @@
 import { bridgePath, reviewNext } from '../../core/src/agent-bridge/desk.ts';
+import { present } from '../../core/test/helpers.ts';
 import { openMailbox } from '../../core/src/agent-bridge/mailbox.ts';
 import { test, expect } from './fixture.ts';
 
@@ -26,9 +27,9 @@ test('直接留言按联系人隔离，元拟任务经本人确认才可领取',
     await chat.getByRole('button', { name: '存入本机' }).click();
     await expect(chat.getByText('这里是给 Muse 的留言')).toBeVisible();
     const muse = db.bind('muse');
-    const item = db.history('muse')[0];
-    if (!item) throw new Error('未收到留言');
-    const message_id = item.message_id;
+    // 正文先在输入框里就看得到，存进信箱要晚一点。
+    await expect.poll(() => db.history('muse')).toHaveLength(1);
+    const { message_id } = present(db.history('muse')[0]);
     const { lease_id } = muse.claim({ message_id, idempotency_key: 'a' });
     muse.update({ message_id, lease_id, idempotency_key: 'b', text: '这是本地模拟回复', status: 'done' });
     await expect(chat.getByText('这是本地模拟回复')).toBeVisible();
