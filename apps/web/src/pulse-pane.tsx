@@ -6,6 +6,7 @@ import { Avatar } from './avatar.tsx';
 import { Icon } from './icon.tsx';
 import { dailyLine, pastText } from './schedule-text.ts';
 import { useNow } from './schedules-pane.tsx';
+import { ThreadBody } from './thread-body.tsx';
 
 /** 元的每小时一拍，或者 bot 的每天一眼：右上角开关，最近几次一行一条，现在看一眼，底下跟它说。 */
 export function PulseDetail({ pulse, bot, backLabel, timezone, onEnable, onLook, onBack, onTask, onJump, onSay }: {
@@ -55,7 +56,7 @@ export function PulseDetail({ pulse, bot, backLabel, timezone, onEnable, onLook,
       </div>
       <button type="button" className="switch" role="switch" aria-checked={enabled} aria-label={enabled ? '已开启' : '已关闭'} onClick={toggle} />
     </header>
-    <div className="thread-body">
+    <ThreadBody>
       {error && <p className="form-error" role="alert">{error}</p>}
       <section className="ws-group" aria-label="最近">
         <div className="label-row">
@@ -65,7 +66,7 @@ export function PulseDetail({ pulse, bot, backLabel, timezone, onEnable, onLook,
         {pulse.runs.length === 0 ? <p className="card-note">暂无</p>
           : <ul className="ws-rows">{pulse.runs.map(run => <li key={run.id}><RunRow run={run} now={now} timezone={timezone} onTask={onTask} onJump={onJump} /></li>)}</ul>}
       </section>
-    </div>
+    </ThreadBody>
     <form className="bar thread-input" onSubmit={submit}>
       <input className="bar-input" aria-label={talk} placeholder={talk} value={say} maxLength={MAX_TEXT_LENGTH} onChange={event => setSay(event.target.value)} />
       {say.trim() !== '' && <button className="bar-go" type="submit" aria-label="发送" title="发送"><Icon name="send" /></button>}

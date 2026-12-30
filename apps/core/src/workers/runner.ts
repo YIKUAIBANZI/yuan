@@ -8,7 +8,7 @@ import { executeApproval } from './run/approvals.ts';
 import { cancel } from './run/cancel.ts';
 import type { Evidence } from './run/completion-gate.ts';
 import { effectFailed, notifyAlert, rejectPermission } from './run/effects.ts';
-import { report, switchable } from './run/report.ts';
+import { canSwitchTo, report } from './run/report.ts';
 import { start } from './run/start.ts';
 import { RunnerState, type RunnerOptions } from './run/state.ts';
 import { sendSteer } from './run/steer.ts';
@@ -52,8 +52,8 @@ export class WorkerRunner {
     this.options.wakeEffects(); this.options.wakeRouter();
     return ids;
   }
-  /** 重启对账时换人用：这个工人此刻还派不派得出去。 */
-  canSwitch = (worker: string): boolean => switchable(this.run, '').includes(worker);
+  /** 重启对账时换人用。 */
+  canSwitch = (worker: string): boolean => canSwitchTo(this.run, worker);
   report = (assignmentId: string, text: string, lastMessage?: string, eventKey?: string, evidence?: Evidence, unmarkedQuestion?: boolean): void => {
     report(this.run, assignmentId, text, lastMessage, eventKey, evidence, unmarkedQuestion);
   };

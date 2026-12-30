@@ -43,7 +43,7 @@ export async function sendSteer(run: RunnerState, ticketId: string): Promise<str
     return '任务已结束';
   }
   // 已排着一轮（首次开工退避中、催促、恢复或上一句补充）时捎进这一轮：同一会话不能并发两轮，首次开工也还没有 external_id。
-  if (a.status === 'queued' && db.prepare("SELECT 1 FROM effects WHERE kind IN ('start_assignment','resume') AND status='pending' AND json_extract(payload,'$.assignmentId')=?").get(a.id)) {
+  if (['queued', 'starting'].includes(a.status) && db.prepare("SELECT 1 FROM effects WHERE kind IN ('start_assignment','resume') AND status='pending' AND json_extract(payload,'$.assignmentId')=?").get(a.id)) {
     db.prepare("UPDATE steers SET assignment_id=? WHERE ticket_id=? AND status='recorded'").run(a.id, ticketId);
     return '补充等待新回合';
   }
@@ -86,14 +86,24 @@ export async function sendSteer(run: RunnerState, ticketId: string): Promise<str
     if (!result || !['cancelled', 'end_turn'].includes(result.stopReason)) {
       await handle.kill();
       await run.finishing.get(a.id);
-      failSteers(run, ticketId, result ? '工人未确认 cancelled' : '取消超时，工人未确认停止');
-      return '未转交';
+      if (run.closing)
+        return 'core 正在退出，等待恢复';
+      // 真没等到它停下：工人没了，没人会再推这张票，交给主人。收尾时才停稳、或被主人按了停止暂停的，照下面走。
+      // 进程组已经杀净，这一轮算结束；留着 unknown 的话，批准的动作一直等它停，也换不了人。
+      if (t.assignment(a.id).status === 'unknown') {
+        db.prepare("UPDATE assignments SET status='completed' WHERE id=?").run(a.id);
+        t.setState(ticketId, 'waiting_user', null);
+        failSteers(run, ticketId, result ? '工人未确认 cancelled' : '取消超时，工人未确认停止');
+        return '未转交';
+      }
     }
     await run.finishing.get(a.id);
     // end_turn 与 cancel 竞争时，真实回执且适配器已退出进程：按回合已结束走 resume，不伪造 cancelled。
   }
   else if (['running', 'starting', 'unknown'].includes(a.status)) {
     if (!(run.options.confirmExit ?? confirmProcessExit)(a, true)) {
+      // 杀不掉也没人会再推它，交给主人；轮次留在 unknown，免得旧工人还活着就换人或执行批准的动作。
+      t.setState(ticketId, 'waiting_user', null);
       failSteers(run, ticketId, '无法确认旧工人退出，未续跑');
       return '未转交';
     }

@@ -10,8 +10,9 @@ export function HandoffCard({ eventId, handoff, task, items, from, fresh }: {
   eventId: string; handoff: Handoff; task: TaskView | undefined; items: InboxItem[]; from: string; fresh: boolean;
 }) {
   const status = task && statusOf(task, items);
+  const peer = handoff.kind === 'ticket' ? undefined : handoff.from;
   const head = <header className="handoff-head">
-    <YuanAvatar state="idle" size="row" animated={false} />
+    {peer ? <Avatar name={peer} size="row" /> : <YuanAvatar state="idle" size="row" animated={false} />}
     <span className="handoff-from">{handoff.kind === 'ticket' ? `${from}交来` : handoff.kind === 'ask' ? `${handoff.from}问` : `${handoff.from ?? from}答`}</span>
     {handoff.kind === 'ticket' && status && <span className="handoff-state" data-tone={status.tone}>{status.text}</span>}
   </header>;

@@ -4,11 +4,12 @@ import { evidenceTools } from './agent-bridge/evidence.ts';
 import { mountBridge, reviewNext } from './agent-bridge/desk.ts';
 import { Timers } from './timers.ts';
 import { TaskPanel } from './ledger/task-panel.ts';
-import { execFileSync } from 'node:child_process';
+import { execFile } from 'node:child_process';
 import { closeSync, constants, existsSync, fstatSync, fsyncSync, openSync, readFileSync, renameSync, statSync, unlinkSync, writeFileSync, writeSync } from 'node:fs';
 import { homedir } from 'node:os';
 import { fileURLToPath } from 'node:url';
 import { join } from 'node:path';
+import { setImmediate as nextTurn } from 'node:timers/promises';
 import { serve } from '@hono/node-server';
 import type { ServerType } from '@hono/node-server';
 import { loadConfig, loadYamlConfig, watchdogSchema } from './config.ts';
@@ -96,6 +97,7 @@ import { createSender, wireTyping } from './channels/sender.ts';
 import { createTelegram } from './channels/telegram.ts';
 import { createFeishu } from './channels/feishu.ts';
 import { createWeixin } from './channels/weixin.ts';
+import { createWhatsapp } from './channels/whatsapp.ts';
 import { mountChannels, type ChannelApis } from './http/channels.ts';
 import { mountAgentPage } from './http/agent-page.ts';
 import { skillsOverview, syncSkillReleases } from './agent/skills.ts';
@@ -111,6 +113,7 @@ import type { WorkersRegistry } from './workers/registry.ts';
 import { mountFolders } from './http/folders.ts';
 import { originTools } from './agent/tools/origins.ts';
 import { settingTools } from './agent/tools/settings.ts';
+import { deepseekBalance } from './agent/brain/balance.ts';
 import { quotaTools } from './agent/tools/quota.ts';
 import { mountSettings } from './settings/http.ts';
 import { startKeepAwake } from './settings/mac.ts';
@@ -118,7 +121,7 @@ import { applySettings, getPermissionPolicy, getSetting, type Live } from './set
 import { fakeMac, type MacPort } from './settings/mac-port.ts';
 import { realFolders } from './settings/folder-pick.ts';
 import { realPower } from './settings/mac-power.ts';
-import { realChrome } from './settings/mac-chrome.ts';
+import { realBrowser, realChrome } from './settings/mac-chrome.ts';
 import { BrainPermits } from './agent/brain/permits.ts';
 import { agentDirs, bundledCodex, findIn, loadAgents, makeAgent, scanAgents } from './agent/brain/catalog.ts';
 import { agentRegistry, fetchIcon, fetchRegistry, iconStore } from './agent/brain/registry.ts';
@@ -129,7 +132,7 @@ import type { BrainProvider } from './agent/brain/types.ts';
 import type { BrainId } from '@yuan/shared';
 
 // WhatsApp 靠 baileys，它的依赖 libsignal 是 GPL，装给别人的包里不带；没有它就没有这个渠道。
-const whatsapp = existsSync(new URL('../node_modules/baileys', import.meta.url)) ? await import('./channels/whatsapp.ts') : null;
+const hasWhatsapp = existsSync(new URL('../node_modules/baileys', import.meta.url));
 
 export function takeLock(dataDir: string): () => void {
   const file = join(dataDir, 'run/core.lock');
@@ -154,6 +157,12 @@ export function takeLock(dataDir: string): () => void {
     catch (error) { if (!(error instanceof Error && 'code' in error && error.code === 'ENOENT')) throw error; }
   };
 }
+
+/** 主人全局的 git 署名；没配、没装 git 就是空的。同一项写了几遍时和 git 一样认最后一个。 */
+const globalGitUser = (env: NodeJS.ProcessEnv) => new Promise<Map<string, string>>((done) => {
+  execFile('git', ['config', '--global', '-z', '--get-regexp', '^user\\.(name|email)$'], { env, encoding: 'utf8', timeout: 10000 }, (_error, stdout) =>
+    done(new Map(stdout.split('\0').map((line) => { const [key = '', ...value] = line.split('\n'); return [key, value.join('\n').trim()]; }))));
+});
 
 type CoreOptions = {
   dataDir: string; env: NodeJS.ProcessEnv; runSecurity?: RunSecurity; retryDelaysMs?: number[];
@@ -184,12 +193,18 @@ type CoreOptions = {
   /** 连接器的令牌存哪、目录用哪张；测试和看板 e2e 传内存替身和假目录，不给就是真钥匙串和 CATALOG。 */
   mcpSecrets?: BlobStore;
   mcpCatalog?: CatalogEntry[];
+  /** 问登录的是哪个邮箱的地址；换了目录不给就不问。 */
+  mcpProfileUrl?: string;
   /** core 自带的连接器；只有真入口（yuan start）给，不给就一个都不起。给的是函数：自带的要按账本里的设置判。 */
   mcpBuiltins?: (ledger: Ledger) => Builtin[];
   /** 浏览器页的登录窗口，和自带浏览器的闸门是同一个；只有真入口给。 */
   browserWindow?: BrowserWindow;
   /** 主人自己的 Chrome：扩展从 core 的端口连进来；只有真入口给。 */
   chrome?: ChromeDesk;
+  /** 从元.app 点的网页登录完了，把它叫回前台；只有真入口给。 */
+  front?: () => void;
+  /** 搜连接器用的 MCP 登记处；测试和看板 e2e 给假的，不给就是官方那个。 */
+  mcpRegistry?: string;
   /** 设置里碰这台 Mac 的口子（开机自启、不休眠、选文件夹）；测试和看板 e2e 传假的，Vitest 下默认就是假的。 */
   mac?: MacPort;
   /** 每日指标汇总、额度到点续做用的钟，和每日汇总的检查间隔；测试传假钟、调短间隔。 */
@@ -265,6 +280,8 @@ export async function createCore(options: CoreOptions): Promise<{ port: number; 
   })();
   try {
     clearPairCode(dataDir);
+    // 起 git 要几十毫秒，和下面开账本、对流水同时走。
+    const gitUser = globalGitUser(env);
     ensureV1Layout(dataDir);
     // 迁移前先备份；备份没做成就不升级账本，启动失败要大声（不带着没备份的升级继续跑）。
     ledger = new Ledger(dataDir, { beforeMigrate: (db) => {
@@ -278,7 +295,7 @@ export async function createCore(options: CoreOptions): Promise<{ port: number; 
     // 主人在设置里改过的值盖过 yaml：要赶在任何人读配置之前。
     const live: Live = { config, workers, watchdog: watchdogConfig };
     applySettings(ledger, live);
-    const mac = options.mac ?? (process.env.VITEST ? fakeMac() : { folders: realFolders(env), power: realPower({ dataDir, env }), chrome: realChrome });
+    const mac = options.mac ?? (process.env.VITEST ? fakeMac() : { folders: realFolders(env), power: realPower({ dataDir, env }), chrome: realChrome, browser: realBrowser });
     const activeLedgerForBeat = ledger;
     const pruned = pruneLogs(dataDir, config.timezone);
     if (pruned.removed.length || pruned.errors.length) logMemory(dataDir, config.timezone, { type: 'log_cleanup', removed: pruned.removed, errors: pruned.errors });
@@ -313,13 +330,13 @@ export async function createCore(options: CoreOptions): Promise<{ port: number; 
     syncSkillReleases(ledger, dataDir);
     if (!isLoopback(config.http.bind)) throw new Error('M1 只允许监听回环地址');
     // 假设：全局身份读不到时，用明确的本地工人身份，不猜 Banz 的身份。
-    const globalGit = (key: string, fallback: string) => { try { return execFileSync('git',['config','--global',key],{ env, encoding: 'utf8', stdio: ['ignore','pipe','ignore'], timeout: 10000 }).trim() || fallback; } catch { return fallback; } };
-    const identity = { name: globalGit('user.name','YUAN Worker'), email: globalGit('user.email','yuan-worker@localhost') };
+    const git = await gitUser;
+    const identity = { name: git.get('user.name') || 'YUAN Worker', email: git.get('user.email') || 'yuan-worker@localhost' };
     const permits = new BrainPermits(ledger, { onChange: () => hub.publish({ type: 'brain.changed', data: {} }) });
     permits.expireStale();
     const policy = () => live.policy ?? getPermissionPolicy(activeLedger);
     runner = new WorkerRunner({ config, runSecurity, identity, ledger, dataDir, workers, env, adapter: options.workerAdapter ?? new AcpAdapter({ env, dataDir, command: options.workerCommand, apiModel: async (id) => yuan ? yuan.apiModel(id) : null }),
-      emit: (event) => { hub.publish(event); yuan?.refreshStatus(); }, wakeRouter: () => { queueMicrotask(() => yuan?.report(Date.now())); }, wakeEffects: () => { queueMicrotask(() => dispatcher?.kick()); }, workerEvent: () => watchdog?.runOnce(), cancelGraceMs: options.cancelGraceMs, externalTools: () => mcp, apiModels: () => yuan?.apiModels() ?? [], approve: permits.approve, policy });
+      emit: (event) => { hub.publish(event); yuan?.refreshStatus(); }, wakeRouter: () => { queueMicrotask(() => yuan?.report(Date.now())); }, wakeEffects: () => { queueMicrotask(() => dispatcher?.kick()); }, workerEvent: () => watchdog?.runOnce(), cancelGraceMs: options.cancelGraceMs, externalTools: () => mcp, apiModels: () => yuan?.apiModels() ?? [], catalogs: () => yuan?.catalogs, approve: permits.approve, policy });
     const activeRunner = runner;
     // 推送只由 core 执行（ADR-040）；测试可能已注册假执行器，不覆盖。
     if (!executorFor('push')) registerApprovalExecutor('push', createPushExecutor({ workers: () => workers }));
@@ -330,8 +347,8 @@ export async function createCore(options: CoreOptions): Promise<{ port: number; 
         () => createTelegram({ env, ...(runSecurity && { runSecurity }), proxy: config.proxy }),
         () => createFeishu({ env, ...(runSecurity && { runSecurity }) }),
         () => createWeixin(),
-        ...(whatsapp ? [() => whatsapp.createWhatsapp({ proxy: config.proxy })] : []),
-      ]), missing: whatsapp ? [] : ['whatsapp'] });
+        ...(hasWhatsapp ? [() => createWhatsapp({ proxy: config.proxy })] : []),
+      ]), missing: hasWhatsapp ? [] : ['whatsapp'] });
     const sendToChannel = createSender({ ledger, manager: activeChannels, emit: (event) => hub.publish(event), log });
     dispatcher = new EffectDispatcher({ ledger, execute: async (effect) => {
         // 看板先开、外部工具后到：派活和执行批准的动作要等它们，不然工人少带工具。
@@ -352,9 +369,11 @@ export async function createCore(options: CoreOptions): Promise<{ port: number; 
     // 回调地址按实际监听的端口取；绑端口之前（启动时连已授权的服务）退回配置的端口。
     let bound = 0;
     mcp = openMcp({ dataDir, env, log: (entry) => logMemory(dataDir, config.timezone, { type: 'mcp', ...entry }), approve: permits.approve,
+      openUrl: (url) => mac.browser.open(url),
       callbackUrl: () => `http://localhost:${bound || (options.port ?? config.http.port)}${OAUTH_CALLBACK_PATH}`,
       changed: () => hub.publish({ type: 'settings.changed', data: { key: 'mcp' } }),
       ...(options.mcpSecrets && { secrets: options.mcpSecrets }), ...(options.mcpCatalog && { catalog: options.mcpCatalog }),
+      ...(options.mcpProfileUrl && { profileUrl: options.mcpProfileUrl }),
       builtins: options.mcpBuiltins?.(ledger) ?? [] });
     const activeMcp = mcp;
     const brainOptions = { dataDir, db: ledger.db, env, approve: permits.approve, policy };
@@ -434,7 +453,7 @@ export async function createCore(options: CoreOptions): Promise<{ port: number; 
       emit: (event) => hub.publish(event), workers: () => workers, catalogs: activeYuan.catalogs,
       wakeEffects: () => dispatcher?.kick(), ...commandExtras,
     };
-    const mailTransport=transport(activeMcp);
+    const mailTransport=transport(activeMcp,dataDir,text=>logMemory(dataDir,config.timezone,{type:'bridge',text}));
     let recoverMail=true;
     timers.start('bridge_mail', { everyMs: 5000, unref: true,
       run: async () => { await dispatchMail(dataDir,mailTransport,recoverMail); recoverMail=false; },
@@ -444,7 +463,7 @@ export async function createCore(options: CoreOptions): Promise<{ port: number; 
         const model = (system: string, prompt: string) => activeYuan.conclusionModel(system,prompt);
         await reviewPair(dataDir, { model, timezone: config.timezone, ...evidenceTools({ config, hostEnv: env, ...(runSecurity && { runSecurity }) }),
           ready: (scope,turn) => activeYuan.externalReady(scope,turn),
-          publish: (scope,turn,body) => activeYuan.publishExternal(scope,turn,body) });
+          publish: (scope,turn,body,files) => activeYuan.publishExternal(scope,turn,body,files) });
         await reviewNext(dataDir,model);
       },
       // 出错原文可能带着外部回复，只记出过错。
@@ -453,7 +472,7 @@ export async function createCore(options: CoreOptions): Promise<{ port: number; 
       port: () => bound, changed: () => hub.publish({ type: 'settings.changed', data: { key: 'devices' } }), log: (text) => logMemory(dataDir, config.timezone, { type: 'phone', text }) });
     const app = createHttpApp({ dataDir, config, ledger, writer, yuan, hub, convs, port: () => bound, wakeEffects: () => dispatcher?.kick(), revoked: (id) => phones?.revoked(id), commands: commandExtras,
       health: () => healthReport({ dataDir, ledger: activeLedger, lastModelCall: () => activeYuan.lastModelCall, runningWorkers: () => activeRunner.activeCount }),
-      mount: (a) => { mountSkills(a, { dataDir, ledger: activeLedger, botsChanged }); mountTaste(a, { ledger: activeLedger }); mountLearned(a, { ledger: activeLedger, dataDir, writer: activeWriter }); mountVersions(a, { dataDir, ledger: activeLedger }); mountMetrics(a, { ledger: activeLedger }); a.get('/lab/skills', (c) => c.html(readFileSync(fileURLToPath(new URL('../lab/skills.html', import.meta.url)), 'utf8'))); mountSchedules(a, { ledger: activeLedger, scheduler: activeScheduler, timezone: config.timezone }); mountPulse(a, { ledger: activeLedger, live, emit: (event) => hub.publish(event), pulse: activePulse }); mountIntro(a, { intro: activeIntro }); mountRecents(a, { ledger: activeLedger, timezone: config.timezone }); mountSuggestions(a, { ledger: activeLedger, emit: (event) => hub.publish(event) }); mountChannels(a, { ledger: activeLedger, manager: activeChannels, security: { env, ...(runSecurity && { runSecurity }) }, proxy: config.proxy, apis: options.channelApis, log }); mountAgentPage(a, { dataDir, config, ledger: activeLedger, emit: (event) => hub.publish(event), skills: () => skillsOverview(dataDir, activeLedger).live.map(({ name, description, version }) => ({ name, description, ...(version !== undefined && { version }) })) });
+      mount: (a) => { mountSkills(a, { dataDir, ledger: activeLedger, botsChanged }); mountTaste(a, { ledger: activeLedger, timezone: config.timezone }); mountLearned(a, { ledger: activeLedger, dataDir, writer: activeWriter }); mountVersions(a, { dataDir, ledger: activeLedger }); mountMetrics(a, { ledger: activeLedger }); a.get('/lab/skills', (c) => c.html(readFileSync(fileURLToPath(new URL('../lab/skills.html', import.meta.url)), 'utf8'))); mountSchedules(a, { ledger: activeLedger, scheduler: activeScheduler, timezone: config.timezone }); mountPulse(a, { ledger: activeLedger, live, emit: (event) => hub.publish(event), pulse: activePulse }); mountIntro(a, { intro: activeIntro }); mountRecents(a, { ledger: activeLedger, timezone: config.timezone }); mountSuggestions(a, { ledger: activeLedger, emit: (event) => hub.publish(event) }); mountChannels(a, { ledger: activeLedger, manager: activeChannels, security: { env, ...(runSecurity && { runSecurity }) }, proxy: config.proxy, apis: options.channelApis, log }); mountAgentPage(a, { dataDir, config, ledger: activeLedger, emit: (event) => hub.publish(event), skills: () => skillsOverview(dataDir, activeLedger).live.map(({ name, description, version }) => ({ name, description, ...(version !== undefined && { version }) })) });
         brainDesk = mountBrain(a, { chain: activeYuan.chain, models: activeYuan.models, permits, ledger: activeLedger, live, security: { env, ...(runSecurity && { runSecurity }) }, registry, icon, installer,
           modelsChanged: (id, list) => {
             directCatalog.replace(id, list); activeYuan.catalogs.replace(id, list);
@@ -470,14 +489,16 @@ export async function createCore(options: CoreOptions): Promise<{ port: number; 
         mountBridge(a, dataDir, () => gmailReady(activeMcp));
         mountArchive(a, { ledger: activeLedger, convs, bots: activeBots, emit: (event) => hub.publish(event) });
         mountSettings(a, { dataDir, ledger: activeLedger, live, env, ...(runSecurity && { runSecurity }), mcp: activeMcp, channels: activeChannels, mac, emit: (event) => hub.publish(event),
-          ...(options.browserWindow && { browserWindow: options.browserWindow }), ...(options.chrome && { chrome: options.chrome }), ...(phones && { phones }),
+          ...(options.browserWindow && { browserWindow: options.browserWindow }), ...(options.chrome && { chrome: options.chrome }),
+          ...(options.front && { front: options.front }), ...(options.mcpRegistry && { mcpRegistry: options.mcpRegistry }), ...(phones && { phones }),
           apiModels: () => activeYuan.apiModels(),
-          quota });
+          quota, ...(!fake && { balance: () => deepseekBalance(activeYuan) }) });
         stopKeepAwake = startKeepAwake({ ledger: activeLedger, mac }); } });
     const backup = (reason: 'daily' | 'after_forget') => backupInCore({ dataDir, timezone: config.timezone, reason, ledger: activeLedger, emit: (event) => hub.publish(event) });
     const memoryApp = createMemoryApp({ dataDir, config, ledger, writer, yuan, port: () => bound, afterForget: () => { backup('after_forget'); hub.publish({ type: 'forgets.changed', data: {} }); } });
     const port = await new Promise<number>((resolve, reject) => {
-      server = serve({ fetch: (req, ...args) => isMemoryPath(new URL(req.url).pathname) ? memoryApp.fetch(req, ...args) : app.fetch(req, ...args), hostname: config.http.bind, port: options.port ?? config.http.port }, (info) => { bound = info.port; resolve(info.port); });
+      // 默认会把全局的 Response 换成它自己的，MCP SDK 靠 instanceof Response 读登录报错，换了就读成 [object Response]。
+      server = serve({ overrideGlobalObjects: false, fetch: (req, ...args) => isMemoryPath(new URL(req.url).pathname) ? memoryApp.fetch(req, ...args) : app.fetch(req, ...args), hostname: config.http.bind, port: options.port ?? config.http.port }, (info) => { bound = info.port; resolve(info.port); });
       server.once('error', reject);
       options.chrome?.mount(server);
     });
@@ -487,15 +508,23 @@ export async function createCore(options: CoreOptions): Promise<{ port: number; 
     // 手机连不上不耽误别的：记一行，元照常起。
     void phones?.start().catch((error: unknown) => logMemory(dataDir, config.timezone, { type: 'phone', text: error instanceof Error ? error.message : String(error) }));
     // 看板这时已经能打开；下面要用外部工具的（接着上次没做完的、派活、预热）等它们连完。
-    await mcp.ready;
-    hub.publish({ type: 'settings.changed', data: { key: 'mcp' } });
-    await yuan.recoverInterrupted();
+    const recovered = mcp.ready.then(() => {
+      hub.publish({ type: 'settings.changed', data: { key: 'mcp' } });
+      return activeYuan.recoverInterrupted();
+    });
+    const activeDispatcher = dispatcher;
+    wireTyping(yuan, { ledger, manager: activeChannels, log });
+    const gateway = createGateway({ ledger, writer, yuan, permits, emit: (event) => hub.publish(event), manager: activeChannels,
+      dispatch: (input) => dispatchMessage(commandDeps, input), transcribe: transcriber(dataDir),
+      onDecided: (ticketId) => { activeRunner.update(ticketId); emitInbox(activeLedger, (event) => hub.publish(event)); activeDispatcher.kick(); } });
+    // 渠道和看板一起能用，扫码、填密钥不等外部工具。来话等上次被打断的收拾完再落盘：恢复到一半插进来，会和被打断的那句并成同一轮，回复发不出去。
+    // 多让一拍：和下面那次 kick 挤在同一串微任务里，会撞上它正在收尾的空趟，没人再叫醒这句话。
+    activeChannels.start(async (msg) => { await recovered; await nextTurn(); await gateway(msg); });
+    await recovered;
     activeBots.greetSilent();
     yuan.kick(); dispatcher.kick();
     // 预热失败只记一行：这家照常排着，第一轮再起进程。
     void yuan.warm().catch((error: unknown) => logMemory(dataDir, config.timezone, { type: 'brain_warm_failed', text: error instanceof Error ? error.message : String(error) }));
-    const activeDispatcher = dispatcher;
-    wireTyping(yuan, { ledger, manager: activeChannels, log });
     // 回复、汇报、要你批都在账本事务里进 outbox，元那头入完不叫醒发送：看到这几类广播就踢一下。
     hub.subscribe((event) => { if (event.type === 'chat.done' || event.type === 'inbox.added') activeDispatcher.kick(); });
     yuan.onTurnEnd(() => activeDispatcher.kick());
@@ -504,16 +533,14 @@ export async function createCore(options: CoreOptions): Promise<{ port: number; 
     yuan.onTurnEnd(monthNote);
     hub.subscribe((event) => { if (event.type === 'settings.changed' && event.data.key === 'budget') { monthNote(); activeYuan.retryWaiting(); activeYuan.kick(); } });
     timers.start('month_note', { everyMs: 60_000, unref: true, now: true, run: monthNote });
-    activeChannels.start(createGateway({ ledger, writer, yuan, permits, emit: (event) => hub.publish(event), manager: activeChannels,
-      dispatch: (input) => dispatchMessage(commandDeps, input), transcribe: transcriber(dataDir),
-      onDecided: (ticketId) => { activeRunner.update(ticketId); emitInbox(activeLedger, (event) => hub.publish(event)); activeDispatcher.kick(); } }));
-    const panel = new TaskPanel(activeLedger,() => [],config.timezone);
+    const panel = new TaskPanel(activeLedger,() => [],config.timezone); let panelRev = panel.rev();
     // 三步互不相干：一步出错，后面两步照做。
     timers.start('report', { everyMs: 1000, run: () => {
       timers.attempt('task_panel_drop', () => {
         const changes = panel.commitDue();
+        // 收起的票被重新打开时账本里改了，没有请求替它推。
+        if (panel.rev() !== panelRev) { panelRev = panel.rev(); hub.publish({ type: 'task-panel.updated', data: panel.snapshot() }); }
         if (changes.length) {
-          hub.publish({ type: 'task-panel.updated', data: panel.snapshot() });
           for (const item of changes) if (item.kind === 'task') activeRunner.update(item.id);
           emitInbox(activeLedger,e => hub.publish(e)); activeDispatcher.kick();
         }

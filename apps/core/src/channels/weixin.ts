@@ -11,6 +11,11 @@ const CLIENT_VERSION = (2 << 16) | (4 << 8) | 10;
 const POLL_MS = 35_000;
 const STALE_TOKEN = -14;
 const BACKOFF_MS = [1000, 2000, 5000, 10000];
+// 比 fetch 建连接的 10 秒上限长：挂到这时还没报错，就是微信收下了、在等消息。
+const HELD_MS = 12_000;
+// 等扫码时连着断这么多次才算没成；偶尔断一下，码还能扫。
+const SCAN_FAILS = 5;
+const SCAN_STATUS = ['wait', 'scaned', 'expired', 'scaned_but_redirect', 'confirmed'];
 const ITEM = { text: 1, image: 2, voice: 3, file: 4, video: 5 } as const;
 
 type Creds = { token: string; botId: string; userId: string; baseUrl: string };
@@ -107,13 +112,18 @@ export function createWeixin(opts: { apiBase?: string; cdnBase?: string } = {}):
     };
   }
 
-  async function run(s: ChannelSink, signal: AbortSignal) {
+  async function run(s: ChannelSink, signal: AbortSignal, fresh: boolean) {
     let connected = false;
     let fails = 0;
+    const up = () => { if (!connected) { connected = true; fails = 0; s.setState({ state: 'connected' }); } };
+    // 刚扫上的，令牌是微信当场给的。
+    if (fresh) up();
     while (!signal.aborted) {
+      // 没消息时这一问要挂 35 秒才回，不能等它回来才算连上。
+      const held = setTimeout(up, HELD_MS);
       try {
         const resp = await post<Reply & { msgs?: WxMessage[]; get_updates_buf?: string }>('ilink/bot/getupdates', { get_updates_buf: s.cursor() ?? '' }, timeout(POLL_MS + 5000, signal));
-        if (!connected) { connected = true; fails = 0; s.setState({ state: 'connected' }); }
+        up();
         for (const m of resp.msgs ?? []) {
           if (m.message_type === 1 && !m.group_id) await s.receive(await toIncoming(m, s));
         }
@@ -126,24 +136,25 @@ export function createWeixin(opts: { apiBase?: string; cdnBase?: string } = {}):
           s.setState({ state: 'needs_scan', error: '微信登录过期了，重新扫码。' });
           return;
         }
+        clearTimeout(held);
         log(error instanceof Error ? error.message : error);
         connected = false;
         s.setState({ state: 'disconnected', error: '连不上微信，正在重试。' });
         await sleep(BACKOFF_MS[Math.min(fails++, BACKOFF_MS.length - 1)], undefined, { signal }).catch(() => undefined);
-      }
+      } finally { clearTimeout(held); }
     }
   }
 
-  function poll(s: ChannelSink) {
+  function poll(s: ChannelSink, fresh = false) {
     session?.abort();
     session = new AbortController();
     s.setState({ state: 'connecting' });
-    loop = run(s, session.signal);
+    loop = run(s, session.signal, fresh);
   }
 
-  async function newCode(s: ChannelSink, at: string): Promise<string> {
+  async function newCode(s: ChannelSink, at: string, signal: AbortSignal): Promise<string> {
     const res = await fetch(url('ilink/bot/get_bot_qrcode?bot_type=3', at), {
-      method: 'POST', signal: timeout(15_000), headers: { ...headers(), 'Content-Type': 'application/json' }, body: JSON.stringify({ local_token_list: [] }),
+      method: 'POST', signal: timeout(15_000, signal), headers: { ...headers(), 'Content-Type': 'application/json' }, body: JSON.stringify({ local_token_list: [] }),
     });
     if (!res.ok) throw new Error(`微信 get_bot_qrcode ${res.status}`);
     const qr = await res.json() as { qrcode: string; qrcode_img_content: string };
@@ -155,22 +166,42 @@ export function createWeixin(opts: { apiBase?: string; cdnBase?: string } = {}):
   async function waitScan(s: ChannelSink, signal: AbortSignal, first: string) {
     let at = opts.apiBase ?? API_BASE;
     let code = first;
+    let fails = 0;
     while (!signal.aborted) {
-      const res = await fetch(url(`ilink/bot/get_qrcode_status?qrcode=${encodeURIComponent(code)}`, at), { headers: headers(), signal: timeout(POLL_MS, signal) })
-        .catch((error: unknown) => { if (error instanceof Error && error.name === 'TimeoutError') return null; throw error; });
-      const st = res ? await res.json() as Status : { status: 'wait' };
-      if (st.status === 'expired') code = await newCode(s, at);
+      let st: Status;
+      try {
+        const res = await fetch(url(`ilink/bot/get_qrcode_status?qrcode=${encodeURIComponent(code)}`, at), { headers: headers(), signal: timeout(POLL_MS, signal) });
+        if (!res.ok) throw new Error(`微信 get_qrcode_status ${res.status}`);
+        st = await res.json() as Status;
+        fails = 0;
+      } catch (error) {
+        if (signal.aborted) return;
+        // 长轮询到点没动静，正常。
+        if (!(error instanceof Error && error.name === 'TimeoutError')) {
+          if (++fails >= SCAN_FAILS) throw error;
+          log('等扫码时断了一下', error instanceof Error ? error.message : error);
+          await sleep(1000, undefined, { signal }).catch(() => undefined);
+        }
+        continue;
+      }
+      if (!SCAN_STATUS.includes(st.status)) {
+        log('扫码没成，微信回的是', st.status);
+        s.setState({ state: creds ? 'needs_scan' : 'off', error: st.status === 'need_verifycode' ? '微信要核对手机上显示的数字，元还做不了这一步。' : `微信没让登录（${st.status}）。` });
+        return;
+      }
+      if (st.status === 'expired') code = await newCode(s, at, signal);
       if (st.status === 'scaned_but_redirect' && st.redirect_host) at = `https://${st.redirect_host}`;
       if (st.status === 'confirmed') {
         creds = { token: st.bot_token ?? '', botId: st.ilink_bot_id ?? '', userId: st.ilink_user_id ?? '', baseUrl: st.baseurl || at };
         writeFileSync(credsPath(), JSON.stringify(creds), { mode: 0o600 });
-        // 换了号，旧号的游标不能接着用。
+        // 换了号，旧号的游标、打字票不能接着用。
         s.setCursor('');
+        tickets.clear();
         s.bindOwner({ id: creds.userId, label: mask(creds.userId), chatId: creds.userId });
-        poll(s);
+        poll(s, true);
         return;
       }
-      if (!res || st.status !== 'wait') await sleep(1000, undefined, { signal }).catch(() => undefined);
+      if (st.status !== 'wait') await sleep(1000, undefined, { signal }).catch(() => undefined);
     }
   }
 
@@ -183,6 +214,7 @@ export function createWeixin(opts: { apiBase?: string; cdnBase?: string } = {}):
   return {
     id: 'weixin',
     binding: 'scan',
+    needsContext: true,
     async start(s) {
       sink = s;
       if (!existsSync(credsPath())) { s.setState({ state: 'off' }); return; }
@@ -218,8 +250,8 @@ export function createWeixin(opts: { apiBase?: string; cdnBase?: string } = {}):
       const s = started();
       const signal = AbortSignal.any([abort.signal, scan.signal]);
       let first: string;
-      try { first = await newCode(s, opts.apiBase ?? API_BASE); } catch (error) { noScan(s, '要不到二维码', error); return; }
-      // 点「换一张」或停掉时自己掐的，不算没成。
+      // 点「换一张」、取消或停掉时自己掐的，不算没成。
+      try { first = await newCode(s, opts.apiBase ?? API_BASE, signal); } catch (error) { if (!signal.aborted) noScan(s, '要不到二维码', error); return; }
       void waitScan(s, signal, first).catch((error: unknown) => { if (!signal.aborted) noScan(s, '扫码没成', error); });
     },
     async logout() {

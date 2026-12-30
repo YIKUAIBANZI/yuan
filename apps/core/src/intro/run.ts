@@ -10,7 +10,7 @@ import type { Ledger } from '../ledger/db.ts';
 import { newId } from '../ledger/ids.ts';
 import { Tickets } from '../ledger/tickets.ts';
 import type { MemoryWriter } from '../memory/writer.ts';
-import { zonedTimestamp } from '../memory/archive.ts';
+import { INTRO_OWNER_CHANNEL, zonedTimestamp } from '../memory/archive.ts';
 import { localDate } from '../scheduler/timing.ts';
 import { logMemory } from '../log.ts';
 import { addRecent, liveRecents } from '../recents/store.ts';
@@ -163,7 +163,7 @@ export class Intro {
 
   private ownerSaid(text: string): string {
     const { writer, ledger } = this.d;
-    const user = writer.user(text, 'thr-main', 'schedule:intro');
+    const user = writer.user(text, 'thr-main', INTRO_OWNER_CHANNEL);
     ledger.recordUser(user);
     ledger.db.prepare('UPDATE inbound SET processed=1 WHERE id=?').run(user.event_id);
     return user.event_id;
@@ -237,7 +237,7 @@ export class Intro {
       return { ...m, id: `${p}${seq[p]}` };
     });
     const gmail = sources.includes('mail') && this.gmail()?.state === 'on' ? this.gmail() : undefined;
-    const tools = gmail ? gmail.tools.filter((t) => t.info.gate === null && (t.readOnly || readsFirst(t.info.name))).map((t) => `gmail.${t.info.name}`) : [];
+    const tools = gmail ? gmail.tools.filter((t) => !t.off && t.info.gate === null && (t.readOnly || readsFirst(t.info.name))).map((t) => `gmail.${t.info.name}`) : [];
     const state = Object.fromEntries(sources.map((s) => {
       if (s === 'mail') return [s, { state: tools.length ? 'given' : 'skipped' }];
       const files = got[s]?.files ?? 0; const n = materials.filter((m) => m.source === s).length;

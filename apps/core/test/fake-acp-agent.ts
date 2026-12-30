@@ -84,6 +84,10 @@ function complete() {
     send({ id: promptId, error: { code: -32603, message: "Internal error: API Error: Couldn't connect" } });
     return;
   }
+  if (scene.startsWith('error:')) {
+    send({ id: promptId, error: { code: -32603, message: scene.slice('error:'.length) } });
+    return;
+  }
   if (scene === 'quota' || scene === 'quota-crash' || scene === 'quota-error') {
     update({ sessionUpdate: 'agent_message_chunk', content: { type: 'text', text: "You've hit your weekly limit · resets Nov 10 at 3am" } });
     if (scene === 'quota-crash') setImmediate(() => process.exit(23));
@@ -155,6 +159,19 @@ rl.on('line', (line) => {
     if (scene === 'bad-mode-hangup') { closeSync(1); return; }
     if(scene==='delayed-event'){setTimeout(()=>update({sessionUpdate:'agent_message_chunk',content:{type:'text',text:'first actual event'}}),200);return;}
     if (scene === 'silent') return;
+    // doc:<文件>：按提示里的「产出=名字」干活。名字带「慢」等这个文件出现；带「坏」进程崩掉；带「核」在仓库里提交一版；其余写 名字.md。
+    if (scene.startsWith('doc:')) {
+      const name = /产出=([^\s"，。\\]+)/.exec((msg.params?.prompt as { text?: string }[]).map((p) => p.text).join(''))?.[1] ?? '稿';
+      const work = () => {
+        if (name.includes('坏')) { process.stderr.write('fake boom\n', () => process.exit(23)); return; }
+        if (name.includes('核')) { if (!existsSync(join(cwd, 'work.txt'))) commitWork(false); }
+        else writeFileSync(join(cwd, `${name}.md`), `# ${name}\n\n${'这一段是假工人写的正文，够长就行。\n'.repeat(8)}`);
+        update({ sessionUpdate: 'agent_message_chunk', content: { type: 'text', text: `写完了：${name}。` } });
+        send({ id: promptId, result: { stopReason: 'end_turn' } });
+      };
+      if (!name.includes('慢')) { work(); return; }
+      const tick = setInterval(() => { if (existsSync(scene.slice('doc:'.length))) { clearInterval(tick); work(); } }, 20); return;
+    }
     // hold:<文件>:<词>：提示里有这个词的那一单等到文件出现才做完，别的单直接做完。
     if (scene.startsWith('hold:')) {
       const [, file = '', word = ''] = scene.split(':');

@@ -1,0 +1,27 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1024" height="1024" viewBox="0 0 100 100" role="img" aria-label="元 YUAN · 小天线">
+  <defs>
+    <clipPath id="tile"><path transform="scale(.1)" d="M500 0 C700 0 797 0 873 45 C910 67 933 90 955 127 C1000 203 1000 300 1000 500 C1000 700 1000 797 955 873 C933 910 910 933 873 955 C797 1000 700 1000 500 1000 C300 1000 203 1000 127 955 C90 933 67 910 45 873 C0 797 0 700 0 500 C0 300 0 203 45 127 C67 90 90 67 127 45 C203 0 300 0 500 0Z"/></clipPath>
+    <linearGradient id="sky" x1=".36" y1="0" x2="0.72" y2="1"><stop stop-color="#b7e8ff"/><stop offset="1" stop-color="#73aaff"/></linearGradient>
+    <linearGradient id="case" x1=".36" y1="0" x2="0.56" y2="1"><stop stop-color="#c1e9ff"/><stop offset="1" stop-color="#76a6ff"/></linearGradient>
+    <linearGradient id="glass" x1=".36" y1="0" x2="0.5" y2="1"><stop stop-color="#fff"/><stop offset="1" stop-color="#ecebfa"/></linearGradient>
+    <linearGradient id="bead" x1=".36" y1="0" x2="0.5" y2="1"><stop stop-color="#c1e9ff"/><stop offset="1" stop-color="#72adff"/></linearGradient>
+    <linearGradient id="eye" x1=".4" y1="0" x2=".64" y2="1"><stop stop-color="#312b55"/><stop offset="1" stop-color="#4a4068"/></linearGradient>
+    <radialGradient id="lamp" cx=".32" cy=".2" r=".85"><stop stop-color="#f4ffff"/><stop offset=".58" stop-color="#c1e9ff"/><stop offset="1" stop-color="#72adff"/></radialGradient>
+    <linearGradient id="frame" x1=".5" y1="0" x2=".55" y2=".78"><stop stop-color="#c1e9ff"/><stop offset="1" stop-color="#76a6ff"/></linearGradient>
+    <linearGradient id="screen" x1=".5" y1="0" x2=".55" y2=".7"><stop stop-color="#dbdff9"/><stop offset=".12" stop-color="#fff"/><stop offset=".46" stop-color="#fff"/><stop offset="1" stop-color="#ecebfa"/></linearGradient>
+    <linearGradient id="trim" x1="0" y1="0" x2="1" y2=".04"><stop stop-color="#6767cc"/><stop offset=".2" stop-color="#7491f4"/><stop offset=".75" stop-color="#778bf2"/><stop offset="1" stop-color="#5D51B4"/></linearGradient>
+  </defs>
+  <g>
+    <g clip-path="url(#tile)">
+      <path fill="url(#sky)" d="M0 0H100V100H0Z"/>
+      <path transform="translate(.46 .46) scale(.09908)" d="M500 0 C700 0 797 0 873 45 C910 67 933 90 955 127 C1000 203 1000 300 1000 500 C1000 700 1000 797 955 873 C933 910 910 933 873 955 C797 1000 700 1000 500 1000 C300 1000 203 1000 127 955 C90 933 67 910 45 873 C0 797 0 700 0 500 C0 300 0 203 45 127 C67 90 90 67 127 45 C203 0 300 0 500 0Z" fill="none" stroke="#FFFFFF" stroke-opacity=".55" stroke-width="8"/>
+      <g transform="rotate(-18 50 50)">
+        <rect x="54.1" y="17.5" width="3.6" height="16.2999" rx="1.8" fill="#312b55" stroke="none" stroke-width="0"/><circle cx="55.9" cy="17.5" r="5.3" fill="url(#lamp)" stroke="#312b55" stroke-width="3.6"/><circle cx="54.681" cy="16.175" r="1.696" fill="#ffffffcc" stroke="none" stroke-width="0"/>
+        <rect x="2.7999" y="33.4" width="106.2" height="105" rx="19.5" fill="url(#frame)" stroke="#312b55" stroke-width="3.6"/>
+        <g opacity=".68"><rect x="5.2099" y="35.8099" width="101.3800" height="108" rx="17.09" fill="none" stroke="#fff" stroke-width="1.28"/></g>
+        <rect x="12.9999" y="43.5999" width="85.8000" height="100" rx="10.3" fill="url(#screen)" stroke="#312b55" stroke-width="3.1"/>
+        <rect x="32.5" y="54.3000" width="8.4" height="18.8" rx="4.2" fill="url(#eye)" stroke="none" stroke-width="0"/><rect x="59.0999" y="54.3000" width="8.4" height="18.8" rx="4.2" fill="url(#eye)" stroke="none" stroke-width="0"/>
+      </g>
+    </g>
+  </g>
+</svg>

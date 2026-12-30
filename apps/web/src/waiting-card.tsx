@@ -8,14 +8,9 @@ import type { WorkerLabel } from './workers.ts';
 
 const KINDS: Record<InboxItem['kind'], string> = { approval: '待批准', question: '待回答', alert: '提醒', wait: '' };
 
-// 不点就走不下去的在前：要批的、在问的、提醒；同样急的先来的在前。
-const URGENCY: InboxItem['kind'][] = ['approval', 'question', 'alert', 'wait'];
-export const byUrgency = (items: readonly InboxItem[]): InboxItem[] =>
-  [...items].sort((a, b) => URGENCY.indexOf(a.kind) - URGENCY.indexOf(b.kind) || a.created_at.localeCompare(b.created_at));
-
 /** 贴在输入框上方的等你卡：支持切下一件与暂时收起（不放弃任务），避免队头阻塞；全部收起后退成一行轻条。
  * items 按急的在前；total 是右栏「等你」那个数。listed：右栏正列着这些事，这里只留最急的一件，不再数一遍。 */
-export function WaitingCard({ items, total = items.length, listed = false, read, changed, debug, onMore, workerLabel }: { items: InboxItem[]; total?: number; listed?: boolean; read: BoardRead; changed: () => void; debug: boolean; onMore: () => void; workerLabel?: WorkerLabel }) {
+export function WaitingCard({ items, total = items.length, listed = false, read, changed, onMore, workerLabel }: { items: InboxItem[]; total?: number; listed?: boolean; read: BoardRead; changed: () => void; onMore: () => void; workerLabel?: WorkerLabel }) {
   const panel = useTaskPanel();
   const storageKey = `yuan.waiting-dismissed.v1:${panel?.snapshot?.namespace ?? 'unpaired'}`;
   const load = () => readLocal<Record<string,string>>(storageKey,{},(v): v is Record<string,string> => !!v && typeof v === 'object' && !Array.isArray(v) && Object.values(v).every(s => typeof s === 'string'));
@@ -53,6 +48,6 @@ export function WaitingCard({ items, total = items.length, listed = false, read,
         <button type="button" className="icon-btn waiting-dismiss" aria-label="暂时收起" title="暂时收起（可在任务面板查看）" onClick={dismiss}><Icon name="close" /></button>
       </div>
     </header>
-    <InboxCard key={item.id} item={item} read={read} changed={changed} debug={debug} workerLabel={workerLabel} />
+    <InboxCard key={item.id} item={item} read={read} changed={changed} workerLabel={workerLabel} />
   </section>;
 }

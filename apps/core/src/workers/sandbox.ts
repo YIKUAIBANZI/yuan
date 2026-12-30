@@ -53,14 +53,18 @@ function nodeHeadersPrefix(): string | undefined {
   const prefix = dirname(dirname(realpathSync(process.execPath)));
   return existsSync(join(prefix,'include/node/node.h')) ? prefix : undefined;
 }
-export function workerEnvironment(tmp: string, identity: WorkerIdentity): Record<string,string> {
+/** sharedHome：放开档传主人的 home，依赖用本机现成的，不用每张票从零下载。 */
+export function workerEnvironment(tmp: string, identity: WorkerIdentity, sharedHome?: string): Record<string,string> {
   const x = (s: string) => join(tmp,s); const nodedir = nodeHeadersPrefix();
+  // pnpm 的仓库要写两遍：10 和更早认 npm_config_，11 起只认 pnpm_config_，漏了就落回票里，主人之后自己装依赖会报 ERR_PNPM_UNEXPECTED_STORE。
+  // 要写明路径，不能只是不设：XDG_DATA_HOME、XDG_CACHE_HOME 也指在票目录，不设的话默认值又落回票里。
+  const store = sharedHome === undefined ? x('pnpm-store') : join(sharedHome,'Library/pnpm/store'); const corepack = sharedHome === undefined ? x('corepack') : join(sharedHome,'.cache/node/corepack');
   return {
     TMPDIR: tmp, CLAUDE_CODE_TMPDIR: tmp,
     GIT_AUTHOR_NAME: identity.name, GIT_AUTHOR_EMAIL: identity.email, GIT_COMMITTER_NAME: identity.name, GIT_COMMITTER_EMAIL: identity.email,
     GIT_CONFIG_NOSYSTEM: '1', GIT_CONFIG_GLOBAL: '/dev/null', GIT_CONFIG_COUNT: '1', GIT_CONFIG_KEY_0: 'gc.auto', GIT_CONFIG_VALUE_0: '0',
     XDG_CONFIG_HOME: x('xdg-config'), XDG_CACHE_HOME: x('xdg-cache'), XDG_DATA_HOME: x('xdg-data'), XDG_STATE_HOME: x('xdg-state'),
-    COREPACK_HOME: x('corepack'), PNPM_HOME: x('pnpm-home'), npm_config_cache: x('npm-cache'), npm_config_store_dir: x('pnpm-store'), npm_config_userconfig: x('npmrc'),
+    COREPACK_HOME: corepack, PNPM_HOME: x('pnpm-home'), npm_config_cache: x('npm-cache'), npm_config_store_dir: store, pnpm_config_store_dir: store, npm_config_userconfig: x('npmrc'),
     PIP_CACHE_DIR: x('pip-cache'), PIP_CONFIG_FILE: '/dev/null', PIP_USE_DEPRECATED: 'legacy-certs', npm_config_devdir: x('node-gyp'),
     ...(nodedir !== undefined && { npm_config_nodedir: nodedir }),
   };

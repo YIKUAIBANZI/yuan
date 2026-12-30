@@ -13,7 +13,7 @@ it('0073：旧账本升上来多一张 task_grants，原来的票还在，票一
   const old = new Database(join(d, 'ledger.db'));
   old.exec('DROP TRIGGER task_grants_revoke; DROP TABLE task_grants');
   // 退回 72 会把后面的也重跑一遍，0074 加的列要一起拿掉。
-  old.exec('DROP INDEX pulse_runs_bot; ALTER TABLE pulse_runs DROP COLUMN bot_id; ALTER TABLE bots DROP COLUMN pulse'); old.pragma('user_version = 72'); old.close();
+  old.exec('DROP INDEX pulse_runs_bot; ALTER TABLE pulse_runs DROP COLUMN bot_id; ALTER TABLE bots DROP COLUMN pulse'); old.exec('DROP INDEX events_quota; DROP INDEX tickets_bot; DROP INDEX inbound_assign; DROP INDEX tickets_uses; ALTER TABLE bots DROP COLUMN folder; ALTER TABLE plans DROP COLUMN project_dir'); old.pragma('user_version = 72'); old.close();
 
   const ledger = new Ledger(d);
   expect(ledger.db.pragma('user_version', { simple: true })).toBeGreaterThanOrEqual(73);

@@ -3,6 +3,7 @@ import { isVia, MAIN_CONV } from '@yuan/shared';
 import type { ArchiveEvent } from '@yuan/shared';
 import { readArchive } from '../../memory/archive.ts';
 import { inboundImages } from '../attachments.ts';
+import { retireReceipts } from '../replay-tools.ts';
 import { listSkills, recordSkillEvent } from '../skills.ts';
 import { contextText } from '../view.ts';
 import { mentionsIn, said, skillsIn, type Turn } from './turn.ts';
@@ -18,6 +19,7 @@ export function steer(state: RunState, conv?: string): void {
   const last = fresh.at(-1);
   if (!last) return;
   const events = readArchive(dataDir, config.agent.device_id);
+  retireReceipts(ledger.db, turn.id);
   for (const p of fresh) {
     ledger.db.prepare('UPDATE inbound SET turn_id=? WHERE id=?').run(turn.id, p.id);
     turn.batch.push({ ...p, turn_id: turn.id });
@@ -39,7 +41,7 @@ export function briefed(state: RunState, turn: Turn, e: ArchiveEvent, events: Ar
   const blocks: string[] = [];
   const skillNames = skillsIn(e);
   if (skillNames.length) {
-    const allSkills = listSkills(dataDir).filter((s) => !turn.bot || turn.bot.skills.includes(s.name));
+    const allSkills = listSkills(dataDir);
     for (const name of skillNames) {
       const hit = allSkills.find((s) => s.name === name);
       if (!hit) continue;
@@ -58,8 +60,8 @@ export function briefed(state: RunState, turn: Turn, e: ArchiveEvent, events: Ar
   for (const mention of mentions) {
     if (mention.target_kind === 'worker') {
       const spec = [mention.model && `型号 ${mention.model}`, mention.effort && `档位 ${mention.effort}`].filter(Boolean).join('、');
-      const params = [`worker="${mention.target}"`, mention.model && `model="${mention.model}"`, mention.effort && `effort="${mention.effort}"`, skillNames.length && `skills=${JSON.stringify(skillNames)}`].filter(Boolean).join('、');
-      blocks.push(`主人通过 @ 显式点名工人「${mention.target}」${spec ? `（${spec}）` : '（用该工人默认模型）'}来办这件事。你必须结合前文对话、截图/附件和已知仓库路径把任务背景、目标和验收写清楚，再调用 dispatch_task 派发（${params}），不得私自换这个目标的工人或型号。`);
+      const params = [`worker="${mention.target}"`, mention.model && `model="${mention.model}"`, mention.effort && `effort="${mention.effort}"`].filter(Boolean).join('、');
+      blocks.push(`主人通过 @ 显式点名工人「${mention.target}」${spec ? `（${spec}）` : '（用该工人默认模型）'}来办这件事。你必须结合前文对话、截图/附件和已知仓库路径把任务背景、目标和验收写清楚，再调用 dispatch_task 派发（${params}${skillNames.length ? '；上面点的技能 core 会带给工人，不用填 skills' : ''}），不得私自换这个目标的工人或型号。`);
     } else {
       blocks.push(`主人通过 @ 显式点名专岗「${mention.target}」来办这件事。你必须结合前文对话和附件把任务背景、目标、交付物和验收标准写清楚，再调用 assign_bot 交给 bot="${mention.target}"。`);
     }

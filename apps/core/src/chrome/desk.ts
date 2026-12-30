@@ -134,7 +134,7 @@ export class ChromeDesk {
 
   close(): void { this.link.close(); this.relay.close(); this.sockets.close(); }
 
-  private ready(): void { if (!this.connected) throw new Refusal('主人的 Chrome 没开着，或者没装元的扩展（设置 → 浏览器）。有 list_browsers 就改用那套，没有就照实告诉他'); }
+  private ready(): void { if (!this.connected) throw new Refusal('主人的 Chrome 没开着，或者没装元的扩展（设置 → 浏览器与电脑）。有 list_browsers 就改用那套，没有就照实告诉他'); }
 
   private take(turn: string, title: string): Task {
     this.ready();

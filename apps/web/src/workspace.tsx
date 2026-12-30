@@ -7,10 +7,10 @@ import type { ForgetPreview } from '@yuan/shared/forget';
 import { useActivities } from './activities.ts';
 import { ActivityList } from './activity-list.tsx';
 import { ProfilePane, SubPage, type Profile, type ProfilePage, type ProfileTabs } from './agent-pane.tsx';
-import { BOT_TITLES, BotConnectors, BotModel, BotProfile, BotSkills, BotWorker } from './bot-pane.tsx';
+import { BOT_TITLES, BotConnectors, BotFolderPage, BotModel, BotProfile, BotSkills, BotWorker } from './bot-pane.tsx';
 import { BotRole } from './bot-role.tsx';
 import type { Bots } from './bots.ts';
-import { channelPage, offline } from './channel-text.ts';
+import { channelPage } from './channel-text.ts';
 import { DocPage } from './doc-page.tsx';
 import { Icon } from './icon.tsx';
 import { IntroGroup } from './intro.tsx';
@@ -27,13 +27,16 @@ import type { Quote } from './quote-body.ts';
 import { PANEL_TITLES, PROFILE_TAB_KEY, TABS, isBotPage, pageKey, readProfileTab, rowOf } from './route.ts';
 import type { BotPage, Page, Panel, Route } from './route.ts';
 import { RunPage } from './run-page.tsx';
+import { dayKey } from './schedule-text.ts';
 import { BotSchedules, ScheduleDetail, SchedulesPane, botOf, type Schedules } from './schedules-pane.tsx';
 import { Segmented } from './segmented.tsx';
 import { TextEditor } from './text-editor.tsx';
 import { AddTask, TasksPane, type TaskTab } from './tasks-pane.tsx';
+import { ThreadBody } from './thread-body.tsx';
 import { InboxCard, TaskStrip, command, privilegedCommand, taskText, type BoardRead } from './task-thread.tsx';
-import { writeLocal, type AvatarState, type Grouped } from './ui-state.ts';
+import { taskEndedAt, writeLocal, type AvatarState, type Grouped } from './ui-state.ts';
 import { useTrap } from './use-trap.ts';
+import type { Waiting } from './waiting.ts';
 import type { WorkerLabel } from './workers.ts';
 
 const FilePreview = later(() => import('./file-preview.tsx').then(m => m.FilePreview));
@@ -149,21 +152,19 @@ export function workspaceNav({ route, setRoute, open, setOpen, depth, detail }: 
 export type WorkspaceNav = ReturnType<typeof workspaceNav>;
 
 /** 右栏：可拖宽的浮卡，里面是当前面板的列表页，或者页面栈顶上那一页。 */
-export function Workspace({ open, route, detail, width, setWidth, boardRef, onClose, nav, read, debug, changed, lists, bots, workers, workerLabel, brain, threads, turns, grouped, eventsOf, fresh, incomplete, suggestions,
-  name, timezone, avatar, botMood, profile, pendingSkills, introStamp, previewId, taskConvs, act, older }: {
+export function Workspace({ open, route, detail, width, setWidth, boardRef, onClose, nav, read, changed, lists, bots, workers, workerLabel, brain, threads, turns, grouped, waiting, eventsOf, fresh, incomplete, suggestions,
+  name, timezone, avatar, botMood, profile, introStamp, previewId, taskConvs, act, older }: {
   open: boolean; route: Route; detail: Page | null; width: number | null; setWidth: (width: number | null) => void;
   boardRef: RefObject<HTMLElement | null>; onClose: () => void; nav: WorkspaceNav;
-  read: BoardRead; debug: boolean; changed: () => void;
+  read: BoardRead; changed: () => void;
   /** 还有更早结束的任务时，取下一页。 */
   older: (() => void) | null;
-  lists: Lists; bots: Bots; workers: WorkerView[]; brain: BrainResponse | null; threads: ThreadView[]; turns: number; grouped: Grouped; eventsOf: (task: TaskView) => WorkerEvent[];
+  lists: Lists; bots: Bots; workers: WorkerView[]; brain: BrainResponse | null; threads: ThreadView[]; turns: number; grouped: Grouped; waiting: Waiting; eventsOf: (task: TaskView) => WorkerEvent[];
   workerLabel: WorkerLabel;
   fresh: (task: TaskView) => boolean; incomplete: boolean;
   /** 元想的「接下来可以做」：没有页面可推，不进 Lists。 */
   suggestions: SuggestionView[];
   name: string; /** core 的时区。 */ timezone: string; avatar: AvatarState; /** 眼前这个 bot 的脸。 */ botMood: Mood; profile: Profile;
-  /** 元提了、还没定的技能有几个。 */
-  pendingSkills: number;
   /** 「读来的」重读的戳：初识有了变化、设置变了（邮箱连上）都会变。 */
   introStamp: string; previewId: string | null;
   /** 任务栏里添加、还没做完的任务（带任务标记的旁聊）。 */
@@ -181,7 +182,7 @@ export function Workspace({ open, route, detail, width, setWidth, boardRef, onCl
     openConv: (id: string) => void; archiveConv: (id: string) => void;
   };
 }) {
-  const { tasks, inbox, schedules, pulse, forgets, channels, plans } = lists;
+  const { tasks, inbox, schedules, pulse, forgets, plans } = lists;
   const { back, push, openTask, openFile } = nav;
   const yuanLook = useYuanLook();
   const listRef = useRef<HTMLDivElement>(null);
@@ -234,9 +235,11 @@ export function Workspace({ open, route, detail, width, setWidth, boardRef, onCl
     post: async (path, body = {}) => { const r = await command(read, path, body); changed(); return r; },
     get: async path => { const r = await read(path); const value = await r.json() as { error?: string }; if (!r.ok) throw new Error(value.error ?? `请求被拒绝（${r.status}）`); return value as never; },
   };
-  const tasksPane = (tab: 'today' | 'all') => <TasksPane tab={tab} grouped={grouped} plans={plans} down={offline(channels)} older={older} eventsOf={eventsOf} fresh={fresh} incomplete={incomplete} workerLabel={workerLabel}
+  // 今天页只列今天结束的：没看过的在更早那几天里，点就落在「全部」上，不然找不到是哪一件。
+  const olderFresh = grouped.ended.some(t => { const at = taskEndedAt(t, eventsOf(t)); return fresh(t) && (at === null || dayKey(at, timezone) < dayKey(Date.now(), timezone)); });
+  const tasksPane = (tab: 'today' | 'all') => <TasksPane tab={tab} grouped={grouped} waiting={waiting} plans={plans} older={older} eventsOf={eventsOf} fresh={fresh} incomplete={incomplete} name={name} workerLabel={workerLabel}
     onTask={openTask} onPlan={id => push({ kind: 'plan', id }, 'tasks')} onItem={id => push({ kind: 'inbox', id })}
-    onChannel={id => act.openSettings('channels', channelPage(id))} skills={pendingSkills} onSkills={() => act.openSettings('skills')}
+    onChannel={id => act.openSettings('channels', channelPage(id))} onSkills={() => act.openSettings('skills')}
     taskConvs={taskConvs} onConv={act.openConv} onConvDone={act.archiveConv}
     onAnswer={act.answer} onWait={(id, verb) => command(read, `/api/waits/${id}/${verb}`, {}).finally(act.refreshInbox)}
     onDone={id => privilegedCommand(read, 'accepted', id, `/api/privileged/tasks/${id}/accepted`).then(changed)}
@@ -252,7 +255,7 @@ export function Workspace({ open, route, detail, width, setWidth, boardRef, onCl
           jump={(event,conv)=>{onClose();act.jumpTo(event,conv);}} alarms={()=>nav.setTab('cron')} />}
         {detail?.kind === 'file' && <FilePreview key={detail.id} id={detail.id} read={read} open={open} onBack={back} onSay={(file, text) => act.say({ kind: 'file', id: detail.id, title: file }, text)}
           quotes={quotes[detail.id] ?? []} onQuotes={update => setQuotes(m => ({ ...m, [detail.id]: update(m[detail.id] ?? []) }))} />}
-        {detail?.kind === 'task' && selectedTask && <TaskStrip key={selectedTask.id} task={selectedTask} events={eventsOf(selectedTask)} items={grouped.itemsOf(selectedTask.id)} read={read} changed={changed} debug={debug} previewId={previewId} onOpenFile={openFile} workerLabel={workerLabel} focusInput={continueTask === selectedTask.id} onTask={openTask} ops={ops}
+        {detail?.kind === 'task' && selectedTask && <TaskStrip key={selectedTask.id} task={selectedTask} events={eventsOf(selectedTask)} items={grouped.itemsOf(selectedTask.id)} read={read} changed={changed} previewId={previewId} onOpenFile={openFile} workerLabel={workerLabel} focusInput={continueTask === selectedTask.id} onTask={openTask} ops={ops}
           plan={taskPlan ? { id: taskPlan.id, title: taskPlan.title, step: stepNumber(taskPlan, selectedTask.id), onOpen: () => push({ kind: 'plan', id: taskPlan.id }, 'tasks') } : undefined}
           onBack={back} onSay={(text, files) => act.say({ kind: 'task', id: selectedTask.id, title: selectedTask.title }, text, undefined, files)} />}
         {detail?.kind === 'plan' && selectedPlan && <PlanPage key={selectedPlan.id} plan={selectedPlan} name={name} read={read} onBack={back} onTask={openTask} onFile={openFile} workerLabel={workerLabel}
@@ -262,7 +265,7 @@ export function Workspace({ open, route, detail, width, setWidth, boardRef, onCl
             <button type="button" className="icon-btn" aria-label="返回任务列表" title="返回任务列表" onClick={back}><Icon name="back" /></button>
             <div className="thread-heading"><h2 className="thread-title"><span className="thread-title-text">{taskText(selectedItem.context?.task_title ?? '待处理', selectedItem.context?.task_title ?? '任务')}</span></h2></div>
           </header>
-          <div className="thread-body"><InboxCard key={pageKey(detail)} item={selectedItem} read={read} changed={changed} debug={debug} workerLabel={workerLabel} /></div>
+          <ThreadBody><InboxCard key={pageKey(detail)} item={selectedItem} read={read} changed={changed} workerLabel={workerLabel} /></ThreadBody>
         </section>}
         {detail?.kind === 'schedule' && selectedSchedule && <ScheduleDetail key={selectedSchedule.id} schedule={selectedSchedule} bot={scheduleBot} timezone={timezone} read={read} merge={act.mergeSchedule} onBack={back}
           onDeleted={() => { back(); act.removeSchedule(selectedSchedule.id); }}
@@ -295,13 +298,14 @@ export function Workspace({ open, route, detail, width, setWidth, boardRef, onCl
           {botPage === 'bot-mcp' && <BotConnectors key={bot.id} bot={bot} bots={bots} read={read} onConnect={() => act.openSettings('connectors')} />}
           {botPage === 'bot-look' && <LookPage key={bot.id} base={defaultLook(bot.name)} look={bot.look ?? defaultLook(bot.name)} read={read} onPick={look => bots.patch(bot.id, { look })} />}
           {botPage === 'bot-worker' && <BotWorker bot={bot} bots={bots} workers={workers} workerLabel={workerLabel} />}
+          {botPage === 'bot-folder' && <BotFolderPage key={bot.id} bot={bot} bots={bots} read={read} />}
           {botPage === 'bot-model' && brain && <BotModel bot={bot} bots={bots} brain={brain} />}
         </SubPage>}
         {detail === null && <>
           <header className="ws-head" data-drag="">
             <h2 className="ws-title">{PANEL_TITLES[route.panel]}</h2>
           </header>
-          {route.panel === 'tasks' && <Segmented className="ws-tabs" options={TABS} value={route.tab} onChange={nav.setTab} label="任务范围" />}
+          {route.panel === 'tasks' && <Segmented className="ws-tabs" options={TABS} value={route.tab} onChange={nav.setTab} label="任务范围" dots={olderFresh ? ['all'] : []} />}
           <div className="ws-scroll" ref={listRef} onScroll={() => { listTop.current[listKey] = listRef.current?.scrollTop ?? 0; }}>
             {route.panel === 'tasks' && route.tab !== 'cron' && tasksPane(route.tab)}
             {route.panel === 'tasks' && route.tab === 'cron' && <SchedulesPane schedules={schedules} bots={bots.list} pulse={pulse} timezone={timezone}

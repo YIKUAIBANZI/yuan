@@ -25,7 +25,7 @@ test('进门后对话头是 idle 且在动；左栏那一行是定格', async ({
   await yuan.open(page);
   await expectState(page, 'idle');
   const pose = (at: Locator) => at.locator('[data-p="body"]').getAttribute('transform');
-  const row = page.locator('nav.side .yuan-av-row');
+  const row = page.locator('nav.side .yuan-av-id');
   await expect(row).toHaveCount(1);
   await expect(row).toHaveAttribute('data-avatar-state', 'idle');
   const [head, still] = [await pose(headAvatar(page)), await pose(row)];
@@ -66,7 +66,7 @@ test('派了慢任务、元回完话：waiting_for_subagents', async ({ page, yu
   await yuan.open(page);
   await dispatchSlow(page, yuan);
   await expectState(page, 'waiting_for_subagents', 20000);
-  await expect(page.locator('nav.side .yuan-av-row')).toHaveAttribute('data-avatar-state', 'waiting_for_subagents');
+  await expect(page.locator('nav.side .yuan-av-id')).toHaveAttribute('data-avatar-state', 'waiting_for_subagents');
 });
 
 test('元这一轮在写文件：making_something', async ({ page, yuan }) => {
@@ -199,7 +199,7 @@ test('给 bot 换头像只动它自己', async ({ page, yuan }) => {
   await expect(page.locator('button.who-main svg.look')).toHaveAttribute('data-shape', 'flap');
   await expect(face('记账')).toHaveAttribute('data-tint', 'butter');
   await expect(face('查资料')).toHaveAttribute('data-tint', other as string);
-  await expect(page.locator('nav.side .yuan-av-row svg.look')).toHaveAttribute('data-shape', 'knobs');
+  await expect(page.locator('nav.side .yuan-av-id svg.look')).toHaveAttribute('data-shape', 'knobs');
 });
 
 test('刷新页面后状态不变：慢任务在跑时刷新仍是 waiting_for_subagents', async ({ page, yuan }) => {

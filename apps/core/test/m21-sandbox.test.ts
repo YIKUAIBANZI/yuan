@@ -44,7 +44,7 @@ it('copies every sandbox field from the proven rules, filters own ref and conver
     TMPDIR: tmp, CLAUDE_CODE_TMPDIR: tmp, GIT_AUTHOR_NAME: identity.name, GIT_AUTHOR_EMAIL: identity.email, GIT_COMMITTER_NAME: identity.name, GIT_COMMITTER_EMAIL: identity.email,
     GIT_CONFIG_NOSYSTEM: '1', GIT_CONFIG_GLOBAL: '/dev/null', GIT_CONFIG_COUNT: '1', GIT_CONFIG_KEY_0: 'gc.auto', GIT_CONFIG_VALUE_0: '0',
     XDG_CONFIG_HOME: join(tmp,'xdg-config'), XDG_CACHE_HOME: join(tmp,'xdg-cache'), XDG_DATA_HOME: join(tmp,'xdg-data'), XDG_STATE_HOME: join(tmp,'xdg-state'),
-    COREPACK_HOME: join(tmp,'corepack'), PNPM_HOME: join(tmp,'pnpm-home'), npm_config_cache: join(tmp,'npm-cache'), npm_config_store_dir: join(tmp,'pnpm-store'), npm_config_userconfig: join(tmp,'npmrc'),
+    COREPACK_HOME: join(tmp,'corepack'), PNPM_HOME: join(tmp,'pnpm-home'), npm_config_cache: join(tmp,'npm-cache'), npm_config_store_dir: join(tmp,'pnpm-store'), pnpm_config_store_dir: join(tmp,'pnpm-store'), npm_config_userconfig: join(tmp,'npmrc'),
     PIP_CACHE_DIR: join(tmp,'pip-cache'), PIP_CONFIG_FILE: '/dev/null', PIP_USE_DEPRECATED: 'legacy-certs', npm_config_devdir: join(tmp,'node-gyp'),
     ...(existsSync(join(dirname(dirname(realpathSync(process.execPath))),'include/node/node.h')) && { npm_config_nodedir: dirname(dirname(realpathSync(process.execPath))) }),
   });
@@ -129,7 +129,7 @@ function fixture() {
   } }, emit: () => {}, wakeRouter: () => {}, wakeEffects: () => {} });
   cleanups.push(async () => { await runner.close(); ledger.close(); });
   const ticket = tickets.dispatch('dispatch:sandbox', { completion: [], title: 'sandbox', goal: 'test', repo, worker: 'claude-code', threadId: 'thr-main', nodeId: 'mac' }); ticketTmp(ticket.id);
-  return { d,repo,ledger,tickets,runner,ticket,inputs,logs };
+  return { d,repo,ledger,tickets,workers,runner,ticket,inputs,logs };
 }
 it('runner new/resume recomputes sandbox, records prework snapshots, passes tmp/identity and no API keys to FakeAcpAgent', async () => {
   const { resolveSandbox, prepareTicketTmp } = await import('../src/workers/sandbox.ts'); const f = fixture();
@@ -144,6 +144,15 @@ it('runner new/resume recomputes sandbox, records prework snapshots, passes tmp/
     expect(input.prompt).toContain('Bash 在沙盒里，只能写 worktree 和 $TMPDIR，网络只放行包仓库；被拒就如实汇报，不要绕过。');
     const row = f.ledger.db.prepare("SELECT payload FROM worker_events WHERE assignment_id=? AND kind='refs_snapshot'").get(a.id) as { payload: string }; expect(JSON.parse(row.payload)).toEqual(expect.objectContaining({ refs: expect.any(Object), worktrees: expect.any(Object) }));
   }
+});
+it.each([['放开档用主人本机那份', false], ['沙盒档仍在票目录里', true]] as const)('依赖缓存：%s', async (_name, sandbox) => {
+  const f = fixture(); f.workers.sandbox = sandbox;
+  await f.runner.execute(f.ledger.db.prepare('SELECT * FROM effects').get() as Effect);
+  const env = present(f.inputs[0]).env; const tmp = present(env.TMPDIR);
+  // pnpm 10 认前一个，11 起只认后一个。
+  for (const key of ['npm_config_store_dir', 'pnpm_config_store_dir'] as const) expect(env[key]).toBe(sandbox ? join(tmp, 'pnpm-store') : join(f.d, 'Library/pnpm/store'));
+  expect(env.COREPACK_HOME).toBe(sandbox ? join(tmp, 'corepack') : join(f.d, '.cache/node/corepack'));
+  await waitFor(() => f.tickets.latest(f.ticket.id)?.status === 'completed');
 });
 it('unsafe tmp fails assignment before adapter spawn', async () => {
   const f = fixture(); const path = ticketTmp(f.ticket.id); mkdirSync(path,{ mode: 0o755 }); chmodSync(path,0o755); await f.runner.execute(f.ledger.db.prepare('SELECT * FROM effects').get() as Effect);

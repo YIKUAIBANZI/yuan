@@ -1,4 +1,5 @@
 import { describe, expect, it } from 'vitest';
+import { turnView } from '../src/board/view.ts';
 import { chatReducer, initialState, noteLine, placeOutbox } from '../src/chat-state.ts';
 import type { Action, ChatState } from '../src/chat-state.ts';
 
@@ -29,14 +30,54 @@ describe('流式文本', () => {
 });
 
 describe('chat.done', () => {
-  it('成功：结束流，快照带回落盘消息，重复done不追加或重排', () => {
-    const done: Action = { type: 'done', done: { turn_id: 't1', event_id: 'e2', text: '好', ok: true } };
+  const done: Action = { type: 'done', done: { turn_id: 't1', event_id: 'e2', text: '好', ok: true } };
+  const reply = { event_id: 'e2', actor: 'yuan' as const, text: '好', device_seq: 2 };
+  const snap = (messages: (typeof reply)[]) => ({ messages, notes: {}, pending: [], status: 'idle' as const });
+
+  it('成功：说完的字留着，带着这一句的快照到了才换下来，重复done不追加或重排', () => {
     const completed = run([delta(0, '好'), done]);
-    expect(completed.stream).toBeNull();
+    expect(streamText(completed)).toBe('好');
     expect(completed.messages).toEqual([]);
-    const state = run([{ type: 'snapshot', snapshot: { messages: [{ event_id: 'e2', actor: 'yuan', text: '好', device_seq: 2 }], notes: {}, pending: [], status: 'idle' } }, done], completed);
+    const state = run([{ type: 'snapshot', snapshot: snap([reply]) }, done], completed);
     expect(state.stream).toBeNull();
     expect(state.messages.filter((message) => message.event_id === 'e2')).toHaveLength(1);
+  });
+
+  it('没带这一句的旧快照先到：字不消失', () => {
+    const old = snap([{ ...reply, event_id: 'e1', actor: 'yuan', device_seq: 1 }]);
+    expect(streamText(run([delta(0, '好'), done, { type: 'snapshot', snapshot: old }]))).toBe('好');
+  });
+
+  it.each<[string, Action]>([
+    ['tail', { type: 'tail', after: 1, snapshot: snap([reply]) }],
+    ['latest', { type: 'latest', snapshot: snap([reply]) }],
+    ['window', { type: 'window', snapshot: snap([reply]) }],
+    ['page', { type: 'page', dir: 'newer', snapshot: snap([reply]) }],
+  ])('%s 带回这一句也换下来', (_, arrived) => {
+    const state = run([delta(0, '好'), done, arrived]);
+    expect(state.stream).toBeNull();
+    expect(state.messages).toHaveLength(1);
+  });
+
+  it('done 时这一句已在眼前：立刻收，不出现两份', () => {
+    const state = run([delta(0, '好'), { type: 'snapshot', snapshot: snap([reply]) }, done]);
+    expect(state.stream).toBeNull();
+    expect(state.messages).toHaveLength(1);
+  });
+
+  it.each([
+    ['静默', { event_id: null }],
+    ['表情回应', { reaction_to: 'e1' }],
+  ])('%s：没有要等的那句，立刻收', (_, extra) => {
+    const state = run([delta(0, '好'), { type: 'done', done: { turn_id: 't1', event_id: 'e2', text: '好', ok: true, ...extra } }]);
+    expect(state.stream).toBeNull();
+  });
+
+  it('说完等落盘时不算忙：停止钮和三个点都不出', () => {
+    const view = (state: ChatState) => turnView({ state, conv: 'main', onMain: true, convView: null, agent: null, outbox: [] });
+    const saying = run([delta(0, '好')]);
+    expect(view(saying).working).toBe(true);
+    expect(view(run([done], saying))).toMatchObject({ working: false, typing: false });
   });
 
   it('失败：显示文案，不当成回复', () => {

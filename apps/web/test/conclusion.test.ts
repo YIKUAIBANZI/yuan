@@ -2,7 +2,7 @@
 import { expect, it } from 'vitest';
 import type { InboxItem, TaskView } from '@yuan/shared';
 import { conclusionOf, conclusionText, reportSentence, splitReport } from '../src/conclusion.ts';
-import { inboxSentence } from '@yuan/shared';
+import { inboxSentence, refsSentence } from '@yuan/shared';
 import { stepEntries } from '../src/task-state.ts';
 import { latestLine } from '../src/ui-state.ts';
 
@@ -55,8 +55,33 @@ it('b 待你处理一句谁要做什么：审批说推到哪个分支，提问�
   expect(inboxSentence({ ...base, kind: 'question', body: { question: '登录失败要不要保留旧的错误码？' } })).toBe('fake 问：登录失败要不要保留旧的错误码？');
   expect(inboxSentence({ ...base, kind: 'alert', body: { type: 'completion_failed', evidence: { verification: [{ criterion: 'new_commit', status: 'pass' }, { criterion: 'tests_pass', status: 'fail' }] } } })).toBe('核实未通过：测试通过');
   expect(inboxSentence({ ...base, kind: 'alert', body: '任务分发失败，已尝试 5 次' })).toBe('派发失败：任务分发失败，已尝试 5 次');
-  expect(inboxSentence({ ...base, kind: 'alert', body: [{ name: 'refs/heads/main' }] })).toBe('卡在对账这一步，仓库里有本任务以外的变化：refs/heads/main');
-  expect(inboxSentence({ ...base, kind: 'alert', body: { type: 'credentials' } })).toBe('fake 需要凭据，请自行授权');
+  expect(inboxSentence({ ...base, kind: 'alert', body: [{ name: 'refs/heads/main', before: 'a', after: 'b' }] })).toBe('任务期间仓库里改动了 main 分支，查不出是谁动的。是你动的或没问题，就标记为已完成；不该动就让工人改回去');
+});
+it('清单里没审出结论的卡：说是审核没得出结论，带上原因', () => {
+  const card = (note?: string) => ({ id: 'plan:p:unjudged:w', kind: 'alert' as const, ref_id: 't', status: 'open' as const, created_at: '', body: { type: 'plan_unjudged', plan_id: 'p', key: 'a', title: '第一步', ...note && { note } } });
+  expect(inboxSentence(card('已尝试两次'))).toBe('这一步的审核未得出结论：已尝试两次');
+  expect(inboxSentence(card('审核被你停止'))).toBe('这一步的审核未得出结论：审核被你停止');
+});
+it.each([
+  ['refs/heads/yuan/abc-x', null, 'b', '新建了 yuan/abc-x 分支'],
+  ['refs/heads/side', 'a', null, '删掉了 side 分支'],
+  ['refs/tags/v1', null, 'b', '新建了 v1 标签'],
+  ['refs/remotes/origin/feature/login', 'a', 'b', '改动了远端的 feature/login 分支'],
+  ['refs/stash', null, 'b', '改动了 git 暂存的内容'],
+  ['refs/notes/commits', null, 'b', '新建了 git 的内部记录'],
+  ['/Users/someone/code/shop', 'a', 'b', 'shop 目录切到了别的提交'],
+  ['/Users/someone/code/shop-wt', null, 'b', '新建了工作目录 shop-wt'],
+  ['/Users/someone/code/shop-wt', 'a', null, '删掉了工作目录 shop-wt'],
+])('仓库别处的变化说成白话：%s %s → %s', (name, before, after, said) => {
+  const sentence = refsSentence([{ name, before, after, by: 'worker' }]);
+  expect(sentence).toBe(`工人${said}，不在这单范围内。没问题就标记为已完成，不该动就让工人改回去`);
+  expect(sentence).not.toContain('refs/'); expect(sentence).not.toContain('/Users/');
+});
+it('有一处查不出是谁就不赖给工人；超过三处只点名三处；对账没做成不甩原话', () => {
+  const change = (branch: string, by?: 'worker') => ({ name: `refs/heads/${branch}`, before: 'a', after: 'b', ...(by && { by }) });
+  expect(refsSentence([change('a', 'worker'), change('b')])).toBe('任务期间仓库里改动了 a 分支、改动了 b 分支，查不出是谁动的。是你动的或没问题，就标记为已完成；不该动就让工人改回去');
+  expect(refsSentence(['a', 'b', 'c', 'd'].map((b) => change(b, 'worker')))).toBe('工人改动了 a 分支、改动了 b 分支、改动了 c 分支等 4 处，不在这单范围内。没问题就标记为已完成，不该动就让工人改回去');
+  expect(refsSentence([{ name: 'refs_snapshot 读取或 git 对账失败', before: '{"refs":{}}', after: null }])).toBe('没能核对仓库里别的分支有没有被动过，看过没问题就标记为已完成');
 });
 it('a 折叠行最近一步和线程步骤同口径：没有工具标题就是 null，不说"工具有进展"', () => {
   const ev = (id: number, kind: string, payload: unknown) => ({ id, assignment_id: 'a', kind, payload: JSON.stringify(payload), at: '' });

@@ -1,8 +1,7 @@
 import type { Hono } from 'hono';
-import { LEDGER_ONLY_EVENT_KINDS, parseReport, taskStep, taskTranscript, type IntentFrame, type SettingsResponse, type TaskStepResponse, type TaskThreadResponse, type TaskTranscriptResponse, type WorkerEvent } from '@yuan/shared';
+import { LEDGER_ONLY_EVENT_KINDS, parseReport, taskStep, taskTranscript, type IntentFrame, type TaskStepResponse, type TaskThreadResponse, type TaskTranscriptResponse, type WorkerEvent } from '@yuan/shared';
 import { hops } from '../workers/takeover.ts';
-import type { Config } from '../config.ts';
-import { mountWorkers, workerPayload, type WorkerDeps } from './workers.ts';
+import { mountWorkers, type WorkerDeps } from './workers.ts';
 import type { Ledger } from '../ledger/db.ts';
 import { resultCard } from '../ui/result-card.ts';
 import { rating } from '../feedback/index.ts';
@@ -18,9 +17,8 @@ const intentFrame = (mandate: string): IntentFrame | null => {
   } catch { return null; }
 };
 
-export function mountUi(app: Hono, { ledger, config, ...workerDeps }: { ledger: Ledger; config?: Config } & Omit<WorkerDeps, 'ledger'>): void {
+export function mountUi(app: Hono, { ledger, ...workerDeps }: { ledger: Ledger } & Omit<WorkerDeps, 'ledger'>): void {
   const db = ledger.db;
-  const workerList = workerPayload({ ledger, ...workerDeps });
   app.get('/api/ui/tasks/:id/thread', (c) => {
     const id = c.req.param('id');
     const ticket = db.prepare('SELECT id,goal,mandate,created_at FROM tickets WHERE id=?').get(id) as { id: string; goal: string; mandate: string; created_at: string } | undefined;
@@ -61,21 +59,6 @@ export function mountUi(app: Hono, { ledger, config, ...workerDeps }: { ledger: 
     if (!card) return c.json({ error: '任务不存在' }, 404);
     const feedback = rating(ledger, 'result', id);
     return c.json({ ...card, ...(feedback && { feedback }) });
-  });
-  // 设置页（SPEC 5.6）：只回配置里真有的值；没接工人表给 null，不猜。
-  app.get('/api/ui/settings', async (c) => {
-    if (!config) return c.json({ error: '设置不可用' }, 404);
-    const registry = workerDeps.workers();
-    const workers = registry ? (await workerList(registry)).workers : null;
-    const tiers = ['router', 'fallback', 'consolidate'] as const;
-    return c.json({
-      name: config.agent.name,
-      models: tiers.map(tier => { const m = config.models[tier]; return { tier, provider: m?.provider ?? null, model: m?.model ?? null, thinking: m?.thinking ?? null }; }),
-      workers,
-      thresholds: [
-        { key: 'digest_every_min', label: '阶段汇报合并间隔', value: `${config.report.digest_every_min} 分钟` },
-      ],
-    } satisfies SettingsResponse);
   });
   mountWorkers(app, { ledger, ...workerDeps });
 }

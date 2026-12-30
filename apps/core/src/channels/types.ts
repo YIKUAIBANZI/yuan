@@ -50,6 +50,8 @@ export interface ChannelAdapter {
   readonly id: ChannelId;
   /** 绑定方式：code 是看板里的 6 位码（Telegram、飞书），scan 是扫码（微信、WhatsApp）。 */
   readonly binding: 'code' | 'scan';
+  /** 要拿着主人来话里的 context_token 才发得出去（微信）：主人还没开过口时算发不到，换别的渠道。 */
+  readonly needsContext?: true;
   /** 起连接、起轮询。凭据不全就 setState({state:'off'}) 后返回，不抛。 */
   start(sink: ChannelSink): Promise<void>;
   stop(): Promise<void>;

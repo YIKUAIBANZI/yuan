@@ -49,6 +49,8 @@ export function useBots(read: BoardRead) {
       const view = await (await call(at(id), 'PATCH', p)).json() as BotView;
       put(view);
     },
+    /** 在访达里打开它的资料文件夹。 */
+    openFolder: async (id: string) => { await call(`${at(id)}/folder`, 'POST', {}); },
     /** 让它现在回头看一眼：看完才回。 */
     pulseNow: async (id: string) => {
       put(await (await call(`${at(id)}/pulse/run`, 'POST', {})).json() as BotView);

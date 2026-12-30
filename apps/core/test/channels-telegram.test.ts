@@ -1,6 +1,7 @@
 import { existsSync, mkdtempSync, readdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
+import { fetch as undiciFetch } from 'undici';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { createGateway } from '../src/channels/gateway.ts';
 import { ChannelManager } from '../src/channels/manager.ts';
@@ -137,25 +138,138 @@ describe('Telegram 适配器', () => {
     expect(tg.calls.length).toBe(calls);
   });
 
-  it('网络断了：连续失败两次才 disconnected，重连后回到 connected 并继续收', async () => {
-    const t = await boot();
-    await until(() => t.states.at(-1)?.state === 'connected');
-    tg.failNext(2);
-    tg.pushText(5, '断线前后');
-    await until(() => t.states.some((s) => s.state === 'disconnected'), 6000);
-    await until(() => t.received.length === 1 && t.states.at(-1)?.state === 'connected', 8000);
-    expect(t.received[0]?.text).toBe('断线前后');
-  }, 20000);
+});
 
-  it('只失败一次：消息照样收到，状态里没出现过 disconnected', async () => {
-    const t = await boot();
-    await until(() => t.states.at(-1)?.state === 'connected');
-    tg.failNext(1);
-    tg.pushText(5, '睡醒后第一条');
-    await until(() => t.received.length === 1, 6000);
+// 断线按墙钟算：只假掉 Date，在请求失败的那一刻把钟往前拨，退避照真的等。
+describe('Telegram 断线', () => {
+  type Hooks = { before?: (url: string) => void; failed?: (nth: number) => void };
+  async function flaky(hooks: Hooks) {
+    tg = await startFakeTelegram();
+    let fails = 0;
+    const doFetch = (async (url: string, init?: object) => {
+      try {
+        hooks.before?.(url);
+        return await undiciFetch(url, init);
+      } catch (error) {
+        hooks.failed?.(++fails);
+        throw error;
+      }
+    }) as unknown as typeof fetch;
+    const adapter = createTelegram({ env: { YUAN_SECRET_TELEGRAM_BOT_TOKEN: tg.token }, proxy: null, apiBase: tg.url, fetch: doFetch });
+    const s = fakeSink();
+    stop = () => adapter.stop();
+    vi.useFakeTimers({ toFake: ['Date'] });
+    await adapter.start(s.sink);
+    return { ...s, names: () => s.states.map((p) => p.state) };
+  }
+  // until() 看的是被假掉的 Date：拨钟会让它当场超时。
+  async function wait(cond: () => boolean, ms = 3000) {
+    const end = performance.now() + ms;
+    while (!cond()) {
+      if (performance.now() > end) throw new Error('等待超时');
+      await new Promise((r) => setTimeout(r, 10));
+    }
+  }
+  const jump = (seconds: number) => vi.setSystemTime(Date.now() + seconds * 1000);
+
+  it('短断（失败两次）：消息照收，从没报过 disconnected', async () => {
+    let failures = 0;
+    const t = await flaky({ failed: (n) => { failures = n; if (n === 1) tg.pushText(5, '睡醒后第一条'); } });
+    await wait(() => t.names().includes('connected'));
+    tg.failNext(2);
+    await wait(() => t.received.length === 1, 8000);
+    expect(failures).toBe(2);
     expect(t.received[0]?.text).toBe('睡醒后第一条');
-    expect(t.states.some((s) => s.state === 'disconnected')).toBe(false);
-  }, 20000);
+    expect(t.names()).not.toContain('disconnected');
+  });
+
+  it('醒着连续断满 2 分钟才报 disconnected；长轮询通了才回 connected，消息补收', async () => {
+    let failures = 0;
+    let reportedEarly: boolean | undefined;
+    let stateAtRetry: string | undefined;
+    const t = await flaky({
+      before: (url) => { if (failures === 3 && url.endsWith('/getUpdates')) stateAtRetry ??= t.names().at(-1); },
+      failed: (n) => {
+        failures = n;
+        if (n === 1) tg.pushText(5, '断线期间');
+        // 第 1、2、3 次失败落在第 0、70、140 秒。
+        if (n === 3) reportedEarly = t.names().includes('disconnected');
+        if (n > 1) jump(70);
+      },
+    });
+    await wait(() => t.names().includes('connected'));
+    tg.failNext(3);
+    await wait(() => t.received.length === 1, 12_000);
+    expect(reportedEarly).toBe(false);
+    expect(stateAtRetry).toBe('disconnected');
+    expect(t.received[0]?.text).toBe('断线期间');
+    // ChannelManager 对相同状态去重，这里也只看变化。
+    expect(t.names().filter((v, i, all) => v !== all[i - 1])).toEqual(['connecting', 'connected', 'disconnected', 'connected']);
+  });
+
+  it('两次失败隔了 1 小时（机器睡过去了）：不报 disconnected', async () => {
+    let failures = 0;
+    const t = await flaky({ failed: (n) => {
+      failures = n;
+      if (n === 1) tg.pushText(5, '醒来后');
+      if (n === 2) jump(3600);
+    } });
+    await wait(() => t.names().includes('connected'));
+    tg.failNext(2);
+    await wait(() => t.received.length === 1, 8000);
+    expect(failures).toBe(2);
+    expect(t.names()).not.toContain('disconnected');
+  });
+
+  it('启动就连不上：第二次失败就报，通了回 connected', async () => {
+    let calls = 0;
+    let reportedAfterFirst: boolean | undefined;
+    const t = await flaky({
+      before: () => { if (++calls <= 2) throw new TypeError('fetch failed'); },
+      failed: (n) => { if (n === 2) reportedAfterFirst = t.names().includes('disconnected'); },
+    });
+    await wait(() => t.names().at(-1) === 'connected', 8000);
+    expect(reportedAfterFirst).toBe(false);
+    expect(t.names()).toEqual(['connecting', 'disconnected', 'connected']);
+  });
+
+  it('等着重试的时候停掉（断开、退出元）：马上停完，不干等这一轮退避', async () => {
+    let failures = 0;
+    const t = await flaky({ before: () => { throw new TypeError('fetch failed'); }, failed: (n) => { failures = n; } });
+    // 第 2 次失败后要退避 2 秒。
+    await wait(() => failures === 2, 8000);
+    expect(t.names()).toContain('disconnected');
+    await new Promise((r) => setTimeout(r, 20));
+    const start = performance.now();
+    await stop?.();
+    stop = undefined;
+    expect(performance.now() - start).toBeLessThan(500);
+  });
+
+  it('日志：同一原因一段断线只记一行、恢复再记一行，带真原因、不带 token', async () => {
+    const errors = vi.spyOn(console, 'error').mockImplementation(() => {});
+    const lines = () => errors.mock.calls.filter((c) => c.includes('[telegram]')).map((c) => c.join(' '));
+    let broken = 0;
+    let failures = 0;
+    const t = await flaky({
+      before: (url) => {
+        if (broken === 0 || !url.endsWith('/getUpdates')) return;
+        broken--;
+        const cause = Object.assign(new Error(`read ECONNRESET ${url}`), { code: 'ECONNRESET' });
+        throw new TypeError('fetch failed', { cause });
+      },
+      failed: (n) => { failures = n; },
+    });
+    await wait(() => t.names().includes('connected'));
+    broken = 2;
+    await wait(() => lines().length >= 2, 8000);
+    expect(failures).toBe(2);
+    expect(lines()).toHaveLength(2);
+    expect(lines()[0]).toContain('ECONNRESET');
+    expect(lines()[1]).toContain('恢复');
+    expect(lines().join('\n')).not.toContain(tg.token);
+    errors.mockRestore();
+  });
 });
 
 // 谁是主人在 Gateway 才认；附件却在适配器里先下载落盘，陌生人发文件会直接写进主人机器。

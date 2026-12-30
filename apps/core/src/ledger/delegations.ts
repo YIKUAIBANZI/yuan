@@ -6,9 +6,6 @@ import type { Upload } from '../agent/attachments.ts';
 import { requestSteer, SteerError } from './steers.ts';
 import { recordReport } from './reports.ts';
 export { parseWorkerQuestion } from '../workers/question.ts';
-export function delegations(ledger: Ledger, ticketId: string): DelegationView[] {
-  return delegationsFor(ledger, [ticketId]).get(ticketId) ?? [];
-}
 export function delegationsFor(ledger: Ledger, ticketIds: readonly string[]): Map<string, DelegationView[]> {
   const rows = ledger.db.prepare('SELECT * FROM delegations WHERE ticket_id IN (SELECT value FROM json_each(?)) ORDER BY rowid').all(JSON.stringify(ticketIds)) as Delegation[];
   const escalated = rows.filter(d => d.status === 'escalated').map(d => d.id);

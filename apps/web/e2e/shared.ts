@@ -1,4 +1,4 @@
-import { expect, type Page } from '@playwright/test';
+import { expect, type Locator, type Page } from '@playwright/test';
 import { mkdirSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { present } from '../../core/test/helpers.ts';
@@ -59,7 +59,7 @@ export const visibleText = (page: Page) => page.evaluate(() => document.body.inn
 export const TICKET = /\b(tkt|asg|ses|apr|inb|thr)[-_][0-9A-Za-z]/;
 export const STATUS_EN = /\b(running|queued|starting|stop_requested|stopped|ended|done|failed|cancelled|accepted|pending|waiting_user|unknown|phase|all_done|muted)\b/i;
 
-export const SECTION_LABELS = { usage: '用量', models: '模型', runtime: '运行', connectors: '连接器', skills: '技能', access: '权限', channels: '渠道', general: '通用', archive: '归档' } as const;
+export const SECTION_LABELS = { general: '通用', models: '模型', usage: '用量', connectors: '连接器', desktop: '浏览器与电脑', skills: '技能', access: '权限', channels: '渠道', archive: '归档' } as const;
 export type SettingsSection = keyof typeof SECTION_LABELS;
 /** 设置大卡里这一分区的内容区。 */
 export const sectionOf = (page: Page, id: SettingsSection) => page.locator(`#settings section.settings-main[data-section=${id}]`);
@@ -73,8 +73,10 @@ export async function openSettings(page: Page, id: SettingsSection) {
   await dialog.locator('.settings-tab', { hasText: new RegExp(`^${SECTION_LABELS[id]}$`) }).click();
   await expect(sectionOf(page, id)).toBeVisible();
   const pushed = dialog.locator('.settings-pushed');
-  while (await pushed.count()) await pushed.getByRole('button', { name: '返回', exact: true }).first().click();
+  while (await pushed.count()) await pushed.locator('.set-back').first().click();
 }
+/** 从推进来的页退一层：按钮上写着上一页的名字。 */
+export const back = (page: Page, to: string) => page.locator('#settings .settings-pushed').getByRole('button', { name: `返回${to}`, exact: true });
 export async function closeSettings(page: Page) {
   const dialog = page.locator('#settings');
   if (await dialog.isVisible()) await dialog.getByRole('button', { name: '关闭', exact: true }).first().click();
@@ -108,7 +110,7 @@ export async function openOrder(page: Page) {
 }
 /** 从推进来的页退回模型页。 */
 export async function backToModels(page: Page) {
-  await page.locator('#settings .settings-pushed').getByRole('button', { name: '返回', exact: true }).click();
+  await back(page, '模型').click();
   await expect(brainNames(page).first()).toBeVisible();
 }
 /** 进大脑页把那一家设成大脑（不在大脑里就先加上，再挪到第一），再退回模型页。设置卡留着开。 */
@@ -123,14 +125,19 @@ export async function toFront(page: Page, label: string) {
 
 /** 推进来的「添加提供方」页。 */
 export const addPage = (page: Page) => page.locator('#settings [data-model-page=add]');
-/** 从模型页点提供方底下的「添加」进添加页。 */
+/** 从模型页点提供方底下的「添加提供方」进添加页。 */
 export async function openAdd(page: Page) {
   await page.locator('#settings [data-page=model-add]').click();
   await expect(addPage(page)).toBeVisible();
 }
-/** 添加页里挑中本机扫到的那一家，点「连接」；连成了落到它自己的页。 */
+/** 添加页里点本机扫到的那一家，点一下就连；连成了落到它自己的页。 */
 export async function connectFound(page: Page, id: string, label: string) {
-  await addPage(page).locator(`[data-found=${id}]`).click();
   await addPage(page).getByRole('button', { name: `连接 ${label}`, exact: true }).click();
   await expect(page.locator(`#settings [data-brain-page=${id}]`)).toBeVisible();
+}
+
+/** 推进来的页底下那颗：点了原地再问一次。自己加进来的那几家叫「移除」，别的叫「断开」。 */
+export async function dropHere(scope: Locator, act: '断开' | '移除' = '断开') {
+  await scope.getByRole('button', { name: act === '断开' ? '断开连接' : '移除', exact: true }).click();
+  await scope.getByRole('group', { name: `确认${act}` }).getByRole('button', { name: act, exact: true }).click();
 }

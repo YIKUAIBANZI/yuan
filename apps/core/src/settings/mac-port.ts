@@ -18,17 +18,20 @@ export type PowerPort = {
 export type AwakeKind = 'busy' | 'plugged';
 /** 打开 Chrome 的扩展页，再在访达里选中这个文件夹：装扩展只差主人拖一下。 */
 export type ChromePort = { install(dir: string): Promise<void> };
-export type MacPort = { folders: FolderPort; power: PowerPort; chrome: ChromePort };
+/** 用默认浏览器打开一个网址。 */
+export type BrowserPort = { open(url: string): Promise<void> };
+export type MacPort = { folders: FolderPort; power: PowerPort; chrome: ChromePort; browser: BrowserPort };
 
 /** 内存里的假 Mac：pick 回 picks 里的下一个，find 在 found 里按名字查。 */
-export function fakeMac(o: { picks?: (string | null)[]; found?: Record<string, string[]> } = {}): MacPort & { state: { autostart: boolean; held: boolean; plugged: boolean; installing?: string } } {
-  const state: ReturnType<typeof fakeMac>['state'] = { autostart: false, held: false, plugged: false };
+export function fakeMac(o: { picks?: (string | null)[]; found?: Record<string, string[]> } = {}): MacPort & { state: { autostart: boolean; held: boolean; plugged: boolean; installing?: string; opened: string[] } } {
+  const state: ReturnType<typeof fakeMac>['state'] = { autostart: false, held: false, plugged: false, opened: [] };
   // state.held 是 busy 那种。
   const key = (kind: AwakeKind) => (kind === 'busy' ? 'held' : 'plugged');
   const picks = [...(o.picks ?? [])];
   return {
     state,
     chrome: { install: async (dir) => { state.installing = dir; } },
+    browser: { open: async (url) => { state.opened.push(url); } },
     folders: { pick: async () => picks.shift() ?? null, find: async (name) => o.found?.[name] ?? [] },
     power: {
       autostart: () => state.autostart, setAutostart: (on) => { state.autostart = on; },

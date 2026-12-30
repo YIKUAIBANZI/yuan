@@ -1,4 +1,4 @@
-// 资料 → 模型 → 添加模型 / 改一个自己加的模型。能选的接口格式、地址后面补的那段、最大输出的默认值、预置的服务商和型号都听 core 的 /api/brain。
+// 设置 → 模型 → 添加模型 / 改一个自己加的模型。能选的接口格式、地址后面补的那段、最大输出的默认值、预置的服务商和型号都听 core 的 /api/brain。
 // 密钥只往 core 送，回来的数据里没有它：改的时候那一格空着，不填就是不换。
 import { useId, useState } from 'react';
 import type { FormEvent } from 'react';
@@ -6,6 +6,8 @@ import type { BrainId, BrainResponse, CustomModelInput } from '@yuan/shared';
 import type { Brain } from './brain.tsx';
 import { Icon } from './icon.tsx';
 import { Menu } from './menu.tsx';
+import { PageTitle, PushedPage } from './settings/page-parts.tsx';
+import { Confirm } from './settings/parts.tsx';
 
 type Draft = Omit<CustomModelInput, 'max_tokens'> & { max_tokens: string };
 
@@ -26,8 +28,8 @@ export function KeyInput({ id, value, stored, required, onChange }: { id: string
   </span>;
 }
 
-/** id 为 null 是新加，preset 是在「添加提供方」里挑好的那家（'' 是自定义）。存之前 core 会真连一次：没过把原因写在按钮旁边，过了交给 onSaved。 */
-export function ModelForm({ brain, data, id, preset: picked = '', onBack, onSaved }: { brain: Brain; data: BrainResponse; id: BrainId | null; preset?: string; onBack: () => void; onSaved: () => void }) {
+/** id 为 null 是新加，preset 是在「添加提供方」里挑好的那家（'' 是自定义）；from 是上一页的名字。存之前 core 会真连一次：没过把原因写在按钮旁边，过了交给 onSaved。 */
+export function ModelForm({ brain, data, id, preset: picked = '', from = '模型', onBack, onSaved }: { brain: Brain; data: BrainResponse; id: BrainId | null; preset?: string; from?: string; onBack: () => void; onSaved: () => void }) {
   const view = data.brains.find(b => b.id === id);
   const [initial] = useState(() => start(data, id, picked));
   const [draft, setDraft] = useState(initial);
@@ -56,7 +58,7 @@ export function ModelForm({ brain, data, id, preset: picked = '', onBack, onSave
     setBusy(false);
     if (failed === null) onSaved(); else setError(failed);
   };
-  // 删除被拒（或没收到确认）就留在这页把原因摆出来，不当删掉了退回去。
+  // 没移除成（或没收到确认）就留在这页把原因摆出来，不当移除了退回去。
   const remove = async () => {
     if (id === null) return;
     setBusy(true);
@@ -65,12 +67,9 @@ export function ModelForm({ brain, data, id, preset: picked = '', onBack, onSave
     if (failed === null) onBack(); else setError(failed);
   };
   const title = id === null ? '添加模型' : view?.label ?? '';
-  return <section className="thread" aria-label={title}>
-    <header className="thread-head">
-      <button type="button" className="icon-btn" aria-label="返回" title="返回" onClick={onBack}><Icon name="back" /></button>
-      <div className="thread-heading"><h2 className="thread-title"><span className="thread-title-text">{title}</span></h2></div>
-    </header>
-    <form className="thread-body form" onSubmit={event => void submit(event)}>
+  return <PushedPage from={from} label={title} onBack={onBack}>
+    <PageTitle>{title}</PageTitle>
+    <form className="form" onSubmit={event => void submit(event)}>
       {id === null && data.presets.length > 0 && <div className="form-field">
         <label className="form-label" htmlFor={`${ids}preset`}>服务商</label>
         <span className="field-box">
@@ -134,13 +133,11 @@ export function ModelForm({ brain, data, id, preset: picked = '', onBack, onSave
       {error && <p className="form-error" role="alert">{error}</p>}
       <div className="form-actions">
         {id !== null && (confirming
-          ? <p className="confirm-inline" role="group" aria-label="确认删除">删除 {title}？
-            <button type="button" className="link-btn link-danger" disabled={busy} onClick={() => void remove()}>删除</button>
-            <button type="button" className="link-btn" onClick={() => setConfirming(false)}>取消</button></p>
-          : <button type="button" className="btn btn-danger form-remove" onClick={() => setConfirming(true)}>删除</button>)}
+          ? <Confirm ask={`移除 ${title}？`} act="移除" label="确认移除" onYes={() => { setConfirming(false); void remove(); }} onNo={() => setConfirming(false)} />
+          : <button type="button" className="btn btn-danger form-remove" disabled={busy} onClick={() => setConfirming(true)}>移除</button>)}
         {dirty && !busy && <button type="button" className="btn" onClick={() => { setDraft(initial); setPresetId(picked); setError(null); }}>重置</button>}
         <button type="submit" className="btn btn-primary" disabled={busy}>{busy ? '连接中' : id === null ? '添加模型' : '保存'}</button>
       </div>
     </form>
-  </section>;
+  </PushedPage>;
 }

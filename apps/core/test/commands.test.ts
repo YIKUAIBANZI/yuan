@@ -389,6 +389,26 @@ describe('core command discovery & deterministic dispatch', () => {
     expect(mandate.effort).toBe('high');
   });
 
+  it('@ 工人时点的技能不占那 3 个名额，跟着一起带给工人', async () => {
+    const names = ['甲术', '乙术', '丙术'];
+    const { client, ledger, yuan, dataDir } = await setup(async (input) => {
+      const dispatch = input.tools.find((t) => t.name === 'dispatch_task');
+      if (dispatch) await dispatch.execute('pin', { title: '改写', goal: '改写一段话', worker: 'antigravity', skills: names });
+      return '派了';
+    });
+    for (const name of names) {
+      mkdirSync(join(dataDir, 'skills', name), { recursive: true });
+      writeFileSync(join(dataDir, 'skills', name, 'SKILL.md'), `---\nname: ${name}\ndescription: d\n---\n做法\n`);
+    }
+    const mention = '/potato @antigravity';
+    const entities: MessageEntity[] = [{ type: 'skill', offset: 0, length: 7, name: 'potato' }, { type: 'mention', offset: 8, length: 12, target: 'antigravity', target_kind: 'worker' }];
+    const sent = await client('/api/messages', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ text: `${mention} 改写`, entities }) });
+    expect(sent.status).toBe(202);
+    await yuan.settled();
+    const row = ledger.db.prepare('SELECT brief FROM tickets').get() as { brief: string };
+    for (const name of [...names, 'potato']) expect(row.brief).toContain(name);
+  });
+
   it('多个点名分别注入路由约束并钉死工人型号与档位', async () => {
     const { client, ledger, agBrain, yuan } = await setup(async input => {
       const dispatch = input.tools.find(t => t.name === 'dispatch_task');
@@ -551,6 +571,7 @@ describe('core command discovery & deterministic dispatch', () => {
     };
     const manager = {
       binding: () => ({ owner_id: 'owner-1', chat_id: 'chat-1', context_token: null }),
+      refresh: () => {},
     } as unknown as ChannelManager;
     const receive = createGateway({
       ledger, writer, yuan, emit: (e) => hub.publish(e), manager, onDecided: () => {},

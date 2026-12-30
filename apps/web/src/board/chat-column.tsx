@@ -7,6 +7,7 @@ import { AgentCapsule, Composer } from '../composer.tsx';
 import { Icon } from '../icon.tsx';
 import { later } from '../later.tsx';
 import type { BoardRead } from '../task-thread.tsx';
+import type { Signals } from '../signal.tsx';
 import { TurnDots } from '../turn-dots.tsx';
 import { convHeadStatus, convMood, FLOAT_NAMES, mainHeadStatus, type AvatarState, type FloatState, type HeadStatus } from '../ui-state.ts';
 import type { ConversationView } from '@yuan/shared';
@@ -33,18 +34,18 @@ export function ChatColumn({ read, chat, log, data, composer, layout, go, turn, 
   convView: ConversationView | null;
   welcome: WelcomeAt | null;
   /** 顶栏上和左栏、浮标同一套的几样。 */
-  head: { name: string; avatar: AvatarState; float: FloatState; floatText: string; needsMe: boolean; unread: boolean };
+  head: { name: string; avatar: AvatarState; float: FloatState; floatText: string; signals: Signals };
   logExtras: LogExtras;
   /** 贴着输入框的等你卡。 */
   waiting: Pick<Parameters<typeof WaitingCard>[0], 'items' | 'total' | 'listed' | 'workerLabel'>;
 }) {
   const { state, dispatch, conv, setError, io, outbox, logRef, composerRef, known, arrived } = chat;
   const { brain, agent, connected, meta, tasks, threads, convs, bots } = data;
-  const { workspaceOpen, route, sideMode, bridge, debug, openSettings, openSettingsAt } = layout;
+  const { workspaceOpen, route, sideMode, bridge, openSettings, openSettingsAt } = layout;
   const { nav } = go;
   const { reply, steering, files, folders, speech, commands, drop } = composer;
   const { stopping, failed, waitingReply, convBusy, working, typing } = turn;
-  const { name, avatar, needsMe, unread } = head;
+  const { name, avatar, signals } = head;
   // 列表还没读到时停着的旁聊也是 convView === null，是不是主线按对话号认。
   const onMain = conv === MAIN_CONV;
   const agentOf = convView?.agent ?? null;
@@ -68,7 +69,7 @@ export function ChatColumn({ read, chat, log, data, composer, layout, go, turn, 
         label={convView === null ? whoLabel : `${headName}，${headStatus.text}`}
         profileOpen={workspaceOpen && route.panel === 'profile'} onProfile={() => nav.toggle('profile')}
         expand={sideMode !== 'open' ? { onClick: layout.expandSide, onEnter: layout.peekSoon, onLeave: layout.peekCancel } : null}
-        tasks={{ pressed: workspaceOpen && route.panel === 'tasks', needsMe, unread, onToggle: () => nav.toggle('tasks') }} onWheel={log.onWheel} />
+        tasks={{ pressed: workspaceOpen && route.panel === 'tasks', signals, onToggle: () => nav.toggle('tasks') }} onWheel={log.onWheel} />
       <div className="chat-log" ref={logRef} onScroll={log.onScroll} onWheel={log.onWheel} role="log" aria-label="对话" tabIndex={0}>
         <div className="chat-column">
         {welcome && <Welcome at={welcome} brain={brain} read={read} onSend={text => log.send(text)} />}
@@ -78,7 +79,7 @@ export function ChatColumn({ read, chat, log, data, composer, layout, go, turn, 
           onRetry={item => void io.post(item.conv ?? MAIN_CONV, item.localId, item.text, item.thread_id, item.files, item.folders, item.replyTo, item.about, item.entities)}
           onReply={composer.startReply} onJump={id => void go.jumpTo(id, conv)}
           onFile={nav.openFile} onTask={nav.openTask} onPlan={id => nav.push({ kind: 'plan', id }, 'tasks')} schedules={Array.isArray(data.schedules) ? data.schedules : []} onSchedule={id => nav.push({ kind: 'schedule', id }, 'tasks')} onAbout={go.aboutOpener} onSteer={composer.steerTo} onConv={id => void go.openConv(id)} convOf={convs.find} bots={bots}
-          onChoice={text => log.send(text)} failed={failed} typing={typing} />
+          onChoice={text => log.send(text)} failed={failed} typing={typing} showBrain={layout.showBrain} showSteps={layout.showSteps} />
         </div>
       </div>
 
@@ -89,8 +90,8 @@ export function ChatColumn({ read, chat, log, data, composer, layout, go, turn, 
         steerTitle={steering ? steering.title : null} onClearSteer={() => { composer.setSteerTarget(null); setError(''); }}
         above={<>
           {agentOf === null && welcome === null && setup !== null && !(failed && state.failureAction === 'models') && <button type="button" className="setup-hint" onClick={() => openSettings('models')}>{setup}<Icon name="chevron" /></button>}
-          {agentOf === null && <PermitCards brain={brain} />}
-          <WaitingCard {...waiting} read={read} changed={data.changed} debug={debug} onMore={() => nav.showPanel('tasks')} />
+          <PermitCards brain={brain} onTask={nav.openTask} />
+          <WaitingCard {...waiting} read={read} changed={data.changed} onMore={() => nav.showPanel('tasks')} />
         </>}
         waiting={waitingReply || state.stream !== null} onSubmit={composer.onSubmit} dropOver={drop.over}
         files={files} folders={folders}

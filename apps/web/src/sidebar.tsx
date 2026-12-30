@@ -2,20 +2,23 @@ import { BridgeRows, names, targets, type Target } from './bridge-desk.tsx';
 import { useEffect, useRef, useState } from 'react';
 import type { CSSProperties, KeyboardEvent, MouseEvent, PointerEvent, ReactNode, RefObject } from 'react';
 import { MAIN_CONV } from '@yuan/shared';
-import type { ChannelView, ConversationView, FilesResponse, OutputFile, TaskView, ThreadView } from '@yuan/shared';
+import type { BrainResponse, ChannelView, ConversationView, FilesResponse, OutputFile, TaskView, ThreadView } from '@yuan/shared';
 import { convTitle, layout, type Conversations } from './conversations.ts';
 import { Icon } from './icon.tsx';
 import { menuKeys, menuToggled } from './menu.tsx';
 import { MessageLine, useMessageSearch } from './message-search.tsx';
 import { nudgeResize, startResize, type Pane } from './pane-resize.ts';
+import { QuotaPop } from './quota-pop.tsx';
 import type { Conversation } from './route.ts';
 import type { Schedules } from './schedules-pane.tsx';
+import { ChiefRow, type Team } from './chief-row.tsx';
 import { useZoneDrag } from './side-drag.ts';
 import { useSettingsFind } from './settings/find.ts';
 import type { SettingsAt } from './settings/sheet.tsx';
-import { ConvItem, Fold, SideRows, currentMark, shortTime, type RowActs } from './side-rows.tsx';
+import { ConvItem, SideRows, type RowActs } from './side-rows.tsx';
 import type { BoardRead } from './task-thread.tsx';
 import type { AvatarState } from './ui-state.ts';
+import type { Signals } from './signal.tsx';
 import { useTrap } from './use-trap.ts';
 import { YuanAvatar } from './yuan-avatar.tsx';
 
@@ -39,21 +42,22 @@ const HOVER_CLOSE_MS = 200;
 
 type Hit = { key: string; text: ReactNode; note?: string; wide?: true; open: () => void };
 
-/** 左栏：顶行收起钮、搜索和「＋」；上面是元、bot 和固定的对话，下面是其余对话，旁聊缩进挂在各自下面；底下靠右一个设置。 */
-export function Sidebar({ mode, searchAsk, onToggle, resize, avatar, name, last, needsMe, unread, conv, onOpen, convs, onSide, onNewConversation, onNewBot, onBridge,
-  read, tasks, onSearch, schedules, threads, channels, onTask, onFile, onSchedule, onThread, onMessage, onSettings }: {
+/** 左栏：顶行收起钮、搜索和「＋」；上面是元、bot 和固定的对话，下面是其余对话，旁聊缩进挂在各自下面；底下一行是额度和设置。 */
+export function Sidebar({ team, onTasks, mode, searchAsk, onToggle, resize, avatar, name, last, signals, conv, onOpen, convs, onSide, onNewConversation, onNewBot, onBridge,
+  read, brain, tasks, onSearch, schedules, threads, channels, onTask, onFile, onSchedule, onThread, onMessage, onSettings }: {
+  team: Team; onTasks: () => void;
   mode: SideMode;
   /** ⌘K 的次数：变了就把焦点放进搜索框、全选旧查询。 */
   searchAsk: number;
   onToggle: (() => void) | null;
   resize: SideResize;
-  avatar: AvatarState; name: string; last: { text: string; at: string | null } | null; needsMe: boolean; unread: boolean;
+  avatar: AvatarState; name: string; last: { text: string; at: string | null } | null; signals: Signals;
   conv: Conversation; onOpen: (id: Conversation) => void;
   convs: Conversations; onSide: () => void; onNewConversation: () => void;
   onBridge: (target: Target) => void;
   /** 旧 core 没有 bot 时是 null，菜单里不画那一项。 */
   onNewBot: (() => void) | null;
-  read: BoardRead; tasks: TaskView[];
+  read: BoardRead; brain: BrainResponse | null; tasks: TaskView[];
   /** 开始搜的那一下：任务要能搜到更早结束的。 */
   onSearch: () => void; schedules: Schedules; threads: ThreadView[]; channels: ChannelView[];
   onTask: (id: string) => void; onFile: (id: string) => void; onSchedule: (id: string) => void; onThread: (eventId: string) => void;
@@ -215,21 +219,14 @@ export function Sidebar({ mode, searchAsk, onToggle, resize, avatar, name, last,
         </div>
       </>}
     </div>
+    {q === '' && <ChiefRow avatar={avatar} name={name} last={last} signals={signals} team={team} current={conv} subs={mainSides} folded={convs.folded(MAIN_CONV)} onFold={on => convs.fold(MAIN_CONV, on)} onOpen={() => onOpen(MAIN_CONV)} onTasks={onTasks} />}
     <div id="side-results" className="side-list" role={q !== '' ? 'listbox' : undefined} aria-label={q !== '' ? '搜索' : undefined} onContextMenu={onSpace}>
-      {showYuan && <div className="side-item" data-fold={mainSides.length > 0 && q === '' ? '' : undefined}>
-        <button type="button" className="side-row side-yuan" data-conv={MAIN_CONV} aria-current={currentMark(MAIN_CONV, conv, convs.folded(MAIN_CONV) ? mainSides : [])} onClick={() => onOpen(MAIN_CONV)} onContextMenu={e => e.stopPropagation()}
-          {...yuanHit ? option(0) : {}}>
-          <YuanAvatar state={avatar} size="row" animated={false} />
-          <span className="side-row-main">
-            <span className="side-row-line"><span className="side-row-name">{name}</span>{last?.at && <time className="side-row-time" dateTime={last.at}>{shortTime(last.at)}</time>}</span>
-            <span className="side-row-line"><span className="side-row-sub">{last?.text}</span>
-              {needsMe ? <span className="side-dot" data-tone="warn" aria-label="需要你" /> : unread && <span className="side-dot" aria-label="有新内容" />}</span>
-          </span>
-        </button>
-        {mainSides.length > 0 && q === '' && <Fold folded={convs.folded(MAIN_CONV)} count={mainSides.length} onFold={on => convs.fold(MAIN_CONV, on)} />}
-      </div>}
+      {yuanHit && <button type="button" className="side-row side-yuan" data-conv={MAIN_CONV} onClick={() => onOpen(MAIN_CONV)} onContextMenu={e => e.stopPropagation()} {...option(0)}>
+        <YuanAvatar state={avatar} size="row" animated={false} />
+        <span className="side-row-main"><span className="side-row-name">{name}</span></span>
+      </button>}
       {q === '' && <>
-        {mainSides.length > 0 && !convs.folded(MAIN_CONV) && <SideRows list={mainSides} current={conv} acts={acts} />}
+        {mainSides.length > 0 && !convs.folded(MAIN_CONV) && <div className="chief-subs"><SideRows list={mainSides} current={conv} acts={acts} /></div>}
         {zone(top, true)}
         {convs.ready && <BridgeRows read={read} current={conv} open={onBridge} />}
       </>}
@@ -244,7 +241,8 @@ export function Sidebar({ mode, searchAsk, onToggle, resize, avatar, name, last,
       {zone(bottom, false)}
     </section>}
     <div className="side-dock">
-      <button type="button" className="dock-btn" aria-label="设置" title="设置（⌘,）" onClick={() => onSettings()}><Icon name="settings" /><span>设置</span></button>
+      <QuotaPop read={read} brain={brain} beat={last?.at ?? null} onManage={() => onSettings({ section: 'usage', item: 'quota' })} />
+      <button type="button" className="icon-btn" aria-label="设置" title="设置（⌘,）" onClick={() => onSettings()}><Icon name="settings" /></button>
     </div>
   </nav>;
 }

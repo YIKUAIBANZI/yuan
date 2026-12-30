@@ -33,7 +33,7 @@ async function crew() {
 it('三个专岗自己接着往下走，元只在最后被叫醒一次；下一个人收到主人原话和上一步的交接单，不带过程', async () => {
   const { r, R, file, start } = await crew(); const draft = file('稿子.md');
   R.bot('调研').push(call('web_search', { query: '一段很长的搜索过程' }), hand('OBS 免费，Loom 每月 15 刀', 2, { decisions: ['只看 Mac 版'] }), { text: '查完了' });
-  R.bot('写作').push(hand('稿子写好了', 1, { outputs: [{ path: '稿子.md', what: '初稿' }] }), { text: '写完了' });
+  R.bot('写作').push(hand('稿子写好了', 1, { outputs: [{ path: draft, what: '初稿' }] }), { text: '写完了' });
   R.bot('核价').push(hand('价格都对', 1, { outputs: [{ path: draft, what: '定稿' }] }), { text: '核完了' });
   await start(judge(r, 'price'), { text: '稿子好了，价格核过' });
   await replied(r, '稿子好了，价格核过');
@@ -179,4 +179,16 @@ it('最后一步只核对、没交文件：主人收到的是前一步那份，�
   await replied(r, '稿子好了');
   expect(mainReqs(r).some((b) => b.includes(`自动跟在你那句话后面，不用写路径：${draft}`))).toBe(true);
   expect(r.sql<{ path: string }>("SELECT path FROM agent_files WHERE turn_id LIKE 'turn-plan:%'").map((f) => f.path)).toEqual([draft]);
+}, 40000);
+
+it('专岗做完、下一步是工人：工人的任务书里单有一节上一步的要求和交来的话', async () => {
+  const { r, R } = await crew();
+  R.bot('调研').push(hand('OBS 免费', 2, { open: ['Loom 价格没做'] }), { text: '查完了' });
+  R.main.push(call('plan', { title: '录屏', steps: [STEPS[0], { key: 'page', title: '做网页', expect: '一个网页', worker: 'claude-code', after: ['research'] }] }), { text: '安排好了' }, judge(r, 'research'), { text: 'NO_REPLY' });
+  await r.say('调研录屏工具再做个网页');
+  const brief = () => r.sql<{ brief: string }>('SELECT brief FROM tickets WHERE bot_id IS NULL AND brief IS NOT NULL')[0]?.brief;
+  await waitFor(() => !!brief(), 20000);
+  const pack = JSON.parse(brief() ?? '{}') as { upstream: string; context: string };
+  for (const s of ['【调研三款录屏工具】调研 交来', '它当时要做的：对比要点', 'OBS 免费', 'Loom 价格没做']) expect(pack.upstream).toContain(s);
+  expect(pack.context).not.toContain('OBS 免费');
 }, 40000);

@@ -9,7 +9,8 @@ import { WorkerRunner } from '../src/workers/runner.ts';
 import { git } from '../src/workers/worktree.ts';
 import { MemoryWriter } from '../src/memory/writer.ts';
 import { taskTools } from '../src/agent/tools/tasks.ts';
-import { reportWake } from '../src/agent/prompt.ts';
+import { localWhen, reportWake } from '../src/agent/prompt.ts';
+import { quotaSample } from '../src/metrics/calls.ts';
 import { stageReports } from '../src/ledger/reports.ts';
 import { initDataDir } from '../src/init.ts';
 import { ticketTmpPath } from '../src/workers/sandbox.ts';
@@ -17,7 +18,10 @@ import { recommendWorker } from '../src/workers/takeover.ts';
 import { parseWorkerQuota, WorkerQuotaError } from '../src/workers/quota.ts';
 import { listInbox } from '../src/ledger/inbox.ts';
 import type { runSandboxedTest } from '../src/workers/srt.ts';
-import { present, waitFor, testWorkers } from './helpers.ts';
+import { boardClient, present, waitFor, testConfig, testWorkers } from './helpers.ts';
+import { Yuan } from '../src/agent/yuan.ts';
+import { createHttpApp, StreamHub } from '../src/http/server.ts';
+import { startInProcessFakeLLM } from './fakes/in-process-llm.ts';
 import { fixture as m3 } from './m3-fixture.ts';
 
 // 没做成的单接着做：真 git 临时仓库 + 进程内假工人；元走 takeover_task，看板走 /api/tasks/:id/takeover。
@@ -55,7 +59,7 @@ function fixture() {
   const mandate = (id: string) => JSON.parse(present(tickets.get(id)).mandate) as Record<string, unknown>;
   const count = () => (ledger.db.prepare('SELECT COUNT(*) AS n FROM tickets').get() as { n: number }).n;
   cleanup.push(async () => { await runner.close(); ledger.close(); for (const id of ids) rmSync(ticketTmpPath(id), { recursive: true, force: true }); rmSync(d, { recursive: true, force: true }); });
-  return { d, repo, ledger, tickets, workers, runner, dispatch, dispatchOk, takeover, start, finish, hitQuota, session, mandate, count };
+  return { d, writer, repo, ledger, tickets, workers, runner, dispatch, dispatchOk, takeover, start, finish, hitQuota, session, mandate, count };
 }
 
 /** 带仓库的第一单：提交了 a.txt 和 handoff.md，然后工人出错（不是正常结束），票失败。 */
@@ -98,7 +102,7 @@ it('接手的人做成了，整条链算完成；看板上原票指向接手票�
   // 元汇报时点明是谁接手。
   stageReports(f.ledger, Date.now());
   const batches = f.ledger.db.prepare('SELECT inbound_id FROM report_batches ORDER BY rowid').all() as { inbound_id: string }[];
-  const texts = batches.map(x => reportWake(f.ledger, x.inbound_id, '模板', 'Asia/Shanghai')?.text ?? '').join('\n');
+  const texts = batches.map(x => reportWake(f.ledger, x.inbound_id, '模板', 'Asia/Shanghai', f.workers.workers)?.text ?? '').join('\n');
   expect(texts).toContain('「第一单」是 other 接手 fake 没做完的（max_tokens）');
 });
 
@@ -253,4 +257,157 @@ it('换了人以后这单又失败、再接手：新票只带失败那次的交�
   expect(b.ok).toBe(true); expect(b.ticket_id).not.toBe(a);
   const input = await f.start();
   expect(input.prompt).toContain('上一个工人：other'); expect(input.prompt).not.toContain('这单做到一半换你接着做');
+});
+
+it('带仓库的单：做法小结记进派工事实，结果和汇报里没有那一行', async () => {
+  const f = fixture();
+  const id = await f.dispatchOk({ title: '带小结', goal: '做', repo: f.repo });
+  const input = await f.start();
+  expect(input.prompt).toContain('YUAN_NOTES');
+  commitFile(input.cwd, 'a.txt', 'a', '提交');
+  await f.finish(id, 'end_turn', '改好了。\nYUAN_NOTES: ["测试要单独跑"]');
+  const body = (f.ledger.db.prepare("SELECT body FROM inbound WHERE source='worker' AND ticket_id=?").get(id) as { body: string }).body;
+  const { notes, ...rest } = JSON.parse(body) as { notes: string[] };
+  expect(notes).toEqual(['测试要单独跑']);
+  expect(JSON.stringify(rest)).not.toContain('测试要单独跑');
+  stageReports(f.ledger, Date.now());
+  const told = JSON.stringify(f.ledger.db.prepare("SELECT body FROM inbound WHERE source='report'").all());
+  expect(told).toContain('改好了');
+  expect(told).not.toContain('测试要单独跑');
+});
+
+// 撞额度停下后元自己换人：汇报叫醒元的真一轮。
+const WEEKLY = "You've hit your weekly limit · resets Nov 10 at 3am";
+const NOT_SWITCHABLE = '这一轮只能换停在额度上、还没换过人的那单';
+type F = ReturnType<typeof fixture>;
+function rig(f: F) {
+  const llm = startInProcessFakeLLM(); const config = testConfig(f.d, llm.baseUrl); const hub = new StreamHub();
+  const yuan = new Yuan({ dataDir: f.d, config, ledger: f.ledger, writer: f.writer, workers: f.workers, env: { HOME: f.d, YUAN_TEST_KEY: 'fake' }, emit: e => hub.publish(e) });
+  cleanup.push(async () => { hub.close(); await yuan.close(); await llm.close(); });
+  const report = async (now = Date.now()) => { await yuan.report(now); await yuan.settled(); };
+  const say = async (text: string) => {
+    const app = createHttpApp({ dataDir: f.d, config, ledger: f.ledger, writer: f.writer, yuan, hub, port: () => 8765 });
+    const client = await boardClient(f.d, 8765, (url, init) => app.request(url, init));
+    expect((await client('/api/messages', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ text }) })).status).toBe(202);
+    await yuan.settled();
+  };
+  const request = (i: number) => JSON.stringify(llm.requests[i]);
+  return { llm, report, say, request };
+}
+const swap = (ticketId: string, worker: string) => ({ text: '', toolCalls: [{ name: 'takeover_task', arguments: { ticket_id: ticketId, worker } }] });
+async function limited(f: F, args: Record<string, unknown> = {}) {
+  const id = await f.dispatchOk({ title: '查资料', goal: '写成文档', ...args });
+  await f.start(); await f.hitQuota(id, WEEKLY);
+  return id;
+}
+const rounds = (f: F, id: string) => f.ledger.db.prepare('SELECT worker,status FROM assignments WHERE ticket_id=? ORDER BY rowid').all(id) as { worker: string; status: string }[];
+const openQuotaCards = (f: F) => listInbox(f.ledger).filter(i => (i.body as { type?: string }).type === 'worker_quota');
+
+it('撞额度停下：汇报叫醒元，元换给能派的，原票里换了人接着做、额度卡收了', async () => {
+  const f = fixture(); const id = await limited(f); const r = rig(f);
+  r.llm.plan.push(swap(id, 'other'), { text: '换 other 接着做了。' });
+  expect(openQuotaCards(f)).toHaveLength(1);
+  await r.report();
+  expect(r.request(0)).toMatch(/停在 [^」]{1,30} 的额度上/);
+  expect(rounds(f, id)).toEqual([{ worker: 'fake', status: 'completed' }, { worker: 'other', status: 'queued' }]);
+  expect(f.tickets.get(id)?.status).toBe('running');
+  expect(f.count()).toBe(1);
+  expect(openQuotaCards(f)).toHaveLength(0);
+  await f.start(); await f.finish(id);
+  expect(f.tickets.get(id)).toMatchObject({ outcome: 'done' });
+});
+
+it('换过一次的单又撞额度：不再自动换，只报一声', async () => {
+  const f = fixture(); const id = await limited(f); const r = rig(f);
+  r.llm.plan.push(swap(id, 'other'), { text: '换了。' });
+  await r.report();
+  await f.start(); await f.hitQuota(id, WEEKLY);
+  const before = r.llm.requests.length;
+  r.llm.plan.push({ text: '又停在额度上了。' });
+  await r.report(Date.now() + 20 * 60_000);
+  expect(r.request(before)).not.toMatch(/停在 [^」]{1,30} 的额度上，/);
+  expect(rounds(f, id).map(a => a.worker)).toEqual(['fake', 'other']);
+  expect(f.tickets.get(id)?.status).toBe('waiting_user');
+  expect(openQuotaCards(f)).toHaveLength(1);
+});
+
+it('主人点名要这个工人的单撞额度：不叫元换，挂着等', async () => {
+  const f = fixture(); const id = await limited(f, { keep_worker: true }); const r = rig(f);
+  r.llm.plan.push({ text: '停在额度上。' });
+  await r.report();
+  expect(r.request(0)).not.toContain(`ticket_id ${id}`);
+  expect(rounds(f, id)).toHaveLength(1);
+  expect(openQuotaCards(f)).toHaveLength(1);
+});
+
+it.each([
+  ['按量付费的', 'sub', 'sub 按量付费，会花主人的钱，他开口才能换给它'],
+  ['停下的那个', 'fake', 'fake 就是停下的那个'],
+])('自己换人换到%s：被拒并说清原因，单还停着', async (_name, to, why) => {
+  const f = fixture(); const id = await limited(f); const r = rig(f);
+  r.llm.plan.push(swap(id, to), { text: '停着。' });
+  await r.report();
+  expect(r.request(1)).toContain(why);
+  expect(rounds(f, id)).toHaveLength(1);
+  expect(openQuotaCards(f)).toHaveLength(1);
+});
+
+it('自己换人的那种轮里动别的单：被拒', async () => {
+  const f = fixture();
+  const failed = await f.dispatchOk({ title: '另一单', goal: 'g' });
+  await f.start(); await f.finish(failed, 'max_tokens', '');
+  const id = await limited(f); const r = rig(f);
+  r.llm.plan.push(swap(failed, 'other'), { text: '好。' });
+  await r.report();
+  expect(r.request(1)).toContain(NOT_SWITCHABLE);
+  expect(f.count()).toBe(2);
+  expect(rounds(f, id)).toHaveLength(1);
+});
+
+it('主人开口换人：按量付费的也照换', async () => {
+  const f = fixture(); const id = await limited(f); const r = rig(f);
+  r.llm.plan.push({ text: '停在额度上。' });
+  await r.report();
+  r.llm.plan.push(swap(id, 'sub'), { text: '换给 sub 了。' });
+  await r.say('换 sub 接着做');
+  expect(rounds(f, id).map(a => a.worker)).toEqual(['fake', 'sub']);
+  expect(f.tickets.get(id)?.status).toBe('running');
+});
+
+it('周额度也用完：告诉主人的是晚的那个时间，到早的那个点也不续', async () => {
+  const f = fixture(); const id = await f.dispatchOk({ title: '查资料', goal: '写成文档' });
+  await f.start(); const week = Date.now() + 4 * 86_400_000;
+  quotaSample(f.ledger, { who: 'brain:claude', window: 'seven_day', windowMins: 10080, usedPct: 99, resetsAt: new Date(week).toISOString() });
+  await f.hitQuota(id, "You've hit your 5-hour limit");
+  const r = rig(f); r.llm.plan.push({ text: '停着。' });
+  await r.report();
+  expect(r.request(0)).toContain(`约 ${localWhen(new Date(week), 'Asia/Shanghai')} 恢复`);
+  expect(f.runner.resumeQuota(new Date(Date.now() + 6 * 3_600_000))).toEqual([]);
+  expect(f.runner.resumeQuota(new Date(week + 120_000))).toEqual([id]);
+});
+
+it('主人换过的人再撞额度：元不自己换走', async () => {
+  const f = fixture(); const id = await limited(f); const r = rig(f);
+  r.llm.plan.push({ text: '停在额度上。' });
+  await r.report();
+  r.llm.plan.push(swap(id, 'sub'), { text: '换给 sub 了。' });
+  await r.say('换 sub 接着做');
+  expect(f.mandate(id).keep_worker).toBe(true);
+  await f.start(); await f.hitQuota(id, WEEKLY);
+  const before = r.llm.requests.length; r.llm.plan.push({ text: '又停了。' });
+  await r.report(Date.now() + 20 * 60_000);
+  expect(r.request(before)).not.toContain(`ticket_id ${id}`);
+  expect(rounds(f, id).map(a => a.worker)).toEqual(['fake', 'sub']);
+});
+
+it('元自己换的不算主人定的；主人让另开的接手票算', async () => {
+  const f = fixture(); const id = await limited(f); const r = rig(f);
+  r.llm.plan.push(swap(id, 'other'), { text: '换了。' });
+  await r.report();
+  expect(f.mandate(id).keep_worker).toBeUndefined();
+  const failed = await f.dispatchOk({ title: '另一单', goal: 'g', worker: 'other' });
+  f.tickets.cancel('c1', failed); f.ledger.db.prepare("UPDATE tickets SET status='ended',outcome='cancelled' WHERE id=?").run(failed);
+  const next = await f.takeover({ ticket_id: failed, worker: 'sub' });
+  expect(next.ticket_id).not.toBe(failed);
+  expect(f.mandate(next.ticket_id).keep_worker).toBe(true);
 });

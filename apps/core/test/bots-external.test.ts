@@ -43,7 +43,7 @@ it('主人在专岗的对话里说一句，它派给小 d 和 Muse；两家回�
   const R = route(r);
   const bot = await make(r, '旅游规划');
   pair(r);
-  const ask = (provider: string) => call('delegate_external_ai', { provider, text: `请${provider}说说首尔二月初的体感`, criteria: '说清冷不冷', reason: '补一份视角' });
+  const ask = (provider: string) => call('delegate_external_ai', { provider, text: `请${provider}说说昆明二月初的体感`, criteria: '说清冷不冷', reason: '补一份视角' });
   R.bot('旅游规划').push(ask('dots'), ask('muse'), { text: '两家都派了' });
   await r.say('让小 d 和 Muse 各查一份', bot.conv);
   await replied(r, '两家都派了', bot.conv);

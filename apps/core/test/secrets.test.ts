@@ -1,3 +1,7 @@
+import { execFileSync } from 'node:child_process';
+import { mkdtempSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
 import { expect, it, vi } from 'vitest';
 import { channelSecret, resolveKey, SECRET_NAMES, setSecret } from '../src/secrets.ts';
 
@@ -37,4 +41,30 @@ it('写密钥：参数里没有密钥，终端直接交给 security', async () =
   const [, args] = spawn.mock.calls[0] as unknown as [string, string[]];
   expect(args.at(-1)).toBe('-w');
   expect(SECRET_NAMES).toContain('telegram-bot-token');
+});
+
+// 走默认 runner：PATH 里只有假 security，碰不到本机钥匙串。
+function fakeSecurity(script: string): NodeJS.ProcessEnv {
+  const dir = mkdtempSync(join(tmpdir(), 'yuan-security-'));
+  writeFileSync(join(dir, 'security'), `#!/bin/sh\n${script}\n`, { mode: 0o755 });
+  return { PATH: dir };
+}
+
+it('主线程被堵过 5 秒，已经读到的密钥不会变成没有', async () => {
+  const read = channelSecret('telegram-bot-token', { env: fakeSecurity('echo fake-value') });
+  await new Promise((r) => setImmediate(r));
+  execFileSync('sleep', ['5.5']);
+  expect(await read).toBe('fake-value');
+}, 15_000);
+
+it('钥匙串里没这一条（44）不记日志；别的失败记一行，带是哪一条', async () => {
+  const errors = vi.spyOn(console, 'error').mockImplementation(() => {});
+  expect(await channelSecret('telegram-bot-token', { env: fakeSecurity('exit 44') })).toBeUndefined();
+  expect(errors).not.toHaveBeenCalled();
+  expect(await channelSecret('telegram-bot-token', { env: fakeSecurity('exit 1') })).toBeUndefined();
+  expect(errors).toHaveBeenCalledTimes(1);
+  const line = errors.mock.calls[0]?.join(' ');
+  expect(line).toContain('[keychain]');
+  expect(line).toContain('telegram-bot-token');
+  errors.mockRestore();
 });

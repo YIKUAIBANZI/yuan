@@ -2,7 +2,7 @@ import type { Config, MODEL_TIERS } from '../config.ts';
 import { configuredModel, modelFor } from '../agent/model.ts';
 import type { Usage } from '@earendil-works/pi-ai';
 import type { CliPick, KeyedApiModel } from '../agent/brain/api-models.ts';
-import { errorStatus, vendorError } from '../agent/brain/api.ts';
+import { errorStatus, vendorError } from '../agent/brain/failure.ts';
 import { zeroUsage } from '../agent/brain/types.ts';
 import { resolveKey } from '../secrets.ts';
 import type { RunSecurity } from '../secrets.ts';

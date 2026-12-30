@@ -6,14 +6,14 @@ import type { LocalMessage, Stream } from './chat-state.ts';
 import { conclusionOf, conclusionText } from './conclusion.ts';
 import { Icon, type IconName } from './icon.tsx';
 import { LocalFiles } from './msg-files.tsx';
+import { StatusMark } from './status-mark.tsx';
 import { taskText } from './task-thread.tsx';
 import { useNow } from './schedules-pane.tsx';
-import { statusOf, workLine, type Tone } from './ui-state.ts';
+import { markOf, progressOf, statusOf, workLine } from './ui-state.ts';
 
 // 刚到的字淡入多久算落定。
 const FRESH_MS = 700;
 
-const toneIcon = (tone: Tone, hasItems: boolean): IconName => hasItems ? 'bell' : tone === 'run' ? 'dot' : tone === 'wait' ? 'ring' : tone === 'bad' ? 'cross' : 'check';
 
 /** 滚到那一句、把焦点给它、底色闪一下。 */
 export function reveal(node: HTMLElement): void {
@@ -81,7 +81,7 @@ export function TaskLine({ task, items, events, fresh, open, onOpen, onSteer }: 
   const text = work.stuck ? work.text ?? conclusion : status.group === 'running' && task.status === 'running' && work.text ? `${conclusion} · ${work.text}` : conclusion;
   return <div className="taskline" data-tone={tone}>
     <button type="button" className="taskline-main" aria-label={`工人任务：${task.title}`} aria-current={open || undefined} data-task-id={task.id} data-status={task.status} onClick={onOpen}>
-      <span className="taskline-icon"><Icon name={toneIcon(tone, items.length > 0)} /></span>
+      <span className="taskline-icon"><StatusMark mark={markOf(task, items, work.stuck)} ratio={progressOf(task)} /></span>
       <span className="taskline-name">{task.title}</span>
       <span className="taskline-text">{taskText(text, task.title)}</span>
       {fresh && <span className="taskline-new" role="img" aria-label="有新进展" />}

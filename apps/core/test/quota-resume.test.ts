@@ -4,6 +4,7 @@ import { afterEach, expect, it, vi } from 'vitest';
 import { fixture } from './m3-fixture.ts';
 import { AcpAdapter } from '../src/workers/acp-adapter.ts';
 import { listInbox } from '../src/ledger/inbox.ts';
+import { parseApiQuota } from '../src/workers/quota.ts';
 import { retriesUsed } from '../src/ledger/inbox-actions.ts';
 import { present, waitFor } from './helpers.ts';
 
@@ -101,4 +102,19 @@ it('等额度续上两次，不占崩溃续跑的两次机会', async () => {
   }
   expect(f.ledger.db.prepare('SELECT COUNT(*) n FROM assignments').get()).toEqual({ n: 3 });
   expect(retriesUsed(f.ledger, f.ticket.id)).toBe(0);
+});
+
+it('余额用完的单到点也不自动续：没充值，续一次撞一次', async () => {
+  const f = setup("message:You're out of usage credits. Switch to another model, or manage usage credits at https://claude.ai/settings/usage, to continue."); await stopped(f);
+  expect(f.runner.resumeQuota(LATER)).toEqual([]);
+  expect(f.tickets.get(f.ticket.id)?.status).toBe('waiting_user');
+  expect(said(f)).toEqual([]);
+});
+
+it('通义欠费的单到点也不自动续', async () => {
+  const f = setup(); await stopped(f);
+  const arrears = parseApiQuota('Internal error：模型出错：400: {"code":"Arrearage","message":"Access denied"}');
+  f.ledger.db.prepare("UPDATE worker_events SET payload=? WHERE kind='worker_quota'").run(JSON.stringify(present(arrears)));
+  expect(f.runner.resumeQuota(LATER)).toEqual([]);
+  expect(f.tickets.get(f.ticket.id)?.status).toBe('waiting_user');
 });

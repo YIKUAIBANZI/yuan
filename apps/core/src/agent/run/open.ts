@@ -7,9 +7,9 @@ import { tellReactions } from '../../feedback/reactions.ts';
 import { batchEpisode } from '../../episodes/episodes.ts';
 import { activityChanged, openActivity } from '../../activities/record.ts';
 import { botOfConv } from '../../bots/store.ts';
-import { reportParent } from '../../bots/work.ts';
+import { reportParent, reportWork } from '../../bots/work.ts';
 import { convThread, getConv } from '../../conversations/store.ts';
-import { replayStates } from '../replay-tools.ts';
+import { replayStates, retireReceipts } from '../replay-tools.ts';
 import { sideIntent } from '../intent.ts';
 import { StepLog, attachFile, openTurn } from '../turns.ts';
 import type { TurnSource } from '../types.ts';
@@ -27,13 +27,13 @@ export function beginTurn(publisher: Publisher, intents: Set<Promise<void>>, id:
   const emit = conv === undefined ? state.options.emit : (e: CoreEvent) => state.options.emit(e.type === 'agent.step' ? { ...e, data: { ...e.data, conv } } : e);
   const assign = batch.find((b) => b.source === 'assign');
   const source: TurnSource = chats.length ? 'chat' : assign ? 'assign' : batch.some((b) => b.source === 'schedule') ? 'schedule' : batch.some((b) => b.source === 'plan') ? 'plan' : batch.some((b) => b.source === 'opener') ? 'opener' : 'data';
-  const ticket = assign?.ticket_id ? new Tickets(ledger).get(assign.ticket_id) : undefined;
   let release = () => {};
   const ended = new Promise<void>((r) => { release = r; });
   const title = ledger.db.prepare('SELECT title FROM tickets WHERE id=?');
   const episodeId = batchEpisode(ledger, batch);
   const row = conv === undefined ? undefined : getConv(ledger.db, conv);
   const report = batch.find(b=>b.source==='report');
+  const ticket = assign?.ticket_id ? new Tickets(ledger).get(assign.ticket_id) : report && reportWork(ledger, report);
   const workId = ticket?.id ?? (report && reportParent(ledger,report.id));
   const reacted = workId ? [] : tellReactions(ledger, conv, () => readArchive(state.options.dataDir, state.options.config.agent.device_id), state.now().toISOString());
   const turn: Turn = { ...(lane && { lane }), id, threadId: batch[0]?.thread_id ?? (conv === undefined ? 'thr-main' : convThread(conv)), via, source,
@@ -44,6 +44,10 @@ export function beginTurn(publisher: Publisher, intents: Set<Promise<void>>, id:
   ledger.db.transaction(() => {
     openTurn(ledger, { id, via, source, at: state.now().toISOString() });
     ledger.db.prepare('UPDATE turns SET episode_id=?,conv=? WHERE id=?').run(episodeId, conv ?? null, id);
+    // 失败的轮等主人再开口才重开：批里有没进过这一轮的话，就是新来的。
+    if (chats.some((b) => b.turn_id !== id)) retireReceipts(ledger.db, id);
+    // 上次跑时插进来、这次没带上的话（定时、交来的活重跑只带自己）放回去另答，不然收尾会当它答过了。
+    ledger.db.prepare('UPDATE inbound SET turn_id=NULL WHERE turn_id=? AND processed=0').run(id);
     const mark = ledger.db.prepare('UPDATE inbound SET turn_id=? WHERE id=?');
     for (const b of batch) mark.run(id, b.id);
     if (ticket?.status === 'open') new Tickets(ledger).setState(ticket.id, 'running', null);

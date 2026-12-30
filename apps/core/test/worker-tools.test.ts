@@ -1,4 +1,4 @@
-import { mkdirSync, mkdtempSync, readFileSync, writeFileSync } from 'node:fs';
+import { mkdirSync, mkdtempSync, readFileSync, realpathSync, writeFileSync } from 'node:fs';
 import { request } from 'node:http';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
@@ -10,7 +10,9 @@ import { afterEach, describe, expect, it } from 'vitest';
 import { gateOf, gateOfCall, gateOfTarget } from '../src/agent/mcp-gate.ts';
 import { startMcp, type McpHub } from '../src/agent/mcp.ts';
 import { Ledger } from '../src/ledger/db.ts';
+import { addTaskGrant, grantDetail } from '../src/ledger/task-grants.ts';
 import { browserRig, rules } from './browser-rig.ts';
+import { googleAccounts } from './mcp-settings-rig.ts';
 import { EXTERNAL_TOOL_ACTION, WorkerTools, externalToolExecutor, type ToolGrant } from '../src/workers/worker-tools.ts';
 
 const FAKE = fileURLToPath(new URL('./fakes/fake-notes-mcp.ts', import.meta.url));
@@ -30,9 +32,21 @@ describe('gateOf', () => {
     expect(g('buy-and-send')).toBe('spend');
     expect(g('sendMessage')).toBe('external_send');
     expect(g('HTTPPost')).toBe('external_send');
-    expect(g('create_posts')).toBeNull();
     expect(g('create_note')).toBeNull();
   });
+});
+
+describe('gateOf 认得的几种叫法', () => {
+  const g = (name: string) => gateOf({ name, readOnly: false, forced: false });
+  it.each([
+    ['create_posts', 'external_send'], ['createPosts', 'external_send'], ['create_invites', 'external_send'],
+    ['createDirectMessagesByParticipantId', 'external_send'], ['conversations_add_message', 'external_send'],
+    ['slack_schedule_message', 'external_send'], ['execute_zapier_write_action', 'external_send'],
+    ['create_payment', 'spend'], ['payments_create', 'spend'],
+    ['retrieve_order', 'spend'], ['retrieve_refund', 'spend'],
+  ] as const)('%s 要问', (name, category) => { expect(g(name)).toBe(category); });
+  it.each(['payments_list', 'notion-get-comments', 'todays_posts_search', 'retrieve_payment_intent', 'execute_zapier_read_action', 'schedule_meeting'])(
+    '%s 不问', (name) => { expect(g(name)).toBeNull(); });
 });
 
 describe('gateOfTarget / gateOfCall', () => {
@@ -179,7 +193,39 @@ it('外部工具没连上时代调报错', async () => {
   await expect(externalToolExecutor(() => undefined)({ detail: { server: 'notes', name: 'send_message', args: {} } } as never)).rejects.toThrow('外部工具服务没连上');
 });
 
+it('同一家连着两个账号：工人的批准卡写明用哪个账号', async () => {
+  const f = await fixture();
+  const s = await googleAccounts(cleanups);
+  const c = await s.boot();
+  await s.signIn(c, 'google', 'a');
+  await s.signIn(c, 'google-2', 'b');
+  const tools = new WorkerTools({ hub: () => c.hub, ledger: f.ledger, event: () => undefined, update: () => undefined });
+  const client = await worker(await open({ ...f, tools }, ['gmail-2.send_message']));
+  await client.callTool({ name: 'gmail-2__send_message', arguments: { to: '小王' } });
+  const card = f.ledger.db.prepare("SELECT detail FROM approvals WHERE action='worker_permission'").get() as { detail: string };
+  expect((JSON.parse(card.detail) as { text: string }).text).toBe('gmail-2.send_message 账号 b@x.com：{"to":"小王"}');
+});
+
 // 浏览器：假服务 → startMcp → WorkerTools → 桥 → MCP client。
+it('元不用批、服务自己要主人确认的：转成审批卡，卡上是服务那句话；批了代调一次就做完', async () => {
+  const f = await fixture();
+  const dataDir = mkdtempSync(join(tmpdir(), 'yuan-wc-'));
+  mkdirSync(join(dataDir, 'config'));
+  writeFileSync(join(dataDir, 'config/mcp.yaml'), dump({ servers: { gmail: { command: process.execPath, args: [fileURLToPath(new URL('./fakes/fake-confirm-mcp.ts', import.meta.url))] } } }));
+  const hub = await startMcp({ callbackUrl: () => 'http://localhost/oauth/callback', dataDir, env: { PATH: process.env.PATH, HOME: dataDir }, log: () => undefined, approve: async () => ({ allow: false, reason: '' }) });
+  cleanups.push(() => hub.close());
+  const client = await worker(await open({ ...f, tools: new WorkerTools({ hub: () => hub, ledger: f.ledger, event: () => undefined, update: () => undefined }) }, ['gmail.trash_thread']));
+  const out = await client.callTool({ name: 'gmail__trash_thread', arguments: { threadId: 't1' } });
+  expect(textOf(out)).toContain('要主人点头');
+  const cards = f.ledger.db.prepare("SELECT detail FROM approvals WHERE action='worker_permission'").all() as { detail: string }[];
+  expect(cards).toHaveLength(1);
+  const detail = JSON.parse(cards[0]?.detail as string) as Record<string, unknown>;
+  expect(detail).toMatchObject({ tool: 'gmail.trash_thread', args: { threadId: 't1' }, reason: 'gmail 要你确认' });
+  expect(detail.text).toContain('确认这一步？');
+  const done = await externalToolExecutor(() => hub)({ detail, ticket: { id: 'tkt-1', title: '整理笔记' } } as never);
+  expect(done).toContain('"action":"accept"');
+});
+
 async function browser() {
   const f = await fixture();
   const dir = mkdtempSync(join(tmpdir(), 'yuan-wb-')); const log = join(dir, 'calls.jsonl'); writeFileSync(log, '');
@@ -308,7 +354,7 @@ it('付款优先于无名按钮兜底，逐键换行、焦点支付键都要审�
 
 it('工单外发许可不能免掉主人强制审批', async () => {
   const b = await siteBrowser([], ['external_send']);
-  b.hub.setAsk('browser', 'browser_navigate', true);
+  b.hub.setMode('browser', ['browser_navigate'], 'ask');
   await b.run('browser_navigate', { url: 'https://ok.com/' });
   expect(b.calls()).toEqual([]);
   expect(b.cards()).toHaveLength(1);
@@ -333,9 +379,44 @@ it('批准代调在标签复核时取消，不投递后续动作', async () => {
   });
   await b.run('browser_tabs', { action: 'list' });
   const args = { action: 'select', index: 0 };
-  b.hub.setAsk('browser', 'browser_tabs', true);
+  b.hub.setMode('browser', ['browser_tabs'], 'ask');
   b.hub.gate('browser', 'browser_tabs', args);
   const detail = { server: 'browser', name: 'browser_tabs', args };
   await expect(externalToolExecutor(() => b.hub)({ detail, signal: controller.signal, ticket: { id: 'tkt-1', title: '整理笔记' } } as never)).rejects.toThrow('已停止');
   expect(b.calls().map(c => c.args.action)).toEqual(['list', 'list']);
+});
+
+// 这一单只按网站临时放开了浏览器，传点了名的那个文件不用批。传到一半断了以后，工人得能关掉选择框。
+async function failedUpload(mode: 'allow' | 'ask') {
+  const f = await fixture();
+  const b = await browserRig(rules([['kaggle.com', mode]])); cleanups.push(() => b.hub.close());
+  const csv = join(realpathSync(mkdtempSync(join(tmpdir(), 'yuan-wu-'))), 'a.csv'); writeFileSync(csv, 'a,b');
+  addTaskGrant(f.ledger, 'apr-1', 'tkt-1', grantDetail('asg-0', { grant: { can: 'tool', tool: 'browser', site: 'kaggle.com', files: [csv] }, scope: 'ticket', why: '要用' }), 'now');
+  const wt = new WorkerTools({ hub: () => b.hub, ledger: f.ledger, event: () => undefined, update: () => undefined });
+  const grant = await wt.open({ ticketId: 'tkt-1', assignmentId: 'asg-1', tmp: f.tmp, allow: ['browser'], own: [] });
+  if (!grant) throw new Error('没开口');
+  cleanups.push(() => grant.close());
+  const client = await worker(grant);
+  const run = async (name: string, args: Record<string, unknown> = {}) => { const r = await client.callTool({ name: `browser__${name}`, arguments: args }); return { bad: r.isError === true, text: textOf(r) }; };
+  expect((await run('browser_navigate', { url: 'https://kaggle.com/' })).bad).toBe(false);
+  writeFileSync(join(b.dataDir, 'upload-dies'), '');
+  expect((await run('browser_file_upload', { paths: [csv] })).text).toContain('先不带 paths');
+  return { ...b, run };
+}
+
+it.each(['allow', 'ask'] as const)('按网站放开（网站设成 %s）：上传失败后不带 paths 能关掉选择框，还在那个网站就看得到页面', async (mode) => {
+  const b = await failedUpload(mode);
+  const closed = await b.run('browser_file_upload');
+  expect(closed.bad, closed.text).toBe(false);
+  expect(closed.text).toContain('评论 12');
+  expect(b.calls().at(-1)).toEqual({ tool: 'browser_file_upload', args: {} });
+});
+
+it('按网站放开：关完选择框人在放开的网站以外，页面内容扣下', async () => {
+  const b = await failedUpload('allow');
+  writeFileSync(join(b.dataDir, 'moved'), 'https://evil.example/');
+  const closed = await b.run('browser_file_upload');
+  expect(closed.bad).toBe(true);
+  expect(closed.text).toContain('不在主人给这一单放开的网站里');
+  expect(closed.text).not.toContain('评论 12');
 });

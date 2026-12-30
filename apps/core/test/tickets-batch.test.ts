@@ -118,3 +118,15 @@ it('看板的一页：没结束的全给，结束的最近 50 张，往前翻不
   expect(all.size).toBe(63);
   expect(rest.tasks.map(t => t.id)).toContain(old.id);
 });
+
+it('步数接着上次往下数：看过以后又来的算进去，事务里看到又回滚的不算', () => {
+  const t = dispatch(); run("UPDATE assignments SET status='completed' WHERE id=?", t.a);
+  tickets.event(t.a, 'thought', {}); tickets.event(t.a, 'tool_call', { toolCallId: 'c1', title: 'ls' });
+  const seen = () => { const v = present(tickets.view(t.id)); return { n: v.event_entry_count ?? 0, steps: v.events.map((e) => e.kind) }; };
+  const before = seen();
+  expect(() => ledger.db.transaction(() => { tickets.event(t.a, 'permission_denied', {}); expect(seen().n).toBe(before.n + 1); throw new Error('回滚'); })()).toThrow('回滚');
+  expect(seen()).toEqual(before);
+  // 回滚掉的那个 id 由这一条接着用。
+  tickets.event(t.a, 'tool_call', { toolCallId: 'c2', title: 'pwd' }); tickets.event(t.a, 'thought', {}); tickets.event(t.a, 'thought', {});
+  expect(seen()).toEqual({ n: before.n + 2, steps: [...before.steps, 'tool_call'] });
+});

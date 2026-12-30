@@ -11,9 +11,10 @@ import type { Approver } from './brain/types.ts';
 export type TurnCtx = { turnId: string; threadId: string; via: Via; signal: AbortSignal; conv?: string; who: { of: string; name: string } };
 
 /** 元的手能碰哪里。都是 realpath；denyRead 优先于 read。 */
-export type Hands = { workspace: string; read: string[]; write: string[]; denyRead: string[]; home: string };
+export type Hands = { /** 命令在哪跑、相对路径从哪算。 */ workspace: string; read: string[]; write: string[]; denyRead: string[]; home: string };
 
-export type YuanTool = AgentTool<object, unknown>;
+/** repeatable：上次做没做成不知道时，能不能放心再跑一遍（只读）；false 是可能往外发。不给就按内置那几样认。 */
+export type YuanTool = AgentTool<object, unknown> & { repeatable?(args: unknown): boolean };
 
 export type ToolEnv = {
   dataDir: string;
@@ -37,8 +38,6 @@ export type ToolEnv = {
   ownerAsked?(asked: string): boolean;
   /** 把一个文件挂到这一轮：生成文件卡，并随回复发到渠道。 */
   attach(path: string): AgentFile;
-  /** bot 那几轮：skill 只能读它带的这几个。元那几轮不给。 */
-  skills?: string[];
   /** 这一轮装不装这台外部服务；不给就全装。 */
   mcp?(server: string): boolean;
   /** bot 那几轮（含它下面的旁聊）是哪个 bot；conv 是它自己那条对话。元那几轮不给。 */
@@ -51,6 +50,8 @@ export type ToolEnv = {
   proposedRoutine?(proposal: RoutineProposal): void;
   /** 这一轮照别人写的存了个技能：回复下面带它的卡。 */
   proposedSkill?(card: SkillCard): void;
+  /** 要主人自己动手传文件：ask 是给他的那句话，回话里没写全 paths 就由 core 补在末尾。 */
+  handedOver?(handover: { ask: string; paths: string[] }): void;
   /** 这一轮开了一条旁聊：回复上带它，看板据此切过去。 */
   openedSide?(side: { conv: string; title: string }): void;
 };

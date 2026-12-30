@@ -5,7 +5,7 @@ import { fileURLToPath } from 'node:url';
 import { afterEach, expect, it, vi } from 'vitest';
 import type { WorkerStart } from '@yuan/shared';
 import type { BrainModel } from '../src/agent/brain/types.ts';
-import { taskTools } from '../src/agent/tools/tasks.ts';
+import { dispatchBlocks, taskTools } from '../src/agent/tools/tasks.ts';
 import { Ledger } from '../src/ledger/db.ts';
 import { Tickets } from '../src/ledger/tickets.ts';
 import { MemoryWriter } from '../src/memory/writer.ts';
@@ -109,7 +109,8 @@ function toolbox(catalogs?: Catalogs) {
   const dispatch = present(taskTools({ status: { env: {}, apiModels: () => [] }, ledger, writer, workers: registry, dataDir: dir, deviceId: 'mac', turnId: 't1', threadId: 'thr-main', wake() {}, updated() {}, ...(catalogs && { catalogs }) }).find((t) => t.name === 'dispatch_task'));
   const call = async (args: object) => (await dispatch.execute('c', args)).details as { ok: boolean; code?: string; reason?: string; ticket_id?: string };
   const mandate = (id: string) => JSON.parse((ledger.db.prepare('SELECT mandate FROM tickets WHERE id=?').get(id) as { mandate: string }).mandate) as { model?: string; effort?: string };
-  return { dispatch, call, mandate, ledger };
+  const line = (name: string) => dispatchBlocks({ status: { env: {}, apiModels: () => [] }, ledger, workers: registry, ...(catalogs && { catalogs }) }).find((b) => b.name === '工人')?.text?.split('\n').find((l) => l.startsWith(`- ${name}：`)) ?? '';
+  return { line, call, mandate, ledger };
 }
 const base = { title: '调研', goal: '查一下' };
 
@@ -145,25 +146,22 @@ it('派工点了模型表里没有的模型或档位：拒，回话里列出这�
   expect((ledger.db.prepare('SELECT count(*) n FROM tickets').get() as { n: number }).n).toBe(0);
 });
 
-it('模型表列不出来的那家：点名的模型和档位照样带进票里，派工说明里这一家不列模型可选', async () => {
+it('模型表列不出来的那家：点名的模型和档位照样带进票里，工人清单里这一家不列模型可选', async () => {
   const catalogs = catalogCache(() => registry, deps({ claude: async () => [] }), 60_000); await catalogs.load('claude'); await catalogs.load('codex');
-  const { call, mandate, dispatch } = toolbox(catalogs);
+  const { call, mandate, line } = toolbox(catalogs);
   const r = await call({ ...base, worker: 'claude', model: 'whatever', effort: 'whatever' });
   expect(r.ok).toBe(true);
   expect(mandate(present(r.ticket_id))).toMatchObject({ model: 'whatever', effort: 'whatever' });
-  const line = (name: string) => dispatch.description.split('\n').find((l) => l.startsWith(`- ${name}：`)) ?? '';
   expect(line('claude')).not.toContain('模型可选');
   expect(line('codex')).toContain('模型可选：gpt-x（档位 low/medium/high）');
 });
 
-it('模型表后台取到之后，派工说明按工人列出模型和档位；没取到前不列', async () => {
+it('模型表后台取到之后，工人清单按工人列出模型和档位；没取到前不列', async () => {
   const catalogs = catalogCache(() => registry, deps(), 60_000);
-  // 工具每轮重建，说明是建的时候现算的。
-  const before = toolbox(catalogs).dispatch.description.split('\n');
-  expect(before.find((l) => l.startsWith('- claude：'))).not.toContain('模型可选');
+  const { line } = toolbox(catalogs);
+  expect(line('claude')).toContain('- claude：');
+  expect(line('claude')).not.toContain('模型可选');
   await catalogs.load('claude'); await catalogs.load('codex');
-  const { dispatch } = toolbox(catalogs);
-  const line = (name: string) => dispatch.description.split('\n').find((l) => l.startsWith(`- ${name}：`)) ?? '';
   expect(line('claude')).toContain('模型可选：opus-x（档位 low/high/max）、haiku-x');
   expect(line('codex')).toContain('模型可选：gpt-x（档位 low/medium/high）');
   expect(line('sub')).toContain('flash（档位 off/low/high）');

@@ -258,19 +258,6 @@ it.each(['declared_actions', 'needs_approval'])('F3b：运行中从最新assignm
   expect(reportTexts(f)).toEqual(['1 个任务：task 的 推送代码 被拒，工人还在执行。']);
 });
 
-it('F4：真实凭据拒绝路径的open alert触发自己授权措辞，resolved后不沿用', async () => {
-  const f = fixture('ask-credentials');
-  await f.execute('start_assignment');
-  await vi.waitFor(() => expect(f.ledger.db.prepare("SELECT id FROM inbox_items WHERE id LIKE 'credentials:%' AND status='open'").get()).toBeDefined());
-  expect(f.ledger.db.prepare("SELECT status FROM approvals WHERE ticket_id=?").all(f.ticket.id)).toEqual([{ status: 'denied' }]);
-  stageReports(f.ledger, Date.now());
-  expect(reportTexts(f).join('\n')).toContain('请你自己去授权，不能批准工人操作凭据');
-  f.ledger.db.prepare("UPDATE inbox_items SET status='resolved' WHERE id LIKE 'credentials:%'").run();
-  recordReport(f.ledger, 'blocked:after-resolution', f.ticket.id, 'blocked');
-  stageReports(f.ledger, Date.now());
-  expect(reportTexts(f).at(-1)).not.toContain('自己去授权');
-});
-
 it.each(['stageReports', 'publishReport'])('F5：%s失败不让已落盘聊天返回500，pump继续', async failure => {
   const f = fixture();
   const fake = startInProcessFakeLLM();

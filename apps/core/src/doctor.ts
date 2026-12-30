@@ -138,7 +138,7 @@ export function doctor({ nodeVersion, env, runCommand: run, dataDir, now = new D
   const srtOk = srt.status === 0 && !srt.timedOut;
   results.push({ name: '沙盒', level: srtOk ? 'ok' : 'warn',
     detail: srtOk ? '能起' : srt.timedOut ? '命令超时，状态未知' : `起不来：${srt.stderr?.trim().split('\n').at(-1) || `退出码 ${String(srt.status)}`}`,
-    ...(!srtOk && { hint: '开着沙盒时工人开不了工；可以在看板 设置 › 权限 里把沙盒关掉' }),
+    ...(!srtOk && { hint: '开着沙盒时工人开不了工；可以在看板 设置 › 权限 里关掉「只能访问指定文件夹」' }),
   });
   if (config) results.push(portCheck(config.http.port, dataDir, run, probeEnv));
 
@@ -254,11 +254,11 @@ const runnable = (file: unknown): boolean => {
   if (typeof file !== 'string' || !file.startsWith('/')) return false;
   try { accessSync(file, constants.X_OK); return statSync(file).isFile(); } catch { return false; }
 };
-const AUTOSTART_REDO = '在看板 设置 › 运行 里把「开机自启」关掉再打开';
+const AUTOSTART_REDO = '在看板 设置 › 通用 里把「开机时自动启动」关掉再打开';
 // SPEC §5.8：装了开机自启时，核对 plist 里的 node、入口、PATH 里的 rg 和 git 还在；没装只告警。
 function launchdCheck(file: string, dataDir: string, run: RunCommand, probeEnv: NodeJS.ProcessEnv): CheckResult {
   const name = '开机自启';
-  if (!existsSync(file)) return { name, level: 'warn', detail: `没有安装（${file}）`, hint: '在看板 设置 › 运行 里打开「开机自启」' };
+  if (!existsSync(file)) return { name, level: 'warn', detail: `没有安装（${file}）`, hint: '在看板 设置 › 通用 里打开「开机时自动启动」' };
   const parsed = run('plutil', ['-convert', 'json', '-o', '-', file], probeEnv);
   let plist: { ProgramArguments?: unknown; EnvironmentVariables?: { PATH?: unknown } };
   try {

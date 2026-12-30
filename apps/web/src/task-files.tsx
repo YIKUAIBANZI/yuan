@@ -7,18 +7,7 @@ import { Markdown } from './markdown.tsx';
 
 type Read = (path: string, init?: RequestInit) => Promise<Response>;
 
-type Kind = 'web' | 'doc' | 'image' | 'data' | 'other';
-const EXT: Record<Exclude<Kind, 'other'>, string[]> = {
-  web: ['html', 'htm'],
-  doc: ['md', 'markdown', 'txt', 'pdf', 'doc', 'docx', 'rtf', 'log', 'pages'],
-  image: ['png', 'jpg', 'jpeg', 'gif', 'webp', 'svg'],
-  data: ['csv', 'tsv', 'json', 'yaml', 'yml', 'xml', 'sql', 'ts', 'tsx', 'js', 'jsx', 'py', 'css', 'sh', 'go', 'rs', 'java', 'swift', 'xlsx', 'xls'],
-};
 export const extOf = (name: string) => name.includes('.') ? name.split('.').pop()?.toLowerCase() ?? '' : '';
-export const kindOf = (name: string): Kind => {
-  const ext = extOf(name);
-  return (Object.keys(EXT) as Exclude<Kind, 'other'>[]).find(k => EXT[k].includes(ext)) ?? 'other';
-};
 // 缩略图里的字只要开头这么多行。
 const THUMB_LINES = 10;
 // Markdown 的缩略只排开头这么多字，铺满最宽的格子还有富余；整篇排一遍太费。

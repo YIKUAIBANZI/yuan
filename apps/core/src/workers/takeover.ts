@@ -8,14 +8,15 @@ import type { Ledger } from '../ledger/db.ts';
 import { Tickets, type ContinueFrom, type InputProduct } from '../ledger/tickets.ts';
 import { workerSteerText } from '../ledger/steers.ts';
 import { isLive, isPaused, isPausing, parked } from '../ledger/pause.ts';
-import { switchWorker } from '../ledger/worker-quota.ts';
+import { setSwitchModel, switchWorker, type ModelFor } from '../ledger/worker-quota.ts';
 import { resultDigest } from '../ledger/worker-results.ts';
 import { estimateTokens } from '../memory/inject.ts';
 import type { AcceptanceCheck } from '../verify/index.ts';
 import type { DispatchArgs, Prepared, PrepExtra } from '../agent/tools/tasks.ts';
 import { adoptTakeover } from '../agent/plans.ts';
 import type { WorkersRegistry } from './registry.ts';
-import { workerViews, type WorkerContext } from './status.ts';
+import { peersOf, usedModel } from './peers.ts';
+import { namedOn, outOfMoney, workerViews, type WorkerContext } from './status.ts';
 import { listArtifacts, workerName } from './task-dir.ts';
 import { branchTip, git } from './worktree.ts';
 
@@ -128,10 +129,12 @@ export function hops(ledger: Ledger, id: string): Hop[] {
   return out;
 }
 
-/** 元推荐的接手人：跟原来那个不同、现在能派，不同家的优先（同一家多半卡在同一处）；次序照主人排的。 */
-export function recommendWorker(ctx: WorkerContext, workers: WorkersRegistry, now: Date, from: string): { worker: string; why: string } | null {
+/** 元推荐的接手人：现在能派、和原来那个水平相近的优先；没有就跟原来不同、不同家的优先（同一家多半卡在同一处），次序照主人排的。给了票就按它在票上用的型号比。 */
+export function recommendWorker(ctx: WorkerContext, workers: WorkersRegistry, now: Date, from: string, ticket?: Ticket): { worker: string; model?: string; why: string } | null {
   const views = workerViews(ctx, workers, now); const was = views.find(v => v.name === from);
-  const free = views.filter(v => v.status.ok && v.name !== from);
+  const model = usedModel(ctx, workers, from, ticket); const peer = peersOf(ctx, workers, from, now, model)[0];
+  if (peer) return { worker: peer.worker, model: peer.model, why: `${views.find(v => v.name === peer.worker)?.family} 现在能派，${peer.model} 和 ${model} 水平相近` };
+  const free = views.filter(v => v.status.ok && v.name !== from && !outOfMoney(ctx.ledger, v.name));
   const pick = free.find(v => v.family !== was?.family) ?? free[0];
   if (!pick) return null;
   return { worker: pick.name, why: `${pick.family}现在能派${was && pick.family !== was.family ? `，和 ${was.family} 不是一家，换个路子` : ''}；擅长${pick.note}` };
@@ -140,23 +143,25 @@ export function recommendWorker(ctx: WorkerContext, workers: WorkersRegistry, no
 /** 换工人能选的人：推荐的在最前，再是别的能派的；没做成的票多一个原来那个续做。 */
 export function takeoverChoices(ledger: Ledger, ctx: WorkerContext, workers: WorkersRegistry, now: Date, ticket: Ticket): TakeoverResponse {
   const a = new Tickets(ledger).latest(ticket.id); const was = a?.worker ?? ''; const again = unfinished(ticket);
-  const rec = recommendWorker(ctx, workers, now, was);
+  const rec = recommendWorker(ctx, workers, now, was, ticket);
   const free = workerViews(ctx, workers, now).filter(v => v.status.ok).map(v => v.name);
-  const order = [...rec ? [rec.worker] : [], ...again && free.includes(was) ? [was] : [], ...free.filter(n => n !== was && n !== rec?.worker)];
+  const peers = peersOf(ctx, workers, was, now, usedModel(ctx, workers, was, ticket)).map(p => p.worker);
+  const order = [...new Set([...rec ? [rec.worker] : [], ...again && free.includes(was) ? [was] : [], ...peers, ...free.filter(n => n !== was)])];
   return { worker: was, ...(again || (!isLive(a) && !isPaused(ticket, a))) && { reason: failReason(ledger, ticket) }, options: order.map(name => ({ worker: name, ...name === rec?.worker && { recommended: true, why: rec.why }, ...name === was && { same: true } })) };
 }
 
 // 账本里票的这几列 shared 的 Ticket 没列。
 type TicketRow = Ticket & { brief: string | null; acceptance: string | null; origin_via: Via | null };
-type FromMandate = { repo?: string | null; paths?: string[]; completion?: string[]; declared_actions?: string[]; tools?: string[]; asked?: string; model?: string; effort?: string; allow_test_edits?: boolean; verify_level?: number; src_event_ids?: string[]; inputs?: InputProduct[] };
+type FromMandate = { repo?: string | null; paths?: string[]; completion?: string[]; declared_actions?: string[]; tools?: string[]; asked?: string; allow_test_edits?: boolean; verify_level?: number; src_event_ids?: string[]; inputs?: InputProduct[] };
 export type Takeover = { ok: true; ticket_id: string; worker: string; text: string } | { ok: false; code: string; text: string };
 
 /**
  * 看板的「接着做」和元的 takeover_task 共用：照原票的目标、仓库、完成标准另开一张接手票，派给 worker。
  * 主人原话、背景、流程沿用原票那份，只换上新的交接包；同一张票只接手一次，再点回同一张接手票。
  * 没结束的票不另开：在原票里换给 worker，返回的 ticket_id 就是原票；在跑的先请它停下，停稳了才换。
+ * 型号：model 是主人点名的；没点名时，这个工人在原票上用过的接着用，否则照 modelFor 找水平相近的。
  */
-export function takeOver(o: { ledger: Ledger; report?: Config['report']; prepare: (args: DispatchArgs, extra: PrepExtra) => Prepared }, fromId: string, worker: string): Takeover {
+export function takeOver(o: { ledger: Ledger; report?: Config['report']; prepare: (args: DispatchArgs, extra: PrepExtra) => Prepared; modelFor?: ModelFor }, fromId: string, worker: string, model?: string): Takeover {
   const t = new Tickets(o.ledger, o.report);
   const from = t.get(fromId) as TicketRow | undefined;
   if (!from || from.bot_id) return { ok: false, code: 'takeover_unknown', text: `没有这张票：${fromId}` };
@@ -164,10 +169,14 @@ export function takeOver(o: { ledger: Ledger; report?: Config['report']; prepare
   const say = (to: string, next: string) => ({ ok: true as const, ticket_id: to, worker: next, text: `「${from.title}」交给 ${workerName(o.ledger, next)} 接着做（${workerName(o.ledger, was)} 没做完：${failReason(o.ledger, from)}）` });
   const taken = successorOf(o.ledger, from.id);
   if (taken) { adoptTakeover(o.ledger, from.id, lastSuccessor(o.ledger, from.id)?.id ?? taken.id); return say(taken.id, taken.worker); }
+  const inPlace = () => model !== undefined ? { model } : o.modelFor?.(from, was, worker);
   const a = t.latest(from.id); const wasName = workerName(o.ledger, was);
   if (a && isLive(a)) {
     if (worker === was) return { ok: false, code: 'takeover_same_worker', text: `「${from.title}」现在就是 ${wasName} 在做，没换人` };
-    t.pause(`switch:${a.id}`, from.id, worker);
+    o.ledger.db.transaction(() => {
+      setSwitchModel(o.ledger, from.id, worker, inPlace());
+      t.pause(`switch:${a.id}`, from.id, worker);
+    })();
     return { ok: true, ticket_id: from.id, worker, text: `「${from.title}」先让 ${wasName} 停下，停稳了换 ${workerName(o.ledger, worker)} 在同一单里接着做` };
   }
   if (isPausing(a)) return { ok: false, code: 'takeover_stopping', text: `「${from.title}」正在暂停，停稳了再换` };
@@ -176,16 +185,19 @@ export function takeOver(o: { ledger: Ledger; report?: Config['report']; prepare
     if (worker === was) return { ok: false, code: 'takeover_same_worker', text: state === 'quota' ? `「${from.title}」停在 ${wasName} 的额度上，没换人：到重置时间它会自己接着做；要它现在就试，用补一句；要换人，点名另一个工人`
       : `「${from.title}」停在 ${wasName} 手上，没换人：要它接着做用补一句，要换人点名另一个工人` };
     const why = failReason(o.ledger, from);
-    switchWorker(o.ledger, from, a, worker);
+    o.ledger.db.transaction(() => {
+      setSwitchModel(o.ledger, from.id, worker, inPlace());
+      switchWorker(o.ledger, t.get(from.id) as Ticket, a, worker);
+    })();
     return { ...say(from.id, worker), text: `「${from.title}」换 ${workerName(o.ledger, worker)} 在同一单里接着做（${wasName}：${why}）` };
   }
   if (from.status !== 'ended') return { ok: false, code: 'takeover_waiting', text: `「${from.title}」在等主人回话、批准或确认停止，先处理那一项再换人` };
   if (!unfinished(from)) return { ok: false, code: 'takeover_not_failed', text: `「${from.title}」不是没做成的单，也没停着；做完的要接着改，用补一句` };
   const m = JSON.parse(from.mandate) as FromMandate;
-  const same = worker === was;
+  const pick = model !== undefined ? { model } : namedOn(o.ledger, from, worker) ?? o.modelFor?.(from, was, worker);
   const args: DispatchArgs = { title: from.title, goal: from.goal, worker, ...m.repo ? { repo: m.repo, paths: m.paths ?? [], ...m.completion && { completion: m.completion }, ...m.verify_level !== undefined && { verify_level: m.verify_level } } : {},
     ...m.declared_actions?.length && { actions: m.declared_actions }, ...m.tools?.length && { tools: m.tools }, ...m.asked !== undefined && { asked: m.asked },
-    ...same && m.model !== undefined && { model: m.model }, ...same && m.effort !== undefined && { effort: m.effort },
+    ...pick,
     ...from.acceptance && { acceptance: JSON.parse(from.acceptance) as AcceptanceCheck[] }, ...m.allow_test_edits && { allow_test_edits: true } };
   const r = o.prepare(args, { inputs: (m.inputs ?? []).map(i => i.ticket_id), continueFrom: from.id, srcEventIds: m.src_event_ids ?? [], threadId: from.origin_thread_id ?? 'thr-main' });
   if (!r.ok) return { ok: false, code: r.code, text: r.text };

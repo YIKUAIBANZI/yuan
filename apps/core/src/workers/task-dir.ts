@@ -32,16 +32,16 @@ export function taskDirFor(workspace: string, title: string): string {
 
 /**
  * 没仓库的票在哪做：同一件事接着做的单子共用项目目录、就地改，免得每单整包拷一份。
- * 项目目录正被一张没结束的票当工作目录用时（同一件事派给几个工人对比），这一单进它下面按工人名开的子目录。
+ * 项目目录正被一张没结束的票当工作目录用时（同一件事派给几个工人对比），这一单进它下面自己那一格：几样活同时做的叫那样活的名字，同一件事派给几个工人对比的叫工人名。
  */
-export function projectDirs(workspace: string, o: { title: string; project?: string; from?: string; worker: string; busy: (dir: string) => boolean }): { projectDir: string; taskDir: string; joined: boolean } {
+export function projectDirs(workspace: string, o: { title: string; project?: string; from?: string; cell: string; busy: (dir: string) => boolean }): { projectDir: string; taskDir: string; joined: boolean } {
   const dir = o.project !== undefined ? join(workspace, dirName(o.project)) : o.from;
   if (dir === undefined) { const fresh = taskDirFor(workspace, o.title); return { projectDir: fresh, taskDir: fresh, joined: false }; }
   // 点名的项目已经有了就接着用，不加 -2。
   const joined = o.project === undefined || existsSync(dir);
   mkdirSync(dir, { recursive: true, mode: 0o700 });
   const projectDir = realpathSync(dir);
-  return { projectDir, taskDir: o.busy(projectDir) ? freshDir(join(projectDir, dirName(o.worker))) : projectDir, joined };
+  return { projectDir, taskDir: o.busy(projectDir) ? freshDir(join(projectDir, dirName(o.cell))) : projectDir, joined };
 }
 
 /**

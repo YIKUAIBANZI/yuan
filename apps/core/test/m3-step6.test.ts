@@ -128,12 +128,13 @@ it('E2E的slow-cancel先记录请求，真ACP回执之后才结束',async()=>{
   await cancelled;await vi.waitFor(()=>expect(f.tickets.get(f.ticket.id)?.status).toBe('ended'),{timeout:5000});
   expect(f.tickets.view(f.ticket.id)?.wording.confirmed).toBe('已确认停止');
 });
-it.each(['failed','cancelled'] as const)('%s结束票通过既有特权nonce验收，outcome不改',async outcome=>{
+it.each(['failed','cancelled'] as const)('%s结束票不能验收：拿不到nonce，直接提交也不记验收',async outcome=>{
   const f=fixture();f.ledger.db.prepare("UPDATE tickets SET status='ended',outcome=? WHERE id=?").run(outcome,f.ticket.id);await f.auth();
-  const nonce=await(await f.req('/api/privileged/nonces',{card_kind:'accepted',card_id:f.ticket.id})).json() as {nonce:string};
-  const response=await f.req(`/api/privileged/tasks/${f.ticket.id}/accepted`,{nonce:nonce.nonce,confirm_method:'session_nonce'});
-  expect(response.status).toBe(200);expect(await response.json()).toMatchObject({outcome,accepted_at:expect.any(String)});
-  expect(f.tickets.get(f.ticket.id)).toMatchObject({outcome,accepted_at:expect.any(String)});
+  const nonce=await f.req('/api/privileged/nonces',{card_kind:'accepted',card_id:f.ticket.id});
+  expect(nonce.status).toBe(409);expect(await nonce.json()).toMatchObject({code:'card_not_actionable'});
+  const response=await f.req(`/api/privileged/tasks/${f.ticket.id}/accepted`,{nonce:'x',confirm_method:'session_nonce'});
+  expect(response.status).toBeGreaterThanOrEqual(400);expect(response.status).toBeLessThan(500);
+  expect(f.tickets.get(f.ticket.id)).toMatchObject({outcome,accepted_at:null});
 });
 
 it.each([

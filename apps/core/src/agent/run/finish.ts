@@ -4,7 +4,7 @@ import { recordMention } from '../../recents/review.ts';
 import { markAsked } from '../../recents/store.ts';
 import { taskFileEffects } from '../../workers/task-dir.ts';
 import { triedRoutine } from '../../bots/routines.ts';
-import { settleAssign, settleByReport, workersPending, type TicketEnd } from '../../bots/assign.ts';
+import { settleRun, type TicketEnd } from '../../bots/assign.ts';
 import { channelSend, endTurn } from '../turns.ts';
 import type { TurnEnd, TurnOutcome } from '../types.ts';
 import { BRAIN_WAIT_NOTICE, NO_CONNECTION, STOPPED_TEXT } from './failures.ts';
@@ -12,9 +12,16 @@ import { lastChat, relayOf, type Pin, type Result, type Turn } from './turn.ts';
 import type { Publisher } from './publish.ts';
 import { relayMoved } from './toolbox.ts';
 
+// 主人看不到工具的返回。模型常以为他看得到，只回一句「好了叫我」，他就不知道要传哪个文件。
+function withHandover({ handover }: Turn, result: Result): Result {
+  if (!handover || !['replied', 'silent'].includes(result.kind) || handover.paths.every((p) => result.text.includes(p))) return result;
+  return { ...result, kind: 'replied', text: result.text ? `${result.text}\n\n${handover.ask}` : handover.ask };
+}
+
 /** 一轮怎么收：说了、没出声、失败、被停。同步做完，中间不让出。 */
-export function finish(publisher: Publisher, turn: Turn, result: Result): TurnOutcome {
+export function finish(publisher: Publisher, turn: Turn, given: Result): TurnOutcome {
   const { state } = publisher;
+  const result = withHandover(turn, given);
   const { ledger, emit } = state.options;
   const consumed = turn.batch.filter((b) => turn.consumed.has(b.id));
   const aborted = turn.abort.signal.aborted;
@@ -35,26 +42,21 @@ export function finish(publisher: Publisher, turn: Turn, result: Result): TurnOu
   const ticket = turn.ticket;
   const assign = turn.batch.find((b) => b.source === 'assign');
   // bot 问过元就交回问题；被停、失败了照实说。
-  // 派了工人、说完话的，等工人的汇报出来再交回（publishReply 里收）。
-  const settle = (end: TicketEnd, ask = true) => () => {
-    if (!ticket || !assign) return;
-    if (ask && ticket.asked !== undefined) settleAssign(ledger, assign, { kind: 'question', text: ticket.asked, peer: ticket.peer });
-    else if (end.kind !== 'result' || !workersPending(ledger, ticket.id)) settleAssign(ledger, assign, end);
+  const settle = (end: TicketEnd, ask = true) => {
+    if (!ticket) return;
+    if (ask && ticket.asked !== undefined) settleRun(ledger, ticket.id, assign, { kind: 'question', text: ticket.asked, peer: ticket.peer });
+    else settleRun(ledger, ticket.id, assign, end, kind === 'stopped');
   };
   if (kind === 'stopped') {
     via = turn.stopVia ?? 'web';
     text = STOPPED_TEXT;
-    let settled: string[] = [];
     // 账现在就结清，那句话晚点再说：崩在中间最多少一句话，停掉的不会重跑。
     ledger.db.transaction(() => {
       ledger.db.prepare('UPDATE inbound SET processed=1 WHERE turn_id=?').run(turn.id);
       ledger.enqueue(taskFileEffects(ledger, ids, turn.id));
-      settle({ kind: 'failed', text: '主人停了这一轮' }, false)();
-      settled = settleByReport(ledger, ids, STOPPED_TEXT, turn.files);
+      settle({ kind: 'failed', text: '主人停了这一轮' }, false);
       endTurn(ledger, turn.id, 'stopped', at);
     })();
-    for (const id of settled) state.options.taskUpdated?.(id);
-    if (settled.length) queueMicrotask(() => publisher.kick());
     emit({ type: 'chat.done', data: { turn_id: turn.id, event_id: null, text: '', ok: true, stopped: true, ...(turn.conv !== undefined && { conv: turn.conv }) } });
     publisher.sayStopped(turn, ids, via);
   } else if (kind === 'replied') {
@@ -65,7 +67,7 @@ export function finish(publisher: Publisher, turn: Turn, result: Result): TurnOu
     const suffix = turn.source === 'schedule' ? ids.map((id) => ledger.db.prepare('SELECT reply_suffix FROM inbound WHERE id=?').get(id) as { reply_suffix: string | null } | undefined).find((r) => r?.reply_suffix)?.reply_suffix : null;
     const reply = suffix ? `${said}\n${suffix}` : said;
     text = reply;
-    publisher.publishReply({ turnId: turn.id, text, inboundIds: ids, threadId: turn.threadId, via, proactive, files: turn.files, hand: turn.hand, status: kind, ...(result.brain && { brain: result.brain }), ...(main && { reactionTo: main.to }),
+    publisher.publishReply({ turnId: turn.id, text, inboundIds: ids, threadId: turn.threadId, via, proactive, files: turn.files, status: kind, ...(result.brain && { brain: result.brain }), ...(main && { reactionTo: main.to }),
       pins: pins.filter((p) => p !== main).map((p) => ({ ...p, via: pinVia(p.to) })), ...(result.splits && { splits: result.splits }), conv: turn.conv, bot: turn.made, proposal: turn.proposed, routine: turn.routine ?? triedRoutine(ledger.db, ids), card: turn.card, opened: turn.opened,
       ...(relay && { relay }),
       also: () => {
@@ -73,7 +75,7 @@ export function finish(publisher: Publisher, turn: Turn, result: Result): TurnOu
             ledger.db.prepare("SELECT 1 FROM schedule_runs WHERE turn_id=? AND schedule_id IN ('sch-morning','sch-evening')").get(turn.id))
           recordMention(ledger, state.options.config.timezone, state.now());
         if (!main) for (const id of turn.askedRecents) markAsked(ledger, id, state.now());
-        settle({ kind: 'result', text: reply, files: turn.files, hand: turn.hand })();
+        settle({ kind: 'result', text: reply, files: turn.files, hand: turn.hand });
       } });
     // 只回表情（含 NO_REPLY 换成的 👍）不算回了话，不补记。
     const owner = consumed.filter((b) => b.source === 'chat').map((b) => ({ id: b.id, text: b.body }));
@@ -83,7 +85,7 @@ export function finish(publisher: Publisher, turn: Turn, result: Result): TurnOu
       ledger.db.prepare('UPDATE inbound SET processed=1 WHERE turn_id=?').run(turn.id);
       // 元不出声也不能把 Banz 要的文件吞掉。
       ledger.enqueue(taskFileEffects(ledger, ids, turn.id));
-      settle({ kind: 'failed', text: '它没交回任何话' })();
+      settle({ kind: 'failed', text: '它没交回任何话' });
       endTurn(ledger, turn.id, 'silent', at);
     })();
     emit({ type: 'chat.done', data: { turn_id: turn.id, event_id: null, text: '', ok: true, ...(turn.conv !== undefined && { conv: turn.conv }) } });
@@ -93,19 +95,26 @@ export function finish(publisher: Publisher, turn: Turn, result: Result): TurnOu
     // 失败也直说：渠道那头要知道这句没回成。
     const prefix = `fail:${turn.id}:`;
     ledger.db.transaction(() => {
+      const conv = turn.conv ?? MAIN_CONV;
+      const waiting = ledger.db.prepare('SELECT 1 FROM brain_waits WHERE conv=?').get(conv) !== undefined;
+      const n = (ledger.db.prepare('SELECT COUNT(*) n FROM effects WHERE substr(op_id,1,?)=?').get(prefix.length, prefix) as { n: number }).n;
       if (result.waitForBrain && turn.source === 'chat') {
-        const conv = turn.conv ?? MAIN_CONV;
-        if (!ledger.db.prepare('SELECT 1 FROM brain_waits WHERE conv=?').get(conv)) {
-          const noticeId = `${prefix}1`;
+        if (!waiting) {
+          const noticeId = `${prefix}${n + 1}`;
           ledger.db.prepare('INSERT INTO brain_waits(conv,notice_id) VALUES (?,?)').run(conv, noticeId);
           ledger.enqueue(channelSend(via, noticeId, { text: result.text === NO_CONNECTION ? BRAIN_WAIT_NOTICE : result.text, files: [], proactive: false, turn_id: turn.id }));
         }
-      } else {
-        const n = (ledger.db.prepare('SELECT COUNT(*) n FROM effects WHERE substr(op_id,1,?)=?').get(prefix.length, prefix) as { n: number }).n;
+      // 不是主人开口的轮会自己重试：这一批说过一次就不再说；清单叫醒这类跟着聊天一起等大脑的，聊天那句提醒已经说了。
+      } else if (turn.source === 'chat' || (n === 0 && !(waiting && ['plan', 'data'].includes(turn.source)))) {
         ledger.enqueue(channelSend(via, `${prefix}${n + 1}`, { text: relay ? `${relay.bot.name}：${result.text}` : result.text, files: [], proactive: turn.source !== 'chat', turn_id: turn.id }));
       }
       // 交来的活没做成就交回元，不留着等下一句话重试。
-      if (ticket) { ledger.db.prepare('UPDATE inbound SET processed=1 WHERE turn_id=?').run(turn.id); settle({ kind: 'failed', text: result.text }, false)(); }
+      if (ticket) {
+        // 做活时主人插进来的话没人答过，放回去另开一轮。
+        ledger.db.prepare("UPDATE inbound SET turn_id=NULL WHERE turn_id=? AND source='chat'").run(turn.id);
+        ledger.db.prepare('UPDATE inbound SET processed=1 WHERE turn_id=?').run(turn.id);
+        settle({ kind: 'failed', text: result.text }, false);
+      }
       endTurn(ledger, turn.id, 'failed', at);
     })();
   }

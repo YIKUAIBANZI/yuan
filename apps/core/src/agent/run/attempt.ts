@@ -26,7 +26,8 @@ import { stepTool } from '../steps.ts';
 import { tasksRunning } from '../status.ts';
 import { NON_WORK_TOOLS, markWork } from '../../episodes/episodes.ts';
 import { briefed } from './brief.ts';
-import { selfRetryCards, stableFor, turnTools, type ToolDeps } from './toolbox.ts';
+import { selfRetryCards, selfSwitchTickets, stableFor, turnTools, type ToolDeps } from './toolbox.ts';
+import { dispatchBlocks, ownerRules } from '../tools/tasks.ts';
 import { lastChat, relayOf, type Pin, type ReplayState, type Turn } from './turn.ts';
 import type { RunState } from './state.ts';
 
@@ -93,7 +94,7 @@ export async function runAttempt(deps: ToolDeps, turn: Turn, brain: BrainProvide
   const timing = batch.filter((b) => b.source === 'chat').map((b, i) => `第 ${i + 1} 条（${b.id}）：${localWhen(new Date(b.created_at), config.timezone)}`).join('\n');
   const recovery = [timing ? `本批消息的原发送时间（${config.timezone}）：\n${timing}\n按原顺序一起理解，后面的话可能修改前面的意思；「今天/明天」以对应消息的原发送日期为准。` : '',
     waiting ? '这是大脑中断后补回的积压消息。必要时说明这是迟到的回复，不要把旧请求当作刚刚发来。' : '',
-    previousTools ? `中断前已经开始过的工具调用如下。已确认的动作不要重复执行；结果未知的先核实，不得换参数重新发送同一动作。\n${dataBlock('previous_tool_calls', previousTools)}` : ''].filter(Boolean).join('\n\n');
+    previousTools ? `中断前已经开始过的工具调用如下。已确认的动作不要重复执行；结果未知的先核实，核实不了就问主人，不得换参数重新发送同一动作。其余的，主人后来的话要求再做一次、或要看现在的结果，就重新调用，别拿这里的旧结果当新的。结果写着「截断」或「略」的：查看和跑命令的，要用到全文就用同样的参数再调一次；派工、发消息、发文件这类做过的动作，别为了看全文再调。\n${dataBlock('previous_tool_calls', previousTools)}` : ''].filter(Boolean).join('\n\n');
   const bot = turn.bot;
   const sceneLineWithRecovery = [line, recovery].filter(Boolean).join('\n\n');
   const where = bot ? `「${bot.name}」那条对话` : '主线';
@@ -107,12 +108,15 @@ export async function runAttempt(deps: ToolDeps, turn: Turn, brain: BrainProvide
   const chatOnMain = onMain && turn.source === 'chat';
   const waits = chatOnMain ? waitsBlock(ledger, config.timezone) : null;
   const recents = chatOnMain ? recentsBlock(ledger, config.timezone, now) : null;
-  const view = assemble({ stable, memory: work ? {index:'',preferences:'',profile:'',taste:''} : state.memoryInput(), summary: work ? null : readSummary(ledger.db, state.scopeOf(threadId, turn.conv)),
+  const asking = turn.batch.some((b) => b.source === 'assign' && b.id.startsWith('ask:'));
+  const { workers } = state.options;
+  const view = assemble({ stable, memory: work ? { index: '', profile: '', ...ownerRules(ledger, dataDir) } : state.memoryInput(), summary: work ? null : readSummary(ledger.db, state.scopeOf(threadId, turn.conv)),
     events: (work?.scope ?? events).filter(scoped), pendingIds: batchIds, tasks: state.threadTasks(threadId).filter(t=>!work || work.children.has(t.id)),
     scene, plans: work ? null : planBlock(ledger, threadId), waits,
     learned: chatOnMain ? learnedBlock(ledger, now, turn.id) : null,
     recents: chatOnMain ? recents : onMain && report ? reportBlock(ledger, config.timezone, now, report.schedule_id === 'sch-morning' ? 'morning' : 'evening') : null,
     standing: chatOnMain ? [{ name: '等回话的事', text: waits }, { name: '近期的事', text: recents }] : side && turn.seed && !work ? [{ name: '旁聊近况', text: seedBlock(turn.seed, where) }] : [],
+    dispatch: workers && !work?.role && !asking ? dispatchBlocks({ ledger, workers, status: state.workerContext(), catalogs: deps.catalogs, externalTools: state.options.externalTools, forTicket: turn.ticket?.id }) : [],
     now: now.getTime() });
   state.lastContext = { turn_id: turn.id, at: now.toISOString(), layers: view.layers, prefix_hash: view.prefixHash, history_note: view.historyNote !== null };
   // 回复答过的来话也记上那一轮：插话的序号比会话记的大，但会话已经见过。
@@ -125,12 +129,11 @@ export async function runAttempt(deps: ToolDeps, turn: Turn, brain: BrainProvide
     return { id: e.event_id, role: e.type === 'assistant_message' ? 'assistant' : 'user', text,
       at: Date.parse(e.occurred_at), seq: e.device_seq, ...(turnId && { turnId }), ...(images.length && { images }) };
   };
-  const asking = turn.batch.some((b) => b.source === 'assign' && b.id.startsWith('ask:'));
   const available=turnTools(deps, turn).filter(t=>work?.role ? t.name==='ask_yuan' : asking ? ON_ASK.has(t.name) : !work || ON_TICKET.has(t.name) || t.name.startsWith('mcp__'));
   const tools = replayTools(ledger.db, turn.id, available, (): ReplayState => ({ files: turn.files, made: turn.made, proposed: turn.proposed, routine: turn.routine, card: turn.card, opened: turn.opened,
     askedRecents: [...turn.askedRecents], ...(turn.ticket?.asked !== undefined && { asked: turn.ticket.asked, ...(turn.ticket.peer && { peer: turn.ticket.peer }) }), ...(turn.hand && { hand: turn.hand }) }));
-  // 批里有 Banz 的话、定时或元交来的活才算被指示；插话会改变它，所以调用时现算。回头看是它自己起的，不算。
-  const instructed = () => turn.batch.some((b) => b.source === 'chat' || (b.source === 'schedule' && !following) || b.source === 'assign');
+  // 批里有 Banz 的话、定时，或正做着元交来的活才算被指示；插话会改变它，所以调用时现算。回头看是它自己起的，不算。
+  const instructed = () => turn.batch.some((b) => b.source === 'chat' || (b.source === 'schedule' && !following)) || turn.ticket !== undefined;
   const start = performance.now();
   let ttft: number | null = null;
   // 主人真正等的：从这批里他最早那句话落盘，到第一个字真发给他（扣住的 NO_REPLY 前缀不算），探登录、读流水、装配都在里面。
@@ -221,7 +224,7 @@ export async function runAttempt(deps: ToolDeps, turn: Turn, brain: BrainProvide
       history: view.history.map(message), pending: view.pending.map(message), ...(view.historyNote !== null && { historyNote: view.historyNote }), ...(standIn !== undefined && { standIn }), tools, model: id, ...(effort !== undefined && { effort }), onEvent,
       // 取消整张清单要主人亲口说，清单叫醒和定时都不行；清单叫醒只能查、判这一步、改清单。
       blockTool: (name) => turn.source !== 'chat' && CHAT_ONLY[name] !== undefined ? CHAT_ONLY[name]
-        : TICKET_ONLY.has(name) && !turn.ticket ? '这一轮是工人的汇报，问不了：照汇报接着做。' : instructed() || READ_ONLY.has(name) || (name === 'steer_task' && Object.keys(selfRetryCards(ledger, turn.batch) ?? {}).length > 0) ? undefined
+        : TICKET_ONLY.has(name) && !turn.ticket ? '工人还没都做完，这一轮只看汇报，问不了。' : instructed() || READ_ONLY.has(name) || (name === 'steer_task' && Object.keys(selfRetryCards(ledger, turn.batch) ?? {}).length > 0) || (name === 'takeover_task' && (selfSwitchTickets(ledger, turn.batch) ?? []).length > 0) ? undefined
         : following ? (OPENER_TURN.has(name) ? undefined : '回头看这一轮主人还没说话：只能看和说。')
         : turn.source === 'plan' ? (PLAN_TURN.has(name) ? undefined : '这一轮是清单叫醒：只能查、判这一步、改清单。')
         : turn.source === 'opener' ? (OPENER_TURN.has(name) ? undefined : '到岗这一轮主人还没说话：只能查，草稿写在回话里。') : '这一轮只有外部数据，没有主人的话：只能查，不能动手。' });
@@ -238,7 +241,7 @@ export async function runAttempt(deps: ToolDeps, turn: Turn, brain: BrainProvide
   logCall(ledger, dataDir, config.timezone, { turn_id: turn.id, episode_id: turn.episodeId, role: ROLES.brain, provider: providerName, model: id, attempt,
     usage: result.usage, ttft_ms: ttft, duration_ms: performance.now() - start, stop_reason: stopReason,
     requests: result.requests, peak_input_tokens: result.peakInput, ...(failed ? { error_status: result.errorStatus, error: result.error } : {}) });
-  logContext(dataDir, config.timezone, { turn_id: turn.id, layers: view.layers, prefix_hash: view.prefixHash, history_note: view.historyNote !== null, real_input: result.peakInput ?? null,
+  logContext(dataDir, config.timezone, { turn_id: turn.id, layers: view.layers, prefix_hash: view.prefixHash, history_note: view.historyNote !== null, memory_truncated: view.memoryTruncated, real_input: result.peakInput ?? null,
     wait_ms: waitMs });
   for (const q of result.quota ?? []) quotaSample(ledger, { who: `brain:${brain.id}`, ...q, ref: turn.id });
   const finished = result.status === 'finished' && reportedFailure === undefined;

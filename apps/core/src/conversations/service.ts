@@ -2,7 +2,7 @@
 import { statSync } from 'node:fs';
 import { basename, isAbsolute } from 'node:path';
 import { MAIN_CONV, type AgentStatus, type ArchiveEvent, type ArchivedItem, type ConversationAgent, type ConversationPatch, type ConversationView, type ConversationsResponse, type CoreEvent, type NewConversation } from '@yuan/shared';
-import { choices } from '@yuan/shared/choices';
+import { plainReply } from '@yuan/shared/choices';
 import type { Config } from '../config.ts';
 import type { Ledger } from '../ledger/db.ts';
 import { newId } from '../ledger/ids.ts';
@@ -53,7 +53,7 @@ export class Conversations {
     const { chat } = archiveView(dataDir, config.agent.device_id);
     const last = (conv: string): ConversationView['last'] => {
       const e = chat.get(conv)?.findLast(said);
-      return e ? { text: e.type === 'assistant_message' ? choices(e.text).text : e.text, at: e.occurred_at, mine: e.type === 'user_message' } : null;
+      return e ? { text: e.type === 'assistant_message' ? plainReply(e.text) : e.text, at: e.occurred_at, mine: e.type === 'user_message' } : null;
     };
     const main: ConversationView = { id: MAIN_CONV, kind: 'main', title: config.agent.name, parent: null, pinned: true, position: 0,
       status: this.state(MAIN_CONV), doing: this.status(MAIN_CONV).doing, last: last(MAIN_CONV) };

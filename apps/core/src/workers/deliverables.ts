@@ -17,13 +17,27 @@ export function selectDeliverables<T extends File>(files: readonly T[], marked?:
 }
 
 export function markedDeliverables(message: string): string[] | undefined {
-  const line = message.split('\n').findLast(l => l.startsWith('YUAN_DELIVERABLES:'));
+  return markedList(message, 'YUAN_DELIVERABLES:');
+}
+
+const NOTES_MAX = 3;
+const NOTE_CHARS = 200;
+/** 工人自己写的做法小结：下次做同类活能省事的。没核实过，只给起草技能的看。 */
+export function workerNotes(message: string): string[] {
+  return (markedList(message, 'YUAN_NOTES:') ?? []).map(n => [...n.trim()].slice(0, NOTE_CHARS).join('')).filter(Boolean).slice(0, NOTES_MAX);
+}
+export const withoutNotes = (message: string): string => message.replace(/^YUAN_NOTES:.*(?:\n|$)/gm, '').trimEnd();
+
+function markedList(message: string, mark: string): string[] | undefined {
+  const line = message.split('\n').findLast(l => l.startsWith(mark));
   if (!line) return undefined;
   // 工人输出是边界数据；格式不对照未标记处理，不影响交活。
   try {
-    const value: unknown = JSON.parse(line.slice('YUAN_DELIVERABLES:'.length));
+    const value: unknown = JSON.parse(line.slice(mark.length));
     return Array.isArray(value) && value.every(p => typeof p === 'string') ? value as string[] : undefined;
   } catch { return undefined; }
 }
 
-export const DELIVERY_RULE = '\n交活时最后另起一行 YUAN_DELIVERABLES: ["相对路径"]，只标给主人查看的关键交付物（调研文档、成品），没有就写 []；源码副本、素材、中间文件不要标。未标时只带文档类交付物，其余文件留在对应任务详情。';
+export const NOTES_RULE = '\n下次做同类活能省事的（走通的办法、踩过的坑），交活时在末尾另起一行写 YUAN_NOTES: ["一句话"]，最多 3 条，没有就不写，提问时也不写；主人看不到这一行。';
+
+export const DELIVERY_RULE = '\n交活时最后另起一行 YUAN_DELIVERABLES: ["相对路径"]，只标给主人查看的关键交付物（调研文档、成品），没有就写 []；源码副本、素材、中间文件不要标。未标时只带文档类交付物，其余文件留在对应任务详情。' + NOTES_RULE;

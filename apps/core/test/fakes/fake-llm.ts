@@ -23,7 +23,7 @@ export function createGate(): { wait: Promise<void>; release: () => void } {
   return { wait, release };
 }
 export type FakeStep = {
-  status?: number; /** 不成时平台说的那句话。 */ error?: string; text?: string; delayMs?: number; pauseAfterChars?: number; gate?: ReturnType<typeof createGate>;
+  status?: number; /** 不成时平台说的那句话。 */ error?: string; /** 不成时平台给的错误码。 */ code?: string; text?: string; delayMs?: number; pauseAfterChars?: number; gate?: ReturnType<typeof createGate>;
   toolCalls?: { name: string; arguments: Record<string, unknown>; id?: string }[];
   hang?: boolean; rawSSE?: string; finishReason?: string; usage?: Record<string, unknown>;
 };
@@ -52,7 +52,7 @@ export async function startFakeLLM() {
     if (res.destroyed) return;
     if (step.status && step.status !== 200) {
       res.writeHead(step.status, { 'content-type': 'application/json' });
-      res.end(JSON.stringify({ error: { message: step.error ?? 'fake provider error' } }));
+      res.end(JSON.stringify({ error: { message: step.error ?? 'fake provider error', ...(step.code && { code: step.code }) } }));
       return;
     }
     res.writeHead(200, { 'content-type': 'text/event-stream' }); res.flushHeaders();

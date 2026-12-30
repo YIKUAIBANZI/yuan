@@ -1,4 +1,6 @@
 // 元把活交给专岗：交活、交回、问元、只管自己做的限制。
+import { writeFileSync } from 'node:fs';
+import { join } from 'node:path';
 import { expect, it } from 'vitest';
 import { awaitingTickets } from '../src/ledger/accept.ts';
 import { Ledger } from '../src/ledger/db.ts';
@@ -28,7 +30,7 @@ it('交活：票挂在专岗名下、带五项的卡进它的对话，主线没�
   expect(botPage.messages.filter((m) => m.type === 'task_event')).toMatchObject([{ event_id: `assign:${id}`,
     handoff: { kind: 'ticket', ticket_id: id, title: '对账', goal: '把十一月的账对一遍', deliverable: '一份差额清单', acceptance: ['列出每笔差额'], context: '只看信用卡' } }]);
   const req = text(botReqs(r)[0]?.body ?? '');
-  for (const s of ['元交给你一件活', '只有自己做不了的（要改仓库代码、要长时间跑）才用 dispatch_task 派工人。不列清单、不建定时。', '标题：对账', '做什么：把十一月的账对一遍', '交什么：一份差额清单', '- 列出每笔差额', '背景：只看信用卡']) expect(req).toContain(s);
+  for (const s of ['元交给你一件活', '小活自己做', '才用 dispatch_task 派工人。', '不列清单、不建定时。', '标题：对账', '做什么：把十一月的账对一遍', '交什么：一份差额清单', '- 列出每笔差额', '背景：只看信用卡']) expect(req).toContain(s);
   gate.release();
   await until(r, (x) => x.status === 'completed');
 });
@@ -203,4 +205,23 @@ it('元的上下文：在做和在问时写着交给谁；做完后主人再说�
   const after = mainReqs(r).at(-1) ?? '';
   const row = after.split('\n').find((l) => l.startsWith('对账（')) ?? '';
   expect(row).toBe('对账（交给记账）：已完成');
+});
+
+it('元和做票的专岗都拿得到主人的规矩：正文不带出处注释和作废的那条；专岗那一轮没有档案内容', async () => {
+  const r = await boot(); const R = route(r);
+  await make(r);
+  writeFileSync(join(r.dir, 'memory/preferences.md'), '## 偏好\n- [confirmed] 金额一律写两位小数 <!-- m:P1 at:2026-12-01 by:banz -->\n- [superseded→P1] 金额一律取整 <!-- m:P0 by:banz -->\n');
+  writeFileSync(join(r.dir, 'memory/profile.md'), '## 档案\n- [confirmed] 主人住在上海浦东 <!-- m:F1 by:banz -->\n');
+  R.main.push(assign(job), { text: '交了' }, { text: '对完了' });
+  R.bot('记账').push({ text: '差 30 元' });
+  await r.say('让记账对账');
+  await until(r, (t) => t.status === 'completed');
+  const main = mainReqs(r)[0] ?? '';
+  const bot = text(botReqs(r)[0]?.body ?? '');
+  for (const seen of [main, bot]) {
+    expect(seen).toContain('金额一律写两位小数');
+    for (const gone of ['<!-- m:', '金额一律取整']) expect(seen).not.toContain(gone);
+  }
+  expect(main).toContain('主人住在上海浦东');
+  expect(bot).not.toContain('主人住在上海浦东');
 });

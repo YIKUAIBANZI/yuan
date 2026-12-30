@@ -41,7 +41,7 @@ function verbTitle(tool: string, a: Record<string, unknown>, lookups: StepLookup
     case 'land_task': return ['合进来', task()];
     case 'schedule': return [a.action === 'create' ? '建日程' : a.action === 'delete' ? '删日程' : '看日程', str(a.name)];
     case 'send_file': return ['发文件', basename(str(a.path))];
-    case 'skill': return ['用技能', str(a.name)];
+    case 'skill': return a.name ? ['用技能', str(a.name)] : ['看技能', '没列出来的'];
     case 'propose_skill': return ['存技能', str(a.name)];
     case 'wait_owner': return ['等你回话', head(str(a.about), 24)];
     case 'list_waits': return ['看等回话的事', ''];

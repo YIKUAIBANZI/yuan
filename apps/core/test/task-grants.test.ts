@@ -50,6 +50,8 @@ it('只读一个文件：批之前读不到，批了只对这个文件和这张�
   const target = r.file('splash-prototype.html', '<p>原型</p>'); const beside = r.file('旁边.html');
   r.says(r.want({ can: 'read', path: '~/workspace/原型/splash-prototype.html' }));
   await r.begin();
+  // 沙盒档里借登录用不上，不列给工人。
+  expect(r.prompts()[0]).not.toContain('Claude Code 登录');
 
   expect(present(r.starts[0]).allowRead).not.toContain(target);
   expect(await r.ask('Read', { file_path: target })).toBe(false);
@@ -175,6 +177,83 @@ it('要的是不能放的：不打扰主人，把原因退给工人接着做；�
   expect(f.ledger.db.prepare('SELECT COUNT(*) FROM approvals').pluck().get()).toBe(0);
 });
 
+describe('借主人的 Claude Code 登录（开放档）', () => {
+  const openRig = () => { const r = rig(); r.f.workers.sandbox = false; return r; };
+  const login = { can: 'login', app: 'claude' };
+  const env = (r: ReturnType<typeof rig>, i: number) => present(r.starts[i]).env?.YUAN_FLOOR_LOGIN;
+
+  it('申请出卡、票停下；批了同一张票同一个会话接着做并放开，任务结束收回', async () => {
+    const r = openRig(); const { f } = r;
+    r.says(r.want(login));
+    await r.begin();
+    expect(r.prompts()[0]).toContain('在命令里用主人的 Claude Code 登录');
+    expect(env(r, 0)).toBeUndefined();
+    expect(f.tickets.get(f.ticket.id)?.status).toBe('waiting_user');
+    expect(r.cards()).toHaveLength(1);
+    expect(r.card()).toMatchObject({ approvable: true, approval: { detail: { grant: login, targets: ['Claude Code'], text: '在命令里用你的登录：Claude Code（本单全程）' } } });
+    const session = f.latest().session_id;
+    const external = f.tickets.session(session).external_id;
+
+    decideApproval(f.ledger, r.card().approval.id, 'approve', 'ses');
+    await r.goOn();
+    expect(env(r, 1)).toBe('claude');
+    expect(r.prompts()[1]).toContain('命令里能用主人的 Claude Code 登录');
+    expect(f.latest().session_id).toBe(session);
+    expect(present(r.starts[1]).externalId).toBe(external);
+    expect(f.ledger.db.prepare('SELECT COUNT(*) FROM tickets').pluck().get()).toBe(1);
+
+    f.tickets.setState(f.ticket.id, 'ended', 'done');
+    expect(liveGrants(f.ledger, f.ticket.id, f.latest().id)).toEqual([]);
+  });
+
+  it('仅一次：只有接下来那一轮放开', async () => {
+    const r = openRig(); const { f } = r;
+    r.says(r.want({ ...login, scope: 'once' }));
+    await r.begin();
+    decideApproval(f.ledger, r.card().approval.id, 'approve', 'ses');
+    await r.goOn();
+    expect(env(r, 1)).toBe('claude');
+    await waitFor(() => f.latest().status === 'running', 20000);
+    requestSteer(f.ledger, { ticketId: f.ticket.id, text: '再看看', source: 'card', op: 'more' });
+    await r.goOn();
+    expect(env(r, 2)).toBeUndefined();
+  });
+
+  it('拒绝：原单接着做，不放开，工人被告知没批', async () => {
+    const r = openRig(); const { f } = r;
+    r.says(r.want(login), '没有登录，拿不到那句话，什么都没改');
+    f.ledger.db.prepare(`UPDATE tickets SET mandate=json_set(mandate,'$.completion',json('["new_commit","clean_tree"]'))`).run();
+    await r.begin();
+    decideApproval(f.ledger, r.card().approval.id, 'reject', 'ses');
+    await r.goOn();
+    expect(env(r, 1)).toBeUndefined();
+    expect(r.prompts()[1]).toContain('主人没批「在命令里用你的登录');
+    // 没批、也什么都没改：停下等主人，不再催它跑一轮。
+    await r.settled();
+    await waitFor(() => f.tickets.get(f.ticket.id)?.status === 'waiting_user', 20000);
+    expect(f.ledger.db.prepare("SELECT 1 FROM worker_events WHERE kind='nudge'").all()).toEqual([]);
+  });
+});
+
+it('没挑型号的 Claude Code 工人续跑沿用会话开头那轮的型号，中途报过别的也不跟着走；模型页挑了就用挑的', async () => {
+  const r = rig(); const { f } = r;
+  // 每一轮都停在执行中，补一句就打断、续跑。
+  r.says();
+  const running = () => waitFor(() => f.latest().status === 'running', 20000);
+  await f.execute('start_assignment'); await running();
+  const more = async () => { requestSteer(f.ledger, { ticketId: f.ticket.id, text: '再看看', source: 'card', op: `more-${r.starts.length}` }); await r.goOn(); await running(); };
+  expect(present(r.starts[0]).model).toBeNull();
+  await more();
+  expect(present(r.starts[1]).model).toBe('fake-default');
+  // 让第二轮在账本里报成别的型号（真实里是被全局设置切走过）。
+  f.ledger.db.prepare("UPDATE worker_events SET payload=json_set(payload,'$.model','switched-model') WHERE id=(SELECT MAX(id) FROM worker_events WHERE kind='init_verified')").run();
+  await more();
+  expect(present(r.starts[2]).model).toBe('fake-default');
+  f.ledger.db.prepare("INSERT INTO brain_picks(brain,model,effort,updated_at) VALUES('claude','picked-model',NULL,'now')").run();
+  await more();
+  expect(present(r.starts[3]).model).toBe('picked-model');
+});
+
 describe('哪些能拿去问主人', () => {
   function checker(tier: 'sandbox' | 'open' = 'sandbox') {
     const r = rig();
@@ -238,6 +317,13 @@ describe('哪些能拿去问主人', () => {
     expect(check({ can: 'tool', tool: 'shop.create_order' })).toContain('花钱');
     expect(check({ can: 'tool', tool: 'browser', site: 'Kaggle.com', files: [csv] })).toMatchObject({ grant: { can: 'tool', tool: 'browser', site: 'kaggle.com', files: [csv] } });
     for (const site of [undefined, '*', '*.kaggle.com', 'https://kaggle.com', 'kaggle.com/c/x', 'com', '127.0.0.1', 'localhost']) expect(check({ can: 'tool', tool: 'browser', site }), String(site)).toContain('精确的网站');
+  });
+
+  it('借登录只有 Claude Code 这一项，沙盒档批了也用不上', () => {
+    const open = checker('open');
+    expect(open.check({ can: 'login', app: 'claude' })).toMatchObject({ grant: { can: 'login', app: 'claude' } });
+    for (const app of ['gh', 'yuan', undefined]) expect(open.check({ can: 'login', app }), String(app)).toContain('app 只能是 claude');
+    expect(checker().check({ can: 'login', app: 'claude' })).toContain('用不上');
   });
 
   it('开放档读文件本来就不限，不用问', () => {

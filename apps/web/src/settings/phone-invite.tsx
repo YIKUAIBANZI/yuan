@@ -31,7 +31,7 @@ export function PhoneInvite({ read }: { read: Read }) {
     }).catch(() => { if (live) setError('无法连接到元'); });
     return () => { live = false; window.clearTimeout(timer); };
   }, [read, round]);
-  if (error) return <div className="device-phone"><p className="ch-error" role="alert">{error}</p><button type="button" className="btn" onClick={() => setRound(n => n + 1)}>重试</button></div>;
+  if (error) return <div className="device-phone"><p className="set-why" role="alert">{error}</p><button type="button" className="btn" onClick={() => setRound(n => n + 1)}>重试</button></div>;
   return <div className="device-phone">
     <div className="ch-qr" role="img" aria-label="连接手机的二维码" data-expired={expired}>
       <div className="ch-qr-art" dangerouslySetInnerHTML={{ __html: svg }} />

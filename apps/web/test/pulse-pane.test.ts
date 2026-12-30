@@ -3,7 +3,7 @@ import type { ReactElement, ReactNode } from 'react';
 import type { PulseRunView, PulseView } from '@yuan/shared';
 
 // 没有 DOM：直接调用组件得到元素树，行是函数组件，展开一层。
-vi.mock('react', async importOriginal => ({ ...await importOriginal<typeof import('react')>(), useState: (v: unknown) => [v, () => {}], useEffect: () => {} }));
+vi.mock('react', async importOriginal => ({ ...await importOriginal<typeof import('react')>(), useState: (v: unknown) => [v, () => {}], useEffect: () => {}, useLayoutEffect: () => {}, useRef: (current: unknown) => ({ current }) }));
 vi.mock('../src/schedules-pane.tsx', () => ({ useNow: () => Date.parse('2026-12-05T10:00:00+08:00') }));
 
 const { PulseDetail } = await import('../src/pulse-pane.tsx');

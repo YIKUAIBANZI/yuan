@@ -7,7 +7,7 @@ import { dump } from 'js-yaml';
 import { afterEach, describe, expect, it } from 'vitest';
 import type { Effect } from '@yuan/shared';
 import { startMcp } from '../src/agent/mcp.ts';
-import { taskTools } from '../src/agent/tools/tasks.ts';
+import { dispatchBlocks, taskTools } from '../src/agent/tools/tasks.ts';
 import { initDataDir } from '../src/init.ts';
 import { decideApproval } from '../src/ledger/approval-decide.ts';
 import { clearApprovalExecutors, registerApprovalExecutor } from '../src/ledger/approval-executors.ts';
@@ -22,8 +22,10 @@ import { buildSandboxConfig, ticketTmpPath } from '../src/workers/sandbox.ts';
 import { EXTERNAL_TOOL_ACTION, externalToolExecutor } from '../src/workers/worker-tools.ts';
 import { resolveHands } from '../src/agent/hands/paths.ts';
 import { present, testConfig, waitFor, testWorkers } from './helpers.ts';
+import { googleAccounts } from './mcp-settings-rig.ts';
 
 const NOTES = fileURLToPath(new URL('./fakes/fake-notes-mcp.ts', import.meta.url));
+const BROWSER = fileURLToPath(new URL('./fakes/fake-browser-mcp.ts', import.meta.url));
 const AGENT = fileURLToPath(new URL('./fake-acp-agent.ts', import.meta.url));
 const cleanups: (() => Promise<void> | void)[] = [];
 afterEach(async () => { clearApprovalExecutors(); for (const c of cleanups.splice(0).reverse()) await c(); });
@@ -32,7 +34,7 @@ type Row = { id?: number | string; method?: string; kind?: string; params?: Reco
 async function fixture() {
   const d = realpathSync(mkdtempSync(join(tmpdir(), 'yuan-wtw-'))); initDataDir(d);
   const notesLog = join(d, 'calls.jsonl'); writeFileSync(notesLog, '');
-  writeFileSync(join(d, 'config/mcp.yaml'), dump({ servers: { notes: { command: process.execPath, args: [NOTES], env: { FAKE_NOTES_LOG: notesLog } } } }));
+  writeFileSync(join(d, 'config/mcp.yaml'), dump({ servers: { notes: { command: process.execPath, args: [NOTES], env: { FAKE_NOTES_LOG: notesLog } }, browser: { command: process.execPath, args: [BROWSER] } } }));
   const hub = await startMcp({ callbackUrl: () => 'http://localhost/oauth/callback', dataDir: d, env: { PATH: process.env.PATH, HOME: d }, log: () => undefined, approve: async () => ({ allow: false, reason: '' }) });
   const ledger = new Ledger(d); const tickets = new Tickets(ledger);
   const writer = new MemoryWriter({ dataDir: d, deviceId: 'mac', timezone: 'Asia/Shanghai' });
@@ -42,6 +44,7 @@ async function fixture() {
     adapter: { start: (input) => new AcpAdapter({ env: { PATH: process.env.PATH, HOME: d }, command: { command: process.execPath, args: [AGENT, 'tools', rpcLog] } }).start(input) } });
   const tools = (withCatalog = true) => taskTools({ status: { env: {}, apiModels: () => [] }, ledger, writer, workers, dataDir: d, deviceId: 'mac', turnId: 'turn-1', threadId: 'thr-main', wake() {}, updated() {}, ...(withCatalog && { externalTools: () => hub.catalog() }) });
   const dispatchTool = (withCatalog = true) => present(tools(withCatalog).find((t) => t.name === 'dispatch_task'));
+  const listed = (withCatalog = true) => present(dispatchBlocks({ ledger, workers, status: { env: {}, apiModels: () => [] }, ...(withCatalog && { externalTools: () => hub.catalog() }) }).find((b) => b.name === '外部工具')).text;
   const ids: string[] = [];
   const dispatch = async (args: Record<string, unknown>) => {
     const r = (await dispatchTool().execute('call', args)).details as { ok: boolean; ticket_id: string; tools?: string[]; text: string; code?: string };
@@ -60,7 +63,7 @@ async function fixture() {
   const calls = () => readFileSync(notesLog, 'utf8').split('\n').filter(Boolean).map((l) => JSON.parse(l) as { tool: string; args: unknown });
   const events = (ticketId: string) => (ledger.db.prepare("SELECT e.payload FROM worker_events e JOIN assignments a ON a.id=e.assignment_id WHERE a.ticket_id=? AND e.kind='external_tool' ORDER BY e.id").all(ticketId) as { payload: string }[]).map((r) => JSON.parse(r.payload) as Record<string, unknown>);
   const cards = (ticketId: string) => ledger.db.prepare("SELECT id,status,detail,executed_at FROM approvals WHERE ticket_id=? AND action='worker_permission' ORDER BY rowid").all(ticketId) as { id: string; status: string; detail: string; executed_at: string | null }[];
-  return { d, hub, ledger, tickets, runner, dispatch, dispatchTool, run, rows, calls, events, cards };
+  return { d, hub, ledger, tickets, runner, dispatch, dispatchTool, listed, run, rows, calls, events, cards };
 }
 
 describe('派工给外部工具，工人经桥调用', () => {
@@ -139,6 +142,21 @@ describe('派工给外部工具，工人经桥调用', () => {
     expect(f.cards(r.ticket_id).map((c) => c.status)).toEqual(['denied']);
   });
 
+  it.each([
+    ['browser', true],
+    ['notes', false],
+  ])('派工给了 %s：任务书里带不带选路提示 = %s', async (tool, route) => {
+    const f = await fixture();
+    const r = await f.dispatch({ title: '传东西', goal: '看看', tools: [tool] });
+    expect(r.ok).toBe(true);
+    await f.run('start_assignment');
+    await waitFor(() => f.rows().some((x) => x.method === 'session/prompt'), 15000);
+    const prompt = JSON.stringify(present(f.rows().find((x) => x.method === 'session/prompt')).params);
+    expect(prompt).toContain('这张票给了外部工具');
+    expect(prompt.includes('有官方命令行或接口能做的先用它')).toBe(route);
+    await waitFor(() => ['ended', 'waiting_user'].includes(f.tickets.get(r.ticket_id)?.status ?? ''), 15000);
+  });
+
   it('派工没给工具：不开口，工人那头没有 MCP 服务，问 mcp__yuan__ 被拒', async () => {
     const f = await fixture();
     const r = await f.dispatch({ title: '写笔记', goal: '只在目录里写' });
@@ -151,17 +169,30 @@ describe('派工给外部工具，工人经桥调用', () => {
     expect(f.calls()).toEqual([]);
   });
 
-  it('dispatch_task：有外部工具才露 tools 参数和清单；点了不存在的工具不派', async () => {
+  it('dispatch_task：tools 参数一直在、有外部工具才列清单；点了不存在的工具不派', async () => {
     const f = await fixture();
-    const without = f.dispatchTool(false);
-    expect(without.description).not.toContain('外部工具');
-    expect((without.parameters as { properties: Record<string, unknown> }).properties).not.toHaveProperty('tools');
-    const withTools = f.dispatchTool();
-    expect(withTools.description).toContain('- notes：');
-    expect(withTools.description).toContain('send_message★');
-    expect((withTools.parameters as { properties: Record<string, unknown> }).properties).toHaveProperty('tools');
+    const params = (withCatalog: boolean) => (f.dispatchTool(withCatalog).parameters as { properties: Record<string, unknown> }).properties;
+    expect(f.listed(false)).toBeNull();
+    expect(params(false)).toHaveProperty('tools');
+    expect(f.listed()).toContain('- notes：');
+    expect(f.listed()).toContain('send_message★');
+    expect(params(true)).toEqual(params(false));
     expect(await f.dispatch({ title: 'x', goal: 'y', tools: ['notes.nope', 'calendar'] })).toMatchObject({ ok: false, code: 'tool_unknown', reason: '没有这些外部工具：notes.nope、calendar' });
     expect(f.ledger.db.prepare('SELECT COUNT(*) AS n FROM tickets').get()).toEqual({ n: 0 });
+  });
+
+  it('每轮给元的外部工具清单：同一家连着两个账号时写明是哪个、分不清先问，只有一个时不写', async () => {
+    const f = await fixture();
+    const s = await googleAccounts(cleanups);
+    const c = await s.boot();
+    const listed = () => present(dispatchBlocks({ ledger: f.ledger, workers: testWorkers({}), status: { env: {}, apiModels: () => [] }, externalTools: () => c.hub.catalog() }).find((b) => b.name === '外部工具')).text;
+    await s.signIn(c, 'google', 'a');
+    expect(listed()).toContain('- gmail：');
+    expect(listed()).not.toMatch(/a@x\.com|先问/);
+    await s.signIn(c, 'google-2', 'b');
+    expect(listed()).toContain('- gmail（账号 a@x.com）：');
+    expect(listed()).toContain('- gmail-2（账号 b@x.com）：');
+    expect(listed()).toContain('分不清就先问他用哪个');
   });
 });
 

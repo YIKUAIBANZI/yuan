@@ -19,6 +19,13 @@ function parts(ms: number, timezone: string): Parts {
   const midnight = Date.UTC(y, mo - 1, d);
   return { y, mo, d, h: f.hour ?? 0, mi: f.minute ?? 0, wd: new Date(midnight).getUTCDay(), day: midnight / 86400_000 };
 }
+const dayFormats = new Map<string, Intl.DateTimeFormat>();
+/** 和 shared 的 panelDayKey 写出来一样，只是格式器按时区留着：任务页每次重画，每件结束的活都要问一次。 */
+export function dayKey(at: string | number, timezone: string): string {
+  const kept = dayFormats.get(timezone) ?? new Intl.DateTimeFormat('en-CA', { timeZone: timezone });
+  dayFormats.set(timezone, kept);
+  return kept.format(new Date(at));
+}
 const clock = (p: Parts) => `${p.h}:${String(p.mi).padStart(2, '0')}`;
 
 /** 右侧「下次」的写法：按顺序第一条命中。 */

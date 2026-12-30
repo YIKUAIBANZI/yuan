@@ -54,13 +54,13 @@ export class BrainChain {
   /** 每个渠道上一轮实际是谁回的；只在内存里，重启后第一轮不记切回。 */
   private readonly current = new Map<Via, BrainId>();
   private readonly timer: NodeJS.Timeout;
-  /** 掉线、切换、恢复都要让看板重拉，模型页的记录才跟得上。 */
-  private readonly changed: () => void;
+  /** 掉线、切换、恢复都要让看板重拉，模型页的记录才跟得上。worse：这次是往坏里变，不是重试的由头。 */
+  private readonly changed: (worse?: boolean) => void;
   /** 元每轮先探登录要起子进程（0.2–0.9 秒）：探到登着的记到几点，期间不再探；没答成就忘。
    * 放在这里是为了看板每次重探各家时一起忘掉：换连接方式、登录、重新检测、装上原生命令行都会走那一下。 */
   readonly loggedIn = new Map<BrainId, number>();
   /** brains 是注入的（测试的替身），同名的盖过 shelf 造的；先后次序里其余的 agent 由 shelf 造。 */
-  constructor(db: Database.Database, brains: CliBrains, changed: () => void = () => {}, shelf: AgentShelf = NO_SHELF) {
+  constructor(db: Database.Database, brains: CliBrains, changed: (worse?: boolean) => void = () => {}, shelf: AgentShelf = NO_SHELF) {
     this.db = db; this.changed = changed; this.shelf = shelf;
     this.brains = { ...brains };
     for (const id of this.order()) {
@@ -216,11 +216,11 @@ export class BrainChain {
     // 报不出模型的 agent 只有一个空 id 的「默认」：不设模型，用它自己配的。
     return { brain, model: m.id, ...(m.efforts.includes('low') && { effort: 'low' }), provider: id };
   }
-  fell(id: BrainId, failure: BrainFailure): void { if (isCli(id)) { this.down.set(id, failure); this.changed(); } }
+  fell(id: BrainId, failure: BrainFailure): void { if (isCli(id)) { this.down.set(id, failure); this.changed(true); } }
   logSwitch(channel: Via, turnId: string | null, from: BrainId, to: BrainId, reason: string): void {
     this.db.prepare('INSERT INTO brain_switches(at, channel, turn_id, from_brain, to_brain, reason) VALUES (?, ?, ?, ?, ?, ?)')
       .run(new Date().toISOString(), channel, turnId, from, to, reason);
-    this.changed();
+    this.changed(reason !== 'recovered');
   }
   /** 一轮答完：首选回来了就记一笔切回；倒下的答上来了就不再算倒下。 */
   answered(channel: Via, turnId: string, by: BrainId, preferred: BrainId): void {

@@ -9,7 +9,7 @@ import { newId } from '../ledger/ids.ts';
 import { BOARD_HOST, PAIR_CODE_TTL_MS } from '../pairing.ts';
 import type { BlobStore } from '../secrets.ts';
 import { newSecret } from './channel.ts';
-import { openRoom, type Room } from './room.ts';
+import type { Room } from './room.ts';
 import { tunnel } from './tunnel.ts';
 
 /** 手机一直在用就一直有效：每次连上往后续。 */
@@ -26,6 +26,7 @@ function computerName(): string {
 /** 连着这台 Mac 的手机：一部一个房间、一把密钥、一条看板会话。撤销走设备页，和浏览器一样。 */
 export class Phones {
   private readonly rooms = new Map<string, Room>();
+  private stopped = false;
   private invite: Room | undefined; private inviteTimer: NodeJS.Timeout | undefined;
   private readonly o: { relay: string; key: () => Promise<string | undefined>; ledger: Ledger; secrets: BlobStore; port: () => number; changed: () => void; log: (text: string) => void; retryMs?: number };
   constructor(o: Phones['o']) { this.o = o; }
@@ -39,10 +40,12 @@ export class Phones {
       if (blob) await this.serve(id, kept.parse(JSON.parse(blob)));
     }
   }
-  stop(): void { this.endInvite(); for (const room of this.rooms.values()) room.close(); this.rooms.clear(); }
+  stop(): void { this.stopped = true; this.endInvite(); for (const room of this.rooms.values()) room.close(); this.rooms.clear(); }
 
   /** 出一张二维码：五分钟内扫有效，扫成一部就作废。 */
   async pair(): Promise<PhoneInvite> {
+    // 房间靠 undici 的 WebSocket，没开手机这项的不加载。
+    const { openRoom } = await import('./room.ts');
     this.endInvite();
     const secret = newSecret();
     const room = this.invite = openRoom({ ...await this.relay(), secret, guest: (peer) => ({
@@ -73,7 +76,11 @@ export class Phones {
     return secret;
   }
   private async serve(id: string, { secret, token }: z.infer<typeof kept>): Promise<void> {
-    this.rooms.set(id, openRoom({ ...await this.relay(), secret: Buffer.from(secret, 'base64url'), guest: (peer) => {
+    const { openRoom } = await import('./room.ts');
+    const relay = await this.relay();
+    // 加载、读口令的工夫里 core 停了：这时再开房间没人关，会一直重连、进程退不掉。
+    if (this.stopped) return;
+    this.rooms.set(id, openRoom({ ...relay, secret: Buffer.from(secret, 'base64url'), guest: (peer) => {
       this.o.ledger.db.prepare('UPDATE board_sessions SET expires_at=? WHERE id=? AND revoked_at IS NULL').run(new Date(Date.now() + PHONE_TTL_MS).toISOString(), id);
       return tunnel(peer, { base: `http://${BOARD_HOST}:${this.o.port()}`, cookie: `${cookieName(this.o.port())}=${token}`,
         rejected: () => this.revoked(id) });

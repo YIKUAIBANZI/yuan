@@ -1,4 +1,4 @@
-import { ACTIVITY_SOURCES, MAIN_CONV, stepSummary } from '@yuan/shared';
+import { ACTIVITY_SOURCES, MAIN_CONV, isAlready, stepSummary } from '@yuan/shared';
 import type { ActivitiesResponse, ActivityDetail, ActivityItem, ActivityRound, ActivitySource, ActivityState, AgentStep, InboundFile } from '@yuan/shared';
 import { withoutFileLines } from '../agent/attachments.ts';
 import { filesFor, stepsFor } from '../agent/turns.ts';
@@ -60,7 +60,7 @@ function assemble(ledger: Ledger, groups: Group[], tickets: LinkedTicket[]): Act
   const turns = JSON.stringify(groups.flatMap((g) => g.rounds.map((r) => r.id)));
   const all = <T>(sql: string) => db.prepare(sql).all(turns) as T[];
   const have = (sql: string) => new Set(db.prepare(sql).pluck().all(turns) as string[]);
-  const steps = byTurn(all<{ turn_id: string } & Pick<AgentStep, 'tool' | 'title' | 'status'>>(`SELECT turn_id,tool,title,status FROM agent_steps WHERE turn_id ${IN} ORDER BY rowid`).filter((s) => !NON_WORK_TOOLS.has(s.tool)));
+  const steps = byTurn(all<{ turn_id: string } & Pick<AgentStep, 'tool' | 'verb' | 'title' | 'status'>>(`SELECT turn_id,tool,verb,title,status FROM agent_steps WHERE turn_id ${IN} ORDER BY rowid`).filter((s) => !NON_WORK_TOOLS.has(s.tool)));
   const delivered = byTurn(all<{ turn_id: string; name: string }>(`SELECT turn_id,name FROM agent_files WHERE turn_id ${IN} ORDER BY rowid`));
   const receipted = have(`SELECT DISTINCT turn_id FROM action_receipts WHERE turn_id ${IN}`);
   const waiting = have(`SELECT turn_id FROM waits WHERE status='open' AND turn_id ${IN}`);
@@ -82,10 +82,10 @@ function assemble(ledger: Ledger, groups: Group[], tickets: LinkedTicket[]): Act
     const first = said.get(root.id) ?? [];
     const own = g.rounds.flatMap((r) => byOrigin.get(r.id) ?? []);
     const doing = [...new Set(heard.flatMap((w) => w.source === 'assign' && w.ticket_id ? [w.ticket_id] : []))].flatMap((id) => byId.get(id) ?? []);
-    // 最后那张票之后主人又开口、它又动了手的几轮。只是叫停的那轮不算接着做。
+    // 最后那张票之后主人又开口、它又动了手的几轮。只是叫停、或本来就没事可做的那轮不算接着做。
     const lastTicket = doing.length ? undefined : own.at(-1);
     const later = lastTicket ? g.rounds.slice(g.rounds.findIndex((r) => r.id === lastTicket.turn) + 1)
-      .filter((r) => r.source === 'chat' && r.status === 'replied' && (delivered.has(r.id) || (steps.get(r.id) ?? []).some((s) => s.tool !== 'cancel_task' && s.status === 'done'))) : [];
+      .filter((r) => r.source === 'chat' && r.status === 'replied' && (delivered.has(r.id) || (steps.get(r.id) ?? []).some((s) => s.tool !== 'cancel_task' && s.status === 'done' && !isAlready(s)))) : [];
     const state = stateOf(g.rounds, [...own, ...doing], { waiting: some(waiting), done: some(delivered) || some(receipted), later: later.some((r) => delivered.has(r.id)) ? 'done' : later.length ? 'replied' : null });
     // 标过的那轮优先：后面又来了汇报，主人先前的 👎 和那句话还在它身上。
     const spoke = g.rounds.findLast((r) => marks.has(r.id)) ?? g.rounds.findLast((r) => r.status === 'replied') ?? g.rounds.at(-1) as Round;
@@ -105,7 +105,7 @@ function assemble(ledger: Ledger, groups: Group[], tickets: LinkedTicket[]): Act
 }
 
 /** 模型还没写、写不出时的标题：定时和元交来的有名字，主人聊天叫起的看它动了什么手。主人的原话不当标题，那样列出来就是聊天记录。 */
-function didOf(a: { named: string | null; files: string[]; tasks: string[]; steps: Pick<AgentStep, 'tool' | 'title' | 'status'>[]; state: ActivityState; source: ActivitySource }): string {
+function didOf(a: { named: string | null; files: string[]; tasks: string[]; steps: Pick<AgentStep, 'tool' | 'verb' | 'title' | 'status'>[]; state: ActivityState; source: ActivitySource }): string {
   if (a.named) return clip(a.named.replaceAll('\n', '、'), 60);
   if (a.files.length) return clip(`交了 ${[...new Set(a.files)].join('、')}`, 60);
   if (a.tasks.length) return clip(`派出去：${[...new Set(a.tasks)].join('、')}`, 60);

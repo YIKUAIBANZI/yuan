@@ -4,6 +4,7 @@ import type { ConversationView, FolderRef } from '@yuan/shared';
 import { Avatar } from './avatar.tsx';
 import type { Conversations } from './conversations.ts';
 import { Icon } from './icon.tsx';
+import { pickFolder } from './pick-folder.ts';
 import { Sheet, SheetHead } from './sheet.tsx';
 import type { BoardRead } from './task-thread.tsx';
 import { readLocal, writeLocal } from './ui-state.ts';
@@ -29,16 +30,9 @@ function Form({ convs, read, onClose, onCreated }: { convs: Conversations; read:
   const firstRow = useRef<HTMLButtonElement>(null);
   // showModal 会把焦点给关闭钮：等它开完，挑好了那一家就落到文件夹，一家都挑不了落到第一行。
   useEffect(() => { requestAnimationFrame(() => (agent !== '' ? folderBtn : firstRow).current?.focus()); }, []);
-  // 系统的文件夹面板由 core 弹（浏览器拿不到真实路径）；主人点了取消是 204。
   const pick = () => {
     setError('');
-    void read('/api/folders/pick', { method: 'POST' }).then(async r => {
-      if (r.status === 204) return;
-      if (!r.ok) { setError((await r.json().catch(() => null) as { error?: string } | null)?.error ?? `选择失败（${r.status}）`); return; }
-      const got = await r.json() as FolderRef;
-      setFolder(got);
-      writeLocal(FOLDER_KEY, got);
-    });
+    void pickFolder(read).then(got => { if (got) { setFolder(got); writeLocal(FOLDER_KEY, got); } }, (e: unknown) => setError(e instanceof Error ? e.message : String(e)));
   };
   const submit = (event: FormEvent) => {
     event.preventDefault();

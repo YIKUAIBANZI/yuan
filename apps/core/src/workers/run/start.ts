@@ -7,7 +7,7 @@ import { allowReadFiles } from '../sandbox.ts';
 import { webTools } from '../../agent/hands/web.ts';
 import { WorkerResumeError, WorkerSafetyError } from '../acp-adapter.ts';
 import { CODEX_BUNDLED } from '../codex.ts';
-import { workerPick } from '../status.ts';
+import { namedPick, workerPick } from '../status.ts';
 import type { QuotaReading } from '../quota.ts';
 import { chooseApiModel } from '../../agent/brain/api-models.ts';
 import { addWorkerUsage, quotaSample, type WorkerUsage } from '../../metrics/calls.ts';
@@ -43,6 +43,7 @@ export async function start(run: RunnerState, id: string, resume: boolean): Prom
   const native = worker.adapter === 'claude-agent-acp' && workerProfile(run.options.ledger, a.worker) === 'native' ? { read: [join(home, '.claude/skills'), join(home, '.claude/plugins')] } : undefined;
   let grant: ToolGrant | null = null;
   let prepared = false;
+  const over = new AbortController();
   try {
     const nudgeEffect = run.options.ledger.db.prepare("SELECT payload FROM effects WHERE kind='resume' AND json_extract(payload,'$.assignmentId')=? AND json_extract(payload,'$.nudge')=1").get(id) as { payload: string } | undefined;
     const workspace = prepareWorkspace(run, { id, ticket, session: s, worker, home, native, nudgeEffect });
@@ -55,7 +56,7 @@ export async function start(run: RunnerState, id: string, resume: boolean): Prom
     const tools = [...new Set([...allow ?? [], ...extra.flatMap((g) => g.target.can === 'tool' ? [g.target.tool] : [])])];
     const reads = grantedReads(run.options.ledger, ticket.id, id, { home, dataDir: run.options.dataDir }, true);
     if (tools.length || web) grant = await run.tools.open({ ticketId: ticket.id, assignmentId: id, tmp, allow: tools, own: allow ?? [], web, said: floorAllowed });
-    const notes = promptNotes(run, { grant, allow: tools, floorAllowed, native, nudgeEffect, extra, reads, tier: workspace.tier });
+    const notes = promptNotes(run, { grant, allow: tools, floorAllowed, native, nudgeEffect, extra, reads, tier: workspace.tier, plain: workspace.plain !== null });
     // worktree、沙盒、工具口都备好了；下面只拼 prompt 再起工人。
     prepared = true;
     const { steerRows, prompt } = composePrompt(run, { id, ticket, resume, worker, workspace, nudgeEffect, notes });
@@ -63,11 +64,10 @@ export async function start(run: RunnerState, id: string, resume: boolean): Prom
     if (workspace.target && sandbox && workspace.tier === 'sandbox') allowReadFiles(sandbox, steerFiles(run.options.ledger, ticket.id), worker.adapter !== 'claude-agent-acp');
     if (sandbox) allowReadFiles(sandbox, reads.map((p) => p.replace(/\/$/, '')), worker.adapter !== 'claude-agent-acp');
     let sawTurnEvent=false;
-    // 派工点名的模型和档位是按头一个接活的工人那家挑的；额度用完换成别家工人接这张票时，那家不认这些名字，回到它自己的设置。
-    const first = (run.options.ledger.db.prepare('SELECT worker FROM assignments WHERE ticket_id=? ORDER BY rowid LIMIT 1').get(ticket.id) as { worker: string }).worker;
-    const firstWorker = run.options.workers.workers[first];
-    const named = firstWorker?.adapter === worker.adapter && firstWorker.agent === worker.agent && firstWorker.model === worker.model ? JSON.parse(ticket.mandate) as { model?: string; effort?: string } : {};
+    const named = namedPick(run.options.ledger, run.options.workers.workers, ticket, a.worker);
     const pick = worker.adapter === 'yuan-agent' ? { model: named.model ?? worker.model ?? null, effort: named.effort ?? null } : workerPick(run.options.ledger, worker, named);
+    // 没挑型号的 Claude Code 续跑时，claude-agent-acp 会去读主人全局设置里的型号切过去（新开时不读）：半路换型号，那个型号没额度就接不下去。用这个会话开头那轮的，被切走过的也回得来。
+    if (resume && !pick.model && worker.adapter === 'claude-agent-acp') pick.model = (run.options.ledger.db.prepare("SELECT json_extract(e.payload,'$.model') AS model FROM worker_events e JOIN assignments x ON x.id=e.assignment_id WHERE x.session_id=? AND e.kind='init_verified' ORDER BY e.id LIMIT 1").get(s.id) as { model: string | null } | undefined)?.model ?? null;
     // 自带工人花的是 API 密钥的钱：记在哪家哪个型号头上，和起它时挑的是同一个。
     const billed = worker.adapter === 'yuan-agent' ? chooseApiModel(run.options.apiModels?.() ?? [], pick.model)?.spec : undefined;
     const executable = worker.adapter === 'claude-agent-acp' ? resolveExecutable(worker.executable, run.options.env) : worker.adapter === 'acp' ? worker.executable : CODEX_BUNDLED;
@@ -92,8 +92,10 @@ export async function start(run: RunnerState, id: string, resume: boolean): Prom
         }
         run.event(id, kind, payload);
       },
-      onPermission: permissionHandler(run, { id, ticketId: ticket.id, worker: a.worker, native, externalTools: !!grant, workspace }),
+      onPermission: permissionHandler(run, { id, ticketId: ticket.id, worker: a.worker, native, externalTools: !!grant, workspace, over: over.signal }),
     });
+    // 怎么错的由 watchTurn 记，这里只管收卡。
+    void handle.result.catch(() => {}).then(() => over.abort());
     run.active.set(id, handle); useOnceGrants(run.options.ledger, ticket.id, id);
     if(steerRows.length){run.options.ledger.db.transaction(()=>{for(const row of steerRows)run.options.ledger.db.prepare("UPDATE steers SET status='delivered',delivered_at=? WHERE id=? AND status='recorded'").run(new Date().toISOString(),row.id);})();run.update(ticket.id);if(sawTurnEvent)adoptSteers(run, id);}
     if(t.get(ticket.id)?.status==='waiting_user')run.options.ledger.db.prepare("UPDATE tickets SET status='running',updated_at=? WHERE id=?").run(new Date().toISOString(),ticket.id);
@@ -101,7 +103,7 @@ export async function start(run: RunnerState, id: string, resume: boolean): Prom
     run.finishing.set(id,watching); run.update(ticket.id);
     return '已发 prompt';
   } catch (error) {
-    grant?.close();
+    grant?.close(); over.abort();
     if (error instanceof WorkerSafetyError) { finish(run, id, 'failed', error.message); return '安全核验失败，工人已终止'; }
     // 工人还没起就坏在准备上（比如 worktree 被切走了分支）：不是连接中断，走恢复只会原样再撞两次，还把原因换成「连接中断」。
     const reason = error instanceof Error ? error.message : String(error);

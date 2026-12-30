@@ -31,9 +31,11 @@ import { fakeKeychain } from './fake-keychain.ts';
 import type { CatalogEntry } from '../../core/src/agent/mcp-catalog.ts';
 import { CATALOG } from '../../core/src/agent/mcp-catalog.ts';
 import { startFakeOauthMcp } from '../../core/test/fakes/fake-oauth-mcp.ts';
-import type { FakeOauthMcp } from '../../core/test/fakes/fake-oauth-mcp.ts';
+import type { FakeOauthMcp, FakeTool } from '../../core/test/fakes/fake-oauth-mcp.ts';
 import { startFakeBearerMcp } from '../../core/test/fakes/fake-bearer-mcp.ts';
 import type { FakeBearerMcp } from '../../core/test/fakes/fake-bearer-mcp.ts';
+import { startFakeMcpRegistry } from '../../core/test/fakes/fake-mcp-registry.ts';
+import type { FakeMcpRegistry } from '../../core/test/fakes/fake-mcp-registry.ts';
 
 const fakeNotes = fileURLToPath(new URL('../../core/test/fakes/fake-notes-mcp.ts', import.meta.url));
 const fakeAgent = fileURLToPath(new URL('../../core/test/fake-acp-agent.ts', import.meta.url));
@@ -75,10 +77,13 @@ async function tcpProxy(target: number) {
 }
 export type Yuan = {
   channels: Record<'telegram'|'feishu'|'weixin'|'whatsapp', FakeChannel>;
-  data: string; repo: string; ledger: Ledger; writer: MemoryWriter; tickets: Tickets;
+  /** core 看到的主目录。GitHub 点一下就连要有 .config/gh/hosts.yml，默认没有。 */
+  home: string; data: string; repo: string; ledger: Ledger; writer: MemoryWriter; tickets: Tickets;
   modelKeys: Map<string, string>;
   keychain: Map<string, string>;
   mcpSecrets: Map<string, string>; oauth: FakeOauthMcp; /** 要填钥匙的几家连到它；bearer.key 是对的钥匙。 */ bearer: FakeBearerMcp;
+  /** 假的 MCP 登记处：state.rows 是名单，state.down 演连不上。 */
+  mcpRegistry: FakeMcpRegistry;
   mac: ReturnType<typeof fakeMac>;
   llm: Awaited<ReturnType<typeof startFakeLLM>>; proxy: Awaited<ReturnType<typeof tcpProxy>>;
   open: (page: Page) => Promise<void>; send: (page: Page, text: string) => Promise<void>;
@@ -89,23 +94,26 @@ export type Yuan = {
   downloads: Map<string, Buffer>;
 };
 /** fresh：全新的数据目录，没聊过、没配模型、没有等着的事。 */
-export const test = base.extend<{ yuan: Yuan; workerScene: string; brainScene: BrainScene; fresh: boolean }>({
+export const test = base.extend<{ yuan: Yuan; workerScene: string; brainScene: BrainScene; fresh: boolean; oauthTools: Record<string, FakeTool[]> }>({
   fresh: [false, { option: true }],
   workerScene: ['slow-cancel', { option: true }],
   brainScene: [null, { option: true }],
-  yuan: async ({ workerScene, brainScene, fresh }, use) => {
+  // 假的授权服务里哪一家换一套工具；不给就是它自带的那两个。
+  oauthTools: [{}, { option: true }],
+  yuan: async ({ workerScene, brainScene, fresh, oauthTools }, use) => {
     const root = mkdtempSync(join(tmpdir(), 'yuan-board-e2e-')); const data = join(root, 'data'); const repo = join(root, 'repo');
     const registry: Yuan['registry'] = { agents: [], expire: () => { skew += 6 * 60_000; } };
     const downloads: Yuan['downloads'] = new Map();
     let skew = 0; const realNow = Date.now; Date.now = () => realNow() + skew;
     let llm: Yuan['llm'] | undefined; let core: Awaited<ReturnType<typeof createCore>> | undefined;
-    let proxy: Yuan['proxy'] | undefined; let ledger: Ledger | undefined; let oauth: FakeOauthMcp | undefined; let bearer: FakeBearerMcp | undefined;
+    let proxy: Yuan['proxy'] | undefined; let ledger: Ledger | undefined; let oauth: FakeOauthMcp | undefined; let bearer: FakeBearerMcp | undefined; let mcpRegistry: FakeMcpRegistry | undefined;
     const gates: ReturnType<typeof createGate>[] = [];
     const failures:unknown[]=[];
     try {
       llm = await startFakeLLM();
-      oauth = await startFakeOauthMcp(); const fakeOauth = oauth;
+      oauth = await startFakeOauthMcp(oauthTools); const fakeOauth = oauth;
       bearer = await startFakeBearerMcp('e2e-right-key'); const fakeBearer = bearer;
+      mcpRegistry = await startFakeMcpRegistry(); const fakeRegistry = mcpRegistry;
       const config = testConfig(data, llm.baseUrl); config.agent.name = '元'; config.memory.recent_raw_messages = 20;
       if (fresh) config.models = { ...config.models, router: null, fallback: null };
       mkdirSync(repo); config.hands.read = [repo]; saveConfig(data, config);
@@ -136,7 +144,10 @@ export const test = base.extend<{ yuan: Yuan; workerScene: string; brainScene: B
       const modelKeys = new Map<string, string>(); const mcpSecrets = new Map<string, string>();
       // 钥匙串用内存替身：看板接 Jev 会存、删 yuan/jev-key。
       const { entries: keychain, runSecurity } = fakeKeychain();
-      const env = { PATH:process.env.PATH, HOME:root, YUAN_TEST_KEY:'fake-only-not-a-real-key' };
+      // gh 用假的，排在最前面：碰不到这台机器上真的那个。
+      const tools = join(root, 'tools'); mkdirSync(tools);
+      writeFileSync(join(tools, 'gh'), `#!/bin/sh\necho ${fakeBearer.key}\n`, { mode: 0o755 });
+      const env = { PATH:`${tools}:${process.env.PATH}`, HOME:root, YUAN_TEST_KEY:'fake-only-not-a-real-key' };
       const bin = join(root, 'bin'); mkdirSync(bin);
       for (const name of ['hermes', 'pi']) writeFileSync(join(bin, name), '', { mode: 0o755 });
       // 登记处的 npx 条目照 `npx -y <包>` 起：假 npx 不管参数，直接起假的 ACP 对端。
@@ -144,9 +155,11 @@ export const test = base.extend<{ yuan: Yuan; workerScene: string; brainScene: B
       const fake=fakeChannels();
       // 碰 Mac 的地方用假的，不动真系统；家目录是临时目录，有个 Desktop 让元的可读范围和真机一样。
       // 聊天里拖进来的「笔记」文件夹：假 Spotlight 按名字只找到家目录下这一个。
-      for (const d of ['Desktop', '笔记']) mkdirSync(join(root, d));
+      for (const d of ['Desktop', 'Downloads', '笔记']) mkdirSync(join(root, d));
       const mac = fakeMac({ found: { 笔记: [join(root, '笔记')] } });
-      core = await createCore({mac,runSecurity,channels:fake.factories,modelKeys:{get:async id=>modelKeys.get(id),set:async(id,key)=>{modelKeys.set(id,key);},delete:async id=>{modelKeys.delete(id);}},mcpSecrets:{get:async a=>mcpSecrets.get(a),set:async(a,t)=>{mcpSecrets.set(a,t);},delete:async a=>{mcpSecrets.delete(a);}},mcpCatalog:CATALOG.map((e):CatalogEntry=>'fields' in e?{...e,spec:v=>e.fields.length===0?{command:process.execPath,args:[fakeNotes],env:{FAKE_NOTES_LOG:join(root,'notes.log')}}:{url:fakeBearer.url,headers:{Authorization:`Bearer ${v[(e.fields[e.fields.length-1] as {id:string}).id]}`}}}:{...e,url:e.client?fakeOauth.ownUrl(e.id):fakeOauth.url(e.id)}),dataDir:data,orphanTmpRoot:join(root,'orphan-tmp'),env,port:0,output:()=>{},cancelGraceMs:2000,
+      core = await createCore({mac,runSecurity,channels:fake.factories,modelKeys:{get:async id=>modelKeys.get(id),set:async(id,key)=>{modelKeys.set(id,key);},delete:async id=>{modelKeys.delete(id);}},mcpSecrets:{get:async a=>mcpSecrets.get(a),set:async(a,t)=>{mcpSecrets.set(a,t);},delete:async a=>{mcpSecrets.delete(a);}},mcpCatalog:CATALOG.map((e):CatalogEntry=>'fields' in e?{...e,
+        // 凭本机登录直接连的那家（GitHub）指到假服务上：主机也得跟着改，不然 core 认它不是这一家。
+        ...(e.login&&{host:new URL(fakeBearer.url).host}),spec:v=>e.fields.length===0?{command:process.execPath,args:[fakeNotes],env:{FAKE_NOTES_LOG:join(root,'notes.log')}}:{url:fakeBearer.url,headers:{Authorization:`Bearer ${Object.values(v).at(-1) ?? ''}`}}}:{...e,url:e.client?fakeOauth.ownUrl(e.id):fakeOauth.url(e.id)}),mcpRegistry:fakeRegistry.url,mcpProfileUrl:fakeOauth.profileUrl,dataDir:data,orphanTmpRoot:join(root,'orphan-tmp'),env,port:0,output:()=>{},cancelGraceMs:2000,
         // 「本机」只有一个假 bin 目录：里面的 hermes、pi 被扫到，点「连接」连到假对端。
         agentDirs: [bin],
         makeBrain: (id, base) => id === 'hermes' ? new AcpBrain({ ...base, kind: { id, command: process.execPath, args: [fakeCli('acp-brain'), '--mode=bare'], login: 'hermes model' } })
@@ -173,7 +186,7 @@ export const test = base.extend<{ yuan: Yuan; workerScene: string; brainScene: B
         await page.getByRole('combobox',{name:'写给元的消息',exact:true}).fill(text);
         await page.locator('form.composer').getByRole('button',{name:'发送',exact:true}).click();
       };
-      await use({ modelKeys,keychain,mcpSecrets,oauth:fakeOauth,bearer:fakeBearer,mac,channels:fake.channels,data,repo,ledger:activeLedger,writer,tickets,llm:activeLlm,proxy:activeProxy,send,registry,downloads,
+      await use({ modelKeys,keychain,mcpSecrets,oauth:fakeOauth,bearer:fakeBearer,mcpRegistry:fakeRegistry,home:root,mac,channels:fake.channels,data,repo,ledger:activeLedger,writer,tickets,llm:activeLlm,proxy:activeProxy,send,registry,downloads,
         open: async page => {
           // 和 yuan open、桌面端一样：写一张一次性码，带在 # 后面打开。
           const {code}=createPairCode(data);
@@ -194,7 +207,7 @@ export const test = base.extend<{ yuan: Yuan; workerScene: string; brainScene: B
     } finally {
       Date.now = realNow;
       for(const gate of gates)gate.release();
-      for(const close of [()=>proxy?.close(),()=>core?.close(),()=>llm?.close(),()=>oauth?.close(),()=>bearer?.close()]){
+      for(const close of [()=>proxy?.close(),()=>core?.close(),()=>llm?.close(),()=>oauth?.close(),()=>bearer?.close(),()=>mcpRegistry?.close()]){
         try{await close();}catch(error){failures.push(error);}
       }
       try{if(ledger){for(const row of ledger.db.prepare('SELECT id FROM tickets').all() as {id:string}[])removeTicketTmp(row.id);ledger.close();}}catch(error){failures.push(error);}

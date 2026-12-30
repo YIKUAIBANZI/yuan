@@ -22,7 +22,7 @@ import { tasksRunning } from '../agent/status.ts';
 import { changeBrain } from '../agent/tools/brain-setting.ts';
 import type { McpToolInfo } from '../agent/mcp.ts';
 import type { Yuan } from '../agent/yuan.ts';
-import { botOfConv, liveBots } from '../bots/store.ts';
+import { liveBots } from '../bots/store.ts';
 import type { Ledger } from '../ledger/db.ts';
 import type { MemoryWriter } from '../memory/writer.ts';
 import { undoLatest } from '../settings/changes.ts';
@@ -153,8 +153,7 @@ export async function dispatchMessage(deps: CommandDispatchDeps, input: Dispatch
   }
 
   // 2) 校验所有显式 /skill 实体。
-  const botScope = input.conv !== undefined ? botOfConv(deps.ledger.db, input.conv) : undefined;
-  const availableSkills = listSkills(deps.dataDir).filter((s) => !botScope || botScope.skills.includes(s.name));
+  const availableSkills = listSkills(deps.dataDir);
   const skillEntities = entities.filter((e): e is Extract<MessageEntity, { type: 'skill' }> => e.type === 'skill');
   for (const se of skillEntities) {
     if (!availableSkills.some((s) => s.name === se.name)) {

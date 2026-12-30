@@ -22,8 +22,8 @@ function walk(event: KeyboardEvent, menu: HTMLElement | null): boolean {
   return true;
 }
 
-/** 任务菜单：摆在点的那一点，靠边就往里收。带子菜单的项指着或按 → 打开。 */
-export function TaskPanelMenu({ anchor, actions, close }: { anchor: MenuAnchor; actions: PanelAction[]; close: () => void }) {
+/** 任务菜单：摆在点的那一点，靠边就往里收。带子菜单的项指着或按 → 打开。pick：只挑这一项里的，不出菜单，直接列它的名单。 */
+export function TaskPanelMenu({ anchor, actions, close, pick }: { anchor: MenuAnchor; actions: PanelAction[]; close: () => void; pick?: PanelAction }) {
   const menu = useRef<HTMLDivElement>(null); const sub = useRef<HTMLDivElement>(null);
   const [busy, setBusy] = useState<string | null>(null); const [error, setError] = useState('');
   const [open, setOpen] = useState<{ action: PanelAction; from: HTMLElement; focus: boolean } | null>(null);
@@ -52,8 +52,8 @@ export function TaskPanelMenu({ anchor, actions, close }: { anchor: MenuAnchor; 
     el.style.left = `${x}px`; el.style.top = `${y}px`;
     // 从点的那一点长出来。
     el.style.transformOrigin = `${anchor.x - x}px ${anchor.y - y}px`;
-  }, [anchor, error, actions.length]);
-  useLayoutEffect(() => { items(menu.current)[0]?.focus({ preventScroll: true }); }, [anchor]);
+  }, [anchor, error, actions.length, pick && choices]);
+  useLayoutEffect(() => { items(menu.current)[0]?.focus({ preventScroll: true }); }, [anchor, pick && choices]);
   useLayoutEffect(() => {
     const el = sub.current; if (!el || !open || !menu.current) return;
     const box = menu.current.getBoundingClientRect(); const row = open.from.getBoundingClientRect();
@@ -70,14 +70,15 @@ export function TaskPanelMenu({ anchor, actions, close }: { anchor: MenuAnchor; 
     return () => { document.removeEventListener('pointerdown', outside); window.removeEventListener('resize', gone); window.removeEventListener('blur', gone); };
   });
   useEffect(() => () => { window.clearTimeout(hover.current); window.clearTimeout(leaving.current); }, []);
-  const more = open?.action.more;
+  const shown = pick ?? open?.action;
+  const more = shown?.more;
   useEffect(() => {
     if (!more) return;
     let live = true; setChoices(null);
     void Promise.resolve().then(more).then(list => { if (live) setChoices(list); }, (e: unknown) => { if (live) setChoices(reason(e)); });
     return () => { live = false; };
     // 菜单开着时父层会重画，动作是新造的；认项不认函数，不然名单会反复重读。
-  }, [open?.action.id]);
+  }, [shown?.id]);
   const act = async (id: string, run: () => unknown) => {
     setBusy(id); setError('');
     try { await run(); dismiss(); } catch (e) { setError(reason(e)); setOpen(null); } finally { setBusy(null); }
@@ -89,14 +90,24 @@ export function TaskPanelMenu({ anchor, actions, close }: { anchor: MenuAnchor; 
   };
   const back = () => { open?.from.focus({ preventScroll: true }); setOpen(null); };
   const groups = GROUPS.map(g => actions.filter(a => a.group === g)).filter(g => g.length > 0);
+  const list = <>
+    {choices === null && <p className="menu-note" role="status">正在读取</p>}
+    {typeof choices === 'string' && <p className="menu-note" role="alert">{choices}</p>}
+    {Array.isArray(choices) && choices.length === 0 && <p className="menu-note" role="status">没有其他可用的工人</p>}
+    {Array.isArray(choices) && choices.map(c => <button key={c.id} type="button" className="menu-item" role={c.checked === undefined ? 'menuitem' : 'menuitemradio'} aria-checked={c.checked} data-choice={c.id} disabled={busy !== null} aria-busy={busy === c.id || undefined} onClick={() => void act(c.id, c.run)}>
+      {c.face ? <Avatar name={c.face} size="m" /> : <span className="menu-check"><Icon name="check" /></span>}
+      <span className="menu-label">{c.label}</span>{c.note && <span className="menu-aside">{c.note}</span>}
+    </button>)}
+  </>;
   const quiet = { onContextMenu: (e: React.MouseEvent) => { e.preventDefault(); e.stopPropagation(); } };
   const body = <>
-    <div ref={menu} className="task-panel-menu" role="menu" aria-label="任务操作" style={{ left: anchor.x, top: anchor.y }} {...quiet} onKeyDown={e => {
+    <div ref={menu} className="task-panel-menu" role="menu" aria-label={pick?.label ?? '任务操作'} style={{ left: anchor.x, top: anchor.y }} {...quiet} onKeyDown={e => {
       if (walk(e, menu.current)) return;
       if (e.key === 'Escape' || e.key === 'Tab') { e.preventDefault(); e.stopPropagation(); dismiss(); }
       const action = actions.find(a => a.id === (e.target as HTMLElement).dataset.action);
       if (e.key === 'ArrowRight' && action?.more) { e.preventDefault(); setOpen({ action, from: e.target as HTMLElement, focus: true }); }
     }}>
+      {pick && list}
       {groups.map((group, n) => <Fragment key={group[0]?.group}>
         {n > 0 && <div className="menu-gap" role="separator" />}
         {group.map(a => <button type="button" key={a.id} data-action={a.id} className="menu-item" role="menuitem" data-danger={a.danger || undefined} disabled={busy !== null} aria-busy={busy === a.id || undefined}
@@ -111,13 +122,7 @@ export function TaskPanelMenu({ anchor, actions, close }: { anchor: MenuAnchor; 
       if (walk(e, sub.current)) return;
       if (e.key === 'ArrowLeft' || e.key === 'Escape') { e.preventDefault(); e.stopPropagation(); back(); }
     }}>
-      {choices === null && <p className="menu-note" role="status">正在读取</p>}
-      {typeof choices === 'string' && <p className="menu-note" role="alert">{choices}</p>}
-      {Array.isArray(choices) && choices.length === 0 && <p className="menu-note" role="status">没有其他可用的工人</p>}
-      {Array.isArray(choices) && choices.map(c => <button key={c.id} type="button" className="menu-item" role={c.checked === undefined ? 'menuitem' : 'menuitemradio'} aria-checked={c.checked} data-choice={c.id} disabled={busy !== null} aria-busy={busy === c.id || undefined} onClick={() => void act(c.id, c.run)}>
-        {c.face ? <Avatar name={c.face} size="m" /> : <span className="menu-check"><Icon name="check" /></span>}
-        <span className="menu-label">{c.label}</span>{c.note && <span className="menu-aside">{c.note}</span>}
-      </button>)}
+      {list}
     </div>}
   </>;
   return typeof document === 'undefined' ? body : createPortal(body, document.body);

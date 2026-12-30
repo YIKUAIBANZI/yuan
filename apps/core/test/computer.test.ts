@@ -1,4 +1,4 @@
-import { chmodSync, copyFileSync, mkdirSync, mkdtempSync, readFileSync, writeFileSync } from 'node:fs';
+import { chmodSync, copyFileSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -17,6 +17,7 @@ import { appList, mountComputer, appsOf } from '../src/settings/computer.ts';
 import { change, type SettingsDeps } from '../src/settings/http.ts';
 import type { Live } from '../src/settings/store.ts';
 import { testConfig } from './helpers.ts';
+import { yuanFixture } from './agent-helpers.ts';
 import { externalToolExecutor, WorkerTools } from '../src/workers/worker-tools.ts';
 import { Client } from '@modelcontextprotocol/sdk/client/index.js';
 import { StdioClientTransport } from '@modelcontextprotocol/sdk/client/stdio.js';
@@ -54,7 +55,10 @@ async function rig(opts: { ask?: ComputerApp[]; yaml?: boolean; on?: boolean; tr
   // 当前网址同样靠文件改：主人自己换了页就改写它。
   const pageFile = join(dataDir, 'page'); writeFileSync(pageFile, '');
   const setPage = (url: string) => writeFileSync(pageFile, url);
-  const helper = ['/usr/bin/env', `FAKE_LOG=${verbLog}`, `FAKE_PAGE=${pageFile}`, ...(opts.tree ? [`FAKE_TREE=${treeFile}`] : []), process.execPath, FAKE];
+  // 系统的文件选择框开没开，也靠文件改。
+  const panelFile = join(dataDir, 'panel'); writeFileSync(panelFile, '');
+  const setPanel = (state: '' | 'open' | 'after-press') => writeFileSync(panelFile, state);
+  const helper = ['/usr/bin/env', `FAKE_LOG=${verbLog}`, `FAKE_PAGE=${pageFile}`, `FAKE_PANEL=${panelFile}`, ...(opts.tree ? [`FAKE_TREE=${treeFile}`] : []), process.execPath, FAKE];
   // 助手实际做过的动作；name、probe 是闸门现问的，不算。
   const verbs = () => readFileSync(verbLog, 'utf8').split('\n').filter(Boolean).map((l) => (JSON.parse(l) as string[])[0] as string).filter((v) => !['name', 'probe', 'cursor', 'cursor-to'].includes(v));
   const calls = (verb: string) => readFileSync(verbLog, 'utf8').split('\n').filter(Boolean).map((l) => JSON.parse(l) as string[]).filter((l) => l[0] === verb).map((l) => l.slice(1));
@@ -64,7 +68,7 @@ async function rig(opts: { ask?: ComputerApp[]; yaml?: boolean; on?: boolean; tr
     approve: async (ask) => { asks.push(ask); return opts.allow ? { allow: true, reason: '', ...(opts.allow === 'always' && { always: true as const }) } : { allow: false, reason: '主人拒绝了。' }; }, builtins: [browser, computerBuiltin(dataDir, appList(ledger), () => ({ default: 'allow', rules: opts.sites ?? [] }), helper)] });
   cleanups.push(() => hub.close());
   if (opts.on !== false) await hub.connect('computer');
-  return { hub, dataDir, ledger, setTree, setPage, asks, verbs, calls };
+  return { hub, dataDir, ledger, setTree, setPage, setPanel, asks, verbs, calls };
 }
 const gate = (hub: McpHub, tool: string, args: object) => hub.gate('computer', tool, args);
 
@@ -75,9 +79,9 @@ it('电脑操控默认是关的、没有工具；同时带着的浏览器照样�
   expect(hub.catalog().some((t) => t.server === 'computer')).toBe(false);
 });
 
-it('打开后列出十二个工具；screenshot 带一张图', async () => {
+it('打开后列出十三个工具；screenshot 带一张图', async () => {
   const { hub } = await rig();
-  expect(hub.catalog().filter((t) => t.server === 'computer').map((t) => t.name).sort()).toEqual(['click', 'click_element', 'key', 'list_apps', 'list_browsers', 'open_app', 'open_url', 'screenshot', 'scroll', 'type_into', 'type_text', 'ui_tree']);
+  expect(hub.catalog().filter((t) => t.server === 'computer').map((t) => t.name).sort()).toEqual(['click', 'click_element', 'hand_over_files', 'key', 'list_apps', 'list_browsers', 'open_app', 'open_url', 'screenshot', 'scroll', 'type_into', 'type_text', 'ui_tree']);
   const r = await hub.call('computer', 'screenshot', { app: CALC.bundle });
   expect(r.isError).toBe(false);
   expect(r.images).toHaveLength(1);
@@ -737,4 +741,151 @@ it('主人的浏览器也按网站权限：不许去的不打开、主人自己�
   expect(asks).toHaveLength(1);
   expect(await agentCall(hub, 'ui_tree', { app })).toContain('- Page URL: https://mail.example/inbox');
   expect(asks).toHaveLength(1);
+});
+
+// —— 系统的文件选择框：停手，交给主人 ——
+const upPage = (): Node[] => [win('上传页'), el(0, 'button', '上传')];
+const handFiles = (...names: [string, string?][]) => {
+  const dir = realpathSync(mkdtempSync(join(tmpdir(), 'yuan-hand-')));
+  return names.map(([name, body]) => { const p = join(dir, name); writeFileSync(p, body ?? 'a,b\n'); return p; });
+};
+const handOver = async (hub: McpHub, paths: string[]) => {
+  const r = await hub.call('computer', 'hand_over_files', { app: wechat, paths });
+  return { bad: r.isError === true, ...(JSON.parse(r.text) as { status: string; reason: string; ask: string; files: object[] }) };
+};
+
+it('点了上传按钮弹出系统选择框：回的是要主人接手，不是错误，只有一段 JSON', async () => {
+  const { hub, setPanel } = await rig({ tree: upPage() });
+  const t = await hub.call('computer', 'ui_tree', { app: wechat });
+  setPanel('after-press');
+  const r = await hub.call('computer', 'click_element', { app: wechat, effect: 'none', ref: refOf(t.text, '"上传"') });
+  expect(r.isError, r.text).toBe(false);
+  expect(JSON.parse(r.text)).toMatchObject({ status: 'needs_owner', reason: 'file_panel', app: wechat, next: expect.stringContaining('hand_over_files') });
+});
+
+it('选择框开着时按坐标点、按键、打字：不投递、不出卡，指向 hand_over_files', async () => {
+  const { hub, setPanel, asks, verbs } = await rig({ allow: true });
+  const id = shotId((await hub.call('computer', 'screenshot', { app: wechat })).text);
+  setPanel('open');
+  for (const [tool, args] of [['click', { x: 10, y: 20, element: '打开', effect: 'none', shot: id }], ['key', { combo: 'return', effect: 'none' }], ['type_text', { text: '/tmp/a' }]] as const) {
+    const out = await agentCall(hub, tool, { app: wechat, ...args });
+    expect(out, tool).toContain('文件选择框');
+    expect(out, tool).toContain('hand_over_files');
+  }
+  expect(verbs()).toEqual(['shot']);
+  expect(asks).toEqual([]);
+});
+
+it('hand_over_files：回绝对路径、名字、大小和能直接念给主人的一句话（没有换行），多个文件全列出', async () => {
+  const { hub } = await rig();
+  const [csv, big] = handFiles(['结果.csv'], ['model.bin', 'x'.repeat(1258292)]) as [string, string];
+  const one = await handOver(hub, [csv]);
+  expect(one).toMatchObject({ bad: false, status: 'needs_owner', files: [{ path: csv, name: '结果.csv', bytes: 4, size: '1 KB' }] });
+  expect(one.ask).toContain(csv);
+  const two = await handOver(hub, [csv, big]);
+  expect(two.files).toMatchObject([{ path: csv }, { path: big, bytes: 1258292, size: '1.2 MB' }]);
+  expect(two.ask).toContain(csv);
+  expect(two.ask).toContain(big);
+  expect(two.ask).not.toContain('\n');
+});
+
+it('hand_over_files：文件不存在就拒绝，话里带路径', async () => {
+  const { hub } = await rig();
+  const [csv] = handFiles(['a.csv']) as [string];
+  const gone = `${csv}.没有`;
+  expect(await handOver(hub, [csv, gone])).toMatchObject({ bad: true, status: 'rejected', reason: expect.stringContaining(gone) });
+});
+
+it('hand_over_files：密钥文件和元自己的数据不交，工人目录里做出来的文件能交', async () => {
+  const { hub, dataDir } = await rig();
+  const [env] = handFiles(['.env', 'KEY=1']) as [string];
+  expect(await handOver(hub, [env])).toMatchObject({ bad: true, status: 'rejected', reason: expect.stringContaining('密钥') });
+  expect(await handOver(hub, [join(dataDir, 'ledger.db')])).toMatchObject({ bad: true, status: 'rejected', reason: expect.stringContaining('元自己的数据') });
+  const tree = join(dataDir, 'worktrees', 'tkt-1');
+  mkdirSync(tree, { recursive: true });
+  writeFileSync(join(tree, 'out.zip'), 'zip');
+  expect(await handOver(hub, [join(tree, 'out.zip')])).toMatchObject({ bad: false, status: 'needs_owner' });
+});
+
+it('hand_over_files 只告诉主人：应用在「先问我」里也不出卡，也不动那个应用', async () => {
+  const { hub, asks, verbs } = await rig({ ask: [{ bundle: wechat, name: '微信' }] });
+  expect(await agentCall(hub, 'hand_over_files', { app: wechat, paths: handFiles(['a.csv']) })).toContain('needs_owner');
+  expect(asks).toEqual([]);
+  expect(verbs()).toEqual([]);
+});
+
+it('选择框开着就请主人在框里选，没开就请他拖进上传区', async () => {
+  const { hub, setPanel } = await rig();
+  const paths = handFiles(['a.csv']);
+  const dropped = await handOver(hub, paths);
+  expect(dropped).toMatchObject({ reason: 'drop_zone', ask: expect.stringContaining('上传区') });
+  expect(dropped.ask).toContain('拖进 微信 里的上传区，弹出了文件选择框就在框里选：');
+  // 还没看过界面就弹出来的框，也认得出。
+  setPanel('open');
+  expect(await handOver(hub, paths)).toMatchObject({ reason: 'file_panel', ask: expect.stringContaining('弹出的文件选择框里选') });
+});
+
+it('选择框关掉以后（下一次 ui_tree 正常），照常能点，也不再说框开着', async () => {
+  const { hub, setPanel, verbs } = await rig({ tree: upPage() });
+  setPanel('open');
+  expect(JSON.parse((await hub.call('computer', 'ui_tree', { app: wechat })).text)).toMatchObject({ reason: 'file_panel' });
+  setPanel('');
+  const t = await hub.call('computer', 'ui_tree', { app: wechat });
+  const r = await hub.call('computer', 'click_element', { app: wechat, effect: 'none', ref: refOf(t.text, '"上传"') });
+  expect(r.isError, r.text).toBe(false);
+  expect(verbs()).toContain('press');
+  expect(await handOver(hub, handFiles(['a.csv']))).toMatchObject({ reason: 'drop_zone' });
+});
+
+it('open_url 的说明里带着选路提示', async () => {
+  const { hub } = await rig();
+  expect(hub.catalog().find((t) => t.name === 'open_url')?.description).toContain('官方命令行');
+});
+
+it('hand_over_files 的 next 说明主人看不到返回，要把完整路径写出来', async () => {
+  const { hub } = await rig();
+  const r = await hub.call('computer', 'hand_over_files', { app: wechat, paths: handFiles(['a.csv']) });
+  const { next } = JSON.parse(r.text) as { next: string };
+  expect(next).toContain('主人看不到这个返回');
+  expect(next).toContain('完整路径');
+});
+
+// 整轮：模型调完 hand_over_files 回一句话，看主人实际收到什么。
+async function handoverTurn(paths: string[], said: string) {
+  const { hub } = await rig();
+  const f = yuanFixture({ toolFactories: [hub.tools] });
+  f.fake.plan.push({ toolCalls: [{ name: 'mcp__computer__hand_over_files', arguments: { app: wechat, paths } }] }, { text: said });
+  f.say('把文件传上去');
+  await f.yuan.settled();
+  // 工具确实调到了、结果回给了模型。
+  expect(f.fake.requests).toHaveLength(2);
+  expect(f.fake.requests[1]?.body).toMatch(/needs_owner|rejected/);
+  return { hub, reply: f.replies().map((e) => (e as { text: string }).text), archive: JSON.stringify(f.archive()) };
+}
+const askOf = async (hub: McpHub, paths: string[]) => (await handOver(hub, paths)).ask;
+
+it('回话没写是哪个文件：core 把要主人做的那句话连完整路径补在末尾', async () => {
+  const paths = handFiles(['结果.csv']);
+  const { hub, reply } = await handoverTurn(paths, '好了叫我');
+  const ask = await askOf(hub, paths);
+  expect(ask).toContain(paths[0]);
+  expect(reply).toEqual([`好了叫我\n\n${ask}`]);
+});
+
+it('回话已经写了完整路径：不再重复补', async () => {
+  const paths = handFiles(['结果.csv']);
+  const said = `请把 ${paths[0]} 拖进去，好了叫我`;
+  expect((await handoverTurn(paths, said)).reply).toEqual([said]);
+});
+
+it('模型一个字没说：回复就是那句话，不是一个 👍', async () => {
+  const paths = handFiles(['结果.csv']);
+  const { hub, reply, archive } = await handoverTurn(paths, 'NO_REPLY');
+  expect(reply).toEqual([await askOf(hub, paths)]);
+  expect(archive).not.toContain('👍');
+});
+
+it('文件不存在被拒：回话原样，不补', async () => {
+  const [csv] = handFiles(['a.csv']) as [string];
+  expect((await handoverTurn([`${csv}.没有`], '没找到这个文件')).reply).toEqual(['没找到这个文件']);
 });

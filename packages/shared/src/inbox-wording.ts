@@ -59,10 +59,32 @@ export function describeApproval(item: InboxItem): { title: string; scope: strin
 
 export const CRITERIA_NAMES: Record<CompletionCriterion, string> = { new_commit: '有新提交', clean_tree: '工作区干净', tests_prove: '测试证明了改动', tests_pass: '测试通过' };
 
+type RefsBody = { name: string; before?: string | null; after?: string | null; by?: 'worker' }[];
+/** 一处变化的白话：哪个分支、标签还是目录，新建、删掉还是改了。认不出的不甩原名。 */
+function refChange({ name, before, after }: RefsBody[number]): string {
+  const verb = before === null ? '新建' : after === null ? '删掉' : '改动';
+  const [, kind, rest = ''] = /^refs\/(heads|tags|remotes)\/(.+)$/.exec(name) ?? [];
+  if (kind === 'heads') return `${verb}了 ${rest} 分支`;
+  if (kind === 'tags') return `${verb}了 ${rest} 标签`;
+  if (kind === 'remotes') return `${verb}了远端的 ${rest.replace(/^[^/]+\//, '')} 分支`;
+  if (name === 'refs/stash') return '改动了 git 暂存的内容';
+  if (name.startsWith('/')) return before === null || after === null ? `${verb}了工作目录 ${name.split('/').at(-1)}` : `${name.split('/').at(-1)} 目录切到了别的提交`;
+  return `${verb}了 git 的内部记录`;
+}
+/** 工人停下后发现仓库里别处变了：变了什么、该做什么。 */
+export function refsSentence(body: RefsBody): string {
+  const known = body.filter(d => d.name.startsWith('refs/') || d.name.startsWith('/'));
+  if (known.length === 0) return '没能核对仓库里别的分支有没有被动过，看过没问题就标记为已完成';
+  const all = [...new Set(known.map(refChange))];
+  const what = `${all.slice(0, 3).join('、')}${all.length > 3 ? `等 ${all.length} 处` : ''}`;
+  return known.every(d => d.by === 'worker')
+    ? `工人${what}，不在这单范围内。没问题就标记为已完成，不该动就让工人改回去`
+    : `任务期间仓库里${what}，查不出是谁动的。是你动的或没问题，就标记为已完成；不该动就让工人改回去`;
+}
+
 /** 告警卡在哪一步：结构已知的才说具体步骤，其余原话。 */
 function stuckAt(item: InboxItem): string {
   const body = item.body;
-  const worker = item.context?.worker ?? '工人';
   if (body !== null && typeof body === 'object' && !Array.isArray(body) && 'type' in body) {
     if (body.type === 'completion_failed') {
       // core 逐条写好了哪条没过、改了哪个旧测试，有就照说。
@@ -73,12 +95,12 @@ function stuckAt(item: InboxItem): string {
       const name = typeof failed?.criterion === 'string' ? CRITERIA_NAMES[failed.criterion as CompletionCriterion] ?? failed.criterion : null;
       return name === null ? '核实未通过' : `${failed?.status === 'unknown' ? '无法核实' : '核实未通过'}：${name}`;
     }
-    if (body.type === 'credentials') return `${worker} 需要凭据，请自行授权`;
     if (body.type === 'model_down') { const { title, text } = body as unknown as { title: string; text: string }; return `${title}，${text}`; }
     if (body.type === 'plan_stopped') return `清单已停在这一步：${'note' in body ? text(body.note) ?? '未说明原因' : '未说明原因'}`;
+    if (body.type === 'plan_unjudged') return `这一步的审核未得出结论：${'note' in body ? text(body.note) ?? '未说明原因' : '未说明原因'}`;
   }
   if (Array.isArray(body) && body.every(d => d !== null && typeof d === 'object' && 'name' in d)) {
-    return `卡在对账这一步，仓库里有本任务以外的变化：${body.map(d => String((d as { name: unknown }).name)).join('、')}`;
+    return refsSentence(body as RefsBody);
   }
   // 「任务分发失败」是库里的旧卡；现在的卡自己写明是哪个动作，原样给。
   if (typeof body === 'string' && body !== '') return body.startsWith('任务分发') ? `派发失败：${body}` : body.includes('没成功，已尝试') ? body : `任务受阻：${body}`;
@@ -96,7 +118,7 @@ export function inboxSentence(item: InboxItem): string {
   return stuckAt(item);
 }
 
-const bodyField = (item: InboxItem, key: string): unknown => typeof item.body === 'object' && item.body !== null && !Array.isArray(item.body) ? (item.body as Record<string, unknown>)[key] : undefined;
+export const bodyField = (item: InboxItem, key: string): unknown => typeof item.body === 'object' && item.body !== null && !Array.isArray(item.body) ? (item.body as Record<string, unknown>)[key] : undefined;
 // 「你定」对任何问题都成立；别的快捷回答只用 core 给的，不自己编。
 const DELEGATE = '你定';
 /** 问题卡上的快捷回答：core 猜的、core 给的选项、「你定」，最多四个。 */

@@ -24,6 +24,9 @@ export function pruneLedger(ledger: Ledger, now: Date): Record<string, number> {
       AND op_id NOT IN (SELECT 'send:'||r.turn_id FROM schedule_runs r JOIN schedules s ON s.id=r.schedule_id WHERE s.purpose='reminder' AND r.turn_id IS NOT NULL)`, old),
     quota_samples: run(`DELETE FROM quota_samples WHERE julianday(at)<julianday(?)
       AND id NOT IN (SELECT id FROM (SELECT id, ROW_NUMBER() OVER (PARTITION BY who, window ORDER BY at DESC, id DESC) AS n FROM quota_samples) WHERE n=1)`, old),
+    // 回执只供同一轮重放：这三种轮不会再以同一轮号打开；running、interrupted 还要接着跑，failed 等主人再开口会重开，删了就会重做一遍。
+    brain_tool_calls: run(`DELETE FROM brain_tool_calls WHERE turn_id IN (SELECT id FROM turns
+      WHERE status IN ('replied','silent','stopped') AND julianday(ended_at)<julianday(?))`, before(7)),
     // 只清连着刷的思考：一串的头一条留着，任务卡数出来的条数和对话流的分段都不变；消息、工具更新、计划在任务详情里读得到。
     // 每个派工最新一条不删，全表最大的 id（游标）因此也删不到。
     worker_events: run(`DELETE FROM worker_events WHERE id IN (SELECT id FROM (

@@ -139,15 +139,15 @@ it('看板能取到上一轮各层的大小，日志里也记了一行', async (
   expect(logged[0]).toHaveProperty('real_input');
 });
 
-it('长期记忆 6000 token 一行不砍；超过 8000 就砍，L1 不超过 8000', () => {
+it('长期记忆 12000 token 一行不砍；超过 16000 就砍，L1 不超过 16000', () => {
   const lines = (n: number) => Array.from({ length: n }, (_, i) => `行${i}${'记'.repeat(46)}`).join('\n');
-  const small = assemble(input({ memory: { index: '目录', profile: lines(125), preferences: '', taste: '' } }));
+  const small = assemble(input({ memory: { index: '目录', profile: lines(250), preferences: '', taste: '' } }));
   expect(small.memoryTruncated).toEqual([]);
-  expect(small.layers.find(l => l.id === 'L1')?.tokens).toBeGreaterThan(5_900);
-  expect(small.system).toContain('行124');
-  const big = assemble(input({ memory: { index: '目录', profile: lines(250), preferences: '', taste: '' } }));
+  expect(small.layers.find(l => l.id === 'L1')?.tokens).toBeGreaterThan(11_800);
+  expect(small.system).toContain('行249');
+  const big = assemble(input({ memory: { index: '目录', profile: lines(500), preferences: '', taste: '' } }));
   expect(big.memoryTruncated.length).toBeGreaterThan(0);
-  expect(big.layers.find(l => l.id === 'L1')?.tokens).toBeLessThanOrEqual(8_000);
+  expect(big.layers.find(l => l.id === 'L1')?.tokens).toBeLessThanOrEqual(16_000);
 });
 
 it('原文 7 万不到硬顶：没有提示，一条不丢', () => {

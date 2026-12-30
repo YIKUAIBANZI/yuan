@@ -3,6 +3,7 @@ import type Database from 'better-sqlite3';
 import type { ArchiveEvent } from '@yuan/shared';
 import { contextText } from '../agent/view.ts';
 import { labelWorkerResult } from '../ledger/worker-results.ts';
+import { isBanzSaid } from './archive.ts';
 import { estimateTokens } from './inject.ts';
 import { redact } from './redact.ts';
 
@@ -62,7 +63,7 @@ ${text}`;
 // 落盘的 occurred_at 已是主人时区的 ISO 串，取到分钟即可，不换算。
 const line = (e: ArchiveEvent) => {
   const body = e.type === 'tool_summary' ? labelWorkerResult(e.text) : e.text;
-  return `${e.occurred_at.slice(0, 16).replace('T', ' ')} | ${WHO[e.type]} | ${redact(body).text}`;
+  return `${e.occurred_at.slice(0, 16).replace('T', ' ')} | ${e.type === 'user_message' && !isBanzSaid(e) ? '定时' : WHO[e.type]} | ${redact(body).text}`;
 };
 
 /** 一次（超长时两次）模型调用，返回新摘要正文。不读盘、不写库、不记日志。 */

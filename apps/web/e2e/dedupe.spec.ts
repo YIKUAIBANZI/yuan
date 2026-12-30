@@ -117,7 +117,7 @@ test('任务「全部」页：结束的按天分组；今天默认展开，「�
 test('左栏底部没有「发现」', async ({ page, yuan }) => {
   await yuan.open(page);
   await expect(page.locator('nav.side').getByRole('button', { name: '发现' })).toHaveCount(0);
-  await expect(page.locator('nav.side div.side-dock button.dock-btn')).toHaveCount(1);
+  await expect(page.locator('nav.side div.side-dock > button')).toHaveCount(2);
 });
 
 test('技能提议：有待确认的技能时「等你」里有一行，点它落到 设置·技能', async ({ page, yuan }) => {
@@ -141,14 +141,14 @@ test('断开的渠道：点那一行落到设置里这个渠道自己的页', as
   yuan.channels.telegram.setState({ state: 'connected' });
   await yuan.open(page);
   yuan.channels.telegram.setState({ state: 'disconnected', error: '连不上' });
-  await expect(page.locator('button.head-toggle[aria-label="任务"] .unread-dot[aria-label=需要你]')).toBeVisible({ timeout: 15000 });
+  await expect(page.locator('button.head-toggle[aria-label="任务"] .signal[data-tone=warn]')).toBeVisible({ timeout: 15000 });
   await dock(page, '任务');
   const row = page.locator('#workspace button[data-row-channel]');
   await expect(row).toHaveCount(1, { timeout: 15000 });
   await row.click();
   await expect(page.locator('#settings')).toBeVisible();
-  const detail = page.locator('#settings section.channel-detail[data-channel=telegram]');
+  const detail = page.locator('#settings section[data-channel-page=telegram]');
   await expect(detail).toBeVisible();
   await expect(detail).toHaveAttribute('data-state', 'disconnected');
-  await expect(page.locator('#workspace section.channel-detail')).toHaveCount(0);
+  await expect(page.locator('#workspace [data-channel-page]')).toHaveCount(0);
 });

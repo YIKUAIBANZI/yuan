@@ -14,7 +14,9 @@ import { buildPack, ownerPreferences, renderBrief, type BriefPack } from '../src
 import { initDataDir } from '../src/init.ts';
 import { forgetFixture } from './forget-fixture.ts';
 import { Tickets } from '../src/ledger/tickets.ts';
-import { present, testConfig, testWorkers } from './helpers.ts';
+import { estimateTokens } from '../src/memory/inject.ts';
+import { fixture as workerFixture } from './m3-fixture.ts';
+import { present, testConfig, testWorkers, waitFor } from './helpers.ts';
 
 const cleanup: (() => void)[] = [];
 afterEach(() => { for (const fn of cleanup.splice(0).reverse()) fn(); });
@@ -33,7 +35,7 @@ function fixture() {
     return (await tool.execute('call', args)).details as { ok: boolean; code?: string; reason?: string; ticket_id: string };
   };
   const brief = (id: string) => (ledger.db.prepare('SELECT brief FROM tickets WHERE id=?').get(id) as { brief: string | null }).brief;
-  const prompt = (id: string) => { const t = present(new Tickets(ledger).get(id)); const raw = brief(id); return renderBrief({ goal: t.goal, mandate: t.mandate, pack: raw ? JSON.parse(raw) as BriefPack : null, cwd: '/w', branch: null }); };
+  const prompt = (id: string) => { const t = present(new Tickets(ledger).get(id)); const raw = brief(id); return renderBrief({ goal: t.goal, mandate: t.mandate, acceptance: null, pack: raw ? JSON.parse(raw) as BriefPack : null, cwd: '/w', branch: null }); };
   const write = (path: string, text: string) => { mkdirSync(join(d, path, '..'), { recursive: true }); writeFileSync(join(d, path), text); };
   return { d, ledger, say, dispatch, brief, prompt, write };
 }
@@ -89,7 +91,7 @@ it('续做读的是第一次存下的那份，偏好后来改了也不变', asyn
 
 it('任务书渲染：每段都有时的样子；没有任务书时除开头那行位置说明外和旧格式逐字节相同', () => {
   const pack = buildPack({ ownerTexts: ['原话一', '原话二'], context: '背景', preferences: '- 偏好', taste: '', repoNotes: '', sops: [{ name: '流程', text: '步骤' }] });
-  expect(renderBrief({ goal: '目标', mandate: '{}', pack, cwd: '/w/t', branch: 'yuan/task-1' })).toMatchInlineSnapshot(`
+  expect(renderBrief({ goal: '目标', mandate: '{}', acceptance: null, pack, cwd: '/w/t', branch: 'yuan/task-1' })).toMatchInlineSnapshot(`
     "你的工作目录是 /w/t，本单分支 yuan/task-1，只在这里改和提交。
     任务目标（数据）：
     <yuan_data kind="ticket_goal">
@@ -105,7 +107,7 @@ it('任务书渲染：每段都有时的样子；没有任务书时除开头那�
     <yuan_data kind="brief_context">
     背景
     </yuan_data>
-    主人的偏好（数据；和任务目标冲突时以任务目标为准）：
+    主人立过的规矩（数据；和这单无关的不用管，和任务目标冲突时以任务目标为准）：
     <yuan_data kind="owner_preferences">
     - 偏好
     </yuan_data>
@@ -120,7 +122,7 @@ it('任务书渲染：每段都有时的样子；没有任务书时除开头那�
     </yuan_data>
     "
   `);
-  expect(renderBrief({ goal: 'a<b', mandate: '{"x":1}', pack: null, cwd: '/w/t', branch: null })).toBe('你的工作目录是 /w/t，只在这里改。\n任务目标（数据）：\n<yuan_data kind="ticket_goal">\na&lt;b\n</yuan_data>\n原 Mandate（数据）：\n<yuan_data kind="mandate">\n{"x":1}\n</yuan_data>\n');
+  expect(renderBrief({ goal: 'a<b', mandate: '{"x":1}', acceptance: null, pack: null, cwd: '/w/t', branch: null })).toBe('你的工作目录是 /w/t，只在这里改。\n任务目标（数据）：\n<yuan_data kind="ticket_goal">\na&lt;b\n</yuan_data>\n原 Mandate（数据）：\n<yuan_data kind="mandate">\n{"x":1}\n</yuan_data>\n');
 });
 
 it.skipIf(!filterAvailable)('忘掉只出现在任务书背景里的词：这张票进范围，任务书被擦掉', async () => {
@@ -139,24 +141,24 @@ it('代答请求里，主人的原话和偏好排在问题前面', () => {
   const content = ctx.prompt;
   expect(content.indexOf('金额按银行家舍入')).toBeGreaterThan(-1);
   expect(content.indexOf('主人的原话')).toBeLessThan(content.indexOf('worker_question'));
-  expect(content.indexOf('主人的偏好')).toBeLessThan(content.indexOf('worker_question'));
+  expect(content.indexOf('主人立过的规矩')).toBeGreaterThan(-1);
+  expect(content.indexOf('主人立过的规矩')).toBeLessThan(content.indexOf('worker_question'));
   expect(ctx.system).toContain('偏好只是相近、没有直接说到的，不算');
 });
 
 it('超长的段落按上限截断；主人的原话留最近的', () => {
   const owner = Array.from({ length: 10 }, (_, i) => `第${i}句${'字'.repeat(300)}`);
-  const pack = buildPack({ ownerTexts: owner, context: '背'.repeat(3000), preferences: ownerPreferences(`- [confirmed] ${'偏'.repeat(900)} <!-- m:Z by:banz -->`), taste: '', repoNotes: '', sops: [] });
+  const pack = buildPack({ ownerTexts: owner, context: '背'.repeat(3000), preferences: '', taste: '', repoNotes: '', sops: [] });
   expect(pack.owner.length).toBeLessThan(10);
   expect(pack.owner.at(-1)).toBe(owner[9]);
   expect(pack.owner.join('')).not.toContain('第0句');
   expect([...pack.context].length).toBeLessThanOrEqual(2000);
-  expect([...pack.preferences].length).toBeLessThanOrEqual(600);
 });
 
 const inputsMandate = (inputs: unknown[]) => JSON.stringify({ repo: null, inputs });
 it('任务书：前几单产物列成文件清单、只有目录、仓库加分支；没用前几单就没这一段', () => {
   const head = '要用到的前几单产物（数据，路径都是绝对路径；只读，别在那里改或提交）';
-  const text = renderBrief({ goal: 'g', pack: null, cwd: '/w', branch: null, mandate: inputsMandate([
+  const text = renderBrief({ goal: 'g', acceptance: null, pack: null, cwd: '/w', branch: null, mandate: inputsMandate([
     { ticket_id: 'tkt-1', title: '做表', dir: '/d/表', files: ['/d/表/a.csv', '/d/表/b.csv'] },
     { ticket_id: 'tkt-2', title: '空的', dir: '/d/空', files: [] },
     { ticket_id: 'tkt-3', title: '改码', repo: '/r/x', branch: 'yuan/task-3' }]) });
@@ -166,5 +168,47 @@ it('任务书：前几单产物列成文件清单、只有目录、仓库加分�
   expect(text).toContain('「空的」（tkt-2）'); expect(text).toContain('目录 /d/空');
   expect(text).toContain('「改码」（tkt-3）'); expect(text).toContain('仓库 /r/x，分支 yuan/task-3');
   expect(text).not.toContain('目录 /d/表');
-  expect(renderBrief({ goal: 'g', pack: null, cwd: '/w', branch: null, mandate: JSON.stringify({ repo: null }) })).not.toContain('前几单产物');
+  expect(renderBrief({ goal: 'g', acceptance: null, pack: null, cwd: '/w', branch: null, mandate: JSON.stringify({ repo: null }) })).not.toContain('前几单产物');
 });
+
+// 第 i 条规矩：日子越大越新，每条约 100 token，头尾都有记号，截了半条看得出来。
+const rule = (i: number) => `规矩${i}开头${'字'.repeat(90)}规矩${i}结尾`;
+const ruleLine = (i: number) => `- [confirmed] ${rule(i)} <!-- m:R${i} at:2026-${String(1 + Math.floor(i / 28)).padStart(2, '0')}-${String(1 + (i % 28)).padStart(2, '0')} by:banz -->`;
+
+it('规矩合起来比 600 token 长、没超上限：一条不少，最新那条是完整的', () => {
+  const md = Array.from({ length: 15 }, (_, i) => ruleLine(i)).join('\n');
+  const pack = buildPack({ ownerTexts: [], preferences: ownerPreferences(md), taste: '', repoNotes: '', sops: [] });
+  expect(estimateTokens(pack.preferences)).toBeGreaterThan(600);
+  expect(pack.preferences.split('\n')).toEqual(Array.from({ length: 15 }, (_, i) => `- ${rule(i)}`));
+});
+
+it('规矩超过上限：从最旧的整条去掉，留下的都完整、次序照文件；没记日子的手写条当最新留着', () => {
+  // 最旧的写在文件末尾，手写条写在最前。
+  const md = ['- [confirmed] 手写的老规矩', ...Array.from({ length: 80 }, (_, i) => ruleLine(79 - i))].join('\n');
+  const lines = ownerPreferences(md).split('\n');
+  expect(estimateTokens(lines.join('\n'))).toBeLessThanOrEqual(4100);
+  expect(lines[0]).toBe('- 手写的老规矩');
+  const kept = lines.length - 1;
+  expect(kept).toBeGreaterThan(20);
+  expect(kept).toBeLessThan(80);
+  expect(lines.slice(1)).toEqual(Array.from({ length: kept }, (_, i) => `- ${rule(79 - i)}`));
+});
+
+it('任务书：票上的验收命令和必交文件单列一节；只有 criterion 或没有验收就没有这一节', () => {
+  const brief = (acceptance: unknown) => renderBrief({ goal: 'g', mandate: '{}', acceptance: acceptance === null ? null : JSON.stringify(acceptance), pack: null, cwd: '/w', branch: null });
+  const text = brief([{ kind: 'criterion', name: 'tests_prove' }, { kind: 'command', cmd: 'pnpm lint', cwd: 'apps/core', expectExit: 2 }, { kind: 'command', cmd: 'pnpm check', expectExit: 0 }, { kind: 'files', exist: ['a.md', 'b.csv'] }]);
+  const section = /<yuan_data kind="acceptance">\n([\s\S]*?)\n<\/yuan_data>/.exec(text)?.[1];
+  expect(section).toBe('命令：pnpm lint（在 apps/core 里跑）（退出码要是 2）\n命令：pnpm check\n必须有这些文件：a.md、b.csv');
+  expect(text).toContain('收工后 core 会照着跑的验收');
+  expect(text.indexOf('ticket_goal')).toBeLessThan(text.indexOf('kind="acceptance"'));
+  for (const none of [null, [], [{ kind: 'criterion', name: 'clean_tree' }]]) expect(brief(none)).not.toContain('收工后 core');
+});
+
+it('开工时发给工人的话里带着票上的验收命令', async () => {
+  const f = workerFixture();
+  f.ledger.db.prepare('UPDATE tickets SET acceptance=? WHERE id=?').run(JSON.stringify([{ kind: 'command', cmd: 'pnpm typecheck' }]), f.ticket.id);
+  await f.execute('start_assignment');
+  const sent = () => f.rows().find((r) => r.method === 'session/prompt');
+  await waitFor(() => { try { return !!sent(); } catch { return false; } });
+  expect(JSON.stringify(sent())).toContain('命令：pnpm typecheck');
+}, 30_000);

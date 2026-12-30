@@ -6,7 +6,7 @@ import { backToModels, brainNames, closeSettings, duty, openOrder, openTaskDetai
 
 const side = (page: Page) => page.locator('nav.side');
 const yuanRow = (page: Page) => side(page).locator('button.side-yuan');
-const dock = (page: Page, name: string) => side(page).locator(`button.dock-btn[aria-label="${name}"]`);
+const dock = (page: Page, name: string) => side(page).locator(`div.side-dock > button[aria-label="${name}"]`);
 const tasksToggle = (page: Page) => page.locator('.chat-head button.head-toggle[aria-label="任务"]');
 const workspace = (page: Page) => page.locator('aside#workspace');
 const mod = (key: string) => `ControlOrMeta+${key}`;
@@ -73,9 +73,12 @@ test('任务文件：详情里的文档卡点开预览，在预览里说一句�
   await expect(row).toBeVisible();
 });
 
-test('左栏底部：只有设置，没有「发现」；任务钮在对话头', async ({ page, yuan }) => {
+test('左栏底部：额度和设置，没有「发现」；任务钮在对话头', async ({ page, yuan }) => {
   await yuan.open(page);
-  await expect(side(page).locator('div.side-dock button.dock-btn')).toHaveText(['设置']);
+  const buttons = side(page).locator('div.side-dock > button');
+  await expect(buttons).toHaveCount(2);
+  await expect(buttons.first()).toHaveAccessibleName('额度');
+  await expect(buttons.last()).toHaveAccessibleName('设置');
   await expect(tasksToggle(page)).toBeVisible();
   await expect(dock(page, '发现')).toHaveCount(0);
 });
@@ -145,4 +148,21 @@ test('设置大卡：⌘, 打开，Esc 关上，再开还在上次的分区', as
   await page.keyboard.press(mod(','));
   await expect(dialog).toBeVisible();
   await expect(sectionOf(page, 'channels')).toBeVisible();
+});
+
+test('Mac 壳里整个看板推不歪：里面没有能被悄悄横着滚走的地方，左栏头像不会被切', async ({ page, yuan }) => {
+  await yuan.open(page);
+  await page.evaluate(() => { document.documentElement.setAttribute('data-mac-lights', ''); document.documentElement.setAttribute('data-mac-vibrant', ''); });
+  await expect(page.locator('main.board')).toHaveAttribute('data-side', 'open');
+  // 拖选文字到窗口右边、焦点落到窗外，浏览器都会去滚 overflow: hidden 的盒子；直接滚一把，等于把这些都试了。
+  const moved = await page.evaluate(() => {
+    const out: string[] = [];
+    for (const el of document.querySelectorAll<HTMLElement>('html, body, #root, main.board, .side, .board-chat, .workspace')) {
+      el.scrollLeft = 9999;
+      if (el.scrollLeft !== 0) out.push(`${el.tagName}.${el.className} 滚了 ${el.scrollLeft}`);
+    }
+    return out;
+  });
+  expect(moved).toEqual([]);
+  expect(await page.locator('nav.side').evaluate(n => n.getBoundingClientRect().left)).toBe(0);
 });

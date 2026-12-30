@@ -3,11 +3,9 @@ import { applyJot, jotSchema, notFound } from '../../recents/jot.ts';
 import { KEEP_DAYS_MAX, liveRecent, allRecents, markAsked } from '../../recents/store.ts';
 import { notifications } from '../../recents/notifications.ts';
 import { clock, localDate } from '../../scheduler/timing.ts';
-import { dataBlock } from '../data.ts';
+import { result, say } from '../data.ts';
 import type { YuanTool } from '../types.ts';
 
-const say = (text: string) => ({ content: [{ type: 'text' as const, text }], details: { text } });
-const result = (details: unknown) => ({ content: [{ type: 'text' as const, text: dataBlock('tool_result', JSON.stringify(details)) }], details });
 const BAD_ARGS = '参数不对：date、until 写成 YYYY-MM-DD，time 写成 HH:mm，notify_at 写成 YYYY-MM-DD HH:mm，keep_days 是 1 到 60 的整数，from 只能是 calendar、mail、web；update、asked、close 要带 id，close 要带 how（done 或 dropped）。';
 const DESCRIPTION = [
   '先按目的分。最近处境或只是告诉你的行程 kind=context（date、until 为 YYYY-MM-DD，time 为 HH:mm），不催。记一下、远期想法和不确定的承诺存 kind=idea 随记，topic 写主题。明确本人要完成的结果才是 kind=todo，goal 写目标，due_on 只给明确截止日，没有可留空。交给你做的事走执行任务，缺回答才等回话。',

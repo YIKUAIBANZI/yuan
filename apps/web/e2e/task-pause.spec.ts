@@ -21,8 +21,17 @@ test('右键暂停仍在进行中，行尾继续又跑起来；换工人还是�
   await expect(running.locator(`[data-panel-item="task:${id}"]`)).toContainText('已暂停');
   await expect(waiting).toHaveText(present(before));
   await expect.poll(() => round().status).toBe('stopped');
+  // 对话里那一行也是暂停的样子，不打勾：打勾像是做完了。
+  await expect(page.locator('.taskline', { has: page.locator(`[data-task-id="${id}"]`) }).locator('.taskline-icon .mark-glyph')).toHaveAttribute('d', 'M7.6 7.1v5.8M12.4 7.1v5.8');
 
   await item.getByRole('button', { name: '继续', exact: true }).click();
+  await expect.poll(() => round().status).toBe('running');
+  await expect(item).not.toContainText('已暂停');
+
+  // 行首那颗和行尾是同一件事，点它也能接着做。
+  await pick('暂停');
+  await expect.poll(() => round().status).toBe('stopped');
+  await item.locator('.row-restart').click();
   await expect.poll(() => round().status).toBe('running');
   await expect(item).not.toContainText('已暂停');
 
@@ -43,8 +52,35 @@ test('右键暂停仍在进行中，行尾继续又跑起来；换工人还是�
   const today = page.locator('#workspace section[data-group="today"]');
   // 刚停下的留在外面，不用展开「已完成」就看得见。
   await expect(today.locator(`[data-panel-item="task:${id}"]`)).toBeVisible();
+  // 行首是暂停，20px，竖直居中在整行上。
+  await expect(item.locator('.row-mark[data-mark="paused"]')).toBeVisible();
+  await expect.poll(() => item.locator('.task-pair').evaluate(row => {
+    const line = row.getBoundingClientRect(); const mark = (row.querySelector('.row-mark .mark') as Element).getBoundingClientRect();
+    return [mark.width, mark.height, Math.abs((mark.top + mark.bottom) / 2 - (line.top + line.bottom) / 2) <= 1];
+  })).toEqual([20, 20, true]);
   await item.click({ button: 'right' });
   await expect(menu.getByRole('menuitem', { name: '重新执行', exact: true })).toBeVisible();
+  await page.keyboard.press('Escape');
+  await expect(menu).toHaveCount(0);
+
+  // 指上去换成点完会发生的事，点了不出整份菜单，直接列工人。
+  const lead = item.locator('.row-restart');
+  await expect(lead.locator('.mark-next')).toHaveCSS('opacity', '0');
+  await lead.hover();
+  await expect(lead.locator('.mark-next')).toHaveCSS('opacity', '1');
+  await expect(lead.locator('.mark-glyph')).toHaveCSS('opacity', '0');
+  await lead.click();
+  const redo = page.getByRole('menu', { name: '重新执行' });
+  await expect(redo).toBeVisible();
+  await expect(menu).toHaveCount(0);
+  const again = redo.locator('[data-choice]').first();
+  await expect(again).toBeVisible();
+  const next = present(await again.getAttribute('data-choice'));
+  await again.click();
+  // 原票有人接手（不能再重新执行），新开的一张在跑。
+  const taken = () => yuan.tickets.list().find(t => t.id !== id);
+  await expect.poll(() => [taken()?.worker, taken()?.status]).toEqual([next, 'running']);
+  expect(yuan.tickets.view(id)?.controls ?? []).not.toContain('switch');
 });
 
 test('换了工人，菜单淡出时动作变少又变回来：菜单照样收掉，不挡着这一行', async ({ page, yuan }) => {

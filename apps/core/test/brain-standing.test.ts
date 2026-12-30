@@ -7,6 +7,7 @@ import { insertConv } from '../src/conversations/store.ts';
 import { addRecent } from '../src/recents/store.ts';
 import { ScriptedBrain } from './fakes/scripted-brain.ts';
 import { yuanFixture } from './agent-helpers.ts';
+import { testWorkers } from './helpers.ts';
 
 /** 照 CLI 大脑的存法把几轮接在一个会话里，回每轮真正发出去的字。 */
 function sent(inputs: BrainTurnInput[]): string[] {
@@ -46,4 +47,21 @@ it('主线：清单和近期的事没变就不重发，近期的事添了一件�
   expect(b).not.toContain('官网清单'); expect(b).not.toContain('要去看牙'); expect(b).toContain('没变、照上面最近那块的：清单、近期的事。');
   expect(c).not.toContain('官网清单'); expect(c).toContain('要去看牙'); expect(c).toContain('要买猫粮');
   expect(d).toContain('这会儿没有了：清单。'); expect(d).not.toContain('要买猫粮');
+});
+
+it('主线：工人那块没变不重发，工人表变了整块重发', async () => {
+  const claude = new ScriptedBrain('claude', () => '好');
+  const workers = testWorkers({ first: { adapter: 'claude-agent-acp', executable: process.execPath } });
+  const f = yuanFixture({ brains: { claude }, workers });
+  f.yuan.chain.setPick('claude', { model: 'opus', effort: 'high' }); f.yuan.chain.setChain(['claude', 'deepseek']);
+  const say = async (t: string) => { f.say(t); await f.yuan.settled(); };
+  // 各家的模型清单是后台取的，先取到手，头两轮的名册才一样。
+  await f.yuan.catalogs.load('first');
+  await say('一'); await say('二');
+  workers.workers['second'] = { adapter: 'claude-agent-acp', executable: process.execPath };
+  await say('三');
+  const [a, b, c] = sent(claude.inputs);
+  expect(a).toContain('- first：');
+  expect(b).not.toContain('- first：'); expect(b).toMatch(/没变、照上面最近那块的：.*工人/);
+  expect(c).toContain('- first：'); expect(c).toContain('- second：');
 });

@@ -40,9 +40,9 @@ export function logCall(ledger: Ledger, dataDir: string, timezone: string, entry
   noteModelHealth(ledger, entry, now);
 }
 
-// 每轮一行：各层估了多少、前缀哈希变没变，和模型报的实际输入对着看估得准不准。
+// 每轮一行：各层估了多少、前缀哈希变没变、长期记忆哪几份放不下被截了，和模型报的实际输入对着看估得准不准。
 export function logContext(dataDir: string, timezone: string, entry: {
-  turn_id: string; layers: { id: string; tokens: number }[]; prefix_hash: string; history_note: boolean; real_input: number | null; wait_ms: number | null;
+  turn_id: string; layers: { id: string; tokens: number }[]; prefix_hash: string; history_note: boolean; memory_truncated: string[]; real_input: number | null; wait_ms: number | null;
 }, now = new Date()): void { logMemory(dataDir, timezone, { type: 'context', ...entry }, now); }
 
 export function logMemory(dataDir: string, timezone: string, entry: { type: string; [key: string]: unknown }, now = new Date()): void {

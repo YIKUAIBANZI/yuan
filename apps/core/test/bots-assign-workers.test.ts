@@ -60,21 +60,23 @@ it('没仓库的工人交了成品文件：路径在交回元的 files 里', asy
   expect((back(r)[0]?.files ?? []).some((f) => f.endsWith('插话机制调研.md'))).toBe(true);
 }, 60000);
 
-it('派了两个工人：第一个汇报出来票还在做，最后一个汇报出来才做完，交回的是最后那句，只交回一次', async () => {
+it('派了两个工人：第一个做完不叫醒 bot，都做完才叫它看一次结果，交回那句，只交回一次', async () => {
   const hold = join(tmpdir(), `yuan-hold-${Date.now()}-${Math.random().toString(36).slice(2)}`);
   const r = await boot({ workers: true, scene: `hold:${hold}:乙` }); const R = route(r);
   const bot = await make(r);
   R.main.push(assign(job), { text: '交了' }, { text: '记账说都查完了' });
-  R.bot('记账').push(dispatch('甲', '乙'), { text: '已派甲乙两个工人' }, { text: '甲回来了' }, { text: '乙也回来了，两件齐了' });
+  R.bot('记账').push(dispatch('甲', '乙'), { text: '已派甲乙两个工人' }, { text: '甲乙两件齐了' });
   await r.say('让记账对账');
-  await said(r, bot.conv, 2);
+  await waitFor(() => workerTickets(r).filter((t) => t.status === 'ended').map((t) => t.title).join() === '甲', 15000);
+  // 汇报一秒一拍，多等两拍确认没叫它。
+  await new Promise((done) => setTimeout(done, 2500));
+  expect(await r.replies(bot.conv)).toHaveLength(1);
   expect(await task(r)).toMatchObject({ status: 'running', ticket_status: 'running' });
   expect(back(r)).toEqual([]);
-  expect(workerTickets(r).filter((t) => t.status === 'ended').map((t) => t.title)).toEqual(['甲']);
   writeFileSync(hold, '');
   await until(r, (t) => t.status === 'completed');
   const last = (await r.replies(bot.conv)).at(-1)?.text ?? '';
-  expect(last).toContain('乙');
+  expect(last).toBe('甲乙两件齐了');
   expect(back(r)).toHaveLength(1);
   expect(back(r)[0]).toMatchObject({ kind: 'result', text: last });
   expect(workerTickets(r)).toHaveLength(2);
@@ -112,7 +114,7 @@ it('做票那一轮不带 schedule，能派工人', async () => {
   expect(workerTickets(r)).toHaveLength(1);
 }, 60000);
 
-it('给 bot 的规矩说了主要自己做、才用 dispatch_task 派工人', async () => {
+it('给 bot 的规矩说了小活自己做、才用 dispatch_task 派工人', async () => {
   const r = await boot({ workers: true, scene: 'silent' }); const R = route(r);
   await make(r);
   R.main.push(assign(job), { text: '交了' });
@@ -120,17 +122,17 @@ it('给 bot 的规矩说了主要自己做、才用 dispatch_task 派工人', as
   await r.say('让记账对账');
   await waitFor(() => botReqs(r).length >= 1, 15000);
   const body = text(botReqs(r)[0]?.body ?? '');
-  expect(body).toContain('主要自己做');
+  expect(body).toContain('小活自己做');
   expect(body).toContain('才用 dispatch_task 派工人');
 }, 60000);
 
-it('子工人未完成握手不能把父票报成成功',async()=>{
+it('子工人未完成握手：由 bot 定怎么收，交回时 core 附上没做成的那张',async()=>{
   const r=await boot({workers:true,scene:'missing-init'}); const R=route(r);
   await make(r);
   R.main.push(assign(job),{text:'交了'},{text:'失败了'});
-  R.bot('记账').push(dispatch('握手失败'),{text:'已派工人'},{text:'工人没有交付'});
+  R.bot('记账').push(dispatch('握手失败'),{text:'已派工人'},{text:'工人没交付，我自己对完了'});
   await r.say('对账');
   await until(r,t=>t.ticket_status==='ended');
-  expect((await task(r))?.outcome).toBe('failed');
-  expect(back(r)[0]?.kind).toBe('failed');
+  expect((await task(r))?.outcome).toBe('done');
+  expect(back(r)).toEqual([expect.objectContaining({kind:'result',text:'工人没交付，我自己对完了',undone:['「握手失败」失败了']})]);
 },60000);

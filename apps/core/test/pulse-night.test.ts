@@ -11,9 +11,12 @@ import { recordReport } from '../src/ledger/reports.ts';
 import { MemoryWriter } from '../src/memory/writer.ts';
 import { readArchive } from '../src/memory/archive.ts';
 import { judge } from '../src/pulse/judge.ts';
+import { acceptInput } from '../src/agent/input.ts';
+import { insertProposal, settleProposal } from '../src/bots/store.ts';
 import { doText, startPulse, type PulseRun } from '../src/pulse/pulse.ts';
-import { doneNote, heldReport } from '../src/pulse/store.ts';
-import { present, testConfig } from './helpers.ts';
+import { doneNote, doneSince, heldReport } from '../src/pulse/store.ts';
+import { createGate, type FakeStep } from './fakes/fake-llm.ts';
+import { present, testConfig, waitFor } from './helpers.ts';
 import { fixture } from './m3-fixture.ts';
 import { startInProcessFakeLLM } from './fakes/in-process-llm.ts';
 
@@ -102,11 +105,13 @@ describe('判一拍：元在主线说的话', () => {
 describe('先做的文字：白天和夜里', () => {
   const d = { title: '写周报草稿', from: 'in-1', todo: '汇总数据', said: '周报弄一下', saidAt: '2026-12-02T01:00:00.000Z' };
 
-  it('白天夜里都派给工人；夜里的结果明早再说', () => {
+  it('白天夜里都先看专岗、没对口的派工人；夜里的结果明早再说', () => {
     const day = doText(d, TZ);
     const night = doText(d, TZ, true);
-    expect(day).toContain('派给工人做');
-    expect(night).toContain('派给工人做');
+    for (const text of [day, night]) {
+      expect(text).toContain('assign_bot');
+      expect(text).toContain('没有对口的再派给工人');
+    }
     expect(day).not.toContain('他这会儿多半要睡了');
     expect(night).toContain('他这会儿多半要睡了');
     expect(night).toContain('结果明早再说');
@@ -384,4 +389,121 @@ describe('每小时一拍：夜里', () => {
     await c.pulse.runNow();
     expect(present(c.accepted[0]).text).not.toContain('他这会儿多半要睡了');
   });
+});
+
+// ---- 「先做」交给专岗 ----
+
+describe('先做交给专岗', () => {
+  const closers: (() => Promise<void>)[] = [];
+  afterEach(async () => { for (const close of closers.splice(0).reverse()) await close(); });
+
+  // 主人一小时前说过「周报弄一下」；那一拍判出先做，元整件交给专岗「运营」。
+  async function rig(start: string) {
+    const dataDir = mkdtempSync(join(tmpdir(), 'yuan-night-bot-'));
+    const fake = startInProcessFakeLLM();
+    const config = testConfig(dataDir, fake.baseUrl);
+    const ledger = new Ledger(dataDir);
+    opened.push(ledger);
+    const clock = { ms: at(start).getTime() };
+    const now = () => new Date(clock.ms);
+    const writer = new MemoryWriter({ dataDir, deviceId: config.agent.device_id, timezone: TZ, now });
+    const yuan = new Yuan({ dataDir, config, ledger, writer, env: { YUAN_TEST_KEY: 'fake' }, emit: () => {}, now, retryDelaysMs: [0, 0, 0], fillModel: async () => '{"ops":[]}', activityModel: async () => '{"title":null,"result":null}', voiceModel: null });
+    closers.push(async () => { await yuan.close(); await fake.close(); });
+    const { db } = ledger;
+    settleProposal(db, insertProposal(db, { name: '运营', role: '写周报。', skills: [], reason: 'r', domain: null, at: now().toISOString() }), now().toISOString());
+    const main: FakeStep[] = []; const bot: FakeStep[] = [];
+    fake.plan.shift = () => {
+      const body = fake.requests.at(-1)?.body ?? '';
+      return body.includes('"assign_bot"') ? main.shift() ?? { text: 'NO_REPLY' } : bot.shift() ?? { text: '好' };
+    };
+    const assign: FakeStep = { text: '', toolCalls: [{ name: 'assign_bot', arguments: { bot: '运营', title: '起草周报', goal: '汇总本周数据成草稿', deliverable: '一份草稿', acceptance: ['有草稿'] }, id: 'c-assign' }] };
+    db.prepare("INSERT INTO inbound (id,source,body,processed,created_at) VALUES ('in-owner','chat','周报弄一下',1,?)").run(new Date(clock.ms - 60 * MIN).toISOString());
+    const pulse = startPulse({ ledger, dataDir, timezone: TZ, now, tickMs: 2_000_000_000, hub: { publish() {} }, search: async () => [],
+      yuan: { onTurnEnd: (cb) => yuan.onTurnEnd(cb), pulseSoon: (run: PulseRun) => run({ now: now(), memory: '', complete: async () => JSON.stringify({ do: { title: '起草周报', from: 'in-owner', todo: '汇总本周数据' }, watch: [] }) }) },
+      accept: (input) => acceptInput({ writer, ledger, yuan }, input),
+    });
+    closers.push(async () => { pulse.stop(); });
+    const beat = () => { yuan.report(clock.ms); return yuan.settled(); };
+    const say = async (body: string) => { acceptInput({ writer, ledger, yuan }, { source: 'chat', via: 'web', text: body }); await yuan.settled(); };
+    const replies = () => readArchive(dataDir, config.agent.device_id).filter((e) => e.type === 'assistant_message' && !e.conv).map((e) => e.text);
+    const back = () => db.prepare("SELECT processed FROM inbound WHERE source='bot'").pluck().get() as number | undefined;
+    const sent = () => (db.prepare("SELECT COUNT(*) AS n FROM effects WHERE kind='channel_send'").get() as { n: number }).n;
+    const mains = () => fake.requests.filter((q) => q.body.includes('"assign_bot"')).map((q) => q.body);
+    return { ledger, clock, yuan, pulse, main, bot, assign, beat, say, replies, back, sent, mains };
+  }
+
+  it.each(['交回结果', '来问'])('夜里专岗%s：不叫醒元、不发给主人；早上 08:00 说一次', async (kind) => {
+    const r = await rig('2026-12-02T23:00:00');
+    r.main.push(r.assign, { text: 'NO_REPLY' });
+    if (kind === '来问') r.bot.push({ text: '', toolCalls: [{ name: 'ask_yuan', arguments: { question: '周报给谁看' }, id: 'c-ask' }] }, { text: '等回话' });
+    else r.bot.push({ text: '草稿写好了' });
+    await r.pulse.tick(); await r.yuan.settled();
+    await waitFor(async () => { await r.yuan.settled(); return r.back() !== undefined; });
+    // 看板「先做过的」认得出这件派出去了，带着票的状态。
+    expect(doneSince(r.ledger, at('2026-12-02T00:00:00'))).toMatchObject([{ title: '起草周报', state: expect.any(String) }]);
+    r.clock.ms += 60 * MIN; await r.beat();
+    expect(r.back()).toBe(0);
+    expect(r.mains()).toHaveLength(2);
+    expect(r.replies()).toEqual([]);
+    expect(r.sent()).toBe(0);
+    r.main.push({ text: '周报的事跟你说一声' });
+    r.clock.ms = at('2026-12-03T08:00:00').getTime(); await r.beat();
+    expect(r.replies()).toEqual(['周报的事跟你说一声']);
+    // 交回结果时附一句来历，让元头一句点明是它先做的；来问的那段不带。
+    if (kind === '交回结果') expect(r.mains().at(-1)).toContain('自己先做的');
+    r.clock.ms += MIN; await r.beat();
+    expect(r.replies()).toHaveLength(1);
+  }, 30_000);
+
+  it('夜里压着时主人忽然说话：当场回他，他醒着，专岗的话并在这一轮里', async () => {
+    const r = await rig('2026-12-02T23:00:00');
+    r.main.push(r.assign, { text: 'NO_REPLY' });
+    r.bot.push({ text: '草稿写好了-专岗原话' });
+    await r.pulse.tick();
+    await waitFor(async () => { await r.yuan.settled(); return r.back() !== undefined; });
+    r.clock.ms = at('2026-12-03T02:00:00').getTime();
+    r.main.push({ text: '在，周报草稿也好了' });
+    await r.say('在吗');
+    expect(r.replies()).toEqual(['在，周报草稿也好了']);
+    expect(r.mains()).toHaveLength(3);
+    expect(r.mains().at(-1)).toContain('草稿写好了-专岗原话');
+    expect(r.back()).toBe(1);
+  }, 30_000);
+
+  it('白天晨报快到、专岗的话压着时主人说话：只回他那句，专岗的话仍压着', async () => {
+    const r = await rig('2026-12-02T10:00:00');
+    r.ledger.db.prepare("INSERT INTO schedules (id,name,kind,at,prompt,enabled,next_at,created_at,updated_at) VALUES ('s1','晨报','once',?,'p',1,?,'x','x')")
+      .run(at('2026-12-02T10:05:00').toISOString(), at('2026-12-02T10:05:00').toISOString());
+    r.main.push(r.assign, { text: '周报交给运营了' });
+    r.bot.push({ text: '草稿写好了-专岗原话' });
+    await r.pulse.tick();
+    await waitFor(async () => { await r.yuan.settled(); return r.back() !== undefined; });
+    r.main.push({ text: '在' });
+    await r.say('在吗');
+    expect(r.replies()).toEqual(['周报交给运营了', '在']);
+    expect(r.mains().at(-1)).not.toContain('草稿写好了-专岗原话');
+    expect(r.back()).toBe(0);
+  }, 30_000);
+
+  it('他自己让专岗做的，夜里交回照旧马上说', async () => {
+    const r = await rig('2026-12-03T01:00:00');
+    const gate = createGate();
+    r.main.push(r.assign, { text: '交给运营了' });
+    r.bot.push({ text: '草稿写好了', gate });
+    await r.say('让运营起草周报');
+    // 过了半小时他没再说话，算睡了。
+    r.clock.ms = at('2026-12-03T02:00:00').getTime();
+    r.main.push({ text: '运营交来了' });
+    gate.release();
+    await waitFor(async () => { await r.yuan.settled(); return r.replies().length === 2; });
+    expect(r.replies()).toEqual(['交给运营了', '运营交来了']);
+  }, 30_000);
+
+  it('白天交给专岗、元只回 NO_REPLY：补的那句说得出交给了哪个专岗', async () => {
+    const r = await rig('2026-12-02T10:00:00');
+    r.main.push(r.assign, { text: 'NO_REPLY' });
+    r.bot.push({ text: '草稿写好了' });
+    await r.pulse.tick(); await r.yuan.settled();
+    expect(r.replies()[0]).toBe('「起草周报」已交给「运营」，先做：汇总本周数据；结果回来再交代。');
+  }, 30_000);
 });

@@ -1,11 +1,13 @@
 import { useEffect, useState } from 'react';
 import type { ReactNode } from 'react';
 import type { BotBrain, BotView, BrainResponse, McpResponse, SkillsResponse, WorkerView } from '@yuan/shared';
+import { accountOf, calledAll, calledOf, together } from './accounts.ts';
 import { NameEdit, ProfileCard, ProfileSwitch, type ProfileTabs } from './agent-pane.tsx';
 import { Avatar } from './avatar.tsx';
 import { botBrain, pickBrain, pickEffort, pickModel } from './bot-brain.ts';
 import type { Bots } from './bots.ts';
 import { excerpt } from './format.ts';
+import { folderName, pickFolder } from './pick-folder.ts';
 import { Icon } from './icon.tsx';
 import type { Mood } from './look.tsx';
 import { LookButton } from './look-page.tsx';
@@ -16,17 +18,18 @@ import type { BoardRead } from './task-thread.tsx';
 import type { WorkerLabel } from './workers.ts';
 import { YuanAvatar } from './yuan-avatar.tsx';
 
-export const BOT_TITLES: Record<BotPage, string> = { 'bot-role': '岗位说明', 'bot-skills': '技能', 'bot-mcp': '连接器', 'bot-worker': '默认工人', 'bot-model': '模型', 'bot-pulse': '主动', 'bot-schedules': '定时', 'bot-look': '头像' };
+export const BOT_TITLES: Record<BotPage, string> = { 'bot-role': '岗位说明', 'bot-skills': '常用技能', 'bot-mcp': '连接器', 'bot-worker': '默认工人', 'bot-model': '模型', 'bot-folder': '资料文件夹', 'bot-pulse': '主动', 'bot-schedules': '定时', 'bot-look': '头像' };
 const said = (e: unknown) => e instanceof Error ? e.message : String(e);
 
-/** bot 的资料：大头像（点它去换）、名字（点上去就能改）；「配置」里岗位说明一张宽卡，技能、连接器、先派给、模型、主动、定时各一张小卡。 */
+/** bot 的资料：大头像（点它去换）、名字（点上去就能改）；「配置」里岗位说明一张宽卡，常用技能、连接器、先派给、模型、资料文件夹、主动、定时各一张小卡。 */
 export function BotProfile({ bot, bots, brain, tabs, schedules, read, onPage, workerLabel, mood }: {
   bot: BotView; mood: Mood; bots: Bots; brain: BrainResponse | null; tabs: ProfileTabs;
   /** 它的定时叫什么；还没读到是 null。 */
   schedules: string[] | null; read: BoardRead; onPage: (page: BotPage) => void; workerLabel: WorkerLabel;
 }) {
   const [error, setError] = useState('');
-  const mcpLabels = useMcp(read)?.filter(m => bot.mcp.includes(m.name)).map(m => m.label ?? m.name).join('、');
+  const servers = useMcp(read);
+  const mcpLabels = servers ? calledAll(servers.filter(m => bot.mcp.includes(m.name)), servers) : undefined;
   const model = brain && botBrain(bot.brain, brain);
   const head = model && (model.head ?? model.yuan);
   // 重名 core 回 409 和一句话：框里留着主人打的字，下面摆那句话。
@@ -44,6 +47,7 @@ export function BotProfile({ bot, bots, brain, tabs, schedules, read, onPage, wo
       <ProfileCard icon="connectors" tone={5} label={BOT_TITLES['bot-mcp']} body={bot.mcp.length ? mcpLabels : '跟随元'} page="bot-mcp" onClick={() => onPage('bot-mcp')} />
       <ProfileCard icon={bot.worker === null ? <YuanAvatar state="idle" size="row" animated={false} /> : <Avatar name={bot.worker} size="row" />} label={BOT_TITLES['bot-worker']} body={bot.worker === null ? '由元选择' : workerLabel(bot.worker)} page="bot-worker" onClick={() => onPage('bot-worker')} />
       <ProfileCard icon={head ? <ProviderIcon icon={head.icon} name={head.label} /> : 'models'} label={BOT_TITLES['bot-model']} body={model?.short} page="bot-model" onClick={() => onPage('bot-model')} />
+      <ProfileCard icon="folder" tone={2} label={BOT_TITLES['bot-folder']} body={bot.folder.custom ? folderName(bot.folder) : '默认'} page="bot-folder" onClick={() => onPage('bot-folder')} />
       <ProfileCard icon="runtime" tone={1} label={BOT_TITLES['bot-pulse']} body={bot.pulse.enabled ? '每日检查' : '已关闭'} page="bot-pulse" onClick={() => onPage('bot-pulse')} />
       <ProfileCard icon="clock" tone={3} label={BOT_TITLES['bot-schedules']} body={schedules ? schedules.join('、') || '暂无' : undefined} page="bot-schedules" onClick={() => onPage('bot-schedules')} />
     </ul>}
@@ -104,12 +108,12 @@ export function BotConnectors({ bot, bots, read, onConnect }: { bot: BotView; bo
     {error && <p className="form-error" role="alert">{error}</p>}
     {servers.length === 0 && <button type="button" className="link-btn" onClick={onConnect}>去连接</button>}
     <ul className="set-rows">
-      {servers.map(s => {
-        const label = s.label ?? s.name, on = bot.mcp.includes(s.name);
-        const line = [others(s.name), on && '仅由此 bot 使用'].filter(Boolean).join(' · ');
+      {together(servers).map(s => {
+        const on = bot.mcp.includes(s.name);
+        const account = accountOf(s, servers), line = [others(s.name), on && '仅由此 bot 使用'].filter(Boolean).join(' · ');
         return <li key={s.name} className="set-row" data-mcp={s.name}>
-          <span className="skill-text"><span className="skill-title">{label}</span>{line && <span className="skill-line">{line}</span>}</span>
-          <Switch on={on} label={label} onToggle={() => toggle(s.name)} />
+          <span className="skill-text"><span className="skill-title">{s.label}</span>{account && <span className="skill-line">{account}</span>}{line && <span className="skill-line">{line}</span>}</span>
+          <Switch on={on} label={calledOf(s, servers)} onToggle={() => toggle(s.name)} />
         </li>;
       })}
     </ul>
@@ -135,6 +139,23 @@ export function BotWorker({ bot, bots, workers, workerLabel }: { bot: BotView; b
     <div className="new-conv-agents" role="radiogroup" aria-label={BOT_TITLES['bot-worker']}>
       {row(null, <YuanAvatar state="idle" size="row" animated={false} />, '由元选择')}
       {workers.map(w => row(w.name, <Avatar name={w.name} size="row" />, workerLabel(w.name), w.status.ok ? undefined : w.status.word))}
+    </div>
+    {error && <p className="form-error" role="alert">{error}</p>}
+  </>;
+}
+
+/** 资料文件夹：一张卡就是它现在用的那个，点开是访达。 */
+export function BotFolderPage({ bot, bots, read }: { bot: BotView; bots: Bots; read: BoardRead }) {
+  const [error, setError] = useState('');
+  const run = (act: () => Promise<unknown>) => { setError(''); void act().catch((e: unknown) => setError(said(e))); };
+  const change = async () => { const got = await pickFolder(read); if (got) await bots.patch(bot.id, { folder: got.path }); };
+  return <>
+    <ul className="profile-cards">
+      <ProfileCard wide icon="folder" tone={2} label={folderName(bot.folder)} body={bot.folder.label} hint="在访达中打开" onClick={() => run(() => bots.openFolder(bot.id))} />
+    </ul>
+    <div className="bot-folder-acts">
+      <button type="button" className="btn" onClick={() => run(change)}>更改</button>
+      {bot.folder.custom && <button type="button" className="link-btn" onClick={() => run(() => bots.patch(bot.id, { folder: null }))}>恢复默认</button>}
     </div>
     {error && <p className="form-error" role="alert">{error}</p>}
   </>;

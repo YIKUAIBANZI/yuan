@@ -88,7 +88,7 @@ it('长期记忆超预算时先砍口味，其余几份还在', () => {
 
 it('任务书：有口味就有「主人的口味」一段，没有就不出标题', () => {
   const pack = (taste: string) => buildPack({ ownerTexts: ['原话'], preferences: '', taste, repoNotes: '', sops: [] });
-  const render = (taste: string) => renderBrief({ goal: '目标', mandate: '{}', pack: pack(taste), cwd: '/w', branch: null });
+  const render = (taste: string) => renderBrief({ goal: '目标', mandate: '{}', acceptance: null, pack: pack(taste), cwd: '/w', branch: null });
   expect(render('- 少用表格')).toContain('主人的口味');
   expect(render('- 少用表格')).toContain('少用表格');
   expect(render('')).not.toContain('主人的口味');

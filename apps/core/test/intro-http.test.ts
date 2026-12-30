@@ -80,7 +80,7 @@ describe('认、划、改', () => {
     expect(mem(r, 'profile.md')).toContain('在读研');
     const rows = r.ledger.db.prepare('SELECT * FROM inbound').all() as { processed: number; body: string; source: string; schedule_name: string | null }[];
     expect(rows).toHaveLength(1);
-    expect(rows[0]).toMatchObject({ processed: 1, schedule_name: 'intro' });
+    expect(rows[0]).toMatchObject({ processed: 1, schedule_name: 'intro:owner' });
     expect(present(rows[0]).body).toContain('在读研');
     expect(r.updated).toEqual([]);
     expect(r.events).toContainEqual({ type: 'intro.updated' });

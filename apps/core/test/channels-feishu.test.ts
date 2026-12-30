@@ -119,6 +119,21 @@ describe('飞书适配器', () => {
     expect(fs.reactionLog.at(-1)).toBe('remove om_10');
   });
 
+  it('还在读钥匙串时就被断开：读完也不再建长连接', async () => {
+    const fs = fakeFeishu();
+    let release!: () => void;
+    const keychain = new Promise<void>((r) => { release = r; });
+    const wsFactory = vi.fn(fs.wsFactory);
+    const adapter = createFeishu({ env: {}, runSecurity: async () => { await keychain; return { status: 0, stdout: 'x' }; }, wsFactory, client: fs.client });
+    const { sink, states } = fakeSink();
+    const starting = adapter.start(sink);
+    await adapter.stop();
+    release();
+    await starting;
+    expect(wsFactory).not.toHaveBeenCalled();
+    expect(states).toEqual([]);
+  });
+
   it('stop 关掉 ws', async () => {
     const { fs, adapter } = await boot();
     await adapter.stop();

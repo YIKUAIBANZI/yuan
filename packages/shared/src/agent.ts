@@ -102,19 +102,32 @@ function wordsFor(group: string): Words {
   return w((n) => `使用了 ${n} 次 ${group}`, `正在使用 ${group}`, '次');
 }
 
+// 目标本来就已经成立、这一步没事可做：不算失败，也不算这一步做成的。
+export const ALREADY: Record<string, { verb: string; done: (n: number) => string }> = {
+  accept_task: { verb: '已验收过', done: (n) => `${n} 个任务已验收过` },
+  cancel_task: { verb: '已结束', done: (n) => `${n} 个任务已结束` },
+};
+export const isAlready = (s: Pick<AgentStep, 'tool' | 'status'> & { verb?: string }): boolean =>
+  s.status === 'done' && s.verb !== undefined && ALREADY[s.tool]?.verb === s.verb;
+
+type SummaryStep = Pick<AgentStep, 'tool' | 'title' | 'status'> & { verb?: string };
 export type SummaryPart = { text: string; tone: 'done' | 'bad' | 'now' };
 const SEP: SummaryPart = { text: ' · ', tone: 'done' };
 
 // 按 tool 归组，组序 = 首次出现；进行中的那一段放最后
-export function stepSummaryParts(steps: Pick<AgentStep, 'tool' | 'title' | 'status'>[]): SummaryPart[] {
-  const groups = new Map<string, { ended: number; failed: number; names: Set<string> }>();
+export function stepSummaryParts(steps: SummaryStep[]): SummaryPart[] {
+  const groups = new Map<string, { ended: number; failed: number; already: number; names: Set<string> }>();
   let running: Pick<AgentStep, 'tool' | 'title'> | null = null;
   for (const s of steps) {
     const key = groupOf(s.tool);
-    const g = groups.get(key) ?? { ended: 0, failed: 0, names: new Set<string>() };
+    const g = groups.get(key) ?? { ended: 0, failed: 0, already: 0, names: new Set<string>() };
     groups.set(key, g);
     if (s.status === 'running') {
       running = s;
+      continue;
+    }
+    if (isAlready(s)) {
+      g.already++;
       continue;
     }
     g.ended++;
@@ -123,13 +136,20 @@ export function stepSummaryParts(steps: Pick<AgentStep, 'tool' | 'title' | 'stat
   }
   const parts: SummaryPart[] = [];
   for (const [key, g] of groups) {
-    if (!g.ended) continue;
-    const words = wordsFor(key);
-    if (parts.length) parts.push(SEP);
-    parts.push({ text: words.done(g.ended, [...g.names]), tone: 'done' });
-    if (!g.failed) continue;
-    const tail = g.failed < g.ended ? `，${g.failed} ${words.unit}失败` : g.ended === 1 ? '，失败' : '，全部失败';
-    parts.push({ text: tail, tone: 'bad' });
+    if (g.ended) {
+      const words = wordsFor(key);
+      if (parts.length) parts.push(SEP);
+      parts.push({ text: words.done(g.ended, [...g.names]), tone: 'done' });
+      if (g.failed) {
+        const tail = g.failed < g.ended ? `，${g.failed} ${words.unit}失败` : g.ended === 1 ? '，失败' : '，全部失败';
+        parts.push({ text: tail, tone: 'bad' });
+      }
+    }
+    const already = ALREADY[key];
+    if (already && g.already) {
+      if (parts.length) parts.push(SEP);
+      parts.push({ text: already.done(g.already), tone: 'done' });
+    }
   }
   if (running) {
     if (parts.length) parts.push(SEP);
@@ -138,7 +158,7 @@ export function stepSummaryParts(steps: Pick<AgentStep, 'tool' | 'title' | 'stat
   return parts;
 }
 
-export const stepSummary = (steps: Pick<AgentStep, 'tool' | 'title' | 'status'>[]): string =>
+export const stepSummary = (steps: SummaryStep[]): string =>
   stepSummaryParts(steps).map((p) => p.text).join('');
 
 // 浮窗胶囊那句：按这一轮最新的工具事件生成，不带名字不带标点

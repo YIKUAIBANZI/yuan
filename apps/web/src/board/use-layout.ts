@@ -5,7 +5,7 @@ import { ROUTE_KEY, isRoute } from '../route.ts';
 import type { Route } from '../route.ts';
 import type { SettingsAt } from '../settings/sheet.tsx';
 import { isSideWidth, type SideMode } from '../sidebar.tsx';
-import { applyTheme, readLocal, readTheme, writeLocal, writeTheme } from '../ui-state.ts';
+import { applyTheme, readLocal, readShown, readTheme, writeLocal, writeShown, writeTheme } from '../ui-state.ts';
 import type { ThemeChoice } from '../ui-state.ts';
 import { NARROW, useWindowEvents } from '../use-window.ts';
 import { useMoving } from '../use-moving.ts';
@@ -13,7 +13,6 @@ import { CHAT_MIN, WS_MIN, isWidth } from '../workspace.tsx';
 
 // 浏览器本地记的界面偏好：读不到当默认。
 const WORKSPACE_KEY = 'yuan.workspace';
-const DEBUG_KEY = 'yuan.debug';
 const WIDTH_KEY = 'yuan.ws-width';
 const SIDE_KEY = 'yuan.side';
 const SIDE_WIDTH_KEY = 'yuan.side-width';
@@ -40,14 +39,15 @@ export const sideRoom = (board: HTMLElement | null, wsOpen: boolean) => {
 
 export type Layout = ReturnType<typeof useLayout>;
 
-/** 看板怎么摆：左右栏开合和宽度、右栏停在哪页、开着哪张卡、快捷键，还有主题和调试开关。 */
+/** 看板怎么摆：左右栏开合和宽度、右栏停在哪页、开着哪张卡、快捷键，还有主题、对话里显示什么。 */
 export function useLayout({ boardRef, logRef, pinnedRef, composerRef }: {
   boardRef: RefObject<HTMLElement | null>; logRef: RefObject<HTMLDivElement | null>; pinnedRef: RefObject<boolean>; composerRef: RefObject<HTMLTextAreaElement | null>;
 }) {
   const [workspaceOpen, setWorkspaceOpen] = useState<boolean>(() => readLocal(WORKSPACE_KEY, wideScreen(), isBool));
   const [route, setRoute] = useState<Route>(() => readLocal(ROUTE_KEY, HOME, isRoute));
   const [theme, setTheme] = useState<ThemeChoice>(() => readTheme());
-  const [debug, setDebug] = useState<boolean>(() => readLocal(DEBUG_KEY, false, isBool));
+  const [showBrain, setShowBrain] = useState<boolean>(() => readShown('brain'));
+  const [showSteps, setShowSteps] = useState<boolean>(() => readShown('steps'));
   const [sheetOpen, setSheetOpen] = useState(false);
   // 从别处（资料页的一行、输入框的胶囊）点进设置时直接落在哪个分区；null 是回到上次停的那个。
   const [settingsAt, setSettingsAt] = useState<SettingsAt>(null);
@@ -79,7 +79,8 @@ export function useLayout({ boardRef, logRef, pinnedRef, composerRef }: {
   useEffect(() => { writeLocal(WORKSPACE_KEY, workspaceOpen); }, [workspaceOpen]);
   useEffect(() => { writeLocal(ROUTE_KEY, route); }, [route]);
   useEffect(() => { applyTheme(theme); writeTheme(theme); }, [theme]);
-  useEffect(() => { writeLocal(DEBUG_KEY, debug); }, [debug]);
+  useEffect(() => { writeShown('brain', showBrain); }, [showBrain]);
+  useEffect(() => { writeShown('steps', showSteps); }, [showSteps]);
   useEffect(() => { writeLocal(WIDTH_KEY, wsWidth); }, [wsWidth]);
   useEffect(() => { writeLocal(SIDE_KEY, sideOpen); }, [sideOpen]);
   useEffect(() => { writeLocal(SIDE_WIDTH_KEY, sideWidth); }, [sideWidth]);
@@ -98,7 +99,7 @@ export function useLayout({ boardRef, logRef, pinnedRef, composerRef }: {
   const sideToggle = narrow ? null : () => { setSideOpen(sideMode === 'peek'); setPeek(false); };
 
   return {
-    workspaceOpen, setWorkspaceOpen, route, setRoute, theme, setTheme, debug, setDebug,
+    workspaceOpen, setWorkspaceOpen, route, setRoute, theme, setTheme, showBrain, setShowBrain, showSteps, setShowSteps,
     sheetOpen, setSheetOpen, settingsAt, openSettingsAt, openSettings, newConv, setNewConv, newBot, setNewBot, bridge, setBridge,
     wsWidth, setWsWidth, setSideOpen, sideWidth, setSideWidth, peek, setPeek, peekSoon, peekCancel, sideMode, expandSide, sideToggle,
     searchAsk, askSearch: () => setSearchAsk(n => n + 1), backRef, commandRef,

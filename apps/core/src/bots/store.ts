@@ -6,10 +6,10 @@ import { newId } from '../ledger/ids.ts';
 import { insertConv } from '../conversations/store.ts';
 
 /** bot 连同它那条对话的 id；skills 已解开成数组，brain 三列合成一个，没挑是 null。 */
-export type Bot = { id: string; name: string; role: string; skills: string[]; mcp: string[]; worker: string | null; status: 'proposed' | 'live' | 'retired'; conv: string; brain: BotBrain | null; look: Look | null; /** 每天回头看一眼的开关。 */ pulse: boolean };
+export type Bot = { id: string; name: string; role: string; skills: string[]; mcp: string[]; worker: string | null; status: 'proposed' | 'live' | 'retired'; conv: string; brain: BotBrain | null; look: Look | null; /** 每天回头看一眼的开关。 */ pulse: boolean; /** 定下来的资料文件夹；null 是默认的，见 folder.ts。 */ folder: string | null };
 type Row = Omit<Bot, 'skills' | 'mcp' | 'brain' | 'look' | 'pulse'> & { skills: string; mcp: string; look: string | null; pulse: number; brain: string | null; brain_model: string | null; brain_effort: string | null };
 
-const COLUMNS = 'b.id, b.name, b.role, b.skills, b.mcp, b.worker, b.status, b.look, b.pulse, b.brain, b.model AS brain_model, b.effort AS brain_effort, c.id AS conv';
+const COLUMNS = 'b.id, b.name, b.role, b.skills, b.mcp, b.worker, b.status, b.look, b.pulse, b.folder, b.brain, b.model AS brain_model, b.effort AS brain_effort, c.id AS conv';
 const SELECT = `SELECT ${COLUMNS} FROM bots b JOIN conversations c ON c.bot_id = b.id AND c.kind = 'bot'`;
 const toBot = ({ brain, brain_model, brain_effort, ...r }: Row): Bot =>
   ({ ...r, skills: JSON.parse(r.skills) as string[], mcp: JSON.parse(r.mcp) as string[], look: r.look === null ? null : JSON.parse(r.look) as Look, pulse: r.pulse === 1, brain: brain === null ? null : { brain, model: brain_model, effort: brain_effort } });
@@ -100,9 +100,9 @@ export function unansweredBots(db: Database.Database, since: Date): string[] {
   return (db.prepare(`${SELECT} JOIN turns t ON t.id = 'turn-opener:' || b.id AND t.source = 'opener' AND t.status = 'replied'
     WHERE b.status = 'live' AND t.ended_at >= ? AND NOT EXISTS (SELECT 1 FROM inbound i WHERE i.conv = c.id AND i.source = 'chat') ORDER BY t.ended_at`).all(since.toISOString()) as Row[]).map((r) => r.name);
 }
-export function updateBot(db: Database.Database, id: string, p: { name?: string; role?: string; skills?: string[]; mcp?: string[]; worker?: string | null; brain?: BotBrain | null; look?: Look; pulse?: boolean }): void {
+export function updateBot(db: Database.Database, id: string, p: { name?: string; role?: string; skills?: string[]; mcp?: string[]; worker?: string | null; brain?: BotBrain | null; look?: Look | null; pulse?: boolean; folder?: string | null }): void {
   const brain = p.brain === undefined ? {} : { brain: p.brain?.brain ?? null, model: p.brain?.model ?? null, effort: p.brain?.effort ?? null };
-  const sets = Object.entries({ name: p.name, role: p.role, skills: p.skills && JSON.stringify(p.skills), mcp: p.mcp && JSON.stringify(p.mcp), worker: p.worker, look: p.look && JSON.stringify(p.look), pulse: p.pulse === undefined ? undefined : Number(p.pulse), ...brain }).filter(([, v]) => v !== undefined);
+  const sets = Object.entries({ name: p.name, role: p.role, skills: p.skills && JSON.stringify(p.skills), mcp: p.mcp && JSON.stringify(p.mcp), worker: p.worker, folder: p.folder, look: p.look && JSON.stringify(p.look), pulse: p.pulse === undefined ? undefined : Number(p.pulse), ...brain }).filter(([, v]) => v !== undefined);
   if (sets.length) db.prepare(`UPDATE bots SET ${sets.map(([k]) => `${k}=?`).join(',')} WHERE id=?`).run(...sets.map(([, v]) => v), id);
 }
 /** 谁学会的挂给谁：已经带着就不动。 */

@@ -63,11 +63,13 @@ OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 SOFTWARE.
 ```
 
-## Simple Icons 16.39.0
+## 连接器和模型提供方的图标
 
-- 引入方式：没装包，只抄了二十个图标的 path 数据到 `apps/core/src/agent/mcp-icons.ts`（连接器目录用）：notion、linear、atlassian、sentry、cloudflare、huggingface、stripe、intercom、google、gmail、googlecalendar、googledrive、googledocs、todoist、github、vercel、paypal、chinarailway、homeassistant、x。
-- 上游：<https://github.com/simple-icons/simple-icons>，图标数据许可 `CC0-1.0`。
-- 商标：各图标是对应公司的商标，CC0 只覆盖 SVG 数据，不授予商标权。这里只用来指明「连接到哪一家的服务」，不改形、不上别的颜色。哪家要求撤下，删掉 `mcp-icons.ts` 里那一行即可，界面会改画名字头一个字。
+看板上指明「连接到哪一家」「用的是哪一家的模型」用的标，都是对应公司的商标：下面的许可只覆盖图形数据，不授予商标权。不改形，不拿来当元自己的标。哪家要求撤下，删掉那个文件即可，界面会改画名字头一个字。都没装包，只抄了用到的那几个文件。
+
+- **gilbarbara/logos**（<https://github.com/gilbarbara/logos>，`CC0-1.0`），在 `apps/core/src/agent/logos/`：airtable、atlassian、brave、cloudflare、dropbox、expo、framer、github、gitlab、gmail、google、google-calendar、google-drive、huggingface、linear、monday、mslearn、neon、netlify、notion、paypal、planetscale、postman、sentry、supabase、vercel。
+- **Simple Icons 16.39.0**（<https://github.com/simple-icons/simple-icons>，`CC0-1.0`），在 `apps/core/src/agent/logos/`：excalidraw、google-docs、stripe（填了各家的品牌色）；在 `apps/core/src/agent/brain/icons/`：deepseek、minimax、moonshot、openrouter、qwen、xiaomi、zhipu。
+- **各家自己公开的图标**，在 `apps/core/src/agent/logos/`，缩到 128 像素：App Store 上的应用图标（12306、amap、calendly、canva、clickup、coingecko、dida365、didi、feishu、fireflies、flomo、gamma、granola、heygen、homeassistant、intercom、kiwi、miro、producthunt、raindrop、readwise、runway、square、tencent-docs、tencent-map、ticktick、todoist、trivago、variflight、wix、wordpress、x）和官网的站点图标（apify、aws-docs、brightdata、calcom、consensus、context7、deepwiki、exa、fal、firecrawl、posthog、prisma、replicate、tavily、webflow、zapier）。没有开源许可，只作指明来源用。
 
 ## Cua Driver
 

@@ -1,7 +1,7 @@
 /* eslint-disable @typescript-eslint/no-non-null-assertion -- 断言前已用 until/length 保证存在 */
 type Row = Record<string, any>; // eslint-disable-line @typescript-eslint/no-explicit-any
 import { createRequire } from 'node:module';
-import { cpSync, mkdtempSync, rmSync } from 'node:fs';
+import { cpSync, existsSync, mkdtempSync, readFileSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { setTimeout as delay } from 'node:timers/promises';
@@ -79,7 +79,7 @@ it('主人一句话建清单，叫醒轮判过且不出声，终点交付后只�
     }
     if (tools.some((t) => t.name === 'judge_step')) return { text: 'NO_REPLY' };
     if (user.includes('甲没问题')) return { text: '', toolCalls: [{ name: 'judge_step', arguments: { plan_id: planId(y), key: 'research_a', verdict: 'pass' } }] };
-    if (user.includes('ADHD')) return { text: '', toolCalls: [{ name: 'plan', arguments: THREE }] };
+    if (user.includes('帮我做个 ADHD')) return { text: '', toolCalls: [{ name: 'plan', arguments: THREE }] };
     if (user.includes('收下')) return { text: '', toolCalls: [{ name: 'accept_task', arguments: { asked: '收下' } }] };
     return { text: 'NO_REPLY' };
   });
@@ -135,13 +135,42 @@ it('叫醒轮能查、能加一步（写 reason）、判这一步；新加的步
   expect(q(y, "SELECT status FROM plans")[0]!.status).toBe('done');
 }, 150_000);
 
-it('叫醒轮只回 NO_REPLY 时步骤停在等判，主人下一句的那一轮权限全开，能判；叫醒轮中途崩了，重启后同一步只再叫醒一次', async () => {
+const wakes = (y: { dir: string }) => q(y, "SELECT s.key,i.body FROM inbound i JOIN plan_steps s ON s.ticket_id=i.ticket_id WHERE i.source='plan' ORDER BY i.rowid") as { key: string; body: string }[];
+const cards = (y: { dir: string }) => q(y, "SELECT kind,body,status FROM inbox_items WHERE id LIKE '%:unjudged:%' ORDER BY rowid").map((c) => ({ kind: c.kind as string, status: c.status as string, ...JSON.parse(c.body as string) as { type: string; key: string } }));
+const TWO = { title: '两步', steps: [{ key: 's1', title: '第一步', expect: '交 one.md', worker: 'claude-code' }, { key: 's2', title: '第二步', expect: '交 two.md', worker: 'claude-code', after: ['s1'] }] };
+
+it('叫醒轮没判：自动补叫一次；补叫时判过，清单自己走完，主人不用再说话', async () => {
+  const y = await startYuan(ctx, { scene: 'normal' });
+  let dodged = false;
+  install(y, ({ user, tools }) => {
+    if (tools.some((t) => t.name === 'plan')) return { text: '好。' };
+    if (tools.some((t) => t.name === 'judge_step')) return tools.some((t) => t.text.includes('总汇报')) ? { text: '两步都做完了。' } : { text: 'NO_REPLY' };
+    const wake = woken(y, user);
+    if (wake.length) {
+      if (!dodged) { dodged = true; return { text: 'NO_REPLY' }; }
+      return { text: '', toolCalls: wake.map((w) => ({ name: 'judge_step', arguments: { ...w, verdict: 'pass' } })) };
+    }
+    if (user.includes('两步')) return { text: '', toolCalls: [{ name: 'plan', arguments: TWO }] };
+    return { text: 'NO_REPLY' };
+  });
+  await y.say('做个两步的活');
+  await until('清单做完', () => q(y, "SELECT 1 FROM plans WHERE status='done'")[0], 120_000);
+  await until('总汇报说出口', async () => (await said(y)).length >= 2 || undefined, 30_000);
+  expect(wakes(y).map((w) => w.key)).toEqual(['s1', 's1', 's2']);
+  expect(wakes(y)[0]!.body).not.toMatch(/上次.*这一步没判/);
+  expect(wakes(y)[1]!.body).toMatch(/上次.*这一步没判/);
+  expect(cards(y)).toEqual([]);
+  expect(q(y, "SELECT COUNT(*) n FROM inbound WHERE source='chat'")[0]!.n).toBe(1);
+  expect((await said(y)).map((m) => m.text)).toEqual(['好。', '两步都做完了。']);
+}, 150_000);
+
+it('叫醒轮只回 NO_REPLY：补叫一次仍不判就出卡，主人下一句的那一轮权限全开，能判、卡收掉；叫醒轮中途崩了，重启后同一步只再叫醒一次', async () => {
   const saved = mkdtempSync(join(tmpdir(), 'yuan-plan-saved-'));
-  const two = { title: '两步', steps: [{ key: 's1', title: '第一步', expect: '交 one.md', worker: 'claude-code' }, { key: 's2', title: '第二步', expect: '交 two.md', worker: 'claude-code', after: ['s1'] }] };
   let wakeTurn = '';
   {
     const y = await startYuan(ctx, { scene: 'normal' });
     let ownerTools: string[] = [];
+    let hung = false;
     install(y, ({ user, tools, body }) => {
       if (tools.some((t) => t.name === 'plan')) return { text: '好。' };
       if (tools.some((t) => t.name === 'judge_step')) return { text: '第一步过了，第二步开工。' };
@@ -149,20 +178,27 @@ it('叫醒轮只回 NO_REPLY 时步骤停在等判，主人下一句的那一轮
         ownerTools = (body.tools ?? []).map((t) => t.function?.name ?? '');
         return { text: '', toolCalls: [{ name: 'judge_step', arguments: { plan_id: planId(y), key: 's1', verdict: 'pass' } }] };
       }
-      if (woken(y, user).length) return { text: 'NO_REPLY' };
-      if (user.includes('两步')) return { text: '', toolCalls: [{ name: 'plan', arguments: two }] };
+      const wake = woken(y, user);
+      // 第二步的叫醒轮一直不回话：留到关 core 时当作跑到一半。
+      if (wake.some((w) => w.key === 's2')) { hung = true; return { hang: true } as Move; }
+      if (wake.length) return { text: 'NO_REPLY' };
+      if (user.includes('两步')) return { text: '', toolCalls: [{ name: 'plan', arguments: TWO }] };
       return { text: 'NO_REPLY' };
     });
     await y.say('做个两步的活');
-    const wakeDone = (key: string) => q(y, "SELECT i.turn_id,t.status FROM inbound i JOIN turns t ON t.id=i.turn_id JOIN plan_steps s ON s.ticket_id=i.ticket_id WHERE i.source='plan' AND i.processed=1 AND s.key=? AND t.status!='running'", key)[0];
-    await until('s1 叫醒轮结束', () => wakeDone('s1'), 120_000);
-    await delay(1500);
+    await until('出卡', () => cards(y)[0], 120_000);
+    await delay(2500);
     expect(stepStatus(y)).toBe('s1=judging s2=pending');
+    expect(q(y, 'SELECT status FROM plans')[0]!.status).toBe('active');
+    expect(wakes(y).map((w) => w.key)).toEqual(['s1', 's1']);
+    expect(cards(y)).toEqual([expect.objectContaining({ kind: 'alert', type: 'plan_unjudged', key: 's1', status: 'open' })]);
     expect((await said(y)).map((m) => m.text)).toEqual(['好。']);
     await y.say('第一步我看过了');
-    const w2 = await until('s2 叫醒轮结束', () => wakeDone('s2'), 120_000);
-    wakeTurn = w2.turn_id;
+    await until('s2 叫醒轮开跑', () => hung || undefined, 120_000);
+    wakeTurn = q(y, "SELECT id FROM turns WHERE source='plan' AND status='running'")[0]!.id as string;
     expect(stepStatus(y)).toBe('s1=passed s2=judging');
+    await until('卡收掉', () => cards(y)[0]?.status === 'resolved' || undefined, 30_000);
+    expect(cards(y)).toHaveLength(1);
     expect(ownerTools).toEqual(expect.arrayContaining(['dispatch_task', 'bash', 'accept_task', 'cancel_plan', 'judge_step', 'plan']));
     await cleanups.pop()!(); // 先关 core，账本落盘后再拷
     cpSync(y.dir, saved, { recursive: true });
@@ -183,13 +219,15 @@ it('叫醒轮只回 NO_REPLY 时步骤停在等判，主人下一句的那一轮
     const db = new Database(join(dir, 'ledger.db'));
     // 叫醒轮跑到一半 core 崩了：轮还在 running，叫醒 inbound 已经 processed=1。
     db.prepare("UPDATE turns SET status='running',ended_at=NULL WHERE id=?").run(wakeTurn);
+    db.prepare("UPDATE inbound SET processed=1,turn_id=? WHERE source='plan' AND ticket_id=(SELECT ticket_id FROM plan_steps WHERE key='s2')").run(wakeTurn);
     db.close();
   } });
   await until('清单做完', () => q(y, "SELECT 1 FROM plans WHERE status='done'")[0], 60_000);
-  await delay(800);
+  await delay(2500);
   expect(seen).toEqual(['s2']);
   expect(stepStatus(y)).toBe('s1=passed s2=passed');
-  expect(q(y, "SELECT COUNT(*) n FROM inbound WHERE source='plan'")[0]!.n).toBe(2);
+  expect(wakes(y).map((w) => w.key)).toEqual(['s1', 's1', 's2']);
+  expect(cards(y).map((c) => c.status)).toEqual(['resolved']);
 }, 150_000);
 
 it('取消整张清单要主人原话：对不上被拒，对得上才停；看板确认也能停', async () => {
@@ -257,4 +295,61 @@ it('每一轮的上下文都带清单：一步一行，状态随进度变', asyn
   await until('甲判过', () => stepStatus(y).startsWith('research_a=passed') || undefined, 30_000);
   await y.say('再看看进展');
   await until('带到过了', () => lines.some((l) => l.includes('：过了')) || undefined, 30_000);
+}, 150_000);
+
+it('上一步是工人：下一步工人拿到的话里有它的要求和交来的话（含没做的），背景再长也不截', async () => {
+  const said = '甲做完了。没做：第二个网站打不开';
+  const y = await startYuan(ctx, { scene: `message:${said}` });
+  install(y, ({ user, tools }) => {
+    if (tools.length) return { text: '好' };
+    const wake = woken(y, user).filter((w) => w.key === 'a');
+    if (wake.length) return { text: '', toolCalls: wake.map((w) => ({ name: 'judge_step', arguments: { ...w, verdict: 'pass' } })) };
+    if (user.includes('做两步')) return { text: '', toolCalls: [{ name: 'plan', arguments: { title: '两步', steps: [
+      { key: 'a', title: '查网站', expect: '查两个网站', worker: 'claude-code' },
+      { key: 'b', title: '写结论', expect: '一份结论', worker: 'claude-code', context: '长'.repeat(8000), after: ['a'] },
+    ] } }] };
+    return { text: 'NO_REPLY' };
+  });
+  await y.say('做两步：先查再写');
+  const sent = () => readFileSync(y.workerLog, 'utf8').split('\n').find((l) => l.includes('session/prompt') && l.includes('任务目标') && l.includes('kind=\\"upstream\\"'));
+  await until('第二步开工', () => existsSync(y.workerLog) ? sent() : undefined, 90_000);
+  const prompt = sent() ?? '';
+  const section = /kind=\\"upstream\\">(.*?)<\/yuan_data>/.exec(prompt)?.[1] ?? '';
+  for (const s of ['【查网站】', '它当时要做的：查两个网站', said]) expect(section).toContain(s);
+}, 150_000);
+
+it.each([['「先做」那一轮', true], ['他让做的那一轮', false]])('两步清单写在%s：只有先做的那张，最后一步叫醒元时才带来历说明', async (_when, pulsed) => {
+  const y = await startYuan(ctx, { scene: 'normal' });
+  let picked = false;
+  const two = { text: '', toolCalls: [{ name: 'plan', arguments: { title: '周报', steps: [
+    { key: 'a', title: '汇总数据', expect: '一份数据', worker: 'claude-code' },
+    { key: 'b', title: '写草稿', expect: '一份草稿', worker: 'claude-code', after: ['a'] },
+  ] } }] };
+  install(y, ({ user, tools }) => {
+    if (tools.length) return { text: 'NO_REPLY' };
+    // 那一拍的判断：挑主人说过要做的那句。
+    const from = /\[([^\]\s]+)\][^\n]*周报弄一下/.exec(user)?.[1];
+    if (user.includes('owner_said') && from) {
+      if (picked) return { text: '{"do":null,"watch":[]}' };
+      picked = true;
+      return { text: JSON.stringify({ do: { title: '起草周报', from, todo: '汇总数据再写草稿' }, watch: [] }) };
+    }
+    const wake = woken(y, user);
+    if (wake.length) return { text: '', toolCalls: wake.map((w) => ({ name: 'judge_step', arguments: { ...w, verdict: 'pass' } })) };
+    if (user.includes('先做。下面这件事') || user.includes('分两步做')) return two;
+    return { text: 'NO_REPLY' };
+  });
+  const wakes = () => q(y, "SELECT body FROM inbound WHERE source='plan' ORDER BY rowid").map((r) => r.body as string);
+  if (pulsed) {
+    await y.say('周报弄一下');
+    await until('那句话处理完', () => q(y, "SELECT 1 FROM inbound WHERE source='chat' AND processed=1")[0]);
+    expect((await y.post('/api/pulse/run', {})).status).toBe(200);
+  } else await y.say('周报分两步做');
+  await until('两步都叫醒过元', () => wakes().length >= 2 || undefined, 90_000);
+  const [first, last] = wakes();
+  expect(first).toContain('步骤 a「汇总数据」');
+  expect(first).not.toContain('自己先做的');
+  expect(last).toContain('步骤 b「写草稿」');
+  if (pulsed) expect(last).toContain('自己先做的');
+  else expect(last).not.toContain('自己先做的');
 }, 150_000);

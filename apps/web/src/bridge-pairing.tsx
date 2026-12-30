@@ -110,7 +110,7 @@ export function Pairing({ target, contact, read, close, reload }: {
         <p>{target==='muse'?'先在 Muse 验证你的 Gmail，并连接 YUAN Muse Test。':'请用小 d 所属账号的 Gmail，并启动 YUAN 信箱隧道。'}</p>
         <label>助手专属邮箱<input type="email" autoComplete="off" value={address} placeholder={target==='muse'?'…@muse.ai':'…@dotmail.com'} onChange={e=>setAddress(e.target.value)}/></label>
         <label className="mail-auto"><input type="checkbox" checked={automatic} onChange={e=>setAutomatic(e.target.checked)}/>允许元自主派出任务，无需逐条确认</label>
-        <small>由 Gmail 发送一次验证邮件。配对后仅发送新消息及获准任务，邮件含单条消息的访问凭证。{target==='muse'?'正文经 banzi 中继暂存，最长一小时。':''}</small>
+        <small>由 Gmail 发送一次验证邮件。配对后仅发送新消息及获准任务，邮件含单条消息的访问凭证。{target==='muse'?'正文经首尔中继暂存，最长一小时。':''}</small>
         <button className="pair-primary" disabled={busy||!address.trim()} onClick={()=>void connectMail()}>发送验证邮件</button>
       </>}
       <details><summary>已有本机 MCP 客户端</summary>

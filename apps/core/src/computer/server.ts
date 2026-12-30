@@ -4,16 +4,22 @@
 // 用法：node server.ts <截图目录> <助手命令…>（助手命令在测试里可以是 node 跑一个假脚本）。
 import { randomInt, randomUUID } from 'node:crypto';
 import { spawn, spawnSync, type ChildProcess } from 'node:child_process';
-import { mkdirSync, readFileSync, unlinkSync } from 'node:fs';
-import { join } from 'node:path';
+import { existsSync, mkdirSync, readFileSync, statSync, unlinkSync } from 'node:fs';
+import { homedir } from 'node:os';
+import { basename, join, resolve } from 'node:path';
 import { McpServer } from '@modelcontextprotocol/sdk/server/mcp.js';
 import { StdioServerTransport } from '@modelcontextprotocol/sdk/server/stdio.js';
 import { z } from 'zod';
+import { ROUTE } from '../agent/device-notes.ts';
 import { EFFECT_ABOUT, EFFECTS } from '../agent/mcp-gate.ts';
+import { sizeText } from '../channels/approval-text.ts';
+import { uploadFiles } from '../workers/access.ts';
 
 const [shots, command, ...prefix] = process.argv.slice(2);
 if (!shots || !command) throw new Error('用法：server.ts <截图目录> <助手命令…>');
 mkdirSync(shots, { recursive: true });
+// 截图目录固定是 <数据目录>/run/computer。
+const dataDir = resolve(shots, '../..');
 
 // _meta 给 core 看：这次停在哪扇窗、哪个网址，闸门照它判。
 type Reply = { content: ({ type: 'text'; text: string } | { type: 'image'; data: string; mimeType: string })[]; isError?: boolean; _meta?: { window: number; page: string } };
@@ -22,7 +28,11 @@ function run(args: string[], done: (out: string) => Reply = (out) => ({ content:
   invalidate();
   const r = spawnSync(command as string, [...prefix, ...args], { encoding: 'utf8', timeout: 30_000 });
   if (r.status !== 0) return failure(r.status === null ? 'unknown' : 'rejected', r.stderr?.trim() || '助手没有回应');
-  try { return done(r.stdout.trim()); }
+  try {
+    const out = r.stdout.trim();
+    if (out.startsWith('{') && JSON.parse(out).status === 'file_panel') return panelOpen(args[1] as string);
+    return done(out);
+  }
   catch (error) {
     if (!(error instanceof SyntaxError)) throw error;
     return failure('unknown', '助手回复无法确认，禁止重放');
@@ -71,6 +81,13 @@ function failure(status: 'blocked' | 'unknown' | 'rejected', reason: string) {
   if (status === 'unknown') uncertain = true;
   return text(JSON.stringify({ status, reason, retry: false }), true);
 }
+// 系统的文件选择框是另一扇窗，点它、按键都会落错地方：停下，让主人自己选。不算出错，免得它换个法子接着点。
+const panels = new Set<string>();
+function panelOpen(app: string): Reply {
+  panels.add(app); uncertain = false;
+  return text(JSON.stringify({ status: 'needs_owner', reason: 'file_panel', app, files: [],
+    next: '系统的文件选择框开着，别再点、别按键。用 hand_over_files 带上文件的绝对路径，交给主人选；要不要传、传哪个还不确定，就先问主人', retry: false }));
+}
 const stale = () => failure('blocked', '这份引用过期了，先 ui_tree');
 
 function tree(app: string, under?: Node, expected = ''): Reply {
@@ -81,7 +98,7 @@ function tree(app: string, under?: Node, expected = ''): Reply {
     if (!under && nodes.length === 0) return failure('blocked', '这个应用现在没有窗口在当前桌面上，先 open_app 把它打开再 ui_tree；还是没有就是在别的桌面，问主人要不要切过去（open_app 带 front）');
     if (!nodes.some((n) => n.act)) return failure('blocked', '读不到这个应用的界面元素，改用 screenshot 看图、click 按坐标点');
     if (!target) return failure('blocked', '无法确认窗口');
-    uncertain = false; seen = 'tree'; used(app, window);
+    uncertain = false; panels.delete(app); seen = 'tree'; used(app, window);
     snap += 1;
     const shown = nodes.slice(0, LINES);
     latest = { app, target, refs: new Map(shown.map((n) => [`s${snap}:${n.ref}`, n])) };
@@ -102,7 +119,7 @@ function shoot(app: string, head: object = {}): Reply {
     const data = readFileSync(file).toString('base64');
     unlinkSync(file);
     shot = { app, id, target, origin };
-    uncertain = false; seen = 'shot'; used(app, window); watch(window);
+    uncertain = false; panels.delete(app); seen = 'shot'; used(app, window); watch(window);
     return { content: [{ type: 'text', text: JSON.stringify({ ...head, shot: id, size, target, ...(page && { page }) }) }, { type: 'image', data, mimeType: 'image/png' }], _meta: { window, page } };
   });
 }
@@ -127,7 +144,7 @@ function action(args: string[], after?: (head: object) => Reply): Reply {
 }
 const withTree = (app: string, target?: string) => (head: object): Reply => {
   const next = tree(app, undefined, target);
-  return next.isError ? next : { ...next, ...text(`${JSON.stringify(head)}\n${next.content.map((c) => (c.type === 'text' ? c.text : '')).join('')}`) };
+  return next.isError || panels.has(app) ? next : { ...next, ...text(`${JSON.stringify(head)}\n${next.content.map((c) => (c.type === 'text' ? c.text : '')).join('')}`) };
 };
 
 async function act(a: { app: string; ref: string }, verb: string, extra: string[]) {
@@ -156,7 +173,7 @@ server.registerTool('list_browsers', { description: '主人自己的浏览器有
   + '主人点名了浏览器（「我的 Chrome」「Safari 里」「ego」）或者指着他开着的页面（「我现在这个网页」就是 recent 那个）时用它找准是哪个、哪扇窗，再用 ui_tree 带 app 和 window 操作，用的是主人自己的登录；没点名的上网用 browser_ 开头那些',
   inputSchema: { app: app.optional() }, annotations: { readOnlyHint: true } }, (a) =>
   run(['browsers', ...(a.app ? [a.app] : [])], (out) => (a.app && out === '[]' ? failure('rejected', '它不是浏览器，或者没装') : text((JSON.parse(out) as object[]).map((b) => JSON.stringify(b)).join('\n')))));
-server.registerTool('open_url', { description: '在主人点名的浏览器里打开一个网址：在后台用你自己的一扇窗，再开别的网址也是在这扇里换，不动他正在看的窗口和标签页，做完带回页面界面；之后对这个 app 的操作都落在这扇窗里', inputSchema: { app, url: z.url({ protocol: /^https?$/ }) } }, (a) => {
+server.registerTool('open_url', { description: '在主人点名的浏览器里打开一个网址：在后台用你自己的一扇窗，再开别的网址也是在这扇里换，不动他正在看的窗口和标签页，做完带回页面界面；之后对这个 app 的操作都落在这扇窗里。' + ROUTE, inputSchema: { app, url: z.url({ protocol: /^https?$/ }) } }, (a) => {
   chosen.delete(a.app);
   return action(['open', a.app, a.url, ownOf(a.app)], (head) => {
     const { window } = head as { window: number };
@@ -194,6 +211,24 @@ server.registerTool('type_text', { description: '往这扇窗口里有光标的�
   deliver(a, 'type', [a.text]));
 server.registerTool('key', { description: '在这扇窗口里按一个键或组合键：字母、数字、键盘上的符号（* + ? 这类直接写，不用加 shift）、return tab space delete escape up down left right home end pageup pagedown；组合键用 + 连，如 cmd+a、cmd+shift+z、cmd++', inputSchema: { app, ...bound, combo: z.string().min(1), effect } }, (a) =>
   deliver(a, 'key', [a.combo]));
+server.registerTool('hand_over_files', { description: '要往网页或应用里传文件，而弹出了系统的文件选择框、或网页只收拖拽时用：核实这几个文件能传，再给你一句话转告主人，由他自己选或拖进去。不点任何东西。你自己的浏览器（browser_ 开头的）不用它，用 browser_file_upload',
+  inputSchema: { app, paths: z.array(z.string().min(1)).min(1).describe('文件的绝对路径') }, annotations: { readOnlyHint: true } }, (a) => {
+  // 工人的工作目录在数据目录里，他做出来的文件要能交。
+  const trees = join(dataDir, 'worktrees');
+  const real = uploadFiles(a.paths, { home: homedir(), dataDir, cwd: existsSync(trees) ? trees : null });
+  if (typeof real === 'string') return text(JSON.stringify({ status: 'rejected', reason: real, retry: false }), true);
+  const files = real.map((path) => { const { size } = statSync(path); return { path, name: basename(path), bytes: size, size: sizeText(size) }; });
+  const quick = (...args: string[]) => spawnSync(command as string, [...prefix, ...args], { encoding: 'utf8', timeout: 5_000 }).stdout?.trim() ?? '';
+  const name = quick('name', a.app) || a.app;
+  const list = files.map((f) => `${f.path}（${f.size}）`).join('、');
+  const these = files.length > 1 ? `这 ${files.length} 个文件` : '这个文件';
+  // 选择框可能弹得慢，闸门先看见了、这里还不知道：现问一次。带坐标的 probe 不动焦点。
+  const panel = panels.has(a.app) || quick('probe', a.app, windowOf(a.app), '0', '0').includes('"panel"');
+  const ask = panel ? `请在 ${name} 弹出的文件选择框里选${these}：${list}。可以把文件拖进选择框，或按 ⌘⇧G 粘贴路径，再点「打开」。好了告诉我。`
+    : `请把${these}拖进 ${name} 里的上传区，弹出了文件选择框就在框里选：${list}。好了告诉我。`;
+  return text(JSON.stringify({ status: 'needs_owner', reason: panel ? 'file_panel' : 'drop_zone', app: a.app, files, ask,
+    next: '主人看不到这个返回：先在回话里把 ask 整句写出来，文件的完整路径不能省，再结束这一轮，别再点。工人就在消息最后单独一行写 YUAN_QUESTION: 加 ask。主人说好了，先 ui_tree 或 screenshot 看到文件名，再从这一步接着做', retry: false }));
+});
 // 光标那个子进程会把这里吊着不退：core 没了就跟着退。
 process.stdin.on('close', () => process.exit(0));
 await server.connect(new StdioServerTransport());

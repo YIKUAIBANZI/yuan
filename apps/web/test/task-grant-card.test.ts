@@ -20,3 +20,9 @@ it('浏览器的申请卡：网站和要上传的文件各占一行，一次性�
   const out = html(item({ scope: 'once', grant: { can: 'tool', tool: 'browser', site: 'kaggle.com', files: ['/x/a.csv'] }, targets: ['kaggle.com', '/x/a.csv'], text: '' }));
   expect(rows(out).slice(1, 4)).toEqual([['要做什么', '用浏览器打开一个网站，上传指定文件'], ['目标', 'kaggle.com\n/x/a.csv'], ['有效期', '仅本单一次']]);
 });
+
+it('借登录的申请卡：要做什么、借谁的、理由，拒绝和批准两个钮', () => {
+  const out = html(item({ grant: { can: 'login', app: 'claude' }, targets: ['Claude Code'], text: '' }));
+  expect(rows(out).slice(1, 4)).toEqual([['要做什么', '在命令里用你的登录'], ['目标', 'Claude Code'], ['有效期', '本单全程']]);
+  expect([...out.matchAll(/<button[^>]*>(.*?)<\/button>/g)].map((m) => m[1])).toEqual(['拒绝', '批准']);
+});

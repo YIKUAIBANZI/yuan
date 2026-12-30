@@ -27,10 +27,14 @@ export function syncImprovePrompt(ledger: Ledger): void {
 /** 主人对一件事不满意的信号。 */
 export const CORRECTED = ['reject', 'correct', 'restate', 'reopen', 'edit'] as const;
 
-export function correctionsAfter(ledger: Ledger, episodeId: string | null, at: string): { signal: string; detail: string | null }[] {
+/** 上一次看到哪。编号和时间有一样更新就算没看过：口味那一步补记的纠正，时间是他说话那一刻，会早于上次；改写批注是删了重记，编号可能和原来的一样。 */
+export type Seen = { id: number; at: string };
+const NOTHING_SEEN: Seen = { id: 0, at: '' };
+
+export function correctionsAfter(ledger: Ledger, episodeId: string | null, at: string, seen = NOTHING_SEEN): { signal: string; detail: string | null }[] {
   if (!episodeId) return [];
-  return ledger.db.prepare(`SELECT signal, detail FROM feedback WHERE episode_id=? AND at>? AND signal IN (${CORRECTED.map(() => '?').join(',')}) ORDER BY id`)
-    .all(episodeId, at, ...CORRECTED) as { signal: string; detail: string | null }[];
+  return ledger.db.prepare(`SELECT signal, detail FROM feedback WHERE episode_id=? AND at>? AND (id>? OR at>?) AND signal IN (${CORRECTED.map(() => '?').join(',')}) ORDER BY id`)
+    .all(episodeId, at, seen.id, seen.at, ...CORRECTED) as { signal: string; detail: string | null }[];
 }
 
 export const clip = (text: string, n: number) => [...text].slice(0, n).join('');
@@ -41,13 +45,15 @@ export function ownerWords(ledger: Ledger, episodeId: string, n: number, after =
   return clip(redact(rows.map((r, i) => rows.length > 1 ? `\n第 ${i + 1} 句：${r.body}` : r.body).join('')).text, n);
 }
 
+/** correct 带的是主人的原话：活动日志里写的「哪里不对」，或口味那一步摘的那句。 */
+const notesIn = (signals: { signal: string; detail: string | null }[]) => signals.flatMap((s) => s.signal === 'correct' && s.detail ? [redact(s.detail).text] : []);
+
 export type Target = { name: string; mine: boolean; path: string; cases: { episode: string; at: string }[] };
 
 const OWNER_CHARS = 2000;
-const MAX_PER_NIGHT = 3;
 
-/** 现在这一版上线后用过、用完主人不满意的技能，各带那几件事里第一次出问题的那次使用。只看 since 之后的不满意：看过没改的不再看。用完之后他一句话没说的（只点了 👎）不算：不知道哪里不对，改就是猜。 */
-export function findTargets(ledger: Ledger, dataDir: string, since: string): Target[] {
+/** 现在这一版上线后用过、用完主人不满意的技能，各带那几件事里第一次出问题的那次使用。只看上次之后的信号：看过没改的不再看。用完之后他一句话没说、也没写批注的（只点了 👎）不算：不知道哪里不对，改就是猜。 */
+export function findTargets(ledger: Ledger, dataDir: string, seen = NOTHING_SEEN): Target[] {
   const liveAt = ledger.db.prepare("SELECT created_at FROM versions WHERE artifact=? AND state='live'");
   const usesOf = ledger.db.prepare("SELECT turn_id, at FROM skill_events WHERE name=? AND kind='used' AND at>? ORDER BY at, rowid");
   return listSkills(dataDir).filter((s) => !s.builtin).flatMap((s) => {
@@ -55,7 +61,8 @@ export function findTargets(ledger: Ledger, dataDir: string, since: string): Tar
     const bad = new Map<string, string>();
     for (const u of from === undefined ? [] : usesOf.all(s.name, from) as { turn_id: string | null; at: string }[]) {
       const ep = turnEpisode(ledger, u.turn_id);
-      if (ep && !bad.has(ep) && correctionsAfter(ledger, ep, u.at > since ? u.at : since).length && ownerWords(ledger, ep, 1, u.at)) bad.set(ep, u.at);
+      const signals = correctionsAfter(ledger, ep, u.at, seen);
+      if (ep && !bad.has(ep) && signals.length && (notesIn(signals).length || ownerWords(ledger, ep, 1, u.at))) bad.set(ep, u.at);
     }
     return bad.size ? [{ name: s.name, mine: s.author === 'yuan', path: s.path, cases: [...bad].map(([episode, at]) => ({ episode, at })) }] : [];
   });
@@ -66,8 +73,10 @@ async function improve(ctx: DreamContext, target: Target): Promise<string | unde
   const artifact = `skill:${target.name}` as const;
   const current = readFileSync(join(target.path, 'SKILL.md'), 'utf8');
   const cases = target.cases.map(({ episode, at }) => {
-    const signals = correctionsAfter(ledger, episode, at).map((f) => `${f.signal}${f.detail ? `：${redact(f.detail).text}` : ''}`);
-    return [episode, `主人在这件事里说的：${ownerWords(ledger, episode, OWNER_CHARS)}`, `其中照技能做完之后说的：${ownerWords(ledger, episode, OWNER_CHARS, at)}`, `信号：${signals.join('；')}`].join('\n');
+    const rows = correctionsAfter(ledger, episode, at);
+    const signals = rows.map((f) => `${f.signal}${f.detail ? `：${redact(f.detail).text}` : ''}`);
+    const said = [ownerWords(ledger, episode, OWNER_CHARS, at), ...notesIn(rows)].filter(Boolean).join('\n');
+    return [episode, `主人在这件事里说的：${ownerWords(ledger, episode, OWNER_CHARS)}`, `其中照技能做完之后说的：${said}`, `信号：${signals.join('；')}`].join('\n');
   });
   const prompt = [livePrompt(ledger, 'prompt:improve'), dataBlock('skill', current), dataBlock('cases', cases.join('\n\n'))].join('\n\n');
   const schema = z.union([z.object({ skip: z.literal(true) }), z.object({ diagnosis: z.string().trim().min(1), body: z.string().trim().min(1).max(6000) })]);
@@ -75,7 +84,9 @@ async function improve(ctx: DreamContext, target: Target): Promise<string | unde
   if ('skip' in value) return undefined;
 
   const front = FRONT.exec(current)?.[0] ?? '';
-  const reviewed = await reviewSkill(ctx, value.body, skillEvidence(ledger, { episodes: target.cases.map((c) => c.episode) }), current.slice(front.length));
+  const evidence = skillEvidence(ledger, { episodes: target.cases.map((c) => c.episode) });
+  const notes = target.cases.flatMap(({ episode, at }) => notesIn(correctionsAfter(ledger, episode, at)));
+  const reviewed = await reviewSkill(ctx, value.body, { ...evidence, owner: [evidence.owner, ...notes].join('\n') }, current.slice(front.length));
   const body = `${front}${front && !front.endsWith('\n') ? '\n' : ''}${reviewed.body.trimEnd()}\n`;
   if (!reviewed.ok || body.trimEnd() === current.trimEnd()) return undefined;
   const diagnosis = clip(value.diagnosis.replace(/\s*\n\s*/g, ' '), 120);
@@ -88,11 +99,14 @@ async function improve(ctx: DreamContext, target: Target): Promise<string | unde
 
 export const improveJob: DreamJobFn = async (ctx) => {
   const open = ctx.ledger.db.prepare("SELECT 1 FROM learned WHERE kind='skill_revise' AND artifact=? AND settled_at IS NULL");
-  const targets = findTargets(ctx.ledger, ctx.dataDir, lastRun(ctx.ledger, 'improve')?.started_at ?? '').filter((t) => !open.get(`skill:${t.name}`));
+  const toSeq = (ctx.ledger.db.prepare('SELECT COALESCE(MAX(id), 0) AS n FROM feedback').get() as { n: number }).n;
+  const last = lastRun(ctx.ledger, 'improve');
+  const seen = last && last.to_seq !== null ? { id: last.to_seq, at: last.started_at } : NOTHING_SEEN;
+  const targets = findTargets(ctx.ledger, ctx.dataDir, seen).filter((t) => !open.get(`skill:${t.name}`));
   const lines: string[] = [];
-  for (const target of targets.slice(0, MAX_PER_NIGHT)) {
+  for (const target of targets) {
     const line = await improve(ctx, target);
     if (line) lines.push(line);
   }
-  return { status: lines.length ? 'ok' : 'noop', changes: lines.length, lines };
+  return { status: lines.length ? 'ok' : 'noop', changes: lines.length, lines, toSeq };
 };

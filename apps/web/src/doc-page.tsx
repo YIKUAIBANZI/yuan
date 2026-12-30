@@ -4,6 +4,7 @@ import type { ReactNode, RefObject } from 'react';
 import type { Active, DocMode } from './doc-edit.ts';
 import type { DocCommand, DocHandle } from './doc-view.tsx';
 import { Icon } from './icon.tsx';
+import { ThreadBody } from './thread-body.tsx';
 import { useZoom } from './use-zoom.ts';
 
 const NONE: Active = { strong: false, em: false, level: 0, ul: false, ol: false };
@@ -56,6 +57,6 @@ export function DocPage({ title, className = '', attrs, backLabel, onBack, mode,
       {tail}
       <button type="button" className="icon-btn" aria-label={big ? '缩小' : '放大'} title={big ? '缩小' : '放大'} onClick={() => setBig(b => !b)}><Icon name={big ? 'shrink' : 'expand'} /></button>
     </header>
-    <div className="thread-body">{children}</div>
+    <ThreadBody>{children}</ThreadBody>
   </section>;
 }

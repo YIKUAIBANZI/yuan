@@ -108,12 +108,9 @@ it('任务页 ⋯ 里的通知方式：三个选项用共享值，当前的打�
 function visibleLabel(value: unknown): string {
   if (Array.isArray(value)) return value.map(visibleLabel).join('');
   if (!value || typeof value !== 'object' || !('props' in value)) return typeof value === 'string' ? value : '';
-  const e = value as Element;
-  if (isRaw(e)) return '原始详情';
-  return visibleLabel(e.props.children);
+  return visibleLabel((value as Element).props.children);
 }
-const isRaw = (e: Element) => e.type === 'details' && label(nodes(e.props.children).find(n => n.type === 'summary')) === '原始详情';
-it.each(['approval', 'alert', 'question', 'quota'] as const)('132 %s 卡首行任务名，票号/worktree/JSON仅在原始详情', async kind => {
+it.each(['approval', 'alert', 'question', 'quota'] as const)('132 %s 卡首行任务名，卡面上没有票号、worktree 和 JSON', async kind => {
   const { InboxCard } = await import('../src/task-thread.tsx');
   const ticket = 'tkt-test-private'; const path = `/tmp/worktrees/${ticket}`;
   const item: InboxItem = { id: 'i', kind: kind === 'quota' ? 'alert' : kind, ref_id: ticket,
@@ -122,33 +119,27 @@ it.each(['approval', 'alert', 'question', 'quota'] as const)('132 %s 卡首行�
     ...(kind === 'quota' && { quota: { workers: [] } }),
     ...(kind === 'approval' && { approval: { id: 'a', ticket_id: ticket, action: 'worker_permission', status: 'pending', decided_at: null, detail: { action: 'push', attempted: false, request: { toolCall: { rawInput: { command: `git -C ${path} push` } } } } } }),
   };
-  // 原始详情只在设置里开了调试时出现。
-  expect(nodes(InboxCard({ item, read, changed: vi.fn() })).some(isRaw)).toBe(false);
-  const tree = InboxCard({ item, read, changed: vi.fn(), debug: true });
+  const tree = InboxCard({ item, read, changed: vi.fn() });
   expect(label(nodes(tree).find(e => e.type === 'p'))).toMatch(kind === 'approval' ? /^请求推送/ : kind === 'question' ? /^保留旧 API/ : /^修改加法测试/); // 提问卡首行就是问题本身
   const visible = visibleLabel(tree);
   expect(visible).not.toContain('tkt-'); expect(visible).not.toContain(path); expect(visible).not.toContain('new_commit');
-  const raw = nodes(tree).find(isRaw);
-  expect(raw).toBeDefined(); expect(label(raw)).toContain(ticket); expect(label(raw)).toContain(path);
 });
-it('132 任务卡首行任务名，技术字段保留在原始详情', async () => {
+it('132 任务卡首行任务名，卡面上没有票号', async () => {
   const { TaskStrip } = await import('../src/task-thread.tsx');
   const task: TaskView = { id: 'tkt-private', rev: 1, report_mode: 'phase', title: '修改加法测试', assignment_ids: [], worker: 'fake', branch: 'yuan/test-add', baseline: 'a'.repeat(40), status: 'running', ticket_status: 'running', outcome: null, accepted_at: null, branch_discarded_at: null, steers: [], delegations: [], events: [], wording: { recorded: '任务已记下', delivered: null, confirmed: null } };
   const events = [{ id: 1, assignment_id: 'a', kind: 'tool_call', payload: JSON.stringify({ title: `git -C /tmp/worktrees/${task.id} status` }), at: '' }];
-  expect(nodes(TaskStrip({ task, events, read, changed: vi.fn(), ops: fakeOps() })).some(isRaw)).toBe(false);
-  const tree = TaskStrip({ task, events, read, changed: vi.fn(), debug: true, ops: fakeOps() });
+  const tree = TaskStrip({ task, events, read, changed: vi.fn(), ops: fakeOps() });
   expect(label(nodes(tree).find(e => e.type === 'h2'))).toMatch(/^修改加法测试/);
   expect(visibleLabel(tree)).not.toContain('tkt-');
-  const raw = nodes(tree).find(isRaw);
-  expect(raw).toBeDefined(); expect(label(raw)).toContain(task.id); expect(label(raw)).toContain(task.baseline);
 });
 it.each([
   ['任务分发失败，已尝试 5 次', '任务分发失败，已尝试 5 次'],
-  [[{ name: 'refs/heads/main', before: 'a', after: 'b' }], '仓库里有本任务以外的变化：refs/heads/main'],
+  [[{ name: 'refs/heads/main', before: 'a', after: 'b' }], '任务期间仓库里改动了 main 分支，查不出是谁动的'],
 ])('132 告警正文留在卡面：%s', async (body, expected) => {
   const { InboxCard } = await import('../src/task-thread.tsx');
   const item: InboxItem = { id: 'i', kind: 'alert', ref_id: 'tkt-x', body, status: 'open', created_at: '', context: { task_title: '修改加法测试', worker: 'fake', worktree: null, branch: null } };
-  expect(visibleLabel(InboxCard({ item, read, changed: vi.fn() }))).toContain(expected);
+  const visible = visibleLabel(InboxCard({ item, read, changed: vi.fn() }));
+  expect(visible).toContain(expected); expect(visible).not.toContain('refs/');
 });
 
 it('WaitingCard 支持切换下一件与暂时收起，避免单张卡队头阻塞；已结束票只剩旧恢复卡不回退待你确认', async () => {
@@ -162,18 +153,19 @@ it('WaitingCard 支持切换下一件与暂时收起，避免单张卡队头阻�
   expect(groupOf(endedTask, [a])).toBe('ended');
 
   // WaitingCard 两张卡时显示「下一件 1/2」和「暂时收起」
-  const tree = WaitingCard({ items: [a, b], read, changed: vi.fn(), debug: false, onMore: vi.fn() });
+  const tree = WaitingCard({ items: [a, b], read, changed: vi.fn(), onMore: vi.fn() });
   const btns = nodes(tree).filter(e => e.type === 'button');
   expect(btns.some(e => label(e) === '下一件')).toBe(true);
   expect(btns.some(e => e.props['aria-label'] === '暂时收起')).toBe(true);
 });
 
 it('输入框上方按右栏的数说还有几件；右栏正列着时只留第一件，不数也不给下一件', async () => {
-  const { WaitingCard, byUrgency } = await import('../src/waiting-card.tsx');
+  const { WaitingCard } = await import('../src/waiting-card.tsx');
+  const { byUrgency } = await import('../src/waiting.ts');
   const item = (id: string, kind: InboxItem['kind'], at: string): InboxItem => ({ id, kind, ref_id: null, body: { text: id, question: id }, status: 'open', created_at: at });
   const items = byUrgency([item('提醒', 'alert', '1'), item('问', 'question', '2'), item('批', 'approval', '4'), item('批早', 'approval', '3')]);
   expect(items.map(i => i.id)).toEqual(['批早', '批', '问', '提醒']);
-  const words = (listed: boolean) => { hooks.values = []; hooks.cursor = 0; return nodes(WaitingCard({ items, total: 7, listed, read, changed: vi.fn(), debug: false, onMore: vi.fn() })).filter(e => e.type === 'button').map(label); };
+  const words = (listed: boolean) => { hooks.values = []; hooks.cursor = 0; return nodes(WaitingCard({ items, total: 7, listed, read, changed: vi.fn(), onMore: vi.fn() })).filter(e => e.type === 'button').map(label); };
   expect(words(false)).toEqual(expect.arrayContaining(['下一件', '还有 6 件']));
   expect(words(true).filter(w => /下一件|还有/.test(w))).toEqual([]);
 });
@@ -183,7 +175,7 @@ it('等你卡暂时收起：刷新重建仍收着；同 id 内容更新重新出
   vi.stubGlobal('localStorage',{getItem:(k:string)=>data.get(k)??null,setItem:(k:string,v:string)=>data.set(k,v)});
   try {
     const item:InboxItem={id:'fold-test',kind:'alert',ref_id:null,body:{title:'旧内容'},status:'open',created_at:'2026-12-13'};
-    const render=(next=item)=>{hooks.cursor=0;return WaitingCard({items:[next],read,changed:vi.fn(),debug:false,onMore:vi.fn()});};
+    const render=(next=item)=>{hooks.cursor=0;return WaitingCard({items:[next],read,changed:vi.fn(),onMore:vi.fn()});};
     const dismiss=nodes(render()).find(e=>e.props['aria-label']==='暂时收起');await dismiss?.props.onClick?.();
     hooks.values=[];expect(label(render())).toContain('还有 1 件待处理');
     hooks.values=[];expect(nodes(render({...item,body:{title:'新内容'}})).some(e=>e.props['aria-label']==='暂时收起')).toBe(true);

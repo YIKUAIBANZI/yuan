@@ -65,6 +65,14 @@ const arcGroup = (page: Page, label: string) => arc(page).locator(`section.set-g
 const arcSearch = (page: Page) => arc(page).getByRole('searchbox', { name: '搜索归档' });
 const arcTabs = (page: Page) => arc(page).getByRole('group', { name: '归档', exact: true });
 const arcEmpty = (page: Page) => arc(page).getByRole('status').filter({ hasText: '暂无归档' });
+/** 打开设置，等「有没有归档」问到了再看左边那一栏。 */
+async function openWithoutArchive(page: Page) {
+  const asked = page.waitForResponse('**/api/archive');
+  await openSettings(page, 'general');
+  await asked;
+  await expect(page.locator('#settings .settings-tab', { hasText: /^渠道$/ })).toBeVisible();
+  await expect(page.locator('#settings .settings-tab', { hasText: /^归档$/ })).toHaveCount(0);
+}
 
 async function shot(page: Page, name: string) {
   mkdirSync(SHOTS, { recursive: true });
@@ -79,13 +87,9 @@ async function shot(page: Page, name: string) {
 
 test.use({ viewport: { width: 1440, height: 900 }, colorScheme: 'light' });
 
-test('什么都没归档：设置 → 归档只有「暂无归档」，没有搜索框', async ({ page, yuan }) => {
+test('什么都没归档：设置左边没有「归档」', async ({ page, yuan }) => {
   await yuan.open(page);
-  await openSettings(page, 'archive');
-  await expect(arcEmpty(page)).toBeVisible();
-  await expect(arcSearch(page)).toHaveCount(0);
-  await expect(arcRows(page)).toHaveCount(0);
-  await expect(arc(page).getByRole('button', { name: '关闭' })).toHaveCount(1);
+  await openWithoutArchive(page);
 });
 
 test('旁聊归档后在归档页：名字是那句话，下面是元，有时间，只有一类没有分段；恢复后左栏那条回来', async ({ page, yuan }) => {
@@ -114,14 +118,12 @@ test('旁聊归档后在归档页：名字是那句话，下面是元，有时�
   await expect(rowOf(page, '这是一个值得归档的想法')).toBeVisible();
 });
 
-test('一句没说过的空旁聊（切走就被收掉）不出现在归档页', async ({ page, yuan }) => {
+test('一句没说过的空旁聊（切走就被收掉）不算归档：设置里还是没有「归档」', async ({ page, yuan }) => {
   await yuan.open(page);
   await newSide(page);
   await yuanRow(page).click();
   await expect(subRows(page)).toHaveCount(0);
-  await openSettings(page, 'archive');
-  await expect(arcEmpty(page)).toBeVisible();
-  await expect(arcRows(page)).toHaveCount(0);
+  await openWithoutArchive(page);
 });
 
 test.describe('直连对话', () => {
@@ -253,14 +255,9 @@ test('归档页没有删除按钮，也没有点不动的按钮', async ({ page,
 test.describe('截图', () => {
   test.use({ workerScene: 'message:这是 fake agent 的回复。' });
 
-  test('日夜截图：全部、选一类、搜索命中、预览头归档钮、暂无归档', async ({ page, yuan }) => {
+  test('日夜截图：全部、选一类、搜索命中、预览头归档钮', async ({ page, yuan }) => {
     const task = seedFiles(yuan);
     await yuan.open(page);
-    await openSettings(page, 'archive');
-    await expect(arcEmpty(page)).toBeVisible();
-    await shot(page, '06-暂无归档');
-    await closeSettings(page);
-
     // 预览头上的归档钮。
     await openSpace(page, task);
     await spaceRow(page, 'out-weekly').click();

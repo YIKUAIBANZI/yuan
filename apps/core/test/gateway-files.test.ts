@@ -23,7 +23,7 @@ afterEach(async () => {
   for (const d of dirs.splice(0)) rmSync(d, { recursive: true, force: true });
 });
 
-const manager = { binding: () => ({ owner_id: 'owner', chat_id: 'chat-1', context_token: null }) } as unknown as ChannelManager;
+const manager = { binding: () => ({ owner_id: 'owner', chat_id: 'chat-1', context_token: null }), refresh: () => {} } as unknown as ChannelManager;
 const photo = (name = '图.png') => { const dir = mkdtempSync(join(tmpdir(), 'yuan-gw-files-')); dirs.push(dir); const path = join(dir, name); writeFileSync(path, 'png-bytes'); return path; };
 const incoming = (text: string, files: string[]): Incoming => ({ channel: 'telegram', platformMsgId: `m-${Math.random()}`, sender: 'owner', senderLabel: 'ow…er', chatId: 'chat-1', text, files });
 

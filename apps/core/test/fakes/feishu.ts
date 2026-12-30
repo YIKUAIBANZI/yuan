@@ -97,4 +97,3 @@ export function fakeFeishu() {
     emitAudio(bytes: Buffer, who: Who & { chatId?: string } = {}) { resources.set('aud-key', bytes); return emit('audio', { file_key: 'aud-key' }, who.chatId ?? 'oc_1', who); },
   });
 }
-export type FakeFeishu = ReturnType<typeof fakeFeishu>;

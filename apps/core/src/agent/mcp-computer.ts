@@ -22,12 +22,13 @@ export function lookWith(helper: Helper): Look {
   return { name: (bundle) => run(['name', bundle]) || bundle, probe: (bundle, window, x, y) => run(['probe', bundle, window, ...(x === undefined ? [] : [String(x), String(y)])]) };
 }
 
-export const computerTools = new Set(['open_app', 'list_apps', 'list_browsers', 'open_url', 'ui_tree', 'screenshot', 'click_element', 'type_into', 'click', 'key', 'type_text', 'scroll']);
+export const computerTools = new Set(['open_app', 'list_apps', 'list_browsers', 'open_url', 'ui_tree', 'screenshot', 'click_element', 'type_into', 'click', 'key', 'type_text', 'scroll', 'hand_over_files']);
 
 function readProbe(raw: string) {
   if (!raw) return;
   try {
-    const p = JSON.parse(raw) as { label: string; target: string; fingerprint: string };
+    const p = JSON.parse(raw) as { label: string; target: string; fingerprint: string } | { panel: true };
+    if ('panel' in p) return p;
     if (typeof p?.label === 'string' && p.target && p.fingerprint) return p;
   } catch { return; }
 }
@@ -61,7 +62,8 @@ export function computerGuard(look: Look, apps: AppList, sites: () => BrowserSit
   const nameOf = (app: string) => names.get(app) ?? names.set(app, look.name(app)).get(app) as string;
   const guard: Guard = (tool, args, _page, snapshot) => {
     const a = (args ?? {}) as { app?: unknown; url?: unknown; x?: unknown; y?: unknown; combo?: unknown; ref?: unknown; submit?: unknown; effect?: Effect };
-    if (typeof a.app !== 'string') return null;
+    // 只核实文件、告诉主人怎么选，不碰那个应用。
+    if (tool === 'hand_over_files' || typeof a.app !== 'string') return null;
     const app = a.app;
     const view = views.get(app);
     const host = tool === 'open_url' ? hostOf(String(a.url)) : ['open_app', 'list_browsers'].includes(tool) ? undefined : view?.host;
@@ -83,6 +85,7 @@ export function computerGuard(look: Look, apps: AppList, sites: () => BrowserSit
       const probe = readProbe(tool === 'click' && typeof a.x === 'number' && typeof a.y === 'number'
         ? look.probe(app, window, a.x, a.y) : look.probe(app, window));
       if (!probe) return { key: app, block: '无法确认目标窗口或焦点，停止操作' };
+      if ('panel' in probe) return { key: app, block: '开着系统的文件选择框，点不了。用 hand_over_files 把文件交给主人' };
       const floor = declared === 'spend' ? declared : actionFloor({ label: probe.label, combo: tool === 'key' ? String(a.combo) : undefined, effect: a.effect }) ?? declared;
       const bound = { ...at, target: probe.target, fingerprint: probe.fingerprint };
       // 元也看不出会怎样：可能就是付款，给主人看截图问一句，他事先说过也问。

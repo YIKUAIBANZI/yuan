@@ -1,11 +1,9 @@
 // 元在聊天里替主人认、划、改读来的条目，或再读一次。认和改要他这一轮亲口说过的话当出处。
 import { z } from 'zod';
 import type { Intro } from '../../intro/run.ts';
-import { dataBlock } from '../data.ts';
+import { result, say } from '../data.ts';
 import type { ToolFactory } from '../types.ts';
 
-const say = (text: string) => ({ content: [{ type: 'text' as const, text }], details: { text } });
-const result = (details: unknown) => ({ content: [{ type: 'text' as const, text: dataBlock('tool_result', JSON.stringify(details)) }], details });
 const LOCAL = ['claude', 'codex', 'rules', 'notes'] as const;
 const args = z.object({
   op: z.enum(['list', 'confirm', 'strike', 'fix', 'start']), id: z.string().trim().min(1).optional(), text: z.string().trim().min(1).optional(),

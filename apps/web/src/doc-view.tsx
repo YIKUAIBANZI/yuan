@@ -5,6 +5,7 @@ import { Decoration, EditorView, WidgetType, drawSelection, keymap, type Decorat
 import { useEffect, useLayoutEffect, useRef } from 'react';
 import type { ReactNode, RefObject } from 'react';
 import { active, backspace, deleteForward, deleteToStart, emphasis, enter, heading, indent, lineMarks, list, settle, shapes, snug, splitHead, step, tidy, type Active, type DocMode, type Shape } from './doc-edit.ts';
+import { REFOLD } from './hold-place.ts';
 import { Icon } from './icon.tsx';
 
 export type DocCommand = 'strong' | 'em' | 'h1' | 'h2' | 'h3' | 'ul' | 'ol';
@@ -193,9 +194,13 @@ export function DocView(props: DocProps) {
       ] }),
     });
     view.current = v;
+    // 有焦点时 CodeMirror 改宽后会按估的行高补滚动，常补错，晚一拍才补就把刚摆好的那行又推走：改宽当场让它量完，读一次高度就会逼它量。
+    const box = v.dom.closest('.thread-body') as HTMLElement;
+    const measure = () => { v.requestMeasure(); v.lineBlockAtHeight(0); };
+    box.addEventListener(REFOLD, measure);
     const run = commands(mode);
     handle.current = { focus: () => v.focus(), run: command => { v.focus(); run[command](v); } };
-    return () => { if (v.hasFocus) leave(v); handle.current = null; view.current = null; v.destroy(); };
+    return () => { if (v.hasFocus) leave(v); handle.current = null; view.current = null; box.removeEventListener(REFOLD, measure); v.destroy(); };
   }, [mode, label, placeholder, slots, handle]);
 
   useLayoutEffect(() => {

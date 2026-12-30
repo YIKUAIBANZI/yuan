@@ -37,6 +37,17 @@ it('直连：流式、完成、步骤事件都带 conv，回复落在这条对�
   sse.stop();
 }, 40000);
 
+it('直连 agent 装依赖用主人本机那份缓存', async () => {
+  const r = await boot();
+  const conv = await agentConv(r);
+  await r.say('装一下依赖', conv.id);
+  await waitFor(async () => (await r.replies(conv.id)).length === 1, 15000);
+  const env = r.rpc().find((l) => l.kind === 'env')?.env;
+  expect(env?.npm_config_store_dir).toBe(join(r.dir, 'Library/pnpm/store'));
+  expect(env?.pnpm_config_store_dir).toBe(join(r.dir, 'Library/pnpm/store'));
+  expect(env?.COREPACK_HOME).toBe(join(r.dir, '.cache/node/corepack'));
+}, 40000);
+
 it('元在场：新会话第一句带记忆块（数据），同会话第二句不再带', async () => {
   const r = await boot();
   mkdirSync(join(r.dir, 'memory'), { recursive: true });

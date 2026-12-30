@@ -87,6 +87,15 @@ function seedExtra(yuan:Yuan) {
   yuan.ledger.db.prepare("UPDATE effects SET status='done' WHERE json_extract(payload,'$.ticketId')=?").run(t.id);return t.id;
 }
 
+test('交付了的行首是空心勾，20px，竖直居中在整行上',async({page,yuan})=>{
+  const id=seedExtra(yuan);await open(page,yuan);const item=row(page,id);
+  const mark=item.locator('button.row-check > .mark-review');await expect(mark).toBeVisible();
+  await expect.poll(()=>item.locator('.task-pair').evaluate(pair=>{
+    const line=(pair.querySelector('.task-row') as Element).getBoundingClientRect();const m=(pair.querySelector('.row-check > .mark') as Element).getBoundingClientRect();
+    return [m.width,m.height,Math.abs((m.top+m.bottom)/2-(line.top+line.bottom)/2)<=1];
+  })).toEqual([20,20,true]);
+});
+
 test('置顶进置顶区；到期隐藏经 core 提交且能恢复',async({page,yuan})=>{
   const [a,b,c]=seed(yuan);yuan.tickets.setState(present(c),'ended','done');await open(page,yuan);
   const pinned=page.locator('[data-group="pinned"] [data-panel-item]');
@@ -123,4 +132,51 @@ test('停下的清单：继续把停的那步接回已有的接手单、清单�
   await expect(bubble.locator('.msg-about')).toHaveText('三步接力');
   await expect(bubble.locator('[data-message-text]')).toHaveText('第三步换成 Opus 做');
   await expect.poll(() => (yuan.ledger.db.prepare("SELECT body FROM inbound WHERE body LIKE '关于清单%'").get() as { body: string } | undefined)?.body).toBe('关于清单「三步接力」：第三步换成 Opus 做');
+});
+
+test('清单里的任务详情头：清单名再长也不压到按钮，第几步一直看得见，按钮和收起钮一样高',async({page,yuan})=>{
+  const [first,second]=seed(yuan);const at=new Date().toISOString();const id=present(second);yuan.tickets.setState(id,'running',null);
+  yuan.ledger.db.prepare("UPDATE tickets SET mandate=json_set(mandate,'$.continue_from',json(?)) WHERE id=?").run(JSON.stringify({ ticket_id:first,title:'面板甲',worker:'claude-code',reason:'核实没过：tests_prove 没有跑到新增的三条、截图和说明对不上，工人说要重装依赖' }),id);
+  yuan.ledger.db.prepare("INSERT INTO plans(id,title,thread_id,turn_id,src_event_ids,status,rev,created_at,updated_at) VALUES('long-plan','官网 v4：调研总结 UI Skill 并融合 A/B 重做，再把公开前两处文案收口、补上仓库入口','thr-main','turn','[]','active',1,?,?)").run(at,at);
+  const step=yuan.ledger.db.prepare("INSERT INTO plan_steps(id,plan_id,key,position,title,expect,spec,after,status,ticket_id,updated_at) VALUES(?,'long-plan',?,?,?,'完成','{}','[]',?,?,?)");
+  step.run('long-1','a',0,'调研','passed',first,at);step.run('long-2','b',1,'重做','running',id,at);
+  await open(page,yuan);await page.locator(`[data-row-task="${id}"]`).click();await settle(page);
+  const head=page.locator('.task-page .thread-head');const plan=head.locator('.thread-plan');
+  await expect(plan.locator('.thread-plan-step')).toContainText('第 2 步');
+  const check=async()=>{
+    const boxes=await head.evaluate(el=>{
+      const box=(e:Element)=>{const r=e.getBoundingClientRect();return{l:r.left,r:r.right,mid:(r.top+r.bottom)/2,top:r.top,bottom:r.bottom};};
+      return{head:box(el),heading:box(el.querySelector('.thread-heading') as Element),step:box(el.querySelector('.thread-plan-step') as Element),rows:[...(el.querySelector('.thread-heading') as Element).children].map(box),
+        icons:[...el.querySelectorAll(':scope > .icon-btn, :scope > :not(.thread-heading) .icon-btn')].map(box),close:box(document.querySelector('.ws-close') as Element)};
+    });
+    for(const r of [...boxes.rows,boxes.step]){expect(r.r).toBeLessThanOrEqual(boxes.heading.r+.5);expect(r.top).toBeGreaterThanOrEqual(boxes.head.top);expect(r.bottom).toBeLessThanOrEqual(boxes.head.bottom);}
+    for(const i of boxes.icons) expect(Math.abs(i.mid-boxes.close.mid)).toBeLessThan(1);
+  };
+  await check();
+  const over=page.locator('.task-page .handover');await expect(over).toContainText('接手');
+  expect(await over.evaluate(el=>[...el.children].every(c=>c.scrollWidth<=c.clientWidth+1||getComputedStyle(c).display==='inline')&&el.scrollWidth<=el.clientWidth)).toBe(true);
+  await head.getByRole('button',{name:'放大'}).click();await settle(page);await check();
+  await head.getByRole('button',{name:'缩小'}).click();await settle(page);
+  await plan.click();await expect(page.locator('section.plan-page')).toBeVisible();
+});
+
+test('汇报气泡上面的任务签：对话栏窄、名字长，只省略名字，状态留在签里不折行',async({page,yuan})=>{
+  const ids=seed(yuan);
+  await page.setViewportSize({width:1000,height:695});
+  await page.addInitScript(()=>localStorage.setItem('yuan.ws-width','400'));
+  // 只看排版：把两张票挂到最后一句元的话上。
+  await page.route(/\/api\/messages(\?|$)/,async route=>{
+    if(route.request().method()!=='GET') return route.fallback();
+    const response=await route.fetch();const body=await response.json() as {messages:{type:string;report_tickets?:unknown}[]};
+    const last=body.messages.findLast(m=>m.type==='assistant_message');
+    if(last) last.report_tickets=ids.slice(0,2).map(id=>({id,title:'部署 yuan 官网 v4 到 Cloudflare Pages 并绑定 yuannn.com 和 www',state:'awaiting'}));
+    return route.fulfill({response,json:body});
+  });
+  await open(page,yuan);
+  const tags=page.locator('.chat-column button.msg-ticket');await expect(tags).toHaveCount(2);
+  for(const tag of await tags.all()) expect(await tag.evaluate(el=>{
+    const box=el.getBoundingClientRect();const word=el.lastElementChild as HTMLElement;const range=document.createRange();range.selectNodeContents(word);
+    const title=el.querySelector('.msg-ticket-title') as HTMLElement;const r=range.getBoundingClientRect();
+    return {lines:new Set([...range.getClientRects()].map(x=>Math.round(x.top))).size,inside:r.right<=box.right&&r.top>=box.top&&r.bottom<=box.bottom,cut:title.scrollWidth>title.clientWidth,word:(word.textContent??'').length>1};
+  })).toEqual({lines:1,inside:true,cut:true,word:true});
 });

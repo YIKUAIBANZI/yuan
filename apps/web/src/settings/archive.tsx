@@ -1,4 +1,4 @@
-// 设置 → 归档：收起来的直连对话、bot、旁聊、Space 文件。版式同连接器页：搜索框、分段、一类一组，一行一个「恢复」。
+// 设置 → 归档：收起来的直连对话、bot、旁聊、Space 文件。搜索框、分段、一类一组，一行一个「恢复」。
 import { useState } from 'react';
 import type { ArchiveKind, ArchiveResponse, ArchivedItem } from '@yuan/shared';
 import { Avatar } from '../avatar.tsx';
@@ -18,7 +18,7 @@ export function ArchiveSection({ ctx }: { ctx: SettingsContext }) {
   const [tab, setTab] = useState<Tab>('all');
   const [query, setQuery] = useState('');
   if (!data) return failed ? <p className="set-empty" role="alert">读取失败</p> : null;
-  if (data.groups.length === 0) return <p className="mcp-none" role="status">暂无归档</p>;
+  if (data.groups.length === 0) return <p className="set-none" role="status">暂无归档</p>;
   // 选的那类恢复光了，回「全部」。
   const page = data.groups.some(g => g.kind === tab) ? tab : 'all';
   if (page !== tab) setTab(page);
@@ -27,17 +27,17 @@ export function ArchiveSection({ ctx }: { ctx: SettingsContext }) {
   const groups = data.groups.filter(g => page === 'all' || g.kind === page).map(g => ({ ...g, items: g.items.filter(hit) })).filter(g => g.items.length > 0);
   const tabs = data.groups.length > 1;
   return <div className="set-groups">
-    <div className="mcp-head">
-      <label className="mcp-search">
+    <div className="arc-head">
+      <label className="set-search">
         <Icon name="search" />
         <input type="search" aria-label="搜索归档" placeholder="搜索" value={query} onChange={e => setQuery(e.target.value)}
           onKeyDown={e => { if (e.key === 'Escape' && query) { e.preventDefault(); setQuery(''); } }} />
       </label>
-      {tabs && <Segmented className="mcp-tabs" label="归档" options={[['all', '全部'], ...data.groups.map(g => [g.kind, g.label] as const)]} value={page} onChange={setTab} />}
+      {tabs && <Segmented label="归档" options={[['all', '全部'], ...data.groups.map(g => [g.kind, g.label] as const)]} value={page} onChange={setTab} />}
     </div>
-    <div key={page} className="set-groups mcp-page">
+    <div key={page} className="set-groups">
       {groups.length === 0
-        ? <p className="mcp-none">没有找到</p>
+        ? <p className="set-none">没有找到</p>
         : groups.map(g => <Group key={g.kind} title={page === 'all' || !tabs ? g.label : undefined} label={g.label}>
           <ul className="set-rows">{g.items.map(item => <Row key={item.id} kind={g.kind} item={item} send={send} />)}</ul>
         </Group>)}

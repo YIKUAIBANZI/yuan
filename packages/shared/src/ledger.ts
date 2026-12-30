@@ -26,7 +26,7 @@ export type Assignment = { process_group_id?: number | null; id: string; ticket_
 export type WorkerSession = { id: string; worker: string; external_id: string | null; node_id: string; cwd: string | null; branch: string | null; baseline: string | null; created_at: string };
 export const PROGRESS_EVENT_KINDS = ['message_chunk', 'thought', 'tool_result', 'plan'] as const;
 // verify：验收报告整份落账，看板从结果卡看，不进事件流。verifying、upstream_retry、stalled：元记的状态，算进 TaskView.activity 给人看。
-export const LEDGER_ONLY_EVENT_KINDS = ['usage_update', 'available_commands_update', 'session_info_update', 'config_option_update', 'verify', 'verifying', 'upstream_retry', 'stalled'] as const;
+export const LEDGER_ONLY_EVENT_KINDS = ['usage_update', 'available_commands_update', 'session_info_update', 'config_option_update', 'verify', 'verifying', 'upstream_retry', 'stalled', 'refs_touched', 'refs_elsewhere'] as const;
 export type WorkerEventsResponse = { events: WorkerEvent[]; next_after: number | null; through?: number };
 export type WorkerEvent = { id: number; assignment_id: string; kind: string; payload: string; at: string };
 export type Effect = { id: string; op_id: string; kind: 'start_assignment' | 'resume' | 'send_cancel' | 'notify' | 'send_steer' | 'discard_branch' | 'reject_permission' | 'delegate_question' | 'execute_approval' | 'channel_send'; payload: string; status: 'pending' | 'inflight' | 'done' | 'failed'; attempts: number; next_at: string | null; result: string | null; created_at: string };

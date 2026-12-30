@@ -3,6 +3,7 @@ import { setTimeout as sleep } from 'node:timers/promises';
 import { z } from 'zod';
 import type { BrowserSites } from '@yuan/shared';
 import type { ToolClient } from '../agent/mcp.ts';
+import { ROUTE } from '../agent/device-notes.ts';
 import { browserTools, hostOf, siteOf } from '../agent/mcp-browser.ts';
 import { Refusal, type ChromeDesk } from './desk.ts';
 
@@ -16,7 +17,7 @@ const inputs = {
 type Own = keyof typeof inputs;
 const about: Record<Own, string> = {
   tabs: '列出主人自己的 Chrome 里现在开着的标签页：编号、标题、网址、在哪个标签组，最近看过的在前。他说「我开着的那个页面」「这几个标签页」、或者要用他登录着的网站时，先用它认出是哪一页。主人 Chrome 里的事都走这一套；list_browsers、open_url 那套留给别的浏览器，或者这套说没连上的时候。',
-  open_tab: '在主人的 Chrome 里后台新开一页，收进以这件事命名的标签组，用的是他的登录，不打断他正在看的页。查公开资料、不需要他的登录或标签页时用元自己的浏览器，别用这个。',
+  open_tab: '在主人的 Chrome 里后台新开一页，收进以这件事命名的标签组，用的是他的登录，不打断他正在看的页。查公开资料、不需要他的登录或标签页时用元自己的浏览器，别用这个。' + ROUTE,
   use_tab: '接手主人已经开着的一页，或切回这件事里开过的另一页，之后的操作都在这页上做。他的页留在原处，用完放开，不会关。他已经开着的页就接手，别再开一份。',
   keep_tabs: '自己开的页在这一轮说完话后自动关掉；页面本身就是要交给主人的（他要看的结果、填到一半等他登录或付款的），用它点名留着。查资料路过的不留。',
 };

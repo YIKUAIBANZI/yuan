@@ -29,11 +29,13 @@ export function fakeChannels(): { factories: ChannelFactory[]; channels: Record<
     return () => {
       const adapter: ChannelAdapter = {
         id, binding: BINDINGS[id],
+        // 和真微信一样：主人来话里才有回话要带的 context_token，没开过口时看板上带 speak_first。
+        ...(id === 'weixin' && { needsContext: true }),
         async start(sink: ChannelSink) {
           handle.setState = patch => sink.setState(patch);
           handle.bindOwner = label => sink.bindOwner({ id: OWNER, label, chatId: `chat-${id}` });
           let n = 0;
-          handle.say = text => sink.receive({ channel: id, platformMsgId: `${id}-${++n}`, sender: OWNER, senderLabel: '主人', chatId: `chat-${id}`, text, files: [] } satisfies Incoming);
+          handle.say = text => sink.receive({ channel: id, platformMsgId: `${id}-${++n}`, sender: OWNER, senderLabel: '主人', chatId: `chat-${id}`, text, files: [], ...(id === 'weixin' && { contextToken: `ctx-${n}` }) } satisfies Incoming);
           sink.setState({ state: 'off' });
         },
         async stop() {},

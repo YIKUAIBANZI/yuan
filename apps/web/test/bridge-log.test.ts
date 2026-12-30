@@ -28,3 +28,7 @@ it('派活署元现在的名字；等确认时验收条件摊开，回了信等�
   const done = html(item({ ...task, updates: [{ text: '好了', status: 'done', created_at: at }] }));
   expect(done).not.toMatch(/<details[^>]*open/); expect(done).toContain('等小元验收');
 });
+it('事件叫醒的两步各有状态词', () => {
+  expect(html(item({ state: 'dispatching', phase: 'woken' }))).toContain('已叫醒，等待取信');
+  expect(html(item({ state: 'dispatching', phase: 'read' }))).toContain('已取信，等待回信');
+});

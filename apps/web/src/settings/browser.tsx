@@ -1,72 +1,51 @@
-// 设置 → 浏览器：自带那台的开关；登录窗口（主人在元的资料夹里登录，开着时元用不了浏览器）；主人自己的 Chrome（开关，扩展连没连上、去安装）；网站权限一站一行，第一行是没写到的网站走的默认档，最后一行输入网站或网址就加。
+// 设置 → 浏览器与电脑 → 浏览器：元自己那台（开关；开窗口让主人在里面登录网站，开着时元用不了）；主人自己的 Chrome（开关，扩展连没连上、去安装）；网站权限一站一行，第一行是没写到的网站走的默认档，最后一行输入网站或网址就加。
 import { useState } from 'react';
 import type { BrowserRequest, BrowserResponse, BrowserSites, BrowserWindowRequest, SiteMode } from '@yuan/shared';
 import { Icon } from '../icon.tsx';
 import { Segmented } from '../segmented.tsx';
-import { AddRow, Group, Switch, Why } from './parts.tsx';
+import { AddRow, Group, Row, Switch, Why } from './parts.tsx';
 import type { SettingsContext } from './sheet.tsx';
 import { useFlash, useSettings } from './use-settings.ts';
 
 export const BROWSER_API = '/api/settings/browser';
-export const BROWSER_ITEMS = { sites: '网站权限' };
+const LABEL = '浏览器';
+export const BROWSER_ITEMS = { browser: LABEL, chrome: '你的 Chrome', sites: '网站权限' };
 
-export function BrowserSection({ ctx }: { ctx: SettingsContext }) {
+export function BrowserGroups({ ctx }: { ctx: SettingsContext }) {
   const { data, failed, send } = useSettings<BrowserResponse>(ctx.read, BROWSER_API, ctx.stamp);
-  const [busy, setBusy] = useState(false);
+  // 正在动哪一样：元的开关、登录窗口、Chrome 的开关。
+  const [busy, setBusy] = useState<'on' | 'window' | 'chrome' | null>(null);
   const [why, flash] = useFlash();
-  const [flipping, setFlipping] = useState(false);
-  const [windowWhy, flashWindow] = useFlash();
-  const [ownBusy, setOwnBusy] = useState(false);
-  const [ownWhy, flashOwn] = useFlash();
   if (!data) return failed ? <p className="set-empty" role="alert">读取失败</p> : null;
+  const during = async (what: NonNullable<typeof busy>, act: Promise<string | null>) => { setBusy(what); flash(await act); setBusy(null); };
   const put = (body: BrowserRequest) => send(BROWSER_API, 'PUT', body);
   const save = (sites: BrowserSites) => put({ sites }).then(why => { flash(why); return why; });
-  const toggle = async () => { setBusy(true); flash(await put({ on: data.state === 'off' })); setBusy(false); };
-  const login = data.window;
-  const flip = async (open: boolean) => {
-    setFlipping(true);
-    flashWindow(await send(`${BROWSER_API}/window`, 'POST', { open } satisfies BrowserWindowRequest));
-    setFlipping(false);
-  };
-  const own = data.chrome;
-  const flipOwn = async () => { setOwnBusy(true); flashOwn(await put({ chrome: !own?.on })); setOwnBusy(false); };
+  const { sites, window: login, chrome: own } = data;
+  const on = data.state !== 'off';
   const options = data.modes.map(m => [m.id, m.label] as const);
-  const { sites } = data;
   // 加一站多半是要它和默认档不一样。
   const add = (site: string) => save({ ...sites, rules: [...sites.rules, { site, mode: sites.default === 'allow' ? 'ask' : 'allow' }] });
-  const on = data.state !== 'off';
-  return <div className="set-groups">
-    <Group label="浏览器">
-      <div className="set-row">
-        <label className="set-row-label" htmlFor="browser-on">浏览器</label>
-        <Switch id="browser-on" on={on} disabled={busy} onToggle={() => void toggle()} />
-      </div>
-    </Group>
-    <Why text={why ?? (data.state === 'failed' && !busy ? data.why ?? null : null)} />
-    {login && <Group title={login.title}>
-      <div className="set-row" data-window={login.open ? 'open' : 'closed'}>
-        <i className="set-dot" data-tone={login.open ? 'ok' : undefined} aria-hidden="true" />
-        <span className="set-row-label">{login.label}</span>
-        <span className="set-row-value">{login.state}</span>
-        <button type="button" className="btn btn-soft" disabled={flipping} onClick={() => void flip(!login.open)}>{login.action}</button>
-      </div>
-    </Group>}
-    <Why text={windowWhy} />
-    {own && <Group title={own.title}>
-      <div className="set-row">
-        <label className="set-row-label" htmlFor="chrome-on">{own.label}</label>
-        <Switch id="chrome-on" on={own.on} disabled={ownBusy} onToggle={() => void flipOwn()} />
-      </div>
-      {own.link && <div className="set-row" data-extension={own.link.ok ? 'on' : 'off'}>
-        <i className="set-dot" data-tone={own.link.ok ? 'ok' : 'warn'} aria-hidden="true" />
-        <span className="set-row-label">{own.link.label}</span>
-        <span className="set-row-value">{own.link.state}</span>
-        {own.link.action && <button type="button" className="btn btn-soft" onClick={() => void send(`${BROWSER_API}/extension`, 'POST').then(flashOwn)}>{own.link.action}</button>}
-      </div>}
-      {own.link?.hint && <p className="set-steps">{own.link.hint}</p>}
-    </Group>}
-    <Why text={ownWhy ?? (ownBusy ? null : own?.why ?? null)} />
-    <Group title={BROWSER_ITEMS.sites} className="sites" setting="sites">
+  const broken = busy ? null : (data.state === 'failed' ? data.why : null) ?? own?.why ?? null;
+  return <>
+    <div>
+      <Group title={LABEL}>
+        {/* 两台都关着时没有「网站权限」那一组：搜它就落到这个开关上，开了才有。 */}
+        <Row setting={on || own?.on ? 'browser' : 'browser sites'} label={login?.title ?? LABEL} htmlFor="browser-on" line={login?.state}>
+          {on && login && <button type="button" className="btn btn-soft" data-window={login.open ? 'open' : 'closed'} disabled={busy === 'window'}
+            onClick={() => void during('window', send(`${BROWSER_API}/window`, 'POST', { open: !login.open } satisfies BrowserWindowRequest))}>{login.action}</button>}
+          <Switch id="browser-on" on={on} disabled={busy === 'on'} onToggle={() => void during('on', put({ on: !on }))} />
+        </Row>
+        {own && <Row setting="chrome" label={own.title} line={own.label} htmlFor="chrome-on">
+          <Switch id="chrome-on" on={own.on} disabled={busy === 'chrome'} onToggle={() => void during('chrome', put({ chrome: !own.on }))} />
+        </Row>}
+        {own?.link && !own.link.ok && <Row label={own.link.label} line={own.link.state} warn>
+          {own.link.action && <button type="button" className="btn btn-soft" onClick={() => void send(`${BROWSER_API}/extension`, 'POST').then(flash)}>{own.link.action}</button>}
+        </Row>}
+        {own?.link?.hint && <p className="set-steps">{own.link.hint}</p>}
+      </Group>
+      <Why text={why ?? broken} />
+    </div>
+    {(on || own?.on) && <Group title={BROWSER_ITEMS.sites} className="sites" setting="sites">
       <ul className="set-rows">
         <li className="rule" data-site="">
           <span className="rule-mark"><Icon name="globe" /></span>
@@ -85,6 +64,6 @@ export function BrowserSection({ ctx }: { ctx: SettingsContext }) {
         </li>)}
       </ul>
       <AddRow label="添加网站" hint={data.hint} onAdd={add} />
-    </Group>
-  </div>;
+    </Group>}
+  </>;
 }

@@ -1,5 +1,4 @@
 import { confirmation } from './pairing.ts';
-import { WebStandardStreamableHTTPServerTransport } from '@modelcontextprotocol/sdk/server/webStandardStreamableHttp.js';
 import { McpServer } from '@modelcontextprotocol/sdk/server/mcp.js';
 import { z } from 'zod';
 import { claim, pending, progress, reply, type openMailbox, type provider } from './mailbox.ts';
@@ -28,22 +27,4 @@ export function bridgeServer(store: ReturnType<typeof openMailbox>, target: z.in
   server.registerTool('reply_message', { description: '提交最终结果并释放租约。', inputSchema: reply, annotations: write },
     args => result(box.update(args)));
   return server;
-}
-
-// 只接受由宿主认证后绑定的服务身份，不能从工具参数或 URL 选择信箱。
-export function bridgeHttp(store: ReturnType<typeof openMailbox>, authenticate: (request: Request) => z.infer<typeof provider> | undefined) {
-  return async (request: Request) => {
-    if (new URL(request.url).pathname !== '/mcp') return new Response(null, { status: 404 });
-    const target = authenticate(request);
-    if (!target) return new Response(null, { status: 401 });
-    if (request.method !== 'POST') return new Response(null, { status: 405, headers: { Allow: 'POST' } });
-    const server = bridgeServer(store, target);
-    const transport = new WebStandardStreamableHTTPServerTransport({ sessionIdGenerator: undefined, enableJsonResponse: true });
-    try {
-      await server.connect(transport);
-      return await transport.handleRequest(request);
-    } finally {
-      await server.close();
-    }
-  };
 }

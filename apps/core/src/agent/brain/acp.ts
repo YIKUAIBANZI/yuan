@@ -9,8 +9,8 @@ import { fileURLToPath } from 'node:url';
 import { client, methods, ndJsonStream, PROTOCOL_VERSION } from '@agentclientprotocol/sdk/unstable';
 import type { AuthMethod, ClientConnection, ContentBlock, InitializeResponse, NewSessionRequest, PromptResponse, SessionConfigOption } from '@agentclientprotocol/sdk/unstable';
 import type { BrainAuthMethod, BrainId, Via } from '@yuan/shared';
-import { noteFailure } from './failure.ts';
-import { cliSystem, imageData, LiveSessions, rotate, SessionStore, runTool, stableHash, toolNames, turnMessage, viewColumns, withBlindNote } from './cli.ts';
+import { noteFailure, providerFailure } from './failure.ts';
+import { claudeSystem, cliSystem, imageData, LiveSessions, rotate, SessionStore, runTool, stableHash, toolNames, turnMessage, viewColumns, withBlindNote } from './cli.ts';
 import type { CliBrainOptions } from './claude.ts';
 import { codexHomeEnv } from './codex.ts';
 import { cliEnv, reapStale, runOnce, STOP_GRACE_MS } from './proc.ts';
@@ -304,13 +304,14 @@ export class AcpBrain implements BrainProvider {
     return http ? [{ type: 'http', name: 'yuan', url, headers: [{ name: 'Authorization', value: `Bearer ${this.port.token}` }] }]
       : [{ name: 'yuan', command: process.execPath, args: [BRIDGE], env: [{ name: 'YUAN_MCP_URL', value: url }, { name: 'YUAN_MCP_TOKEN', value: this.port.token }] }];
   }
-  private async sessionParams(channel: string, stable: string, init: InitializeResponse, persist: boolean, background = false): Promise<NewSessionRequest> {
+  private system(stable: string, tools: YuanTool[]): string { return this.o.kind === 'claude' ? claudeSystem(stable, tools) : cliSystem(stable); }
+  private async sessionParams(channel: string, stable: string, init: InitializeResponse, persist: boolean, tools: YuanTool[] = [], background = false): Promise<NewSessionRequest> {
     const cap = init.agentCapabilities?.sessionCapabilities?.systemPrompt;
     return { cwd: this.cwd(channel), mcpServers: background ? [] : await this.mcpServers(channel, init),
-      ...(cap && { systemPrompt: { mode: cap.mode?.override ? 'override' : 'append', content: [{ type: 'text', text: background ? stable : cliSystem(stable) }] } }),
-      // Claude 适配器的默认会读用户设置、开全部内置工具；这里和原生那条一样全关，只留元的 MCP。
+      ...(cap && { systemPrompt: { mode: cap.mode?.override ? 'override' : 'append', content: [{ type: 'text', text: background ? stable : this.system(stable, tools) }] } }),
+      // Claude 适配器的默认会读用户设置、开全部内置工具；这里和原生那条一样，只留元的 MCP 和搜它用的 ToolSearch；后台问答没有 MCP，全关。
       ...(this.o.kind === 'claude' && { _meta: { claudeCode: { emitRawSDKMessages: [{ type: 'assistant' }, { type: 'rate_limit_event' }],
-        options: { tools: [], settingSources: [], strictMcpConfig: true, allowedTools: ['mcp__yuan__*'], persistSession: persist,
+        options: { tools: background ? [] : ['ToolSearch'], settingSources: [], strictMcpConfig: true, allowedTools: background ? [] : ['mcp__yuan__*', 'ToolSearch'], persistSession: persist,
           allowDangerouslySkipPermissions: false, promptSuggestions: false,
           extraArgs: { 'exclude-dynamic-system-prompt-sections': null, 'disable-slash-commands': null } } } } }) };
   }
@@ -332,15 +333,16 @@ export class AcpBrain implements BrainProvider {
     signal.addEventListener('abort', abort, { once: true });
     try {
       const init = await live.init;
-      const params = await this.sessionParams(channel, system, init, false, true);
+      const params = await this.sessionParams(channel, system, init, false, [], true);
       const session = await live.call(live.conn.agent.request(methods.agent.session.new, params));
       live.sessionId = session.sessionId;
       live.options = session.configOptions ?? [];
       await this.configure(live, o.model, o.effort, true);
       const body = params.systemPrompt ? o.prompt : `${system}\n\n${o.prompt}`;
       const result = await live.call(live.conn.agent.request(methods.agent.session.prompt, { sessionId: live.sessionId, prompt: [{ type: 'text', text: body }] }));
-      if (!signal.aborted && result.stopReason === 'end_turn' && text.trim()) return { text, usage: promptUsage(result.usage) };
-      if (!signal.aborted) this.note('brain_once_failed', new Error(`没答完（${result.stopReason}）`));
+      const refused = providerFailure(text);
+      if (!signal.aborted && result.stopReason === 'end_turn' && text.trim() && !refused) return { text, usage: promptUsage(result.usage) };
+      if (!signal.aborted) this.note('brain_once_failed', new Error(refused ? text.trim().slice(0, 200) : `没答完（${result.stopReason}）`));
       return null;
     } catch (e) {
       // 叫停是自己掐的，不算故障。
@@ -368,7 +370,7 @@ export class AcpBrain implements BrainProvider {
     this.background.add(stop);
     try {
       const init = await live.init;
-      const session = await live.call(live.conn.agent.request(methods.agent.session.new, await this.sessionParams(channel, '', init, false, true)));
+      const session = await live.call(live.conn.agent.request(methods.agent.session.new, await this.sessionParams(channel, '', init, false, [], true)));
       live.sessionId = session.sessionId;
       // 命令表在 session/new 之后才推来；10 秒没来或没有 usage，这家就不报额度。
       const names = await Promise.race([commands, new Promise<string[]>((r) => setTimeout(() => r([]), 10_000).unref())]);
@@ -491,7 +493,7 @@ export class AcpBrain implements BrainProvider {
   }
   /** 接着 target 那段会话，接不上（或没有）就开新的；返回接上了没有。 */
   private async openSession(live: Live, channel: Via, target: string, stable: string): Promise<boolean> {
-    const params = await this.sessionParams(channel, stable, await live.init, true);
+    const params = await this.sessionParams(channel, stable, await live.init, true, live.tools);
     live.stable = stableHash(stable); live.listed = toolNames(live.tools);
     if (target) {
       try {
@@ -567,7 +569,7 @@ export class AcpBrain implements BrainProvider {
     const images = input.pending.flatMap((m) => m.images ?? []);
     const sees = init.agentCapabilities?.promptCapabilities?.image === true;
     const body = sees ? t.message.text : withBlindNote(t.message.text, images.length, input.standIn);
-    const text = !caps && live.fresh && !live.used ? `${cliSystem(input.prompt.stable)}\n\n${body}` : body;
+    const text = !caps && live.fresh && !live.used ? `${this.system(input.prompt.stable, input.tools)}\n\n${body}` : body;
     t.injected = (t.message.fresh ? 0 : t.row?.injected ?? 0) + text.length;
     t.sent = true; live.used = true; this.save(t);
     try {

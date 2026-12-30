@@ -87,8 +87,8 @@ it('等回话的 ask_event_id 是元问出口那一句：主线不带 conv，旁
   const waits = async () => ((await r.json('/api/inbox')).body as { items: InboxItem[] }).items.flatMap((i) => i.wait ? [i.wait] : []);
   const said = async (conv?: string) => (((await r.json(`/api/messages${conv ? `?conv=${conv}` : ''}`)).body as { messages: M[] }).messages.filter((m) => m.type === 'assistant_message').map((m) => m.event_id));
 
-  r.fake.plan.push(ask('韩国行程'), { text: '等你回。' });
-  await r.say('帮我规划去韩国玩');
+  r.fake.plan.push(ask('云南行程'), { text: '等你回。' });
+  await r.say('帮我规划去云南玩');
   await waitFor(async () => (await waits()).length === 1, 10000); await r.idle('main');
   const mainWait = (await waits())[0] as WaitView;
   expect(mainWait.ask_event_id).toBe((await said()).at(-1));

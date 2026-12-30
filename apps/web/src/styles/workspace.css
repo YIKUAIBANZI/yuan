@@ -132,7 +132,7 @@ div.ws-row:hover, div.ws-row:active { background: transparent; }
    出来时字在右端淡出让位（悬停底是半透明的，不能拿底色盖字）。 */
 @property --wait-veil { syntax: '<number>'; inherits: false; initial-value: 1; }
 .wait-row { position: relative; display: flex; align-items: center; border-radius: var(--r-row); transition: background-color var(--t-1) ease; }
-.wait-row:hover, .wait-row:focus-within { background: var(--hover); }
+.wait-row:is(:hover, :has(:focus-visible)) { background: var(--hover); }
 .wait-row > .ws-row {
   flex: 1 1 auto; min-width: 0; width: auto;
   /* 两个两字钮「办完了」「不要了」各带左右 --s2，再加 .wait-acts 的右内边距。 */
@@ -142,35 +142,46 @@ div.ws-row:hover, div.ws-row:active { background: transparent; }
 }
 .wait-row > .ws-row:hover { background: transparent; }
 .wait-row:has(> .ws-row:active) { background: var(--pressed); }
-.wait-row:is(:hover, :focus-within) > .ws-row { --wait-veil: 0; }
+.wait-row:is(:hover, :has(:focus-visible)) > .ws-row { --wait-veil: 0; }
 .wait-acts {
   position: absolute; top: 0; right: 0; bottom: 0;
   display: flex; align-items: center; padding-right: var(--s1);
   opacity: 0; pointer-events: none; transition: opacity var(--t-1) ease;
 }
-.wait-row:hover .wait-acts, .wait-row:focus-within .wait-acts { opacity: 1; pointer-events: auto; }
+.wait-row:is(:hover, :has(:focus-visible)) .wait-acts { opacity: 1; pointer-events: auto; }
 @media (hover: none) {
   .wait-row > .ws-row { --wait-veil: 0; }
   .wait-acts { opacity: 1; pointer-events: auto; }
 }
 .ws-row-title:has(+ .ws-row-new) { flex: 0 1 auto; }
 /* 能勾掉的行：左边一个勾选框，和整行共用一个悬停底；勾选框按下去就是做完。 */
-.task-pair { display: flex; align-items: flex-start; border-radius: var(--r-row); transition: background-color var(--t-1) ease; }
+.task-pair { display: flex; align-items: center; border-radius: var(--r-row); transition: background-color var(--t-1) ease; }
 .task-pair:hover { background: var(--hover); }
 .task-pair > .ws-row { flex: 1 1 0; min-width: 0; width: auto; padding-left: 0; }
 .task-pair > .ws-row:hover { background: transparent; }
 /* 行里的钮悬停时把底让给外面这一圈，按下也落在这一圈上。 */
 .task-pair:has(> .ws-row:active) { background: var(--pressed); }
-.row-check { box-sizing: content-box; padding: var(--s2) var(--s25) var(--s2) var(--s2); border: none; border-radius: var(--r-row); background: transparent; transition: color var(--t-1) ease, background-color var(--t-1) ease, transform var(--t-1) var(--ease); }
-.row-check:hover { color: var(--ok); }
-.row-check:active { background: var(--pressed); transform: scale(.96); }
+.row-check { box-sizing: content-box; align-self: stretch; height: auto; padding: 0 var(--s25) 0 var(--s2); border: none; border-radius: var(--r-row); background: transparent; }
 .row-check:disabled { opacity: .5; }
-/* 做完待你看的：平时是满绿圈，指上去换成方框，点了收下。 */
-.row-check[data-done] .icon { display: none; }
-.row-check[data-done]:is(:hover, :focus-visible) .icon { display: block; }
-.row-check[data-done]:is(:hover, :focus-visible) .progress-ring { display: none; }
+/* 指上去先看见点完的样子：交付了的填实，空框描出勾。 */
+.mark-todo .mark-glyph { opacity: 0; stroke-dasharray: 1; stroke-dashoffset: 1; }
+:is(.row-check, .icon-btn):is(:hover, :focus-visible) > .mark-todo { color: var(--ok); }
+:is(.row-check, .icon-btn):is(:hover, :focus-visible) > .mark-todo .mark-glyph { opacity: 1; stroke-dashoffset: 0; }
+.row-check:is(:hover, :focus-visible) > .mark-review .mark-box { fill: currentColor; }
+.row-check:is(:hover, :focus-visible) > .mark-review .mark-glyph { stroke: var(--on-mark); }
+.mark-next { stroke: var(--on-mark); stroke-width: 1.6; opacity: 0; scale: .5; transform-origin: center; transition: opacity var(--t-1) ease, scale var(--t-2) var(--spring); }
+.mark-next[data-next="resume"] { fill: var(--on-mark); }
+/* 停着的、没做成的：两只眼睛闭一下，睁开是接着做或重新执行。名单开着时一直是这个样子。 */
+.row-restart .mark-glyph { transform-origin: center; transition: scale var(--t-1) ease, opacity var(--t-1) ease; }
+.row-restart:is(:hover, :focus-visible, [aria-expanded="true"], [aria-busy]) > .mark { color: var(--brand); }
+.row-restart:is(:hover, :focus-visible, [aria-expanded="true"], [aria-busy]) .mark-box { fill: currentColor; }
+.row-restart:is(:hover, :focus-visible, [aria-expanded="true"], [aria-busy]) .mark-glyph { scale: 1 .1; opacity: 0; }
+.row-restart:is(:hover, :focus-visible, [aria-expanded="true"], [aria-busy]) .mark-next { opacity: 1; scale: 1; transition-delay: 70ms; }
+.task-pair:has(> .row-restart[aria-expanded="true"]) { background: var(--hover); }
+.row-check > .mark { transition: color var(--t-1) ease, scale var(--t-2) var(--ease); }
+.row-check:active > .mark { scale: .84; }
 .task-pair { flex-wrap: wrap; }
-.row-check-error { flex-basis: 100%; padding: 0 var(--s2) var(--s2); }
+.row-check-error { order: 1; flex-basis: 100%; padding: 0 var(--s2) var(--s2); }
 .ws-row-sub[data-tone="bad"] { display: flex; align-items: center; gap: var(--s1); color: var(--bad); }
 .ws-row-sub[data-tone="bad"] .icon { flex: none; width: var(--s3); height: var(--s3); }
 .ws-row-new { margin-right: auto;
@@ -180,34 +191,49 @@ div.ws-row:hover, div.ws-row:active { background: transparent; }
 .ws-empty[role="status"] { animation: appear var(--t-2) ease .4s both; }
 @media (prefers-reduced-motion: reduce) { .ws-empty[role="status"] { animation-delay: 0s; } }
 @keyframes appear { from { opacity: 0; } }
-.ws-more { align-self: flex-start; margin-left: var(--s15); }
 
 /* ---------- 任务页、日程页：组标题加粗带「· 数」，一行两层，行首状态记号 ---------- */
 .task-groups .ws-group-title { color: var(--ink); font-size: var(--f-sm); font-weight: 700; }
 .task-groups .ws-count { color: var(--ink-2); font-weight: 400; }
 .task-groups .ws-count:not(:empty)::before { content: '· '; }
-.task-row { align-items: flex-start; gap: var(--s25); padding: var(--s2); }
+.task-row { gap: var(--s25); padding: var(--s2); }
 .task-row .ws-row-title { font-weight: 500; }
 .task-row-line { display: flex; align-items: center; gap: var(--s15); min-width: 0; }
-/* 记号和第一行同高，几种记号上下对齐。 */
-.row-mark { flex: none; width: var(--s4); height: calc(var(--f-sm) * var(--lh-tight)); display: grid; place-items: center; color: var(--ink-3); }
-.row-mark .icon { width: var(--s4); height: var(--s4); }
-/* bot 的定时：行首、详情副标题前是它的小头像，和图标一样大，标题不错位。 */
-.row-mark > .avatar, .sched-bot > .avatar { width: var(--s4); height: var(--s4); }
+/* 行首的图标：对着整行居中，几种上下对齐。 */
+.row-mark { flex: none; width: var(--mark); display: grid; place-items: center; color: var(--ink-3); }
+.row-mark .icon { width: var(--s45); height: var(--s45); }
+/* bot 的活和定时：行首是它的小头像，和图标一样大，标题不错位；详情副标题前的跟字一样大。 */
+.row-mark > .avatar { width: var(--mark); height: var(--mark); }
+.sched-bot > .avatar { width: var(--s4); height: var(--s4); }
 :is(.row-mark, .sched-bot, .taskline-main, .msg-ticket) > .avatar > .look { --look-w: var(--look-w-xs); }
 .sched-bot { display: inline-flex; vertical-align: text-bottom; margin-right: var(--s15); }
-.row-mark[data-mark="wait"] { color: var(--warn); }
-.row-mark[data-mark="ok"] { color: var(--ok); }
-.row-mark[data-mark="bad"] { color: var(--bad); }
-/* 进度圈：灰弧上叠一条同长的绿弧，绿弧透明度跟进度走，越做越绿；满了是绿圈。不知道做到哪就转一小段；卡住了停下变暖色。 */
-.progress-ring { display: block; width: var(--s4); height: var(--s4); }
-.progress-ring-track { stroke: var(--line-2); }
-.progress-ring-arc { stroke: var(--ink-3); transition: stroke-dashoffset var(--t-3) var(--ease), opacity var(--t-3) ease; }
-.progress-ring-ok { stroke: var(--ok); opacity: var(--p); }
-.progress-ring[data-spin] { animation: spin 1s linear infinite; }
-.progress-ring[data-stuck] .progress-ring-arc { stroke: var(--warn); }
-.progress-ring[data-stuck] .progress-ring-ok { opacity: 0; }
+/* 状态图标（status-mark.tsx）：淡紫在办，暖色等主人，绿是交付和完成，红没做成，灰停着。空心的等主人点，实心的有结果了。 */
+.mark { flex: none; display: block; width: var(--mark); height: var(--mark); fill: none; stroke-linecap: round; stroke-linejoin: round; }
+.mark-box { fill: currentColor; stroke: currentColor; stroke-width: 1.6; transition: fill var(--t-2) ease; }
+.mark-glyph { stroke: var(--on-mark); stroke-width: 2; transition: stroke var(--t-2) ease, stroke-dashoffset var(--t-3) var(--ease), opacity var(--t-1) ease; }
+.mark-run { color: var(--brand); }
+:is(.mark-wait, .mark-stuck) { color: var(--warn-dot); }
+:is(.mark-review, .mark-ok) { color: var(--ok); }
+.mark-bad { color: var(--bad); }
+.mark-todo { color: var(--ink-3); }
+.mark-review .mark-box { fill: var(--ok-tint); }
+.mark-todo .mark-box { fill: transparent; }
+:is(.mark-review, .mark-todo) .mark-glyph { stroke: currentColor; }
+:is(.mark-paused, .mark-drop, .mark-seen) { color: var(--ink-2); }
+/* 半透明的底描边会叠深，改成把底放大到和别的一样大。 */
+:is(.mark-paused, .mark-drop, .mark-seen) .mark-box { fill: var(--mark-off); stroke: none; transform-origin: center; scale: 1.095; }
+:is(.mark-paused, .mark-drop, .mark-seen) .mark-glyph { stroke: currentColor; }
+.mark-paused .mark-glyph { stroke-width: 2.4; }
+.mark-wait .mark-glyph { stroke-width: 2.2; }
+:is(.mark-track, .mark-arc) { stroke-width: 2.2; }
+.mark-track { stroke: currentColor; opacity: .18; }
+.mark-arc { stroke: currentColor; transition: stroke-dashoffset var(--t-3) var(--ease); }
+/* 不知道做到哪：一截光绕着边走。转的是蒙版底下的一层，不重画。 */
+.mark-spin { position: relative; overflow: hidden; background: var(--brand-tint); mask: var(--mark-edge) center / 100% no-repeat; }
+.mark-spin::before { content: ''; position: absolute; inset: -25%; background: conic-gradient(transparent 25%, currentColor 90%); animation: spin 1.2s linear infinite; }
 .ws-row-sub[data-tone="warn"] { color: var(--warn); }
+/* 有第二行的，时间跟标题那行对齐。 */
+.task-row:has(.ws-row-sub) > .task-row-time { align-self: flex-start; }
 .task-row-time { flex: none; color: var(--ink-2); font-size: var(--f-xs); line-height: calc(var(--f-sm) * var(--lh-tight)); white-space: nowrap; font-variant-numeric: tabular-nums; }
 .task-row-time[data-tone="warn"] { color: var(--warn); }
 /* 进行中多步计划：行首是步数进度圈，右边是可展开/收起活步的钮；活步缩进挂在计划下面，用左栏旁聊同款拐角细线连上。 */
@@ -227,11 +253,11 @@ div.ws-row:hover, div.ws-row:active { background: transparent; }
 .plan-live-steps { display: flex; flex-direction: column; margin: 0; padding: 0 0 var(--s1) var(--s6); list-style: none; }
 .plan-live-step { position: relative; }
 .plan-live-step::before, .plan-live-step:not(:last-child)::after {
-  content: ''; position: absolute; left: calc(var(--s2) + var(--s4) / 2 - var(--s6)); top: 0;
+  content: ''; position: absolute; left: calc(var(--s2) + var(--mark) / 2 - var(--s6)); top: 0;
   border-left: 1px solid var(--side-tree); pointer-events: none;
 }
 .plan-live-step::before {
-  width: calc(var(--s6) - var(--s2) - var(--s4) / 2); height: calc(var(--s15) + var(--f-sm) * var(--lh-tight) / 2);
+  width: calc(var(--s6) - var(--s2) - var(--mark) / 2); height: 50%;
   border-bottom: 1px solid var(--side-tree); border-bottom-left-radius: var(--s15);
 }
 .plan-live-step:not(:last-child)::after { bottom: 0; }
@@ -244,7 +270,7 @@ div.ws-row:hover, div.ws-row:active { background: transparent; }
 .suggest-item .ws-row-sub { white-space: normal; display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; line-clamp: 2; overflow-wrap: anywhere; line-height: var(--lh); }
 .suggest-item:has(> .suggest-drop:hover) > .task-row { background: var(--hover); }
 .suggest-drop { position: absolute; top: 50%; right: var(--s15); width: var(--h-xs); height: var(--h-xs); translate: 0 -50%; opacity: 0; }
-.suggest-item:hover > .suggest-drop, .suggest-item:focus-within > .suggest-drop { opacity: 1; }
+.suggest-item:is(:hover, :has(:focus-visible)) > .suggest-drop { opacity: 1; }
 @media (hover: none) { .suggest-drop { opacity: 1; } }
 /* 全部页按天折叠的组标题 */
 .task-fold {
@@ -286,20 +312,11 @@ div.ws-row:hover, div.ws-row:active { background: transparent; }
 .plan-step { position: relative; }
 /* 两颗点之间的线：从这一颗底下连到下一颗。 */
 .plan-step:not(:last-child)::after {
-  content: ''; position: absolute; left: calc(var(--s2) + var(--s4) / 2 - .5px); top: calc(50% + var(--s4) / 2 + var(--s1)); bottom: calc(-50% + var(--s4) / 2 + var(--s1));
+  content: ''; position: absolute; left: calc(var(--s2) + var(--mark) / 2 - .5px); top: calc(50% + var(--mark) / 2 + var(--s1)); bottom: calc(-50% + var(--mark) / 2 + var(--s1));
   width: 1px; border-radius: var(--r-full); background: var(--line-2); pointer-events: none;
 }
 /* 做完的那几段线染成完成色，一眼看出走到哪。 */
 .plan-step[data-status="passed"]:has(+ .plan-step[data-status="passed"])::after { background: var(--ok); opacity: .5; }
-.plan-mark {
-  flex: none; width: var(--s4); height: var(--s4); border-radius: 50%;
-  display: inline-grid; place-items: center;
-}
-.plan-mark .icon { width: 10px; height: 10px; stroke-width: 2.5; }
-.plan-mark[data-mark="ok"] { background: var(--ok); color: var(--on-ok); }
-.plan-mark[data-mark="run"] { border: 2px solid var(--brand-tint); border-top-color: var(--brand); animation: spin 1s linear infinite; }
-.plan-mark[data-mark="wait"] { border: 1.5px solid var(--ink-3); }
-.plan-mark[data-mark="off"] { background: var(--tint); color: var(--ink-3); }
 .plan-step[data-status="stopped"] .ws-row-title, .plan-step[data-status="dropped"] .ws-row-title { color: var(--ink-2); }
 .plan-step-head { display: flex; align-items: center; gap: var(--s15); min-width: 0; }
 .plan-step-head .ws-row-title { flex: 0 1 auto; }
@@ -328,6 +345,14 @@ div.ws-row:hover, div.ws-row:active { background: transparent; }
 .thread-heading { flex: 1 1 auto; min-width: 0; display: flex; flex-direction: column; padding-left: var(--s05); line-height: var(--lh-tight); }
 .thread-title { display: flex; align-items: center; gap: var(--s2); font-size: var(--f-l); font-weight: 600; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .thread-title-text { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+/* 所属清单：名字长了省略，第几步一直露着。 */
+.thread-plan { align-self: flex-start; max-width: 100%; height: auto; padding: 0; line-height: inherit; }
+.thread-plan-title { min-width: 0; overflow: hidden; text-overflow: ellipsis; }
+.thread-plan-step { flex: none; }
+.thread-plan-step::before { content: "· "; }
+/* 多这一行头就变高了：按钮不跟着居中，留在收起钮那条线上。 */
+.workspace .thread-head:has(.thread-plan) { align-items: flex-start; padding-block: var(--s15) var(--s1); }
+.thread-head:has(.thread-plan) > :not(.thread-heading) { margin-top: calc((var(--h-head) - var(--h-m)) / 2 - var(--s15)); }
 .thread-sub { color: var(--ink-2); font-size: var(--f-s); font-variant-numeric: tabular-nums; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .thread-sub[data-tone="run"] .thread-status { color: var(--brand-ink); }
 .thread-sub[data-tone="wait"] .thread-status, .thread-sub[data-tone="warn"] { color: var(--warn); }
@@ -354,7 +379,9 @@ div.ws-row:hover, div.ws-row:active { background: transparent; }
 /* 换人那一处：一条居中的细线分隔，前半句点回原票，之后是接手工人的话。 */
 .handover { align-self: stretch; display: flex; align-items: center; justify-content: center; gap: var(--s15); color: var(--ink-2); font-size: var(--f-s); }
 .handover::before, .handover::after { content: ''; flex: 1 1 auto; border-top: 1px solid var(--line); }
-.handover > .link-btn { font-size: inherit; }
+/* 原因可能是一整句，折行，不顶出右栏。 */
+.handover > .link-btn { min-width: 0; height: auto; min-height: var(--h-s); font-size: inherit; text-align: start; white-space: normal; overflow-wrap: anywhere; }
+.handover > .link-btn ~ span { flex: none; }
 .steer[data-steer-status="blocked"] .steer-label, .steer[data-steer-status="failed"] .steer-label, .steer[data-steer-status="refused"] .steer-label { color: var(--warn); }
 
 /* 工人的问题：气泡加快捷回答 */
@@ -369,13 +396,7 @@ div.ws-row:hover, div.ws-row:active { background: transparent; }
 .card[data-inbox-kind] .card-title::before { content: ''; display: inline-block; width: var(--dot); height: var(--dot); margin: 0 var(--s2) var(--s05) 0; border-radius: 50%; background: var(--warn); vertical-align: middle; }
 .card-body { white-space: pre-wrap; overflow-wrap: anywhere; }
 .card-note { color: var(--ink-2); font-size: var(--f-s); line-height: var(--lh); }
-.card-list { padding-left: var(--s45); display: flex; flex-direction: column; gap: var(--s15); list-style: decimal; }
 .card-actions { display: flex; flex-wrap: wrap; justify-content: flex-end; gap: var(--s15); }
-.task-resolution .card-actions { justify-content: flex-start; }
-.ws-rows .task-resolution { padding: 0 var(--s2) var(--s2) var(--s8); }
-.thread-head:has(> .task-resolution) { flex-wrap: wrap; }
-.workspace .thread-head:has(> .task-resolution) { padding-block: var(--s2); }
-.thread-head > .task-resolution { flex-basis: 100%; }
 .thread-body > .card-actions { justify-content: flex-start; }
 .card-field { display: flex; flex-direction: column; gap: var(--s1); color: var(--ink-2); font-size: var(--f-s); }
 .card-field select { height: var(--h-m); border: none; border-radius: var(--r-control); background: var(--code); padding: 0 var(--s2); font-size: var(--f-sm); color: var(--ink); }
@@ -398,15 +419,11 @@ div.ws-row:hover, div.ws-row:active { background: transparent; }
 .push-section { display: flex; flex-direction: column; gap: var(--s1); }
 .push-title { color: var(--ink-2); font-size: var(--f-s); font-weight: 500; }
 .push-section[data-tone="warn"] .push-title { color: var(--warn); }
+.push-section[data-tone="bad"] .push-title { color: var(--bad); }
 .push-items { display: flex; flex-direction: column; gap: var(--s05); font-size: var(--f-sm); line-height: var(--lh); }
 .push-items.mono { font-size: var(--f-xs); word-break: break-all; }
 .push-ask { display: flex; flex-direction: column; overflow-wrap: anywhere; }
 .push-answer { color: var(--ink-2); }
-.card-raw { color: var(--ink-2); font-size: var(--f-s); }
-.card-raw summary { width: fit-content; padding: var(--s05) var(--s15); margin-left: -6px; border-radius: var(--r-chip); cursor: pointer; }
-.card-raw summary:hover { background: var(--hover); color: var(--ink); }
-.card-raw summary:active { background: var(--pressed); }
-.card-raw pre { margin-top: var(--s15); padding: var(--s2) var(--s25); border-radius: var(--r-control); background: var(--code); font-family: var(--mono); font-size: var(--f-xs); white-space: pre-wrap; word-break: break-all; max-height: 280px; overflow: auto; }
 
 /* 结果卡：事实格，点格子看依据 */
 .result-card { display: flex; flex-direction: column; gap: var(--s25); }
@@ -538,8 +555,8 @@ button.run:active { transform: scale(.9); }
 .intro-side { display: flex; align-items: center; margin: 0 calc(var(--s15) * -1); }
 .intro-acts { display: flex; margin-left: auto; }
 .intro-acts .link-btn { color: var(--ink-3); }
-.intro-list > li:is(:hover, :focus-within) .link-btn { color: var(--ink-2); }
-.intro-list > li:is(:hover, :focus-within) .intro-yes { color: var(--accent); }
+.intro-list > li:is(:hover, :has(:focus-visible)) .link-btn { color: var(--ink-2); }
+.intro-list > li:is(:hover, :has(:focus-visible)) .intro-yes { color: var(--accent); }
 @media (hover: none) { .intro-acts .link-btn { color: var(--ink-2); } }
 .intro-row .mem-src { padding: var(--s1) 0 var(--s2); }
 .intro-ref {
@@ -580,8 +597,6 @@ button.run:active { transform: scale(.9); }
 .look-tints { display: flex; gap: var(--s3); }
 .look-tint { width: var(--h-s); height: var(--h-s); padding: 0; border: none; border-radius: 50%; background: var(--shell, var(--look-lilac)); box-shadow: inset 0 0 0 1px var(--line); }
 .look-tint[aria-checked="true"] { box-shadow: 0 0 0 2px var(--page), 0 0 0 4px var(--brand); }
-.profile-name { font-size: var(--f-xl); font-weight: 500; line-height: var(--lh-tight); }
-.profile-sub { color: var(--ink-2); font-size: var(--f-s); line-height: var(--lh-tight); }
 /* 资料的卡：图标在上，名字，底下露里面的内容；宽卡图标在左。 */
 .profile-cards { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: var(--s2); }
 .profile-cards > li { display: grid; }
@@ -608,6 +623,7 @@ button.run:active { transform: scale(.9); }
 .profile-card-warn { color: var(--warn); font-size: var(--f-s); font-weight: 500; }
 .profile-card-body { display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; line-clamp: 2; overflow: hidden; overflow-wrap: anywhere; color: var(--ink-2); font-size: var(--f-s); line-height: 1.5; }
 .profile-card[data-text] .profile-card-body, [data-wide] .profile-card-body { -webkit-line-clamp: 3; line-clamp: 3; }
+.bot-folder-acts { display: flex; align-items: center; gap: var(--s3); margin-top: var(--s3); }
 
 /* ---------- 活动：做过的事 ---------- */
 .profile > .ws-tabs { margin: 0; }
@@ -643,33 +659,25 @@ button.run:active { transform: scale(.9); }
 .checks { display: flex; flex-direction: column; gap: var(--s15); }
 .check-line { display: flex; gap: var(--s25); }
 .check-line > .icon { flex: none; height: calc(var(--f-sm) * var(--lh-read)); color: var(--ink-3); }
-.ch-row { display: flex; align-items: center; min-height: var(--h-row); border-radius: var(--r-row); background: var(--surface); transition: background-color var(--t-1) ease, transform var(--t-1) var(--ease); }
-.ch-row:hover { background: var(--surface-hover); }
-.ch-row:has(.ch-main:active) { transform: scale(.985); }
-.ch-main { flex: 1 1 auto; min-width: 0; align-self: stretch; display: flex; align-items: center; gap: var(--s25); padding: var(--s25) var(--s15) var(--s25) var(--s35); border: none; border-radius: inherit; background: transparent; color: var(--ink); text-align: left; font-size: var(--f-l); }
-.ch-name { flex: none; }
-.ch-status { margin-left: auto; color: var(--ink-2); font-size: var(--f-s); white-space: nowrap; }
-.ch-status[data-tone="warn"] { color: var(--warn); }
-.ch-row[data-state="off"] .ch-main { color: var(--ink-2); }
-.ch-act, .ch-row .confirm-inline { flex: none; margin-right: var(--s15); }
 
-/* ---------- 渠道详情 ---------- */
-.ch-detail { flex: 1 1 auto; min-height: 0; overflow-y: auto; display: flex; flex-direction: column; align-items: center; gap: var(--s45); padding: var(--s8) var(--s5) var(--s5); text-align: center; }
-.ch-detail > .info { align-self: stretch; text-align: left; }
-/* 填密钥的那一块和连接器目录里的同一个，这里居中、格子占满一行。 */
-.ch-detail > .cat-form { width: min(100%, var(--welcome)); flex-direction: column; align-items: stretch; gap: var(--s3); padding: 0; }
-.ch-detail > .cat-form .cat-input { height: var(--h-l); font-size: var(--f-sm); }
-.ch-detail > .cat-form .cat-actions { justify-content: flex-end; }
-.ch-sentence { max-width: 300px; font-size: var(--f-l); line-height: var(--lh); text-wrap: balance; }
+/* ---------- 渠道：绑定码、扫码 ---------- */
+.ch-middle { display: flex; flex-direction: column; align-items: center; gap: var(--s4); padding: var(--s8) 0; text-align: center; }
+.ch-sentence { color: var(--ink-2); font-size: var(--f-sm); line-height: var(--lh); text-wrap: balance; }
 .ch-code { display: inline-flex; gap: var(--s35); font-family: var(--mono); font-size: var(--f-code-xl); font-weight: 600; line-height: 1.2; font-variant-numeric: tabular-nums; user-select: all; }
-.ch-detail .confirm-inline { align-self: center; }
 .ch-qr { position: relative; display: grid; place-items: center; }
-.ch-qr-art { width: 216px; height: 216px; padding: var(--s35); border-radius: var(--r-bubble); background: var(--qr-paper); color: var(--qr-ink); transition: opacity var(--t-2) ease; }
+.ch-qr-art { width: var(--qr-size); height: var(--qr-size); padding: var(--s35); border-radius: var(--r-bubble); background: var(--qr-paper); color: var(--qr-ink); transition: opacity var(--t-2) ease, background-color var(--t-2) ease; }
 .ch-qr-art svg { display: block; width: 100%; height: 100%; }
 .ch-qr-art path[stroke] { stroke: var(--qr-ink); }
 .ch-qr[data-expired="true"] .ch-qr-art { opacity: .12; }
 .ch-qr .btn { position: absolute; background: var(--qr-paper); color: var(--qr-ink); box-shadow: var(--shadow-raised); }
-.ch-error { color: var(--bad); font-size: var(--f-sm); }
+/* 渠道扫码：还没有码、在等码、连上了，都在同一格淡底上，码来了才垫白纸。 */
+.ch-qr[data-blank] .ch-qr-art { background: var(--set-card); }
+.ch-qr[data-blank] .btn { background: var(--accent); color: var(--on-accent); box-shadow: none; }
+.ch-qr > :is(.spin-ring, .ch-done) { position: absolute; }
+.ch-qr > .spin-ring { --spin: var(--qr-spin); color: var(--brand); }
+.ch-done { width: var(--qr-done); height: var(--qr-done); display: grid; place-items: center; border-radius: 50%; background: var(--ok); color: var(--on-brand); animation: rise var(--t-2) var(--ease); }
+.ch-done .icon { width: 50%; height: 50%; }
+.ch-middle > .set-why { max-width: var(--qr-say); padding: 0; text-wrap: balance; }
 
 /* ---------- 文件预览 ---------- */
 .file-preview .thread-title { text-autospace: no-autospace; }
@@ -728,12 +736,13 @@ button.run:active { transform: scale(.9); }
 .quote-remove:hover { color: var(--ink); }
 
 /* 放大：预览、任务详情盖住整个窗口（左栏、对话都盖住）。文档一栏居中、限宽；网页和图片铺满。 */
-.board[data-workspace="open"]:has(.thread[data-zoom]) .workspace {
+/* 问 .workspace 自己，不问 .board：:has 挂在看板上的话，对话里每进一个节点整块看板都要重算一遍样式。 */
+.board[data-workspace="open"] .workspace:has(.thread[data-zoom]) {
   position: fixed; inset: 0; z-index: 20;
   width: auto; margin: 0; padding-top: 0; border-radius: 0; box-shadow: none; background: var(--page); transform: none; transition: none;
 }
-.board:has(.thread[data-zoom]) .workspace-inner { width: 100%; }
-.board:has(.thread[data-zoom]) .ws-resize { display: none; }
+.workspace:has(.thread[data-zoom]) .workspace-inner { width: 100%; }
+.workspace:has(.thread[data-zoom]) .ws-resize { display: none; }
 .thread[data-zoom] .thread-head { padding-left: calc(var(--s2) + var(--lights-inset)); }
 .file-preview[data-zoom] .preview { max-width: var(--preview-measure); margin: 0 auto; }
 /* 代码、表格这类纯文本按原样铺开，不按读正文的宽度折行。 */
@@ -743,7 +752,7 @@ button.run:active { transform: scale(.9); }
 .file-preview[data-zoom] .preview-scroll:not([data-kind="web"]) { padding-bottom: var(--s6); }
 
 /* ---------- 设置 → 模型：分工、已连接、能添加的，和大脑页的先后次序（整行能拖） ---------- */
-.brain-order, .brain-found, .brain-list { margin: 0; padding-left: 0; list-style: none; }
+.brain-order, .brain-list { margin: 0; padding-left: 0; list-style: none; }
 .brain-row { position: relative; display: flex; align-items: center; padding: 0 var(--s1); border-radius: var(--r-control); user-select: none; cursor: grab; }
 /* 拖着的那行浮起来跟手；让位的几行滑过去。松手那一下不带过渡，行直接落在新位置上。 */
 .brain-order[data-dragging] .brain-row { transition: transform var(--t-2) var(--ease); }
@@ -772,44 +781,12 @@ span.brain-main { padding-right: calc(var(--s2) + var(--s4) + var(--s25)); }
 /* 分工那一行右边：现在用的谁。 */
 .brain-duty { flex: 1 1 auto; min-width: 0; text-align: right; color: var(--ink-2); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .brain-duty[data-tone="warn"] { color: var(--warn); }
-/* 大脑页：行尾的勾标出第一家。 */
-.brain-main > .menu-check { flex: none; margin-left: auto; }
-.brain-via + .menu-check { margin-left: 0; }
-.brain-main[aria-checked="true"] .menu-check { visibility: visible; }
 /* 名字先占位，自己起的长名字最多占一半多一点，剩下给模型那一段。 */
 .brain-name { flex: none; max-width: 55%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .brain-pick { flex: 1 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--ink-2); }
 .brain-warn { color: var(--warn); font-size: var(--f-s); font-weight: 500; white-space: nowrap; }
 .brain-via { flex: none; margin-left: auto; color: var(--ink-2); font-size: var(--f-s); }
-/* 分组标题右边的动作：全部连接、重新扫描。 */
-.group-act { margin-left: auto; margin-right: calc(var(--s1) * -1); }
-.group-act + .group-act { margin-left: 0; }
-.group-act:has(+ .group-act) { margin-right: 0; }
-.group-error { padding: var(--s2) var(--s3) 0; }
-.found-row { display: flex; align-items: center; gap: var(--s25); min-height: var(--h-row); padding: 0 var(--s15) 0 var(--s35); font-size: var(--f-m); }
-.found-row .brain-via { margin-left: 0; }
-.found-why { color: var(--ink-2); font-size: var(--f-s); }
-.found-act { margin-left: auto; }
-.found-row:has(.found-main) { padding: 0 var(--s1); }
-.found-main {
-  flex: 1 1 auto; min-height: var(--h-row); padding: 0 var(--s2) 0 var(--s25);
-  display: flex; align-items: center; justify-content: space-between;
-  border: none; border-radius: var(--r-control); background: transparent; font-size: var(--f-m); text-align: left;
-  transition: background-color var(--t-1) ease;
-}
-.found-main:hover { background: var(--hover); }
-.found-main:active { background: var(--pressed); }
-.found-main .icon { color: var(--ink-3); }
-/* 某一家的设置页：模型是一列单选。 */
-.brain-models { display: flex; flex-direction: column; padding: var(--s1); }
-.brain-models .menu-item { height: var(--h-row); font-size: var(--f-m); }
-.brain-models .menu-item:hover, .brain-models .menu-item:focus-visible { background: var(--surface-hover); }
-.form .seg { align-self: flex-start; }
-/* 大脑页：排第一那家当大脑专门用的，家名当组标题。 */
-.form.brain-own { gap: var(--s3); }
-.brain-own-title { padding-left: var(--s05); font-size: var(--f-m); font-weight: 600; line-height: var(--lh); }
-
-/* ---------- 资料 → 模型 → 添加模型：一列表单 ---------- */
+/* ---------- 设置 → 模型 → 添加模型、意图：一列表单 ---------- */
 .form { display: flex; flex-direction: column; gap: var(--s4); }
 .form-field { display: flex; flex-direction: column; gap: var(--s15); }
 .form-label { padding-left: var(--s05); color: var(--ink-2); font-size: var(--f-s); line-height: var(--lh); }
@@ -881,7 +858,7 @@ span.brain-main { padding-right: calc(var(--s2) + var(--s4) + var(--s25)); }
 .panel-item-head { display: flex; align-items: center; }
 .panel-item-body { flex: 1; min-width: 0; }
 .panel-item-body > .ws-row { width: 100%; }
-.panel-pending-drop { display: flex; align-items: center; gap: var(--s1); min-height: var(--h-m); padding: 0 var(--s1) 0 var(--s8); color: var(--ink-2); font-size: var(--f-s); animation: rise var(--t-2) var(--ease); }
+.panel-pending-drop { display: flex; align-items: center; gap: var(--s1); min-height: var(--h-m); padding: 0 var(--s1) 0 calc(var(--s2) + var(--mark) + var(--s25)); color: var(--ink-2); font-size: var(--f-s); animation: rise var(--t-2) var(--ease); }
 .panel-pending-drop > span:first-child { flex: 1 1 auto; }
 /* 菜单开着时，它说的那一行一直亮着。 */
 .panel-item[data-menu] :is(.task-pair, .task-row:only-child, .plan-head) { background: var(--hover); }
@@ -904,11 +881,10 @@ span.brain-main { padding-right: calc(var(--s2) + var(--s4) + var(--s25)); }
 .task-panel-menu .menu-item[data-danger]:is(:hover, :focus-visible) { background: var(--bad-tint); }
 .task-panel-menu .menu-item .menu-aside { flex: none; font-size: var(--f-xs); }
 .task-panel-menu > .form-error { max-width: var(--panel-menu-width); padding: var(--s1) var(--s25) var(--s15); }
-.menu-sep { height: 1px; margin: 5px var(--s25); background: var(--line-2); }
 
 /* 行尾的暂停、继续：指上来盖住时间；停着的一直露着。 */
 .task-flow { position: relative; }
-.task-flow > .ws-row { padding-left: var(--s2); }
+.task-flow > .ws-row:first-child { padding-left: var(--s2); }
 .flow-btn {
   position: absolute; top: 50%; right: var(--s15); width: var(--h-s); height: var(--h-s); translate: 0 -50%;
   display: grid; place-items: center; padding: 0; border: none; border-radius: 50%;
@@ -918,15 +894,13 @@ span.brain-main { padding-right: calc(var(--s2) + var(--s4) + var(--s25)); }
 .flow-btn:hover { background: var(--soft-hover); }
 .flow-btn:active { scale: .92; }
 .flow-btn .icon { width: 14px; height: 14px; }
-.task-flow:is(:hover, :focus-within) > .flow-btn, .task-flow[data-held] > .flow-btn { opacity: 1; scale: 1; }
+.task-flow:is(:hover, :has(:focus-visible)) > .flow-btn, .task-flow[data-held] > .flow-btn { opacity: 1; scale: 1; }
 .task-flow[data-held] > .flow-btn { background: var(--brand-tint); color: var(--brand-ink); }
 .flow-btn[aria-busy] { animation: fade 1s ease-in-out infinite; }
 .task-flow .task-row-time { transition: opacity var(--t-1) ease; }
-.task-flow:is(:hover, :focus-within) .task-row-time { opacity: 0; }
+.task-flow:is(:hover, :has(:focus-visible)) .task-row-time { opacity: 0; }
 .task-flow[data-held] > .ws-row { padding-right: calc(var(--h-s) + var(--s3)); }
 @media (hover: none) { .flow-btn { opacity: 1; scale: 1; } .task-flow .task-row-time { opacity: 0; } }
-.paused-ring { position: relative; display: grid; place-items: center; color: var(--ink-2); }
-.paused-ring > .icon { position: absolute; width: 8px; height: 8px; }
 
 /* 详情页里停着的：一句现在怎样，一颗继续。 */
 .held { display: flex; flex-wrap: wrap; align-items: center; gap: var(--s25); padding: var(--s3) var(--s3) var(--s3) var(--s4); border-radius: var(--r-card); background: var(--set-card); font-size: var(--f-sm); animation: rise var(--t-2) var(--ease); }

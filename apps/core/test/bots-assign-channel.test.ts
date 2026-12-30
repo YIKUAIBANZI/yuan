@@ -1,6 +1,4 @@
 // 专岗的活走渠道：旁聊里派、文件、bot 定时结果在主线留一句。
-import { mkdirSync, writeFileSync } from 'node:fs';
-import { join } from 'node:path';
 import { expect, it } from 'vitest';
 import { assign, boot, call, job, mainReqs, make, page, replied, route, sends, viaTelegram } from './bots-assign-rig.ts';
 import { waitFor } from './helpers.ts';
@@ -21,11 +19,9 @@ it('从元的旁聊里派：结果回到这条旁聊，主线不多一条', asyn
 it('文件：bot 用 send_file 附上的文件跟在元转述那句后面，telegram 外发带上', async () => {
   const r = await boot(); const R = route(r);
   await make(r);
-  mkdirSync(join(r.dir, 'workspace'), { recursive: true });
-  writeFileSync(join(r.dir, 'workspace/账单.md'), '# 账单\n');
   await viaTelegram(r);
   R.main.push(assign(job), { text: '交了' }, { text: '对完了，账单附上' });
-  R.bot('记账').push(call('send_file', { path: '账单.md' }), { text: '对完了' });
+  R.bot('记账').push(call('write_file', { path: '账单.md', content: '# 账单\n' }), call('send_file', { path: '账单.md' }), { text: '对完了' });
   await r.say('让记账对账');
   await replied(r, '对完了，账单附上');
   const p = await page(r, '');

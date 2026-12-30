@@ -90,7 +90,7 @@ it('票结束每张叫醒一次，再跑一遍不重复；判过后下一步以�
   expect(stagePlans(ledger, deps).woke).toBe(true);
   expect(wakeIds()).toHaveLength(2);
   expect(status(p.id)).toBe('a=judging b=judging c=pending d=pending');
-  expect(stagePlans(ledger, deps)).toEqual({ woke: false, changed: [] });
+  expect(stagePlans(ledger, deps)).toEqual({ woke: false, changed: [], missed: [] });
   expect(wakeIds()).toHaveLength(2);
   pass(p.id, 'a');
   expect(status(p.id)).toBe('a=passed b=judging c=pending d=pending');
@@ -193,6 +193,22 @@ it('清单里的票做完不单独汇报；取消的照常汇报', () => {
   expect(reports.some((r) => r.body.includes('查资料乙'))).toBe(true);
 });
 
+it('判过关之后主人又让改：改完照常汇报，做没做成都报；头一次做完那回不补报', () => {
+  const id = finishAll(); const td = ticketOf(id, 'd');
+  const reports = () => (ledger.db.prepare("SELECT body FROM inbound WHERE source='report'").all() as { body: string }[]).filter((r) => r.body.includes('定稿')).length;
+  stageReports(ledger, Date.now()); expect(reports()).toBe(0);
+  // 重开的票新起一次活，结束时间在过关之后。
+  const redo = (n: number, outcome: 'done' | 'failed') => {
+    ledger.db.prepare("INSERT INTO assignments (id,ticket_id,session_id,worker,node_id,status) SELECT id||?,ticket_id,session_id,worker,node_id,'running' FROM assignments WHERE ticket_id=? ORDER BY rowid DESC LIMIT 1").run(`-r${n}`, td);
+    end(td, outcome); ledger.db.prepare('UPDATE tickets SET updated_at=? WHERE id=?').run(new Date(Date.now() + n * 1000).toISOString(), td);
+    stagePlans(ledger, deps); stageReports(ledger, Date.now() + n * 1000);
+  };
+  const woke = wakeIds().length;
+  redo(1, 'done'); expect(reports()).toBe(1);
+  redo(2, 'failed'); expect(reports()).toBe(2);
+  expect(wakeIds()).toHaveLength(woke);
+});
+
 it('上下文里的清单：每步一行，写明状态、谁做、等谁、终点', () => {
   const p = created();
   const block = planBlock(ledger, 'thr-main') ?? '';
@@ -257,4 +273,147 @@ it('看板接着做：停下的步骤按 next 接上票；做完被叫停的原�
   expect(status(id)).toBe('a=passed b=running c=pending');
   expect(ticketOf(id, 'b')).not.toBe(tk);
   expect(planHeld(ledger, tk)).toBe(true);
+});
+
+// 叫醒那一轮收了尾：记一轮，叫醒标处理过。
+const settleWake = (inboundId: string, turnStatus = 'silent', source = 'plan') => {
+  const id = `turn:${inboundId}`;
+  ledger.db.prepare("INSERT INTO turns (id,via,source,status,started_at,ended_at) VALUES (?,'web',?,?,?,?)")
+    .run(id, source, turnStatus, new Date().toISOString(), turnStatus === 'running' ? null : new Date().toISOString());
+  ledger.db.prepare('UPDATE inbound SET processed=1,turn_id=? WHERE id=?').run(id, inboundId);
+};
+const unjudged = () => ledger.db.prepare("SELECT id,kind,ref_id,body,status FROM inbox_items WHERE id LIKE '%:unjudged:%' ORDER BY rowid").all() as { id: string; kind: string; ref_id: string; body: string; status: string }[];
+const wakeBody = (id: string) => (ledger.db.prepare('SELECT body FROM inbound WHERE id=?').get(id) as { body: string }).body;
+// 一步清单，工人交了活，元被叫醒。
+const waiting = () => {
+  const p = created('op-u', [{ key: 'a', title: '查资料', expect: '要点' }]);
+  const ticket = ticketOf(p.id, 'a'); end(ticket, 'done'); stagePlans(ledger, deps);
+  return { id: p.id, ticket, first: `plan:${p.id}:a:${ticket}:1`, second: `plan:${p.id}:a:${ticket}:2` };
+};
+// 两次都没判，卡出来了。
+const carded = () => {
+  const w = waiting(); settleWake(w.first); stagePlans(ledger, deps); settleWake(w.second); stagePlans(ledger, deps);
+  expect(unjudged().map((c) => c.status)).toEqual(['open']);
+  return w;
+};
+
+it.each(['silent', 'replied', 'failed'])('叫醒那一轮收尾（%s）却没判：补叫一次，正文写明上次没判、必须判；反复跑不再多叫', (turnStatus) => {
+  const w = waiting();
+  settleWake(w.first, turnStatus);
+  expect(stagePlans(ledger, deps).woke).toBe(true);
+  expect(wakeIds()).toEqual([w.first, w.second]);
+  const body = wakeBody(w.second);
+  expect(body).toMatch(/上次.*这一步没判/);
+  expect(body).toContain('judge_step');
+  expect(body).toContain(`（${w.id}）的步骤 a「`);
+  stagePlans(ledger, deps); stagePlans(ledger, deps);
+  expect(wakeIds()).toEqual([w.first, w.second]);
+  expect(unjudged()).toEqual([]);
+  expect(status(w.id)).toBe('a=judging');
+});
+
+it('补叫后仍没判：不再叫，出一张卡给主人；步骤仍等判、清单仍进行中；点掉后不再冒出来', () => {
+  const w = carded();
+  expect(unjudged()).toHaveLength(1);
+  const card = unjudged()[0]!;
+  expect(card).toMatchObject({ id: `plan:${w.id}:unjudged:${w.second}`, kind: 'alert', ref_id: w.ticket, status: 'open' });
+  const body = JSON.parse(card.body) as Record<string, unknown>;
+  expect(body).toMatchObject({ type: 'plan_unjudged', plan_id: w.id, key: 'a', title: '查资料' });
+  expect(body.note).toBe('已尝试两次');
+  stagePlans(ledger, deps); stagePlans(ledger, deps);
+  expect(wakeIds()).toEqual([w.first, w.second]);
+  expect(unjudged()).toHaveLength(1);
+  expect(status(w.id)).toBe('a=judging');
+  expect(view(w.id).status).toBe('active');
+  ledger.db.prepare("UPDATE inbox_items SET status='resolved' WHERE id=?").run(card.id);
+  stagePlans(ledger, deps); stagePlans(ledger, deps);
+  expect(unjudged().map((c) => c.status)).toEqual(['resolved']);
+  expect(wakeIds()).toHaveLength(2);
+});
+
+it('叫醒那一轮被主人点停：不补叫，直接出卡', () => {
+  const w = waiting();
+  settleWake(w.first, 'stopped');
+  stagePlans(ledger, deps); stagePlans(ledger, deps);
+  expect(wakeIds()).toEqual([w.first]);
+  expect(unjudged().map((c) => [c.id, c.status])).toEqual([[`plan:${w.id}:unjudged:${w.first}`, 'open']]);
+  expect(JSON.parse(unjudged()[0]!.body)).toMatchObject({ note: '审核被你停止' });
+  expect(status(w.id)).toBe('a=judging');
+});
+
+it('补叫的那一轮被主人点停：卡上写的是被你停止', () => {
+  const w = waiting(); settleWake(w.first); stagePlans(ledger, deps); settleWake(w.second, 'stopped'); stagePlans(ledger, deps);
+  expect(wakeIds()).toEqual([w.first, w.second]);
+  expect(unjudged().map((c) => [c.id, c.status])).toEqual([[`plan:${w.id}:unjudged:${w.second}`, 'open']]);
+  expect(JSON.parse(unjudged()[0]!.body)).toMatchObject({ note: '审核被你停止' });
+});
+
+it('叫醒和主人的话并在一轮里，收了尾没判：照样补叫', () => {
+  const w = waiting();
+  settleWake(w.first, 'replied', 'chat');
+  stagePlans(ledger, deps);
+  expect(wakeIds()).toEqual([w.first, w.second]);
+  expect(unjudged()).toEqual([]);
+});
+
+it('叫醒还没处理（大脑没答上，等重试）或那一轮还在跑：不补叫、不出卡', () => {
+  const w = waiting();
+  stagePlans(ledger, deps);
+  expect(wakeIds()).toEqual([w.first]);
+  // 轮失败了但来话没标处理：它自己会重试。
+  settleWake(w.first, 'failed'); ledger.db.prepare('UPDATE inbound SET processed=0 WHERE id=?').run(w.first);
+  stagePlans(ledger, deps);
+  expect(wakeIds()).toEqual([w.first]);
+  ledger.db.prepare("UPDATE turns SET status='running',ended_at=NULL").run();
+  ledger.db.prepare('UPDATE inbound SET processed=1 WHERE id=?').run(w.first);
+  stagePlans(ledger, deps);
+  expect(wakeIds()).toEqual([w.first]);
+  expect(unjudged()).toEqual([]);
+});
+
+it('出了卡之后照样能判；步骤离开等判，卡跟着收掉', () => {
+  const w = carded();
+  pass(w.id, 'a');
+  stagePlans(ledger, deps);
+  expect(unjudged().map((c) => c.status)).toEqual(['resolved']);
+  expect(view(w.id).status).toBe('done');
+  expect(wakeIds()).toHaveLength(2);
+});
+
+it('出了卡之后主人取消清单：卡跟着收掉', () => {
+  const w = carded();
+  cancelPlan(ledger, tickets, w.id);
+  stagePlans(ledger, deps);
+  expect(unjudged().map((c) => c.status)).toEqual(['resolved']);
+  expect(wakeIds()).toHaveLength(2);
+});
+
+it('判了重做、重做完又等判：次数重新算，又能补叫一次，再漏才出新卡', async () => {
+  const w = carded();
+  await new Promise((r) => setTimeout(r, 5));
+  expect(judgeStep(ledger, 'redo-u', { planId: w.id, key: 'a', verdict: 'redo', note: '少了价格' }, deps).ok).toBe(true);
+  stagePlans(ledger, deps);
+  expect(unjudged().map((c) => c.status)).toEqual(['resolved']);
+  await new Promise((r) => setTimeout(r, 5));
+  end(w.ticket, 'done', 2); stagePlans(ledger, deps);
+  const third = `plan:${w.id}:a:${w.ticket}:3`; const fourth = `plan:${w.id}:a:${w.ticket}:4`;
+  expect(wakeIds()).toEqual([w.first, w.second, third]);
+  settleWake(third); stagePlans(ledger, deps);
+  expect(wakeIds()).toEqual([w.first, w.second, third, fourth]);
+  expect(unjudged().filter((c) => c.status === 'open')).toEqual([]);
+  settleWake(fourth); stagePlans(ledger, deps); stagePlans(ledger, deps);
+  expect(wakeIds()).toHaveLength(4);
+  expect(unjudged().map((c) => [c.id, c.status])).toEqual([[`plan:${w.id}:unjudged:${w.second}`, 'resolved'], [`plan:${w.id}:unjudged:${fourth}`, 'open']]);
+});
+
+it('清单停着时不补叫', () => {
+  const p = created(); end(ticketOf(p.id, 'a'), 'done'); end(ticketOf(p.id, 'b'), 'done'); stagePlans(ledger, deps);
+  const [wa, wb] = wakeIds() as [string, string];
+  const stopAt = wa.includes(':a:') ? wa : wb; const other = stopAt === wa ? wb : wa;
+  settleWake(stopAt, 'replied');
+  expect(judgeStep(ledger, 'halt-a', { planId: p.id, key: 'a', verdict: 'stop', note: '要主人给权限' }, deps).ok).toBe(true);
+  settleWake(other);
+  stagePlans(ledger, deps); stagePlans(ledger, deps);
+  expect(wakeIds()).toHaveLength(2);
+  expect(status(p.id)).toBe('a=stopped b=judging c=pending d=pending');
 });

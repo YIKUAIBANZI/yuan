@@ -8,7 +8,7 @@ import { appendFileSync, existsSync, writeFileSync } from 'node:fs';
 import { createInterface } from 'node:readline';
 
 const arg = (name) => process.argv.find((a) => a.startsWith(`--${name}=`))?.slice(name.length + 3);
-const logFile = arg('log'); const mode = arg('mode') ?? ''; const authFile = arg('auth-file');
+const say = arg('say'); const logFile = arg('log'); const mode = arg('mode') ?? ''; const authFile = arg('auth-file');
 const record = (entry) => { if (logFile) appendFileSync(logFile, JSON.stringify({ pid: process.pid, ...entry }) + '\n'); };
 record({ method: 'spawn', env: Object.keys(process.env) });
 if (mode === 'preinit') process.exit(1);
@@ -66,6 +66,8 @@ async function prompt(params) {
   record({ method: 'session/prompt', sessionId, text, prompt: params.prompt });
   if (mode === 'usage-cmd' && text === '/usage') { chunk(sessionId, USAGE_MD); return { stopReason: 'end_turn' }; }
   if (last === 'crash') process.exit(1);
+  // --say=<编码过的正文>：不管问什么都把这段逐字流出来，学 Antigravity 把报错当正文发。
+  if (say) { for (const c of decodeURIComponent(say)) chunk(sessionId, c); return { stopReason: 'end_turn' }; }
   if (last === 'ratelimit') throw { code: -32603, message: 'Internal error', data: { errorKind: 'rate_limit' } };
   if (last === 'authfail') throw { code: -32000, message: 'Authentication required' };
   notify('_claude/sdkMessage', { sessionId, message: { type: 'rate_limit_event', rate_limit_info: { status: 'allowed', rateLimitType: 'five_hour', utilization: 0.4, resetsAt: 1_800_000_000 } } });

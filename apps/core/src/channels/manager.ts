@@ -7,6 +7,7 @@ import type { Ledger } from '../ledger/db.ts';
 import { newId } from '../ledger/ids.ts';
 import { emitInbox } from '../ledger/inbox.ts';
 import { saveInbox } from '../agent/attachments.ts';
+import { getSetting, setSetting } from '../settings/store.ts';
 import { addSys } from './sys.ts';
 import type { ChannelAdapter, ChannelSink, Incoming, OutTarget, StatePatch } from './types.ts';
 
@@ -37,7 +38,7 @@ export class ChannelManager {
     for (const factory of this.o.factories) {
       const adapter = factory();
       this.factoryOf.set(adapter.id, factory);
-      this.launch(adapter);
+      if (!this.isOff(adapter.id)) this.launch(adapter);
     }
   }
   async stop(): Promise<void> {
@@ -54,6 +55,8 @@ export class ChannelManager {
     return b && { chatId: b.chat_id, ...(b.context_token && { contextToken: b.context_token }) };
   }
   connected(id: ChannelId): boolean { return this.view(id).state === 'connected'; }
+  /** 现在发得过去：连着，而且微信那样要先有来话的已经有了。 */
+  sendable(id: ChannelId): boolean { return this.connected(id) && (!this.adapters.get(id)?.needsContext || !!this.binding(id)?.context_token); }
   /** 当前绑定码；只在等绑定时有。 */
   bindCode(id: ChannelId): string | undefined { return this.view(id).bind_code; }
 
@@ -64,11 +67,14 @@ export class ChannelManager {
     // 适配器只知道连没连上；code 渠道连上了但还没主人，看板上是等绑定。
     const state: ChannelState = raw.state === 'connected' && adapter?.binding === 'code' && !b ? 'needs_binding' : raw.state;
     if (state !== 'needs_binding') this.dropCode(id);
+    const paused = state === 'off' && this.isOff(id);
     return {
       id, label: VIA_LABELS[id], state, owner: b?.owner_label ?? null,
       ...KEYED[id],
-      ...(KEYED[id] && (state === 'off' || raw.setup) && { setup: true as const }),
+      ...(KEYED[id] && !paused && (state === 'off' || raw.setup) && { setup: true as const }),
+      ...(paused && { paused: true as const }),
       ...(adapter?.binding === 'scan' && state === 'off' && { login: true as const }),
+      ...(adapter?.needsContext && b && !b.context_token && { speak_first: true as const }),
       ...(state === 'needs_binding' && { bind_code: this.code(id) }),
       ...(state === 'needs_scan' && raw.qr && { qr: raw.qr }),
       ...(raw.error && state !== 'connected' && { error: raw.error }),
@@ -83,26 +89,36 @@ export class ChannelManager {
       .run(id, owner.id, owner.label, owner.chatId, owner.contextToken ?? null, at, at);
     this.refresh(id);
   }
+  /** 主人断开：扫码的登出；靠密钥的停掉适配器、记下不再连，密钥留着。 */
   async disconnect(id: ChannelId): Promise<void> {
-    await this.adapters.get(id)?.logout?.();
-    this.o.ledger.db.prepare('DELETE FROM channel_bindings WHERE channel=?').run(id);
-    this.refresh(id);
+    const adapter = this.adapters.get(id);
+    const unbind = () => this.o.ledger.db.prepare('DELETE FROM channel_bindings WHERE channel=?').run(id);
+    if (!KEYED[id]) {
+      await adapter?.logout?.();
+      unbind();
+      this.refresh(id);
+      return;
+    }
+    // 先移掉再停：旧适配器收尾时报的状态不算，看板也不用等它停完。
+    this.adapters.delete(id);
+    unbind();
+    this.setOff(id, true);
+    this.setState(id, { state: 'off' });
+    await adapter?.stop();
   }
-  /** 重连换一个新实例：适配器 stop 以后不保证还能再 start。 */
-  async reconnect(id: ChannelId): Promise<void> {
-    const factory = this.factoryOf.get(id);
-    if (!factory) return;
-    await this.adapters.get(id)?.stop();
-    this.launch(factory());
-  }
-  /** 存了新密钥，换上。other：换成了另一个机器人，旧主人和旧游标都不作数（飞书的 open_id 按应用给，Telegram 的 update_id 按机器人排），重新发码绑定。 */
+  reconnect(id: ChannelId): Promise<void> { return this.renew(id, false); }
+  /** 重连，或存了新密钥换上：换一个新实例，适配器 stop 以后不保证还能再 start。other：换成了另一个机器人，旧主人、旧游标和旧消息号都不作数（飞书的 open_id 按应用给，Telegram 的 update_id、message_id 按机器人排），重新发码绑定。 */
   async renew(id: ChannelId, other: boolean): Promise<void> {
+    this.setOff(id, false);
     await this.adapters.get(id)?.stop();
-    if (other) for (const table of ['channel_bindings', 'channel_cursors']) this.o.ledger.db.prepare(`DELETE FROM ${table} WHERE channel=?`).run(id);
+    if (other) {
+      for (const table of ['channel_bindings', 'channel_cursors']) this.o.ledger.db.prepare(`DELETE FROM ${table} WHERE channel=?`).run(id);
+      // 留着的话，新机器人撞上同号的消息会被当成重推丢掉。
+      this.o.ledger.db.prepare('UPDATE inbound SET platform_msg_id=NULL WHERE via=?').run(id);
+    }
     const factory = this.factoryOf.get(id);
-    if (!factory) return;
-    // 适配器要先读钥匙串才报「在连」；这里先报，看板当场就离开输入框。
-    this.setState(id, { state: 'connecting' });
+    // 等旧的停下时主人又点了断开，就不连了。
+    if (!factory || this.isOff(id)) return;
     this.launch(factory());
   }
   async login(id: ChannelId): Promise<boolean> {
@@ -113,11 +129,19 @@ export class ChannelManager {
   }
 
   private readonly factoryOf = new Map<ChannelId, ChannelFactory>();
+  private isOff(id: ChannelId): boolean { return (getSetting(this.o.ledger, 'channels.off') ?? []).includes(id); }
+  private setOff(id: ChannelId, off: boolean): void {
+    if (this.isOff(id) === off) return;
+    const rest = (getSetting(this.o.ledger, 'channels.off') ?? []).filter(x => x !== id);
+    setSetting(this.o.ledger, 'channels.off', off ? [...rest, id] : rest);
+  }
   private launch(adapter: ChannelAdapter): void {
     this.adapters.set(adapter.id, adapter);
+    // 适配器要先读钥匙串才报「在连」；这里先报，看板不会闪一下没填过密钥的样子。
+    this.setState(adapter.id, { state: 'connecting' });
     void adapter.start(this.sink(adapter.id, adapter)).catch((error: unknown) => {
       this.o.log(`${adapter.id} 起不来：${error instanceof Error ? error.message : String(error)}`);
-      this.setState(adapter.id, { state: 'disconnected', error: `${VIA_LABELS[adapter.id]}起不来，看日志。` });
+      if (this.adapters.get(adapter.id) === adapter) this.setState(adapter.id, { state: 'disconnected', error: `${VIA_LABELS[adapter.id]}起不来，看日志。` });
     });
   }
   private sink(id: ChannelId, adapter: ChannelAdapter): ChannelSink {
@@ -141,7 +165,7 @@ export class ChannelManager {
     this.raw.set(id, patch);
     this.refresh(id);
   }
-  /** 重算一个渠道的样子，变了就推；掉线、连上记灰字并开关「需要你」。 */
+  /** 重算一个渠道的样子，变了就推；掉线、连上记灰字并开关「需要你」。主人自己断开的只关「需要你」，不记灰字。 */
   refresh(id: ChannelId): void {
     const { ledger, emit } = this.o;
     const before = this.shown.get(id);
@@ -156,9 +180,9 @@ export class ChannelManager {
         .run(newId('inb'), `channel:${id}`, JSON.stringify({ channel: id, state: now.state }), new Date().toISOString());
       emitInbox(ledger, emit);
     }
-    if (now.state === 'connected' && before?.state !== 'connected'
+    if ((now.state === 'connected' || now.state === 'off') && before?.state !== now.state
       && ledger.db.prepare("UPDATE inbox_items SET status='resolved' WHERE kind='alert' AND ref_id=? AND status='open'").run(`channel:${id}`).changes) {
-      addSys(ledger, emit, `${label}连上了`);
+      if (now.state === 'connected') addSys(ledger, emit, `${label}连上了`);
       emitInbox(ledger, emit);
     }
   }

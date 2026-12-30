@@ -4,7 +4,7 @@ vi.mock('react', async original => {
   return { ...await original<typeof import('react')>(), useState: h.fakeUseState, useContext: () => null, useEffect: h.fakeUseEffect, useRef: (current: unknown) => ({ current }) };
 });
 const { mount, nodes, text, click } = await import('./intro-harness.ts');
-const { TaskFiles, kindOf } = await import('../src/task-files.tsx');
+const { TaskFiles } = await import('../src/task-files.tsx');
 const docs = [{ id: 'doc', name: 'report.md' }, { id: 'page', name: 'index.html' }];
 
 it('任务文件：每个关键文档一张卡，点开预览；文件夹钮显示名字和个数，点了向 core 要打开', async () => {
@@ -33,5 +33,3 @@ it('任务文件：文件夹已不存在就说一句；没有文档也没有文�
   const empty = mount(TaskFiles, { taskId: 't', docs: [], folder: undefined, count: 0, read, openId: null, onOpen: vi.fn() });
   expect(empty.tree).toBeNull();
 });
-
-it('文件种类按扩展名，不分大小写', () => { expect(kindOf('Report.HTM')).toBe('web'); });

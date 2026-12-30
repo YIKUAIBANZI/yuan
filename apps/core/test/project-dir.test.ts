@@ -7,9 +7,13 @@ import { afterEach, expect, it } from 'vitest';
 import type { WorkerResult, WorkerStart } from '@yuan/shared';
 import { Ledger } from '../src/ledger/db.ts';
 import { Tickets } from '../src/ledger/tickets.ts';
+import { stagePlans, type PlanDeps } from '../src/agent/plans.ts';
+import { dispatchBlocks, dispatchPrep, taskTools } from '../src/agent/tools/tasks.ts';
+import { planTools, stepPrepare } from '../src/agent/tools/plans.ts';
+import { insertBot } from '../src/bots/store.ts';
+import { settleTicket } from '../src/bots/assign.ts';
 import { WorkerRunner } from '../src/workers/runner.ts';
 import { MemoryWriter } from '../src/memory/writer.ts';
-import { taskTools } from '../src/agent/tools/tasks.ts';
 import { initDataDir } from '../src/init.ts';
 import { ticketTmpPath } from '../src/workers/sandbox.ts';
 import { dirName, listArtifacts, projectDirs, taskFileEffects } from '../src/workers/task-dir.ts';
@@ -29,7 +33,7 @@ it('dirName：非法字符换成 -，去首尾点和空白，截 40 字，空了
 
 it('projectDirs：传 project 两次是同一个目录，第二次算接进已有的，不出 -2', () => {
   const ws = join(tmp('yuan-pd-'), 'tasks');
-  const free = { worker: 'Codex', busy: () => false };
+  const free = { cell: 'Codex', busy: () => false };
   const a = projectDirs(ws, { title: '第一单', project: '鹿匠', ...free });
   const b = projectDirs(ws, { title: '第二单', project: '鹿匠', ...free });
   expect(basename(a.projectDir)).toBe('鹿匠');
@@ -42,7 +46,7 @@ it('projectDirs：传 project 两次是同一个目录，第二次算接进已�
 it('projectDirs：不传 project 用 from；project 优先于 from；都不给按标题新建，重名加 -2', () => {
   const root = tmp('yuan-pd-'); const ws = join(root, 'tasks'); mkdirSync(ws);
   const from = join(ws, '旧项目'); mkdirSync(from);
-  const free = { worker: 'Codex', busy: () => false };
+  const free = { cell: 'Codex', busy: () => false };
   expect(projectDirs(ws, { title: '新标题', from, ...free })).toEqual({ projectDir: from, taskDir: from, joined: true });
   const p = projectDirs(ws, { title: '新标题', project: '指定', from, ...free });
   expect(basename(p.projectDir)).toBe('指定');
@@ -55,10 +59,10 @@ it('projectDirs：不传 project 用 from；project 优先于 from；都不给�
 
 it('projectDirs：项目目录正被未结束的票用，本单进按工人名的子目录，重名加 -2', () => {
   const ws = join(tmp('yuan-pd-'), 'tasks');
-  const first = projectDirs(ws, { title: 'A', project: '对比', worker: 'Codex', busy: () => false });
+  const first = projectDirs(ws, { title: 'A', project: '对比', cell: 'Codex', busy: () => false });
   const busy = () => true;
-  const b = projectDirs(ws, { title: 'B', project: '对比', worker: 'Claude Code', busy });
-  const c = projectDirs(ws, { title: 'C', project: '对比', worker: 'Claude Code', busy });
+  const b = projectDirs(ws, { title: 'B', project: '对比', cell: 'Claude Code', busy });
+  const c = projectDirs(ws, { title: 'C', project: '对比', cell: 'Claude Code', busy });
   expect(b).toEqual({ projectDir: first.projectDir, taskDir: join(first.projectDir, 'Claude Code'), joined: true });
   expect(c.taskDir).toBe(join(first.projectDir, 'Claude Code-2'));
   expect(existsSync(b.taskDir) && existsSync(c.taskDir)).toBe(true);
@@ -105,7 +109,7 @@ async function fixture() {
   const files = (id: string) => (ledger.db.prepare('SELECT path FROM agent_files WHERE ticket_id=? ORDER BY path').all(id) as { path: string }[]).map((r) => r.path);
   const facts = (id: string) => JSON.parse((ledger.db.prepare("SELECT body FROM inbound WHERE source='worker' AND ticket_id=? ORDER BY rowid DESC LIMIT 1").get(id) as { body: string }).body) as Facts;
   const workerInbound = (id: string) => (ledger.db.prepare("SELECT id FROM inbound WHERE source='worker' AND ticket_id=? ORDER BY rowid DESC LIMIT 1").get(id) as { id: string }).id;
-  return { d, ledger, dispatch, mandate, start, end, files, facts, workerInbound };
+  return { d, ledger, tickets, writer, workers, dispatch, mandate, start, end, files, facts, workerInbound };
 }
 
 it('接着做：两单共用项目目录，第二单任务书里第一单的文件在「接着改」，只交改过的那一个', async () => {
@@ -177,4 +181,40 @@ it('带 repo 又传 project：project_repo', async () => {
   const r = await f.dispatch({ title: '改代码', repo, project: '随便' });
   expect(r.ok).toBe(false);
   expect(r.code).toBe('project_repo');
+});
+
+it('专岗的清单做完后，另开一份清单填原来的项目名：在同一个目录里接着做，最近的项目里挑得到它', async () => {
+  const f = await fixture();
+  insertBot(f.ledger.db, { name: '写作', role: '写稿', skills: [], at: new Date().toISOString() });
+  const status = { env: {}, apiModels: () => [] };
+  const base = { ledger: f.ledger, workers: f.workers, status, dataDir: f.d, deviceId: 'mac', via: () => 'web' as const };
+  const deps: PlanDeps = { tickets: f.tickets, prepare: stepPrepare(dispatchPrep({ ...base, catalogs: null })) };
+  let n = 0;
+  const toolsOf = () => {
+    const turn = { id: `turn-plan-${++n}`, threadId: 'thr-main', episodeId: null, srcEventIds: [], source: 'chat' as const };
+    return planTools({ ledger: f.ledger, writer: f.writer, dataDir: f.d, deviceId: 'mac', turn, deps, changed: () => {} });
+  };
+  const use = async (name: string, args: object) => (await present(toolsOf().find((t) => t.name === name)).execute('c', args)).details as { ok: boolean; plan_id: string; code?: string };
+  const bot = (title: string) => [{ key: 'a', title, expect: '稿子', bot: '写作', checks: ['写了'] }];
+  const last = () => f.ledger.db.prepare('SELECT id FROM tickets ORDER BY rowid DESC LIMIT 1').pluck().get() as string;
+
+  const a = await use('plan', { title: 'Mac 录屏工具推荐稿', steps: bot('写稿') });
+  const first = last(); const dir = f.mandate(first).task_dir;
+  expect(basename(dir)).toBe('Mac 录屏工具推荐稿');
+  f.tickets.setState(first, 'running', null);
+  settleTicket(f.ledger, first, { kind: 'result', text: '好了', files: [] }); stagePlans(f.ledger, deps);
+  expect((await use('judge_step', { plan_id: a.plan_id, key: 'a', verdict: 'pass' })).ok).toBe(true);
+
+  const listed = dispatchBlocks(base).find((b) => b.name === '最近动过的项目')?.text;
+  expect(listed).toContain('填这里的名字）：Mac 录屏工具推荐稿');
+
+  // 一步专岗、一步工人，都落在原来的目录里。
+  await use('plan', { title: '推荐稿补系统要求', project: 'Mac 录屏工具推荐稿', steps: [...bot('补稿'), { key: 'w', title: '核对', expect: '核对', after: ['a'] }] });
+  const second = last();
+  expect(f.mandate(second)).toMatchObject({ task_dir: dir, project_dir: dir });
+  settleTicket(f.ledger, second, { kind: 'result', text: '好了', files: [], hand: { summary: '好了', outputs: [], checks: [{ item: '写了', met: 'yes', how: '看过' }], decisions: [], open: [] } });
+  stagePlans(f.ledger, deps);
+  expect(last()).not.toBe(second);
+  expect(f.mandate(last())).toMatchObject({ task_dir: dir, project_dir: dir });
+  expect(existsSync(join(f.d, 'workspace/tasks/推荐稿补系统要求'))).toBe(false);
 });

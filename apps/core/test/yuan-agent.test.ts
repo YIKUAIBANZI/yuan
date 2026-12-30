@@ -155,7 +155,7 @@ it('只有 API key 的主人：Claude Code 没装、Codex 没登录时元挑子 
   const ledger = new Ledger(d); cleanups.push(() => ledger.close());
   const model = { id: 'api-a', label: 'fake', spec: { provider: 'api-a', api: 'openai-completions' as const, baseUrl: 'http://127.0.0.1:9/v1', model: 'm' } };
   const now = new Date();
-  expect(pickWorker({ ledger, env: { HOME: d, PATH: '' }, apiModels: () => [model] }, workers, now)).toBe('api-a');
+  expect(pickWorker({ ledger, env: { HOME: d, PATH: '' }, apiModels: () => [model] }, workers, now)).toEqual({ worker: 'api-a' });
   expect(() => pickWorker({ ledger, env: { HOME: d, PATH: '' }, apiModels: () => [] }, testWorkers({}), now)).toThrow('模型页没有开着的提供方');
 });
 
@@ -254,4 +254,18 @@ it('窗口从模型目录查：认服务地址，查不到的按 128k', () => {
   const spec = { provider: 'x', api: 'openai-completions' as const, baseUrl: 'https://api.deepseek.com', model: 'deepseek-flash' };
   expect(windowOf(spec)).toBe(1_000_000);
   expect(windowOf({ ...spec, model: '没有这个' })).toBe(128_000);
+});
+
+it('通义欠费（400 Arrearage）：停在额度上，当余额不足', async () => {
+  const { d, input } = direct();
+  const { apiModel } = await fakeModel([{ status: 400, code: 'Arrearage', error: 'Access denied, please make sure your account is in good standing.' }]);
+  const adapter = new AcpAdapter({ env: { PATH: process.env.PATH, HOME: d }, dataDir: d, apiModel, startupTimeoutMs: 30000 });
+  await expect((await adapter.start(input({}))).result).rejects.toMatchObject({ quota: { raw: 'Arrearage Access denied, please make sure your account is in good standing.', reset_text: null, message: '模型账户余额不足，充值后可以继续' } });
+});
+
+it('模型账户余额不足（402）：停在额度上，不当断线重连', async () => {
+  const { d, input } = direct();
+  const { apiModel } = await fakeModel([{ status: 402, error: 'Insufficient Balance' }]);
+  const adapter = new AcpAdapter({ env: { PATH: process.env.PATH, HOME: d }, dataDir: d, apiModel, startupTimeoutMs: 30000 });
+  await expect((await adapter.start(input({}))).result).rejects.toMatchObject({ quota: { raw: '402 Insufficient Balance', message: '模型账户余额不足，充值后可以继续' } });
 });

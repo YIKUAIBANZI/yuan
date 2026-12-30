@@ -2,7 +2,9 @@ import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, expect, it, vi } from 'vitest';
+import { PRESET_RULES } from '@yuan/shared';
 import type { TakeoverResponse, TaskView, WorkerResult, WorkerStart } from '@yuan/shared';
+import { BrainPermits } from '../src/agent/brain/permits.ts';
 import { planBlock, planViews, stagePlans, writePlan, type PlanDeps } from '../src/agent/plans.ts';
 import { taskTools } from '../src/agent/tools/tasks.ts';
 import { panelCatalog } from '../src/http/task-panel.ts';
@@ -10,6 +12,7 @@ import { decideApproval } from '../src/ledger/approval-decide.ts';
 import { clearApprovalExecutors, registerApprovalExecutor } from '../src/ledger/approval-executors.ts';
 import { Ledger } from '../src/ledger/db.ts';
 import { addApproval, listInbox } from '../src/ledger/inbox.ts';
+import { quotaSample } from '../src/metrics/calls.ts';
 import { reconcileLedger, type ExitCheck } from '../src/ledger/reconcile.ts';
 import { stageReports } from '../src/ledger/reports.ts';
 import { requestSteer } from '../src/ledger/steers.ts';
@@ -139,6 +142,17 @@ it('在跑时换人：先停下，确认的同一刻换过去；期间说得出�
   expect(prompts(f)[1]).toContain('主人换了工人'); expect(f.ledger.pending()).toEqual([]);
 });
 
+it('在跑的单换给额度读数已经 99% 的工人：停稳后照换，这张票也记成主人定的', async () => {
+  for (const restart of [false, true]) {
+    const f = fixture(); await running(f);
+    quotaSample(f.ledger, { who: 'brain:claude', window: 'seven_day', windowMins: 10080, usedPct: 99, resetsAt: new Date(Date.now() + 3 * 86_400_000).toISOString() });
+    expect((await post(f, 'takeover', { worker: 'other' })).status).toBe(202);
+    if (restart) { await f.restart(); reconcile(f); } else await f.execute('send_cancel');
+    expect(view(f)).toMatchObject({ worker: 'other', ticket_status: 'running' });
+    expect(JSON.parse(present(f.tickets.get(f.ticket.id)).mandate)).toMatchObject({ keep_worker: true });
+  }
+});
+
 it('在跑时换人途中重启：对账确认退出就换过去；换人目标没了就停在暂停；中途点了停止就停', async () => {
   const f = fixture(); await running(f); await post(f, 'takeover', { worker: 'other' });
   await f.restart(); expect(view(f).switching_to).toBe('other'); reconcile(f);
@@ -203,7 +217,7 @@ it('清单里的一步暂停：清单停在那步等着，不算停、不叫醒�
   if (!r.ok) throw new Error(r.text);
   const id = present(r.plan.steps[0]?.ticket_id ?? undefined);
   expect(f.tickets.pause('p', id)).toBe(true); await f.runner.execute(present(f.effects().at(-1)));
-  expect(stagePlans(f.ledger, deps)).toEqual({ woke: false, changed: [] });
+  expect(stagePlans(f.ledger, deps)).toEqual({ woke: false, changed: [], missed: [] });
   const plan = present(planViews(f.ledger).find(p => p.id === r.plan.id));
   expect(plan.status).toBe('active'); expect(plan.steps.map(s => s.status)).toEqual(['running', 'pending']);
   expect(planBlock(f.ledger, 'thr-main')).toContain('主人暂停了');
@@ -245,4 +259,18 @@ it('没做成的照旧另开接手票：能换，不能暂停和继续；做完�
   const r = await post(f, 'takeover', { worker: 'other' }); expect(r.status).toBe(202); expect(r.body.ticket_id).not.toBe(f.ticket.id);
   expect(view(f).controls).toEqual([]);
   rmSync(ticketTmpPath(present(r.body.ticket_id)), { recursive: true, force: true });
+});
+
+it.each(['pause', 'takeover'])('工人挂着命令卡等批时 %s：卡马上收掉，不留一张批了也没人接的', async (what) => {
+  const box: { permits?: BrainPermits } = {};
+  const f = m3('permission', undefined, { approve: (ask, signal) => present(box.permits).approve(ask, signal),
+    policy: () => ({ preset: 'strict', rules: PRESET_RULES.strict, allow_tmp_delete: false }) });
+  f.workers.sandbox = false; f.workers.workers.other = { adapter: 'claude-agent-acp', executable: process.execPath };
+  const permits = box.permits = new BrainPermits(f.ledger); const first = f.latest().id;
+  await running(f); await waitFor(() => permits.pending().length === 1);
+  expect(permits.task(present(permits.pending()[0]).id)).toEqual({ id: f.ticket.id, title: view(f).title });
+  expect((await post(f, what, what === 'takeover' ? { worker: 'other' } : {})).status).toBe(202);
+  await f.execute('send_cancel'); await waitFor(() => f.tickets.assignment(first).status === 'stopped');
+  expect(permits.pending()).toEqual([]);
+  expect(f.ledger.db.prepare("SELECT 1 FROM worker_events WHERE kind='permission_denied'").all()).toEqual([]);
 });

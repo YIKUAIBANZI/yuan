@@ -37,3 +37,13 @@ it('清单详情开着时工人交了活，产出当场出现，不用关掉再�
   expect(read).toHaveBeenCalledTimes(2);
   expect(JSON.stringify(render(delivered))).toContain('second.md');
 });
+
+it('交了活还没给结论的步骤写「等待<元的名字>审核」，重做过带着旧备注也一样', () => {
+  const step = { key: 'a', title: '第一步', expect: '交稿', worker: null, model: null, effort: null, after: [], status: 'judging' as const, ticket_id: 't1', redo_of: 't1', note: '少了价格一栏' };
+  const plan: PlanView = { id: 'p', title: '清单', status: 'active', stop_reason: null, turn_id: 't', rev: 1, revisions: [], steps: [step] };
+  const noop = () => {};
+  const shown = JSON.stringify(PlanPage({ plan, name: '阿元', read: vi.fn(async () => new Response('{"files":[]}')), onBack: noop, onTask: noop, onFile: noop, onSay: noop, workerLabel: name => name }));
+  expect(shown).toContain('等待阿元审核');
+  expect(shown).not.toContain('核实中');
+  expect(shown).not.toContain('少了价格一栏');
+});

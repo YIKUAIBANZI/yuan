@@ -2,7 +2,7 @@ import { COMPLETION_CRITERIA, type CompletionCriterion } from '@yuan/shared';
 import { existsSync, readFileSync, rmSync } from 'node:fs';
 import { basename, isAbsolute, join, normalize } from 'node:path';
 import { git } from './worktree.ts';
-import { refsDrift, snapshotRefs, type RefsSnapshot, type RefOwner } from './refs-snapshot.ts';
+import { refsDrift, snapshotRefs, type RefChange, type RefsSnapshot } from './refs-snapshot.ts';
 import type { SandboxedTestResult } from './srt.ts';
 import { classify, levelChanges, raiseLevel, verifyLevel, type Floor, type VerifyLevel } from './verify-level.ts';
 import type { AcceptanceCheck } from '../verify/index.ts';
@@ -18,7 +18,8 @@ export type BaseEvidence = { files: string[]; command: string; result: Sandboxed
 /** 受影响测试（vitest related）跑了哪些源文件、命令、结果；挂了的文件单独复跑过就带 rerun。 */
 export type AffectedEvidence = { sources: string[]; command: string; result: SandboxedTestResult['result']; tail: string; rerun?: RerunEvidence };
 export type CompletionEvidence = { criteria: CompletionCriterion[]; verification: Verification[]; test_output_tail: string; test_files_changed: string[]; git_status: string; test_result?: SandboxedTestResult['result']; prove?: ProveEvidence; rerun?: RerunEvidence; level?: VerifyLevel; affected?: AffectedEvidence };
-export type Drift = { name: string; before: string | null; after: string | null }[];
+/** by 是 worker：这一单的工人动的；没有：查不出是谁。 */
+export type Drift = (RefChange & { by?: 'worker' })[];
 export type DeniedAction = { tool: string; action: string; reason: string };
 // 工人只看到 User refused，nudge 要告诉它哪个动作、为什么被拒。内容是工人产生的，只进数据块。
 export function deniedForNudge(rows: { detail: string }[]): DeniedAction[] {
@@ -34,14 +35,14 @@ export function deniedForNudge(rows: { detail: string }[]): DeniedAction[] {
 export function criteriaOf(mandate: string): CompletionCriterion[] { return (JSON.parse(mandate) as { completion?: CompletionCriterion[] }).completion ?? ['new_commit','clean_tree']; }
 // 解析用 -z 保路径原样；证据给人和工人看，换成换行。
 const readableStatus = (status: string): string => status.split('\0').filter(Boolean).join('\n');
-export function reconcileRefs(saved: string | undefined, repo: string, branch: string | null, cwd: string | null, others: RefOwner[] = [], failed: (error: unknown) => void = () => {}): Drift {
+export function reconcileRefs(saved: string | undefined, repo: string, branch: string | null, cwd: string | null, failed: (error: unknown) => void = () => {}): Drift {
   try {
     if (!saved || !branch || !cwd) throw new Error('refs_snapshot 缺失');
     const before = JSON.parse(saved) as RefsSnapshot;
     for (const key of ['refs','worktrees'] as const) {
       if (!before[key] || typeof before[key] !== 'object' || Array.isArray(before[key]) || Object.values(before[key]).some((v) => typeof v !== 'string')) throw new Error('refs_snapshot 无效');
     }
-    return refsDrift(before,snapshotRefs(repo),branch,cwd,others);
+    return refsDrift(before,snapshotRefs(repo),branch,cwd);
   } catch (error) { failed(error); return [{ name: 'refs_snapshot 读取或 git 对账失败', before: saved ?? null, after: null }]; }
 }
 function ignored(path: string, patterns: string[]): boolean {

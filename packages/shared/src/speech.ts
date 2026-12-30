@@ -1,5 +1,3 @@
-/** 采音来源和识别引擎共用的边界；PCM 为 16 kHz、单声道、signed 16-bit little-endian。 */
-export const SPEECH_AUDIO = { sampleRate: 16000, channels: 1, encoding: 'pcm_s16le' } as const;
 export type SpeechState = 'idle' | 'starting' | 'listening' | 'finishing';
 export type SpeechEndReason = 'stopped' | 'silence' | 'cancelled' | 'error';
 /** partial/final 都是本次会话的完整文本快照，不能逐条拼接。 */

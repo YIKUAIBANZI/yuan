@@ -49,6 +49,20 @@ export function serializeMemory(doc: MemoryDocument): string {
   return doc.lines.map(line => line.raw + line.eol).join('');
 }
 
+/** 给模型看的正文：文件头、作废的条目、出处注释是给程序看的，白占预算。主人手写的行原样留。 */
+export function promptText(markdown: string): string {
+  const { frontmatter, lines, items } = parseMemory(markdown);
+  const start = frontmatter === null ? 0 : lines.findIndex((line, index) => index > 0 && line.raw === '---') + 1;
+  const byLine = new Map(items.map(item => [item.lineIndex, item]));
+  return lines.flatMap(({ raw }, index) => {
+    if (index < start || !raw.trim()) return [];
+    const item = byLine.get(index);
+    if (!item) return [raw];
+    if (item.supersededBy) return [];
+    return [`- ${item.status && item.status !== 'stated' && item.status !== 'confirmed' ? `[${item.status}] ` : ''}${item.text}`];
+  }).join('\n');
+}
+
 export function memoryId(now = Date.now()): string {
   const alphabet = '0123456789ABCDEFGHJKMNPQRSTVWXYZ';
   let time = BigInt(now); let prefix = '';

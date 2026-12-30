@@ -82,22 +82,12 @@ it('放弃：无会话401，无nonce拒，跨票nonce拒，成功有审计且幂
   expect(f.ledger.db.prepare('SELECT action FROM board_audit').all()).toEqual([{ action: 'task.abandon' }]);
   expect(f.tickets.get(f.ticket.id)).toMatchObject({ status: 'ended', outcome: 'cancelled' });
 });
-it('凭据卡请Banz自己授权，不能批准工人；FakeAcpAgent仍收到拒绝', async () => {
-  const f = fixture('permission'); await f.auth(); await f.execute('start_assignment');
-  await waitFor(() => f.tickets.get(f.ticket.id)?.status === 'ended');
-  const items = listInbox(f.ledger);
-  // 分类凭据请求用明确的结构化动作，不靠模型转述。
-  addApproval(f.ledger, f.ticket.id, 'worker_permission', { action: 'credentials' });
-  const item = listInbox(f.ledger).at(-1);
-  expect(item?.instruction).toBe('请你自己去授权，不能批准工人操作凭据');
-  expect(items.map(i => i.approval?.status)).not.toContain('approved');
-});
-it('凭据请求在真实FakeAcpAgent路径生成自己授权卡，不生成可批准的请求', async () => {
+it('沙盒档工人要动凭据：当场收到拒绝，不出提醒卡也不出待批卡', async () => {
   const f = fixture('ask-credentials'); await f.auth(); await f.execute('start_assignment');
   await waitFor(() => f.tickets.get(f.ticket.id)?.status === 'ended');
-  expect(listInbox(f.ledger)).toContainEqual(expect.objectContaining({instruction:'请你自己去授权，不能批准工人操作凭据'}));
-  expect(f.ledger.db.prepare("SELECT * FROM approvals WHERE status='pending'").all()).toEqual([]);
   expect(f.rows().find(r=>r.id===903 && r.result)).toMatchObject({result:{outcome:{optionId:'reject'}}});
+  expect(listInbox(f.ledger).filter(i => i.kind === 'alert' || i.kind === 'approval')).toEqual([]);
+  expect(f.ledger.db.prepare('SELECT status FROM approvals').all()).toEqual([{ status: 'denied' }]);
 });
 it('自动nudge后元还能续一次，续完再停就只剩收下/放弃，失败证据包成dataBlock',{ timeout: 30_000 },async()=>{
   const f=fixture('normal');await f.auth();

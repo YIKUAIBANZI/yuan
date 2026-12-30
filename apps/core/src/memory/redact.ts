@@ -33,6 +33,8 @@ export function redact(text: string): { text: string; hits: RedactionHit[] } {
   const rules: [string, RegExp][] = [
     ['pem', /-----BEGIN ([A-Z ]*PRIVATE KEY)-----[\s\S]*?(?:-----END \1-----|$)/g],
     ['sk', /(?<![A-Za-z0-9])sk-[A-Za-z0-9._-]{17,}/g],
+    // 火山方舟：编号全是小写十六进制，熵那条认不出。
+    ['ark', /(?<![A-Za-z0-9])ark-[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}(?:-[0-9a-z]+)?/g],
     ['aws', /AKIA[0-9A-Z]{16}/g],
     ['github', /(?:gh[posu]_|github_pat_)[A-Za-z0-9_]{20,}/g],
     ['slack', /xox[bpas]-[A-Za-z0-9]+(?:-[A-Za-z0-9]+)*/g],

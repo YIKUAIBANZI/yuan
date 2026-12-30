@@ -65,6 +65,8 @@ export type BrainTurnInput = {
 
 /** CLI 自己要权限（跑命令、改文件）时问元；元出审批卡，超时按拒绝。 */
 export type PermissionAsk = { brain: BrainId; channel: Via | (string & {}); turnId: string | null; tool: string; detail: string;
+  /** 工人要的：哪张票。几件活同时跑，卡上得写明是哪件。 */
+  ticketId?: string | undefined;
   /** 电脑操控这一步照着哪张截图点的，x、y 是要点的位置（百分比）。 */
   shot?: PermitShot | undefined;
   /** 卡上多一个「以后都不问」的钮，写这句；点了回 always。 */

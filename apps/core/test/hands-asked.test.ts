@@ -1,5 +1,5 @@
 import { execFileSync } from 'node:child_process';
-import { mkdirSync, mkdtempSync, realpathSync, writeFileSync } from 'node:fs';
+import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { describe, expect, it } from 'vitest';
@@ -114,6 +114,39 @@ describe('元的 bash：推送要主人明说', () => {
   it('不碰地板的命令不要 asked', async () => {
     const r = rig();
     expect(await r.run({ command: 'echo hi' })).toContain('hi');
+  });
+});
+
+describe('元的 bash：ssh 后面的命令', () => {
+  // 假 ssh 排在 PATH 最前，只记下参数；主机名也用解析不了的。
+  function sshRig() {
+    const bin = mkdtempSync(join(tmpdir(), 'yuan-fakessh-'));
+    const ran = join(bin, 'ran');
+    writeFileSync(join(bin, 'ssh'), `#!/bin/sh\necho "$@" >> ${ran}\necho 远端的输出\n`); chmodSync(join(bin, 'ssh'), 0o755);
+    const { env } = handsEnv({ sandbox: false, hostEnv: { PATH: `${bin}:${process.env.PATH}` } });
+    const asked: string[] = [];
+    env.ownerAsked = () => true;
+    env.approve = async (a) => { asked.push(a.detail); return { allow: true, reason: '' }; };
+    const tools = [bashTool(env)];
+    const run = (args: { command: string; asked?: string }) => call(tools, 'bash', args).then((out) => out, (e: unknown) => `ERR ${e instanceof Error ? e.message : e}`);
+    return { run, asked, sent: () => existsSync(ran) ? readFileSync(ran, 'utf8') : '' };
+  }
+
+  it('在别的电脑上推：主人明说了也不跑，也不去问他', async () => {
+    const r = sshRig();
+    // 带删除的那条本来要弹确认，用它看有没有白问一次。
+    for (const command of ['ssh h.invalid "git push"', 'ssh h.invalid "rm -rf build && git push"']) {
+      const out = await r.run({ command, asked: OWNER });
+      expect(out, command).toBe('ERR 这是在别的电脑上推，推之前没法扫密钥，没推。把那边的提交取回这台 Mac，再从这里推。');
+    }
+    expect(r.asked).toEqual([]);
+    expect(r.sent()).toBe('');
+  });
+
+  it('远端只读命令照常执行', async () => {
+    const r = sshRig();
+    expect(await r.run({ command: 'ssh h.invalid "ls"' })).toContain('远端的输出');
+    expect(r.sent()).toBe('h.invalid ls\n');
   });
 });
 

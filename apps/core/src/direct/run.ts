@@ -36,7 +36,7 @@ export type DirectDeps = {
   policy?: () => PermissionPolicy;
   now?: () => Date;
 };
-type Live = { conv: string; turnId: string | null; handle: WorkerHandle | null; stopped: boolean; tools: Map<string, string>; done: Promise<void> };
+type Live = { conv: string; turnId: string | null; handle: WorkerHandle | null; stopped: boolean; /** 这一轮停了或完了就响：名下等批的卡靠它收走。 */ over: AbortController; tools: Map<string, string>; done: Promise<void> };
 type Update = { toolCallId?: string; title?: string; name?: string; kind?: string; status?: string; rawInput?: Record<string, unknown>; content?: unknown; _meta?: { claudeCode?: { toolName?: string } } };
 type Call = { name: string; kind: string; raw: Record<string, unknown>; started: boolean };
 
@@ -78,12 +78,13 @@ export class DirectAgents {
     const root = row && agentRoot(this.deps.ledger.db, row);
     const batch = this.deps.ledger.pendingIn(conv);
     if (!row || !root?.agent || !root.cwd || !batch.length) return;
-    const live: Live = { conv, turnId: null, handle: null, stopped: false, tools: new Map(), done: Promise.resolve() };
+    const live: Live = { conv, turnId: null, handle: null, stopped: false, over: new AbortController(), tools: new Map(), done: Promise.resolve() };
     this.live.set(conv, live);
     live.done = this.turn(row, root, batch, live).catch((error: unknown) => {
       // 兜底：记一笔，下一句来了照常接。
       console.error('direct turn', conv, error);
     }).finally(() => {
+      live.over.abort();
       this.live.delete(conv);
       this.push(conv);
       this.kick(conv);
@@ -99,7 +100,7 @@ export class DirectAgents {
   async stop(conv: string): Promise<'stopped' | 'idle'> {
     const live = this.live.get(conv);
     if (!live) return 'idle';
-    live.stopped = true;
+    live.stopped = true; live.over.abort();
     await live.handle?.cancel();
     await live.done;
     return 'stopped';
@@ -108,7 +109,7 @@ export class DirectAgents {
   async reap(conv: string): Promise<void> {
     const live = this.live.get(conv);
     if (!live) return;
-    live.stopped = true;
+    live.stopped = true; live.over.abort();
     await live.handle?.kill();
     await live.done;
   }
@@ -120,7 +121,7 @@ export class DirectAgents {
   async close(): Promise<void> {
     this.closed = true;
     const all = [...this.live.values()];
-    await Promise.all(all.map(async (l) => { l.stopped = true; await l.handle?.kill(); await l.done; }));
+    await Promise.all(all.map(async (l) => { l.stopped = true; l.over.abort(); await l.handle?.kill(); await l.done; }));
   }
 
   private push(conv: string): void {
@@ -204,7 +205,7 @@ export class DirectAgents {
     const launch = launchOf(agent, env);
     const livePolicy = this.deps.policy?.() ?? getPermissionPolicy(ledger);
     const shimAllow = policyFloorAllowList(livePolicy);
-    const procEnv = { ...workerEnvironment(tmp, identity), ...openWorkerEnv(launch, this.shims, env), YUAN_FLOOR_LOG: floorLog, ...(shimAllow.length && { YUAN_FLOOR_ALLOW: shimAllow.join(',') }) };
+    const procEnv = { ...workerEnvironment(tmp, identity, env.HOME), ...openWorkerEnv(launch, this.shims, env), YUAN_FLOOR_LOG: floorLog, ...(shimAllow.length && { YUAN_FLOOR_ALLOW: shimAllow.join(',') }) };
     const page = ledger.db.prepare('SELECT model, effort FROM brain_picks WHERE brain=?').get(agent) as { model: string; effort: string | null } | undefined;
     const picked = page && page.model !== 'default' && page.model !== '' ? page : undefined;
     const model = row.model ?? root.model ?? picked?.model ?? null;
@@ -222,8 +223,7 @@ export class DirectAgents {
         if (decision.allow || decision.effect !== 'ask' || !this.deps.approve) return decision;
         const call = (request as { toolCall?: { name?: string; title?: string; rawInput?: Record<string, unknown> } })?.toolCall;
         const detail = extractCommand(call?.rawInput) ?? JSON.stringify(call?.rawInput ?? {});
-        const ctrl = new AbortController();
-        return this.deps.approve({ brain: agent, channel: row.id as Parameters<Approver>[0]['channel'], turnId: live.turnId, tool: call?.name ?? call?.title ?? 'Bash', detail }, ctrl.signal);
+        return this.deps.approve({ brain: agent, channel: row.id as Parameters<Approver>[0]['channel'], turnId: live.turnId, tool: call?.name ?? call?.title ?? 'Bash', detail }, live.over.signal);
       },
     });
     let handle: WorkerHandle;

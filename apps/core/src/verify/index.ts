@@ -1,7 +1,7 @@
 import { existsSync } from 'node:fs';
 import { join } from 'node:path';
 import { z } from 'zod';
-import { COMPLETION_CRITERIA, type CompletionCriterion } from '@yuan/shared';
+import { COMPLETION_CRITERIA, type CompletionCriterion, type DeliveryCheck } from '@yuan/shared';
 import type { CompletionEvidence } from '../workers/completion.ts';
 import { criteriaOf, testFiles } from '../workers/completion.ts';
 import { git } from '../workers/worktree.ts';
@@ -11,10 +11,9 @@ export const acceptanceSchema = z.array(z.discriminatedUnion('kind', [
   z.object({ kind: z.literal('criterion'), name: z.enum(COMPLETION_CRITERIA) }),
   z.object({ kind: z.literal('command'), cmd: z.string().min(1), cwd: z.string().optional(), expectExit: z.number().int().optional() }),
   z.object({ kind: z.literal('files'), exist: z.array(z.string().min(1)).min(1) }),
-  z.object({ kind: z.literal('screenshot'), url: z.string().min(1), note: z.string() }),
-  z.object({ kind: z.literal('judge'), rubric: z.string().min(1) }),
 ]));
-export type AcceptanceCheck = z.infer<typeof acceptanceSchema>[number];
+// 截图和 judge 从没跑过，派工时不再收；老票的账本里还有，读法留着。
+export type AcceptanceCheck = z.infer<typeof acceptanceSchema>[number] | { kind: 'screenshot'; url: string; note: string } | { kind: 'judge'; rubric: string };
 export type CheckResult = { check: AcceptanceCheck; status: 'pass' | 'fail' | 'skipped' | 'unknown'; reason: string; ms: number; tail?: string };
 export type Verdict = 'pass' | 'fail' | 'unknown';
 export type TestEdits = { files: string[] } & TestEditsJudgement;
@@ -113,4 +112,14 @@ export function checkLines(report: Pick<VerifyReport, 'checks' | 'tamper' | 'tes
 export function doubtLines(report: { checks?: CheckResult[]; tamper?: string[]; test_edits?: TestEdits }): string[] {
   if (!report.checks) return [];
   return checkLines({ checks: report.checks.filter((c) => c.status === 'fail' || c.status === 'unknown' || (c.status === 'skipped' && c.check.kind !== 'screenshot' && c.check.kind !== 'judge')), tamper: report.tamper ?? [], test_edits: report.test_edits });
+}
+
+const FAULTS_MAX = 3;
+const FAULT_MAX = 60;
+// 汇报里只说几个链接打不开，是哪几个在结果卡和摘要里看。
+const brief = (c: DeliveryCheck): string => c.kind === 'links' ? c.text.split('：')[0] as string : c.text.length > FAULT_MAX ? `${c.text.slice(0, FAULT_MAX)}…` : c.text;
+/** 没仓库的票交的东西查出的毛病，拼成接在「交付了」后面的那半句；没有就是空串。 */
+export function deliveryFaults(checks: DeliveryCheck[]): string {
+  const faults = checks.filter((c) => c.status === 'fail').map((c) => `${c.target} ${brief(c)}`);
+  return [...faults.slice(0, FAULTS_MAX), ...(faults.length > FAULTS_MAX ? [`等 ${faults.length} 处`] : [])].join('；');
 }

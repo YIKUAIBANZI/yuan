@@ -379,6 +379,18 @@ test.describe('停', () => {
     await stop.click();
     await expect(log(page)).toContainText('停了这一轮。');
   });
+
+  // 要批准这一步由 core 测过，这里只看卡摆没摆在这条对话里，所以往 /api/brain 里塞一张。
+  test('13b 直连对话里要批准：卡就在这条对话的输入框上面', async ({ page, yuan }) => {
+    await yuan.open(page);
+    const dir = await newDirect(page, yuan);
+    const real = await page.evaluate(async () => (await fetch('/api/brain')).json() as Promise<object>);
+    await page.route('**/api/bootstrap?*', route => route.fulfill({ json: {} }));
+    await page.route('**/api/brain', route => route.fulfill({ json: { ...real, permits: [{ id: 'D1', short_code: 'D1', brain: 'claude-code', channel: 'web', verb: '跑命令', detail: 'git push origin main', created_at: new Date().toISOString() }] } }));
+    await page.reload();
+    await expect(rowOf(page, dir)).toHaveAttribute('aria-current', 'page');
+    await expect(page.locator('.composer-dock').getByRole('alert', { name: 'claude-code要跑命令' })).toBeVisible();
+  });
 });
 
 test('8 归档旁聊：二次确认；回到元；说过话的旁聊在主线留灰字，没说过的不留', async ({ page, yuan }) => {
@@ -498,4 +510,46 @@ test('10b 设置 → 模型：工人那一组（截图）', async ({ page, yuan 
   await yuan.open(page);
   await openModels(page);
   await shot(page, '10-设置-模型-工人组');
+});
+
+test('元卡底部的任务条：没任务写「暂无任务」，有进行中的写「N 件进行中」，点了打开任务面板', async ({ page, yuan }) => {
+  await yuan.open(page);
+  const bar = side(page).locator('.chief button.chief-team');
+  await expect(bar).toHaveText('暂无任务');
+  await yuan.dispatch(page);
+  await expect(bar).toHaveText('1 件进行中');
+  const toggle = page.locator('.chat-head button.head-toggle[aria-label="任务"]');
+  if (await toggle.getAttribute('aria-pressed') === 'true') await toggle.click();
+  await expect(toggle).toHaveAttribute('aria-pressed', 'false');
+  await bar.click();
+  await expect(toggle).toHaveAttribute('aria-pressed', 'true');
+  await expect(page.locator('#workspace [data-row-task]')).toBeVisible();
+});
+
+test('元的旁聊展开着，指针停在元卡上：时间和等你的角标还在，角标不压住收起钮', async ({ page, yuan }) => {
+  await yuan.open(page);
+  await newSide(page);
+  await say(page, '第一条旁聊');
+  const signal = yuanRow(page).locator('.signal');
+  await expect(signal).toBeVisible();
+  await yuanRow(page).hover();
+  const fold = side(page).locator('.side-fold');
+  await expect(fold).toHaveCSS('opacity', '1');
+  await expect(yuanRow(page).locator('.side-row-time')).toBeVisible();
+  await expect(signal).toBeVisible();
+  await expect.poll(async () => {
+    const s = await signal.boundingBox(); const f = await fold.boundingBox();
+    return s && f ? s.x + s.width - f.x : Number.NaN;
+  }).toBeLessThanOrEqual(0);
+});
+
+test('左栏的收起钮、「＋」、设置钮三枚图标在一条竖线上', async ({ page, yuan }) => {
+  await yuan.open(page);
+  const centers: number[] = [];
+  for (const button of [side(page).locator('.side-toggle'), side(page).locator('.side-new'), side(page).getByRole('button', { name: '设置', exact: true })]) {
+    const icon = await button.locator('svg').boundingBox();
+    if (!icon) throw new Error('没量到图标');
+    centers.push(icon.x + icon.width / 2);
+  }
+  expect(Math.max(...centers) - Math.min(...centers)).toBeLessThanOrEqual(1);
 });

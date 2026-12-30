@@ -7,13 +7,13 @@ import type { Yuan } from './fixture.ts';
 
 const shot = async (page: Page, name: string) => { await page.screenshot({ path: test.info().outputPath(`${name}.png`) }); };
 
-// 64×64 纯色 PNG，肉眼看得见。
+// 纯色 PNG，肉眼看得见；不说多大就是 64×64。
 const crc = (buf: Buffer) => { let c = ~0; for (const b of buf) { c ^= b; for (let k = 0; k < 8; k++) c = (c >>> 1) ^ (0xedb88320 & -(c & 1)); } return ~c >>> 0; };
 const chunk = (type: string, data: Buffer) => { const body = Buffer.concat([Buffer.from(type), data]); const len = Buffer.alloc(4); len.writeUInt32BE(data.length); const sum = Buffer.alloc(4); sum.writeUInt32BE(crc(body)); return Buffer.concat([len, body, sum]); };
-const solidPng = () => {
-  const head = Buffer.alloc(13); head.writeUInt32BE(64, 0); head.writeUInt32BE(64, 4); head[8] = 8; head[9] = 2;
-  const row = Buffer.concat([Buffer.from([0]), Buffer.concat(Array.from({ length: 64 }, () => Buffer.from([220, 80, 60])))]);
-  return Buffer.concat([Buffer.from([137, 80, 78, 71, 13, 10, 26, 10]), chunk('IHDR', head), chunk('IDAT', deflateSync(Buffer.concat(Array.from({ length: 64 }, () => row)))), chunk('IEND', Buffer.alloc(0))]);
+const solidPng = (w = 64, h = 64) => {
+  const head = Buffer.alloc(13); head.writeUInt32BE(w, 0); head.writeUInt32BE(h, 4); head[8] = 8; head[9] = 2;
+  const row = Buffer.concat([Buffer.from([0]), Buffer.concat(Array.from({ length: w }, () => Buffer.from([220, 80, 60])))]);
+  return Buffer.concat([Buffer.from([137, 80, 78, 71, 13, 10, 26, 10]), chunk('IHDR', head), chunk('IDAT', deflateSync(Buffer.concat(Array.from({ length: h }, () => row)))), chunk('IEND', Buffer.alloc(0))]);
 };
 
 const chips = (page: Page) => page.getByLabel('要发的文件', { exact: true });
@@ -90,6 +90,70 @@ test('粘贴图片：挂上不进字，不打字直接发，气泡里是缩略�
   await thumb.click();
   await expect(page.locator('section.file-preview')).toBeVisible();
   expect(llmText(yuan)).toContain('[元提示：这句话带了 1 张图片');
+});
+
+test('输入框里的图点开看大图：整张都在窗口里、不变形、不放大过原尺寸；Esc、点外面、关闭钮都收，图还挂着、草稿还在', async ({ page, yuan }) => {
+  await yuan.open(page);
+  await box(page).fill('看看这几张');
+  await page.locator('input[type=file]').setInputFiles([
+    { name: '横图.png', mimeType: 'image/png', buffer: solidPng(3000, 1200) },
+    { name: '长图.png', mimeType: 'image/png', buffer: solidPng(600, 4000) },
+    { name: '一张名字特别特别特别特别特别特别特别特别特别特别特别特别特别特别特别长的小图.png', mimeType: 'image/png', buffer: solidPng() },
+  ]);
+  await expect(chips(page).locator('li')).toHaveCount(3);
+  const { width: vw, height: vh } = page.viewportSize() ?? { width: 0, height: 0 };
+  const card = page.locator('dialog.image-sheet[open]');
+  const look = async (name: string, ratio: number) => {
+    const tile = chips(page).getByRole('button', { name: `预览${name}` });
+    await expect.poll(() => tile.locator('img').evaluate((img: HTMLImageElement) => img.naturalWidth)).toBeGreaterThan(0);
+    await tile.click();
+    await expect(card).toBeVisible();
+    await expect(card.locator('.sheet-title')).toHaveText(name);
+    await expect(card).toHaveCSS('transform', 'none');
+    const b = await card.locator('img').boundingBox();
+    if (!b) throw new Error('大图没画出来');
+    expect(b.x).toBeGreaterThanOrEqual(0); expect(b.y).toBeGreaterThanOrEqual(0);
+    expect(b.x + b.width).toBeLessThanOrEqual(vw); expect(b.y + b.height).toBeLessThanOrEqual(vh);
+    const c = await card.boundingBox();
+    expect(b.x - (c?.x ?? 0)).toBeGreaterThanOrEqual(11.5);
+    expect(b.width / b.height).toBeCloseTo(ratio, 1);
+    return b;
+  };
+  expect((await look('横图.png', 2.5)).width).toBeGreaterThan(1000);
+  await shot(page, 'preview-wide');
+  await page.keyboard.press('Escape');
+  await expect(card).toHaveCount(0);
+  expect((await look('长图.png', 0.15)).height).toBeGreaterThan(550);
+  await shot(page, 'preview-tall');
+  await page.mouse.click(5, vh / 2);
+  await expect(card).toHaveCount(0);
+  const long = '一张名字特别特别特别特别特别特别特别特别特别特别特别特别特别特别特别长的小图.png';
+  expect((await look(long, 1)).width).toBeCloseTo(64, 0);
+  expect((await card.boundingBox())?.width).toBeCloseTo(440, 0);
+  await shot(page, 'preview-small');
+  await card.getByRole('button', { name: '关闭' }).click();
+  await expect(card).toHaveCount(0);
+  await expect(chips(page).locator('li')).toHaveCount(3);
+  await expect(box(page)).toHaveValue('看看这几张');
+});
+
+test('输入框里的图点开后能捏合放大，在框里滚着看', async ({ page, yuan }) => {
+  await yuan.open(page);
+  await page.locator('input[type=file]').setInputFiles({ name: '横图.png', mimeType: 'image/png', buffer: solidPng(3000, 1200) });
+  const tile = chips(page).getByRole('button', { name: '预览横图.png' });
+  await expect.poll(() => tile.locator('img').evaluate((img: HTMLImageElement) => img.naturalWidth)).toBeGreaterThan(0);
+  await tile.click();
+  const view = page.locator('dialog.image-sheet[open] .image-view');
+  await expect(page.locator('dialog.image-sheet[open]')).toHaveCSS('transform', 'none');
+  const before = await view.boundingBox();
+  if (!before) throw new Error('大图没画出来');
+  await page.mouse.move(before.x + before.width / 2, before.y + before.height / 2);
+  await page.keyboard.down('Control');
+  await page.mouse.wheel(0, -100);
+  await page.keyboard.up('Control');
+  await expect.poll(async () => (await view.locator('img').boundingBox())?.width ?? 0).toBeGreaterThan(before.width * 2);
+  expect(await view.boundingBox()).toEqual(before);
+  expect(await view.evaluate(n => n.scrollLeft)).toBeGreaterThan(0);
 });
 
 test('元发来的图：对话里直接画出来，点开右栏；文件没了退成「不在了」的卡', async ({ page, yuan }) => {

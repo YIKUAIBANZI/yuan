@@ -18,17 +18,15 @@ export type LearnedKind =
   | 'memory_consolidated'  // 整理改了记忆；撤 = 回到整理前
   | 'skill_live'           // 学会一个技能、已生效；撤 = 归档
   | 'skill_pending'        // 以前夜里归纳的技能等主人在设置里点头；现在不再有新的
-  | 'skill_trial_pass'     // 技能试用三次没被纠正
-  | 'skill_archive'        // 提议归档：试用时被纠正过，或 90 天没用；批 = 归档
+  | 'skill_trial_pass'     // 技能攒够三次没被纠正的使用
+  | 'skill_archive'        // 提议归档：90 天没用；批 = 归档
   | 'skill_revise'         // 提议改一个主人写的技能；批 = 换上这一版
   | 'skill_revised'        // 元改了自己学的技能；撤 = 换回改之前那版
   | 'prompt_proposed'      // 发新版带的提示词改动，主人改过这段所以没自动换
   | 'intro_read';          // 初识读完了一遍；撤 = 这次读出的、还没认的条目全划掉
 export type LearnedAction = 'undo' | 'approve';
-export type LearnedView = { id: number; kind: LearnedKind; artifact: string; line: string; action: LearnedAction | null; at: string };
-export type LearnedResponse = { items: LearnedView[] };
 
-/** 技能上线后的头三次使用：没被纠正过就转正。 */
-export type SkillTrial = { uses: number; corrected: number; status: 'trial' | 'live' | 'failed' };
+/** 技能上线后攒够三次没被纠正的使用就转正；uses 是攒了几次。 */
+export type SkillTrial = { uses: number; status: 'trial' | 'live' };
 /** 设置「技能」里等主人定的提议：改一个技能（带改前改后全文），或归档一个技能。learned_id 用来批和拒。 */
 export type SkillProposal = { learned_id: number; kind: 'revise' | 'archive'; name: string; line: string; before?: string; after?: string };

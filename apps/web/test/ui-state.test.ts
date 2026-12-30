@@ -1,6 +1,6 @@
 import { expect, it } from 'vitest';
-import type { InboxItem, TaskView, WorkerEvent } from '@yuan/shared';
-import { applyTheme, awaitingDone, convHeadStatus, elapsed, floatState, groupOf, groupTasks, latestLine, markSegments, progressOf, readTheme, statusOf, steerLabel, ticketOf, timeDivider, writeTheme } from '../src/ui-state.ts';
+import type { BrainResponse, BrainView, InboxItem, TaskView, WorkerEvent } from '@yuan/shared';
+import { applyTheme, awaitingDone, convHeadStatus, elapsed, floatState, floatView, frontBrain, groupOf, groupTasks, latestLine, markSegments, progressOf, readTheme, statusOf, steerLabel, ticketOf, timeDivider, writeTheme } from '../src/ui-state.ts';
 
 const task = (over: Partial<TaskView> = {}): TaskView => ({ id: 't', rev: 1, report_mode: 'phase', assignment_ids: ['a'], title: '导出 PDF', worker: 'fake', branch: null, baseline: null,
   status: 'running', ticket_status: 'running', outcome: null, accepted_at: null, branch_discarded_at: null, steers: [], delegations: [], events: [],
@@ -67,14 +67,14 @@ it('elapsed：m:ss / h:mm:ss；无效时间不猜', () => {
   expect(elapsed('2026-11-08T00:10:00Z', '2026-11-08T00:00:00Z')).toBeNull();
 });
 
-it('浮窗四态按优先级：需要你 > 执行 > 思考 > 空闲', () => {
+it('浮窗按优先级：需要你 > 执行 > 思考 > 空闲；「需要你」只听待处理清单', () => {
   const running = [task()]; const idle = [ended({ outcome: 'done' })];
-  expect(floatState({ inbox: [item()], tasks: running, thinking: true })).toBe('need');
-  expect(floatState({ inbox: [item({ status: 'resolved' })], tasks: running, thinking: true })).toBe('work');
-  expect(floatState({ inbox: [], tasks: idle, thinking: true })).toBe('think');
-  expect(floatState({ inbox: [], tasks: idle, thinking: false })).toBe('idle');
+  expect(floatView('待批准', null, floatState({ tasks: running, thinking: true }), 0).state).toBe('need');
+  expect(floatState({ tasks: running, thinking: true })).toBe('work');
+  expect(floatState({ tasks: idle, thinking: true })).toBe('think');
+  expect(floatState({ tasks: idle, thinking: false })).toBe('idle');
   // 工人停了但票没结束（等卡片）不算执行。
-  expect(floatState({ inbox: [], tasks: [task({ status: 'completed', ticket_status: 'waiting_user' })], thinking: false })).toBe('idle');
+  expect(floatState({ tasks: [task({ status: 'completed', ticket_status: 'waiting_user' })], thinking: false })).toBe('idle');
 });
 
 it('主题：跟随系统时不写 data-theme；存取失败当跟随系统', () => {
@@ -158,4 +158,15 @@ it('等哪一家：平时写「等 X」，换过去的写「换到 X」', async 
   const { askingStatus } = await import('../src/ui-state.ts');
   expect(askingStatus({ label: 'Claude', switched: false }).text).toBe('等 Claude');
   expect(askingStatus({ label: 'DeepSeek', switched: true }).text).toBe('换到 DeepSeek');
+});
+
+it('这会儿看哪家大脑：先后里第一家用得了的，都用不了还是打头那家', () => {
+  const brain = (id: string, p: Partial<BrainView> = {}) => ({ id, ...p }) as BrainView;
+  const front = (chain: string[], brains: BrainView[]) => frontBrain({ chain, brains } as BrainResponse)?.id;
+  expect(front(['claude', 'codex'], [brain('codex'), brain('claude')])).toBe('claude');
+  for (const bad of [{ down: {} }, { unavailable: {} }, { off: true }] as Partial<BrainView>[]) {
+    expect(front(['claude', 'codex'], [brain('claude', bad), brain('codex')])).toBe('codex');
+  }
+  expect(front(['claude', 'codex'], [brain('codex', { off: true }), brain('claude', { off: true })])).toBe('claude');
+  expect(front([], [brain('claude')])).toBeUndefined();
 });

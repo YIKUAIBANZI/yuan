@@ -3,6 +3,8 @@ export const secretSamples = [
   { kind: 'sk', value: 'sk-fake_ONLY_For_Test_0123456789' },
   { kind: 'sk', value: 'sk-proj-fake.test_ONLY-0123456789' },
   { kind: 'sk', value: 'sk-ws-fake.test_ONLY-9876543210' },
+  // 拆开写：连着的 GitHub 会当成真密钥，不让推公开仓库。
+  { kind: 'ark', value: `ark-${'0a1b2c3d-1111-4222-8333-0123456789ab-c0de1'}` },
   { kind: 'aws', value: 'AKIA00000000FAKETEST' },
   { kind: 'aws', value: 'AKIAFAKETEST12345678' },
   ...['ghp_', 'gho_', 'ghs_', 'ghu_', 'github_pat_'].flatMap(prefix => [
@@ -23,6 +25,7 @@ export const secretSamples = [
 ];
 
 export const normalSamples = [
+  '任务号 0a1b2c3d-1111-4222-8333-0123456789ab 和 ark-cli 都不是密钥',
   '帮我在 ~/code/daayyy 修登录 bug',
   'git 提交号 a40bce548d2c',
   '40 位 sha a40bce548d2c1234567890abcdef1234567890abcd',

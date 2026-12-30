@@ -1,7 +1,8 @@
+import { existsSync } from 'node:fs';
 import { convThread, getConv } from '../conversations/store.ts';
 import type { AgentStatus, FailureAction, LastModelCall, Via } from '@yuan/shared';
 import { consolidatePick, resolveApiModel, type ApiModel, type KeyedApiModel } from './brain/api-models.ts';
-import { BrainChain, HEALTH_EVERY_MS } from './brain/chain.ts';
+import { BrainChain } from './brain/chain.ts';
 import { CustomModels } from './brain/custom.ts';
 import { Background } from './run/background.ts';
 import { errorFields, failureAction, failureCommand, failureHint } from './run/failures.ts';
@@ -11,6 +12,7 @@ import { Recovery } from './run/recover.ts';
 import { RunState, type YuanOptions } from './run/state.ts';
 import { warm, type ToolDeps } from './run/toolbox.ts';
 import { seedLegacyReports } from '../ledger/reports.ts';
+import { attachFile } from './turns.ts';
 import { logMemory } from '../log.ts';
 import { readArchive } from '../memory/archive.ts';
 import { assembleMemoryPrefix } from '../memory/inject.ts';
@@ -18,7 +20,6 @@ import { setMemoryPick } from '../memory/llm.ts';
 import { monthFull } from '../metrics/month.ts';
 import type { PulseRun } from '../pulse/pulse.ts';
 import { keychainModelKeys, resolveKey } from '../secrets.ts';
-import { catalogCache } from '../workers/models.ts';
 import type { WorkersRegistry } from '../workers/registry.ts';
 import type { WorkerContext } from '../workers/status.ts';
 import type { TurnEnd, YuanApi } from './types.ts';
@@ -40,11 +41,13 @@ export class Yuan implements YuanApi {
   private readonly recovery: Recovery;
   private readonly queue: Queue;
   private readonly brainRetryTimer: NodeJS.Timeout;
-  /** 每个工人能点名的模型：一轮开头不等，用已经取到的；列不出来的隔一次探活的工夫再问。 */
-  readonly catalogs = catalogCache(() => this.state.options.workers, { brains: () => this.chain.brains, apiModels: () => this.state.apiModels() }, HEALTH_EVERY_MS);
   constructor(options: YuanOptions) {
     this.models = new CustomModels(options.ledger.db, options.modelKeys ?? keychainModelKeys({ env: options.env, ...(options.runSecurity && { runSecurity: options.runSecurity }) }));
-    this.chain = new BrainChain(options.ledger.db, options.brains ?? {}, () => { options.emit({ type: 'brain.changed', data: {} }); this.retryWaiting(); }, options.agents);
+    this.chain = new BrainChain(options.ledger.db, options.brains ?? {}, (worse) => {
+      options.emit({ type: 'brain.changed', data: {} });
+      // 掉线也重试的话，两条都没答上的对话会互相叫醒，一刻不停。
+      if (!worse) this.retryWaiting();
+    }, options.agents);
     this.chain.configModel = options.config.models.router !== null;
     this.state = new RunState(options, this.chain, this.models);
     this.background = new Background(this.state);
@@ -53,7 +56,7 @@ export class Yuan implements YuanApi {
     this.recovery = new Recovery(this.publisher);
     this.queue = new Queue(this.publisher, this.toolDeps);
     this.brainRetryTimer = setInterval(() => {
-      try { this.retryWaiting(); }
+      try { this.queue.retryChats(); }
       catch (error) { logMemory(options.dataDir, options.config.timezone, { type: 'brain_retry_failed', ...errorFields(error) }); }
     }, BRAIN_RETRY_MS);
     this.brainRetryTimer.unref();
@@ -64,6 +67,8 @@ export class Yuan implements YuanApi {
       security: { env: options.env, ...(options.runSecurity && { runSecurity: options.runSecurity }) } }), () => monthFull(options.ledger, options.config) !== null);
     seedLegacyReports(options.ledger,readArchive(options.dataDir,options.config.agent.device_id));
   }
+
+  get catalogs(): RunState['catalogs'] { return this.state.catalogs; }
 
   // 状态
   get status(): 'idle' | 'running' | 'failed' { return this.state.status; }
@@ -140,13 +145,14 @@ export class Yuan implements YuanApi {
       !!db.prepare("SELECT 1 FROM turns WHERE id=? AND coalesce(conv,'main')=? AND status NOT IN ('running','stopped')").get(turn, scope);
   }
 
-  publishExternal(scope: string, turn: string, text: string): void {
+  publishExternal(scope: string, turn: string, text: string, files: string[]): void {
     const turnId = 'turn-external-' + turn;
     if (this.state.options.ledger.hasReply(turnId)) return;
     const conv = scope === 'main' ? undefined : scope;
     const parent = this.state.options.ledger.db.prepare('SELECT inbound_id FROM replies WHERE turn_id=?').get(turn) as { inbound_id: string } | undefined;
+    for (const path of files) if (existsSync(path)) attachFile(this.state.options.ledger, turnId, path, this.state.now().toISOString());
     this.publisher.publishReply({ turnId, text, inboundIds: [parent?.inbound_id ?? 'external:' + turn], via: 'web', proactive: true,
-      threadId: conv ? convThread(conv) : 'thr-main', conv, files: [] });
+      threadId: conv ? convThread(conv) : 'thr-main', conv, files });
   }
 
   /** 旁聊收起时那句结论用压缩历史那一档模型；没配就抛，调用方退回原话开头。 */

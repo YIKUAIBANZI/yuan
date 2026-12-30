@@ -335,6 +335,22 @@ func frameOf(_ el: AXUIElement) -> CGRect? {
 func axWindow(_ app: NSRunningApplication, _ win: Window) -> AXUIElement? {
   children(AXUIElementCreateApplication(app.processIdentifier), kAXWindowsAttribute).first { windowID($0) == win.id }
 }
+func locked() -> Bool { (CGSessionCopyCurrentDictionary() as? [String: Any])?["CGSSessionScreenIsLocked"] as? Bool == true }
+// 系统的「打开」面板挡在这扇窗上：多半是它的子 sheet，在窗口列表里又单独算一扇、排在最前；有的应用开成独立窗口。
+// 面板里点不准，也不该替主人在他的文件里翻，回这个让上面停手。没有面板回 nil。
+func filePanel(_ app: NSRunningApplication, _ win: Window) -> [String: Any]? {
+  func isPanel(_ el: AXUIElement) -> Bool { attribute(el, kAXIdentifierAttribute) as? String == "open-panel" }
+  // sheet 的窗口号可能取不到，那就比位置大小。
+  func isWin(_ el: AXUIElement) -> Bool { windowID(el) == win.id || frameOf(el) == win.frame }
+  for el in children(AXUIElementCreateApplication(app.processIdentifier), kAXWindowsAttribute) {
+    if isPanel(el) {
+      if isWin(el) { return ["status": "file_panel"] }
+    } else if let sheet = children(el).first(where: isPanel), windowID(el) == win.id || isWin(sheet) {
+      return windowID(el).map { ["status": "file_panel", "window": Int($0)] } ?? ["status": "file_panel"]
+    }
+  }
+  return nil
+}
 // 主人正用着同一个应用的另一扇窗：按键和坐标点击会改这个应用里谁有焦点，他手里的字就串了。按元素操作不受影响。
 func ownerBusy(_ app: NSRunningApplication, _ win: Window) -> Bool {
   guard frontPid() == app.processIdentifier, let focused = focusedWindow(app.processIdentifier) else { return false }
@@ -371,6 +387,7 @@ func probe(_ app: NSRunningApplication, _ win: Window, _ point: CGPoint?) -> [St
 
 if verb == "probe" {
   guard args.count == 4 || args.count == 6, let app = running, let win = window(app, args[3]) else { exit(0) }
+  if filePanel(app, win) != nil { json(["panel": true]); exit(0) }
   var point: CGPoint?
   if args.count == 6, let x = Double(args[4]), let y = Double(args[5]) { point = CGPoint(x: win.frame.minX + x, y: win.frame.minY + y) }
   // 看焦点之前先让这扇窗在应用里拿到焦点，后面的字和按键才落得进它。
@@ -399,9 +416,13 @@ if ["tree", "press", "set"].contains(verb) {
     if verb == "tree" && chosen.isEmpty { json(["nodes": [], "cut": false]); exit(0) }
     fail("这扇窗口没了，或者不在当前桌面")
   }
+  if let panel = filePanel(app, win) { json(panel); exit(0) }
   keepFront(bundle, window: win.id)
   let target = identity(app, win)
-  guard let ax = axWindow(app, win) else { fail("无法唯一确认目标窗口") }
+  guard let ax = axWindow(app, win) else {
+    // 锁屏时系统把每个应用的窗口元素都收走，截图和按坐标点还能用。
+    fail(locked() ? "屏幕锁着，系统不给界面元素，弹出来的文件选择框也认不出来。能用 screenshot 看图，看到选择框就别再点；要主人解锁的照实说" : "无法唯一确认目标窗口")
+  }
   func unchanged() -> Bool {
     window(app, String(win.id)).map { identity(app, $0) == target } ?? false
   }
@@ -453,6 +474,7 @@ if ["tree", "press", "set"].contains(verb) {
 guard let app = running else { fail("\(bundle) 没在运行，先 open_app") }
 // 截图点名要哪扇；动作认绑定好的那扇，主人这会儿换了哪扇在前都不影响。
 guard let win = window(app, verb == "shot" ? args.last! : windowOf(verb == "scroll" ? args.last! : args[args.count - 2])) else { fail("这扇窗口没了，或者不在当前桌面") }
+if let panel = filePanel(app, win) { json(panel); exit(0) }
 keepFront(bundle, window: win.id)
 let pointer = Pointer(pid: app.processIdentifier, window: win.id, frame: win.frame)
 func matches(_ point: CGPoint? = nil) -> Bool {

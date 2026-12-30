@@ -83,7 +83,7 @@ describe('点卡上的钮', () => {
 });
 
 describe('useBots 里的提议', () => {
-  const view: BotView = { id: 'bot1', name: '研究员', role: '查资料', skills: [], mcp: [], worker: null, conv: 'cv-1', brain: null, look: null, pulse: { enabled: true, last_at: null, runs: [] } };
+  const view: BotView = { id: 'bot1', name: '研究员', role: '查资料', skills: [], mcp: [], worker: null, conv: 'cv-1', brain: null, look: null, pulse: { enabled: true, last_at: null, runs: [] }, folder: { path: '/w/bots/研究员', label: '/w/bots/研究员', custom: false } };
   const json = (body: unknown, status = 200) => new Response(JSON.stringify(body), { status });
   const hook = (read: (path: string, init?: RequestInit) => Promise<Response>) => { h.cursor = 0; return useBots(read as never); };
   const flush = () => new Promise(r => setTimeout(r, 0));

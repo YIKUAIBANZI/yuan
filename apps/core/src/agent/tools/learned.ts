@@ -1,12 +1,10 @@
 import { z } from 'zod';
 import { markTold, pendingLearned, settleLearned, untold, type Learned, type SettleDeps } from '../../dream/learned.ts';
-import { dataBlock } from '../data.ts';
+import { result, say } from '../data.ts';
 import type { YuanTool } from '../types.ts';
 
 // 主人说话时 id 常带着前缀 L（照着那段字里的 [L12] 念），两种都收。
 const undoArgs = z.strictObject({ id: z.union([z.number().int().positive(), z.string().trim().regex(/^L?\d+$/i)]) });
-const say = (text: string) => ({ content: [{ type: 'text' as const, text }], details: { text } });
-const result = (details: unknown) => ({ content: [{ type: 'text' as const, text: dataBlock('tool_result', JSON.stringify(details)) }], details });
 
 export function learnedTools(deps: SettleDeps & { turnId: string; now: () => Date }): YuanTool[] {
   return [{

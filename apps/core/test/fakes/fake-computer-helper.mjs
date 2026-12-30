@@ -1,6 +1,7 @@
 #!/usr/bin/env node
 // 假助手：动词和输出格式照 src/computer/main.swift，不碰屏幕、鼠标、键盘。
 // FAKE_PROBE 是 probe 回的字（默认草稿输入框；'' 是读不出字但窗口认得准，'none' 是点不在目标窗口上、什么都不印）；FAKE_SCREEN=0 / FAKE_AX=0 让 status 里那项是 false。
+// FAKE_PANEL 是一个文件：写着 open 是系统的文件选择框开着；写着 after-press 是下一次 press 点开它。
 // FAKE_LOG 是一个文件，每次调用追加一行参数。
 // FAKE_PAGE 是一个文件，写着当前窗口的网址（主人的浏览器）；open 带网址就新开 77 号窗口。
 // FAKE_TREE 是一个 JSON 文件，tree 回它的元素（默认一个窗口里一个按钮）；press/set 照真助手核对路径上的角色和名字。
@@ -28,7 +29,11 @@ const [chosen] = verb === 'tree' ? rest.slice(2) : verb === 'shot' ? rest.slice(
 const window = Number(chosen || 7);
 const target = TREE[0]?.target ?? `123:1:${window}`;
 const page = process.env.FAKE_PAGE ? readFileSync(process.env.FAKE_PAGE, 'utf8') : '';
-if (verb === 'status') say(JSON.stringify({ screen: process.env.FAKE_SCREEN !== '0', accessibility: process.env.FAKE_AX !== '0' }));
+const panel = process.env.FAKE_PANEL ? readFileSync(process.env.FAKE_PANEL, 'utf8') : '';
+if (panel === 'after-press' && verb === 'press') writeFileSync(process.env.FAKE_PANEL, 'open');
+if (panel === 'open' && verb === 'probe') say(JSON.stringify({ panel: true }));
+else if (panel === 'open' && ['tree', 'shot', 'press', 'set', 'click', 'key', 'type', 'scroll'].includes(verb)) say(JSON.stringify({ status: 'file_panel', window: 7 }));
+else if (verb === 'status') say(JSON.stringify({ screen: process.env.FAKE_SCREEN !== '0', accessibility: process.env.FAKE_AX !== '0' }));
 else if (verb === 'open' || verb === 'front') say(JSON.stringify({ status: 'verified', window: rest[0] ? 77 : 7 }));
 else if (verb === 'browsers') {
   const all = [{ name: 'Safari浏览器', bundle: 'com.apple.Safari', running: true, default: false, recent: true }, { name: 'Google Chrome', bundle: 'com.google.Chrome', running: true, default: true, recent: false }];

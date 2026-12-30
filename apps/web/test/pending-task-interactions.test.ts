@@ -16,6 +16,7 @@ const { TaskStrip, privilegedCommand } = await import('../src/task-thread.tsx');
 const { TasksPane } = await import('../src/tasks-pane.tsx');
 const { groupTasks } = await import('../src/ui-state.ts');
 const { fakeOps } = await import('./fake-ops.ts');
+const { waitingFor } = await import('./pane-waiting.ts');
 const task: TaskView = { id: 't', rev: 1, report_mode: 'phase', assignment_ids: ['a'], title: 'Gmail 修复', worker: 'fake', branch: null, baseline: null,
   status: 'completed', ticket_status: 'waiting_user', waiting_on: 'blocked', outcome: null, accepted_at: null, branch_discarded_at: null, steers: [], delegations: [], events: [],
   wording: { recorded: '', delivered: null, confirmed: null } };
@@ -32,8 +33,8 @@ function open(where: 'list' | 'detail', t = task, inbox = items) {
   vi.stubGlobal('window', { addEventListener() {}, removeEventListener() {}, setTimeout, clearTimeout });
   const m = where === 'detail'
     ? mount(TaskStrip, { task: t, items: inbox, events: [], read, changed, ops })
-    : mount(TasksPane, { tab: 'today', grouped: groupTasks([t], inbox), plans: [], down: [], eventsOf: () => [], fresh: () => false, incomplete: false,
-      onTask: vi.fn(), onPlan: vi.fn(), onItem: vi.fn(), onChannel: vi.fn(), skills: 0, onSkills: vi.fn(), taskConvs: [], onConv: vi.fn(), onConvDone: vi.fn(), onAnswer: vi.fn(), onWait: vi.fn(),
+    : mount(TasksPane, { tab: 'today', grouped: groupTasks([t], inbox), waiting: waitingFor(groupTasks([t], inbox)), plans: [], eventsOf: () => [], fresh: () => false, incomplete: false,
+      onTask: vi.fn(), onPlan: vi.fn(), onItem: vi.fn(), onChannel: vi.fn(), onSkills: vi.fn(), taskConvs: [], onConv: vi.fn(), onConvDone: vi.fn(), onAnswer: vi.fn(), onWait: vi.fn(),
       onDone: (id: string) => privilegedCommand(read, 'accepted', id, `/api/privileged/tasks/${id}/accepted`).then(changed), ops, onStopPlan: vi.fn(),
       suggestions: [], onTake: vi.fn(), onDrop: vi.fn() });
   const button = (label: string) => nodes(m.tree).find(e => e.type === 'button' && (text(e) === label || e.props['aria-label'] === label));

@@ -38,8 +38,10 @@ test('元在输出时往上翻一小格，不被拉回去；点「回到最新�
     await expect.poll(() => fromBottom(page)).toBeGreaterThan(10);
     const top = await scrollTop(page);
     gate.release();
+    // 等正式那句换上来：流着的字也含收尾词，只看文字分不出这一轮说完没有。
+    await expect(log(page).locator('article[data-message-id]').getByText('流完收尾甲', { exact: true })).toBeVisible();
     await expect(log(page).getByText('流完收尾甲', { exact: true })).toHaveCount(1);
-    expect(await scrollTop(page)).toBeLessThanOrEqual(top);
+    expect(Math.abs(await scrollTop(page) - top)).toBeLessThanOrEqual(1);
     expect(await fromBottom(page)).toBeGreaterThan(48);
     const latest = page.getByRole('button', { name: '回到最新' });
     await expect(latest).toBeVisible();
@@ -67,4 +69,33 @@ test('顶栏浮在对话上面，鼠标停在顶栏上也能滚对话', async ({
   await head.hover({ position: { x: 120, y: 40 } });
   await page.mouse.wheel(0, -200);
   await expect.poll(() => scrollTop(page)).toBeLessThan(before);
+});
+
+test('长对话里翻上去一段再切到另一条：新的那条落在最底，画面也叫它跟过来', async ({ page, yuan }) => {
+  await yuan.open(page);
+  const view = await page.evaluate(async () => (await fetch('/api/conversations', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ kind: 'side', parent: 'main', task: '另一条' }) })).json() as Promise<{ id: string }>);
+  const main = page.locator('nav.side button.side-yuan');
+  const other = page.locator(`nav.side [data-conv="${view.id}"]`).first();
+  await fillScreen(page, yuan);
+  await other.click();
+  yuan.llm.plan.push({ text: longText('另一条收尾') });
+  await yuan.send(page, '这边也说一段');
+  await expect(log(page).getByText('另一条收尾', { exact: true })).toBeVisible();
+  await main.click();
+  await expect(log(page).getByText('铺满收尾', { exact: true })).toBeVisible();
+  await log(page).hover();
+  await page.mouse.wheel(0, -300);
+  await expect.poll(() => fromBottom(page)).toBeGreaterThan(200);
+  // Chromium 没有「画面停在旧位置」的毛病，只能看有没有挪那一下：记下往 scrollTop 里写过的值。
+  await log(page).evaluate(el => {
+    const real = Object.getOwnPropertyDescriptor(Element.prototype, 'scrollTop') as PropertyDescriptor;
+    const wrote: number[] = [];
+    Object.defineProperty(el, 'scrollTop', { configurable: true, get: () => real.get?.call(el) as number, set: (v: number) => { wrote.push(v); real.set?.call(el, v); } });
+    (window as unknown as { wrote: number[] }).wrote = wrote;
+  });
+  await other.click();
+  await expect(log(page).getByText('另一条收尾', { exact: true })).toBeVisible();
+  await expect.poll(() => page.evaluate(() => { const w = (window as unknown as { wrote: number[] }).wrote; return w.some((v, i) => i > 0 && v - (w[i - 1] as number) === 1); })).toBe(true);
+  expect(await fromBottom(page)).toBeLessThan(2);
+  await expect(page.getByRole('button', { name: '回到最新' })).toHaveCount(0);
 });

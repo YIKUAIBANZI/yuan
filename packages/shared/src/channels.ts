@@ -20,10 +20,14 @@ export type ChannelView = {
   fields?: { id: string; label: string }[];
   /** 这几格去哪拿的网页。 */
   url?: string;
-  /** 没配好（没填过，或被平台拒了）：输入框直接摊开；没有就收着，点「换一个」才出来。 */
+  /** 没配好（没填过，或被平台拒了）：输入框直接摊开；没有就收着，点「更换密钥」才出来。 */
   setup?: true;
+  /** 主人断开的、密钥还在（state 是 off）：不摊输入框，点「连接」走 POST reconnect。 */
+  paused?: true;
   /** 靠扫码连的、还没连过：点一下走 POST login 出二维码。 */
   login?: true;
+  /** 主人得先在那边说一句，元才发得过去（微信），而他还没说。 */
+  speak_first?: true;
 };
 export type ChannelsResponse = { channels: ChannelView[]; last_via: Via | null };
 export type ChannelStreamEvent = { type: 'channel.updated'; data: ChannelView };

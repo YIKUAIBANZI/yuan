@@ -105,3 +105,36 @@ it('bot 手上那张元交来的票没做成，主人跟它接着说、它又动
   expect(items).toHaveLength(1);
   expect(items[0]).toMatchObject({ id: present(own).id, state: 'failed' });
 });
+
+/** 另有一张早就验收过的票：主人又说收下，元调 accept_task 只会得到「已经验收过了」。 */
+function acceptedElsewhere(r: Rig): FakeStep {
+  const ledger = new Ledger(r.dir);
+  try {
+    ledger.db.prepare("INSERT INTO tickets (id,title,goal,status,outcome,mandate,created_at,updated_at,accepted_at) VALUES ('old','旧账','目标','ended','done','{}','x','x','x')").run();
+  } finally { ledger.close(); }
+  return call('accept_task', { ticket_id: 'old', asked: '收下吧' });
+}
+const acceptSteps = (r: Rig) => r.sql("SELECT verb,status FROM agent_steps WHERE tool='accept_task'");
+
+it('票没做成，主人接着说、它只做了重复验收：还是没做成', async () => {
+  const { r, R } = await failedJob();
+  const item = await followUp(r, R, '收下吧', [acceptedElsewhere(r)]);
+  expect(acceptSteps(r)).toEqual([{ verb: '已验收过', status: 'done' }]);
+  expect(item).toMatchObject({ state: 'failed' });
+});
+
+it('票被叫停，主人接着说、它只做了重复验收：还是停了', async () => {
+  const r = await boot(); const R = route(r); const gate = createGate();
+  await make(r);
+  R.main.push(assign(job), { text: '交了' });
+  R.bot('记账').push({ text: '对完了', pauseAfterChars: 1, gate });
+  await r.say('让记账对账'); await replied(r, '交了'); await r.idle('main');
+  const [first] = turnIds(r);
+  R.main.push(call('cancel_task', { ticket_id: present(await task(r)).id }), { text: '停掉了' });
+  await r.say('对账先别做了'); await replied(r, '停掉了'); gate.release(); await r.idle('main');
+  R.main.push(acceptedElsewhere(r), { text: '那个早收过了' });
+  await r.say('收下吧'); await replied(r, '那个早收过了'); await settled(r);
+  await merge(r, present(first), present(turnIds(r).at(-1)));
+  expect(acceptSteps(r)).toEqual([{ verb: '已验收过', status: 'done' }]);
+  expect((await list(r)).find((i) => i.id === first)).toMatchObject({ state: 'stopped' });
+});

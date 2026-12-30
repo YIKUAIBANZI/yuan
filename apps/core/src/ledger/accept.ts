@@ -7,7 +7,7 @@ import { resolveQuestionCards } from './inbox.ts';
 import { recoveryCard } from './inbox-actions.ts';
 import { isPaused } from './pause.ts';
 import { recordReport } from './reports.ts';
-import { Tickets, planHeld, usedBy } from './tickets.ts';
+import { Tickets, planHeld, usedByMany } from './tickets.ts';
 export { planHeld };
 import { ticketSignal } from '../feedback/index.ts';
 
@@ -30,7 +30,8 @@ export function acceptTicket(ledger: Ledger, id: string, session: string, at: st
   ticketSignal(ledger, id, 'result', 'accept');
   // 这一单用到的前几单是随它一起交的，收下它就一起收下。
   const { mandate } = ledger.db.prepare('SELECT mandate FROM tickets WHERE id=?').get(id) as { mandate: string };
-  for (const input of (JSON.parse(mandate) as { inputs?: { ticket_id: string }[] }).inputs ?? []) acceptTicket(ledger, input.ticket_id, session, at);
+  // 又被重新打开、还没结束的不算：主人看的是后一单，没看它现在停在哪。
+  for (const input of (JSON.parse(mandate) as { inputs?: { ticket_id: string }[] }).inputs ?? []) if (tickets.get(input.ticket_id)?.status === 'ended') acceptTicket(ledger, input.ticket_id, session, at);
   return true;
 }
 
@@ -76,21 +77,25 @@ function workerFinished(ledger: Ledger, ticket: Ticket): boolean {
 }
 
 export function canAcceptTicket(ledger: Ledger, ticket: Ticket): boolean {
-  return ticket.accepted_at === null && (ticket.status === 'ended' || (ticket.status === 'waiting_user'
-      && ticket.branch_discarded_at === null && ticket.outcome !== 'failed' && ticket.outcome !== 'cancelled'
+  return ticket.accepted_at === null && ticket.branch_discarded_at === null && ticket.outcome !== 'failed' && ticket.outcome !== 'cancelled'
+    && (ticket.status === 'ended' || (ticket.status === 'waiting_user'
       && acceptanceWaitReason(ledger, ticket) === undefined
       && (doubtCard(ledger, ticket) !== undefined || workerFinished(ledger, ticket))));
 }
+const unclaimed = (t: Ticket) => t.status === 'ended' && (t.outcome === 'done' || t.outcome === 'end') && t.accepted_at === null && t.branch_discarded_at === null;
+const usedOf = (ledger: Ledger, rows: Ticket[]) => usedByMany(ledger, rows.filter(unclaimed).map(t => t.id));
 // 被后面一单拿去用的票随那一单验收，清单里的票随终点票验收，都不单独等。
-const awaiting = (ledger: Ledger, t: Ticket) => (t.status === 'ended' && (t.outcome === 'done' || t.outcome === 'end') && t.accepted_at === null && t.branch_discarded_at === null && usedBy(ledger, t.id) === undefined && !planHeld(ledger, t.id)) || (t.status === 'waiting_user' && canAcceptTicket(ledger, t));
+const awaiting = (ledger: Ledger, t: Ticket, used: (id: string) => string | undefined) => (unclaimed(t) && used(t.id) === undefined && !planHeld(ledger, t.id)) || (t.status === 'waiting_user' && canAcceptTicket(ledger, t));
 
 /** 等主人验收的票：做完没收的，加已交回结果且没有实际等待项的受阻票。 */
 export function awaitingTickets(ledger: Ledger): Ticket[] {
   // 交给 bot 的票不用主人验收。
-  return (ledger.db.prepare("SELECT * FROM tickets WHERE status IN ('ended','waiting_user') AND accepted_at IS NULL AND bot_id IS NULL ORDER BY rowid").all() as Ticket[]).filter(t => awaiting(ledger, t));
+  const rows = ledger.db.prepare("SELECT * FROM tickets WHERE status IN ('ended','waiting_user') AND accepted_at IS NULL AND bot_id IS NULL ORDER BY rowid").all() as Ticket[];
+  const used = usedOf(ledger, rows);
+  return rows.filter(t => awaiting(ledger, t, used));
 }
 
-type Refused = { ok: false; code: string; reason: string };
+type Refused = { ok: false; code: string; reason: string; already?: true };
 /** 这张票现在收不了的原因：还在做、有事等主人、放弃了、失败了。合进来之前也看这个。 */
 export function resultRefusal(ledger: Ledger, ticket: Ticket): Refused | undefined {
   if (ticket.status === 'open' || ticket.status === 'running') return { ok: false, code: 'running', reason: `「${ticket.title}」还在做，没做完不能验收。` };
@@ -118,7 +123,7 @@ export function acceptFromChat(ledger: Ledger, input: { ticketId?: string; turnI
     const title = ticket.title;
     // 崩溃重放同一轮：这一轮已经收下过，照样算成。
     if (ticket.accepted_session === session) return { ok: true, ticket_id: ticket.id, title, doubt: false };
-    if (ticket.accepted_at !== null) return { ok: false, code: 'already_accepted', reason: `「${title}」已经验收过了。` };
+    if (ticket.accepted_at !== null) return { ok: false, code: 'already_accepted', reason: `「${title}」已经验收过了。`, already: true };
     const refused = resultRefusal(ledger, ticket);
     if (refused) return refused;
     const card = doubtCard(ledger, ticket);
@@ -140,5 +145,6 @@ export function reportTickets(ledger: Ledger, inboundIds: readonly string[]): Re
     ...plans.length ? ledger.db.prepare(`SELECT DISTINCT t.* FROM inbound i JOIN plan_steps s ON s.ticket_id=i.ticket_id JOIN plans p ON p.id=s.plan_id JOIN tickets t ON t.id=s.ticket_id
       WHERE i.id IN (${plans.map(() => '?').join(',')}) AND p.status='done' AND t.bot_id IS NULL AND NOT EXISTS (SELECT 1 FROM plan_steps o, json_each(o.after) a WHERE o.plan_id=s.plan_id AND a.value=s.key) ORDER BY t.rowid`).all(...plans) as Ticket[] : [],
   ];
-  return rows.map(t => ({ id: t.id, title: t.title, state: t.accepted_at !== null ? 'accepted' : awaiting(ledger, t) ? 'awaiting' : 'other' }));
+  const used = usedOf(ledger, rows);
+  return rows.map(t => ({ id: t.id, title: t.title, state: t.accepted_at !== null ? 'accepted' : awaiting(ledger, t, used) ? 'awaiting' : 'other' }));
 }

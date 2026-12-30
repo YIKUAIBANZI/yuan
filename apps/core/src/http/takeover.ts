@@ -6,7 +6,9 @@ import { Tickets } from '../ledger/tickets.ts';
 import type { Ticket } from '@yuan/shared';
 import { planView, resumePlan } from '../agent/plans.ts';
 import { newId } from '../ledger/ids.ts';
-import { requestSteer } from '../ledger/steers.ts';
+import { ownerChoseWorker } from '../ledger/worker-quota.ts';
+import { requestSteer, sessionForgotten } from '../ledger/steers.ts';
+import { switchModel } from '../workers/peers.ts';
 import type { WorkersRegistry } from '../workers/registry.ts';
 import { lastSuccessor, recommendWorker, successorOf, takeOver, takeoverChoices, unfinished } from '../workers/takeover.ts';
 import { workerName } from '../workers/task-dir.ts';
@@ -26,26 +28,27 @@ export function mountTakeover(app: Hono, deps: CommandDispatchDeps): void {
     return c.json(takeoverChoices(deps.ledger, deps.yuan.workerContext(), workers, new Date(), ticket));
   });
   // 模型档位原票派工时已经校验过，这里不再列模型。
-  const prepareWith = (workers: WorkersRegistry) => {
+  const takeWith = (workers: WorkersRegistry) => {
     const ctx = deps.yuan.workerContext();
-    return dispatchPrep({ report: deps.config.report, ledger: deps.ledger, workers, status: ctx, dataDir: deps.dataDir, deviceId: deps.config.agent.device_id,
+    const prepare = dispatchPrep({ report: deps.config.report, ledger: deps.ledger, workers, status: ctx, dataDir: deps.dataDir, deviceId: deps.config.agent.device_id,
       ...deps.repoAliases && { repoAliases: deps.repoAliases }, via: () => 'web', ...deps.externalTools && { externalTools: deps.externalTools }, timezone: deps.config.timezone, catalogs: null });
+    return (id: string, worker: string) => takeOver({ ledger: deps.ledger, report: deps.config.report, prepare, modelFor: (ticket, was, to) => switchModel(ctx, workers, ticket, was, to) }, id, worker);
   };
   // 停下的清单接着做：停的那步已经有人接手就接最后那张；没做成的交给元推荐的人接手；做完却被叫停的让原工人带着停下的原因续做。
   app.post('/api/plans/:id/resume', (c) => {
     const workers = deps.workers(); if (!workers) return c.json({ error: '工人还没就绪' }, 409);
-    const prepare = prepareWith(workers); const touched: string[] = [];
+    const take = takeWith(workers); const touched: string[] = [];
     const r = resumePlan(deps.ledger, c.req.param('id'), (id, note) => {
       const ticket = tickets.get(id) as Ticket;
       const taken = lastSuccessor(deps.ledger, id);
       if (taken) { touched.push(id, taken.id); return taken.id; }
       if (unfinished(ticket)) {
         const was = tickets.latest(id)?.worker ?? '';
-        const t = takeOver({ ledger: deps.ledger, report: deps.config.report, prepare }, id, recommendWorker(deps.yuan.workerContext(), workers, new Date(), was)?.worker ?? was);
+        const t = take(id, recommendWorker(deps.yuan.workerContext(), workers, new Date(), was, ticket)?.worker ?? was);
         if (!t.ok) return t;
         touched.push(id, t.ticket_id); return t.ticket_id;
       }
-      if (ticket.outcome !== 'done' || ticket.branch_discarded_at !== null) return null;
+      if (ticket.outcome !== 'done' || ticket.branch_discarded_at !== null || sessionForgotten(deps.ledger, id)) return null;
       requestSteer(deps.ledger, { ticketId: id, text: `主人让这一步接着做${note ? `。上次停下是因为：${note}` : '。'}`, source: 'router', op: `plan-resume:${id}:${Date.now()}`, reopen: true });
       touched.push(id); return id;
     });
@@ -75,10 +78,10 @@ export function mountTakeover(app: Hono, deps: CommandDispatchDeps): void {
     const worker = handover.safeParse(await c.req.json().catch(() => null)).data?.worker;
     const workers = deps.workers();
     if (worker === undefined || !workers?.workers[worker]) return c.json({ error: '没有这个工人' }, 400);
-    const prepare = prepareWith(workers);
     const id = c.req.param('id');
-    const r = takeOver({ ledger: deps.ledger, report: deps.config.report, prepare }, id, worker);
+    const r = takeWith(workers)(id, worker);
     if (!r.ok) return c.json({ error: r.text, code: r.code }, r.code === 'takeover_unknown' ? 404 : 409);
+    ownerChoseWorker(deps.ledger, r.ticket_id);
     // 看板点的没有元的那一轮可连，接手票跟原票记在同一件事上。
     const episode = deps.ledger.db.prepare('SELECT episode_id FROM tickets WHERE id=?').get(id) as { episode_id: string | null } | undefined;
     if (episode?.episode_id) deps.ledger.db.prepare('UPDATE tickets SET episode_id=? WHERE id=? AND episode_id IS NULL').run(episode.episode_id, r.ticket_id);

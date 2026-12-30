@@ -1,4 +1,4 @@
-import { deliveryQueue } from './delivery.ts';
+import { deliveryQueue, outsideText } from './delivery.ts';
 import { initPairing } from './pairing.ts';
 import { randomUUID } from 'node:crypto';
 import Database from 'better-sqlite3';
@@ -119,7 +119,8 @@ export function openMailbox(path: string, now = Date.now) {
       update: db.transaction((input: z.input<typeof progress> | z.input<typeof reply>) => {
         pairing.check(target);
         const status = 'status' in input ? reply.parse(input).status : 'progress';
-        const { message_id: id, lease_id, text, idempotency_key: k } = progress.parse(input);
+        const { message_id: id, lease_id, text: raw, idempotency_key: k } = progress.parse(input);
+        const text = outsideText(raw);
         const row = get(id);
         const old = db.prepare('SELECT lease_id,status,text FROM bridge_updates WHERE message_id=? AND request_key=?')
           .get(id,k) as { lease_id: string; status: string; text: string } | undefined;
@@ -163,7 +164,8 @@ export function openMailbox(path: string, now = Date.now) {
     };
   }
   function history(target?: Provider, scope?: string) {
-    const rows = db.prepare(`SELECT m.message_id,m.provider,m.kind,m.text,m.created_at,j.criteria,j.reason,j.verdict,j.summary,d.phase
+    const rows = db.prepare(`SELECT m.message_id,m.provider,m.kind,m.text,m.created_at,j.criteria,j.reason,j.verdict,j.summary,
+      CASE d.phase WHEN 'unsent' THEN 'queued' ELSE d.phase END AS phase
       FROM bridge_messages m LEFT JOIN bridge_jobs j USING(message_id) LEFT JOIN bridge_delivery d USING(message_id)
       WHERE (? IS NULL OR m.provider=?) AND (? IS NULL OR j.scope=?) AND m.channel='default'
       ORDER BY m.seq DESC LIMIT 80`).all(target ?? null,target ?? null,scope ?? null,scope ?? null) as

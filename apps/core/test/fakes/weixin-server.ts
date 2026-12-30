@@ -14,7 +14,13 @@
  *   wx.typing    sendtyping 的 status 序列
  *   wx.bufs      每次 getupdates 带来的 get_updates_buf
  *   wx.lastToken 最近推出去的 context_token
+ *   wx.scanAsks  问过几次扫码状态
+ *   wx.qrAsks    要过几次二维码
  * 故障：
+ *   wx.holdQr()  之后要二维码先挂着，调返回的函数才给
+ *   wx.hold()    之后 getupdates 没消息就一直挂着（真的要挂 35 秒），推送才回
+ *   wx.breakScan(n) 接下来 n 次 get_qrcode_status 直接掐断连接
+ *   wx.scanAnswer(status) 下一次 get_qrcode_status 回这个状态（如 need_verifycode）
  *   wx.stale()   之后 getupdates / sendmessage 一律 errcode -14
  *   wx.failSend(n) 接下来 n 次 sendmessage 返回 HTTP 500
  *
@@ -40,7 +46,7 @@ export async function startFakeWeixin() {
   const sent: { to: string; text: string; context_token?: string }[] = [];
   const typing: number[] = [];
   const bufs: string[] = [];
-  const state = { stale: false, failSend: 0, confirmUser: '', lastToken: '', nextId: 1000, qr: 0 };
+  const state = { stale: false, failSend: 0, confirmUser: '', lastToken: '', nextId: 1000, qr: 0, hold: false, breakScan: 0, scanAnswer: '', scanAsks: 0, qrGate: Promise.resolve() };
   let waiter: (() => void) | undefined;
   const wake = () => { const w = waiter; waiter = undefined; w?.(); };
 
@@ -68,8 +74,11 @@ export async function startFakeWeixin() {
       const bytes = media.get(url.searchParams.get('encrypted_query_param') ?? '');
       res.writeHead(bytes ? 200 : 404); res.end(bytes); return;
     }
-    if (url.pathname === '/ilink/bot/get_bot_qrcode') { state.qr++; reply({ qrcode: `qr-${state.qr}`, qrcode_img_content: `https://fake.weixin/qr-${state.qr}` }); return; }
+    if (url.pathname === '/ilink/bot/get_bot_qrcode') { state.qr++; const n = state.qr; await state.qrGate; reply({ qrcode: `qr-${n}`, qrcode_img_content: `https://fake.weixin/qr-${n}` }); return; }
     if (url.pathname === '/ilink/bot/get_qrcode_status') {
+      state.scanAsks++;
+      if (state.breakScan > 0) { state.breakScan--; req.socket.destroy(); return; }
+      if (state.scanAnswer) { const status = state.scanAnswer; state.scanAnswer = ''; reply({ status }); return; }
       if (state.confirmUser) {
         const user = state.confirmUser; state.confirmUser = '';
         reply({ status: 'confirmed', bot_token: 'fake-bot-token', ilink_bot_id: 'bot@im.bot', ilink_user_id: user, baseurl: `http://127.0.0.1:${port}` });
@@ -85,7 +94,7 @@ export async function startFakeWeixin() {
       const buf = String(body.get_updates_buf ?? '');
       bufs.push(buf);
       const from = Number(buf || 0);
-      if (queue.length <= from) await new Promise<void>((r) => { waiter = r; setTimeout(r, 300).unref(); });
+      if (queue.length <= from) await new Promise<void>((r) => { waiter = r; if (!state.hold) setTimeout(r, 300).unref(); });
       reply({ ret: 0, msgs: queue.slice(from), get_updates_buf: String(queue.length) });
       return;
     }
@@ -109,6 +118,12 @@ export async function startFakeWeixin() {
     cdn: `http://127.0.0.1:${port}/c2c`,
     sent, typing, bufs,
     get lastToken() { return state.lastToken; },
+    get scanAsks() { return state.scanAsks; },
+    get qrAsks() { return state.qr; },
+    holdQr() { let open = () => {}; state.qrGate = new Promise<void>((r) => { open = r; }); return open; },
+    hold() { state.hold = true; },
+    breakScan(n: number) { state.breakScan = n; },
+    scanAnswer(status: string) { state.scanAnswer = status; },
     confirm(userId: string) { state.confirmUser = userId; },
     pushText: (from: string, text: string) => push(from, [{ type: 1, text_item: { text } }]),
     pushImage(from: string, bytes: Buffer) {

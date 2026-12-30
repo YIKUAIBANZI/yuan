@@ -1,0 +1,78 @@
+/* ================= 左栏底下的额度：一圈和小窗 ================= */
+.quota-dock {
+  flex: 1 1 auto; min-width: 0; height: var(--h-dock); padding: 0 var(--s05) 0 var(--s25);
+  display: flex; align-items: center; gap: var(--s2);
+  border: none; border-radius: var(--r-control); background: transparent; color: var(--ink-2); text-align: left;
+  transition: background-color var(--t-1) ease;
+}
+.quota-dock:hover { background: var(--hover); }
+.quota-dock:active, .quota-dock[aria-expanded="true"] { background: var(--pressed); }
+.quota-dock-text { container-type: inline-size; flex: 1 1 auto; min-width: 0; display: flex; align-items: baseline; gap: var(--s15); font-size: var(--f-xs); white-space: nowrap; }
+.quota-dock-name { min-width: 0; overflow: hidden; text-overflow: ellipsis; color: var(--ink); font-weight: 500; }
+/* 左栏拉到最窄：名字只剩一两个字母，不如不写，图标已经说了是哪家。 */
+@container (max-width: 110px) { .quota-dock-name:not(:only-child) { display: none; } }
+.quota-dock-left { flex: none; font-variant-numeric: tabular-nums; }
+.quota-dock-left[data-tone="empty"] { color: var(--bad); }
+.quota-dock-left[data-tone="low"] { color: var(--warn); }
+.quota-ring { position: relative; flex: none; display: grid; place-items: center; width: var(--quota-ring); height: var(--quota-ring); color: var(--ink); }
+.quota-ring > svg:first-child { position: absolute; inset: 0; width: 100%; height: 100%; rotate: -90deg; fill: none; stroke: var(--line-on); stroke-width: 2.5; }
+.quota-arc { stroke: var(--brand); stroke-linecap: round; transition: stroke-dasharray var(--t-3) var(--ease), stroke var(--t-2) ease; }
+.quota-ring[data-tone="empty"] > svg:first-child { stroke: var(--bad); }
+.quota-ring[data-tone="low"] .quota-arc { stroke: var(--warn-dot); }
+.quota-ring[data-tone="full"] .quota-arc { stroke: var(--ok); }
+.quota-ring > .prov-icon { width: var(--s35); height: var(--s35); background: none; box-shadow: none; color: inherit; font-size: var(--f-2xs); }
+.quota-ring .prov-glyph, .quota-ring > .icon { width: var(--s35); height: var(--s35); }
+
+.quota {
+  position: fixed; inset: auto; margin: 0 0 var(--s1); padding: 0; width: var(--quota-w); max-width: calc(100vw - 2 * var(--s2)); overflow: hidden;
+  border: none; border-radius: var(--r-pop-l); color: var(--ink); box-shadow: var(--shadow-pop);
+  background: var(--pop); -webkit-backdrop-filter: saturate(var(--pop-sat)) blur(var(--pop-blur)); backdrop-filter: saturate(var(--pop-sat)) blur(var(--pop-blur));
+  position-area: top span-right;
+  opacity: 0; transform: translateY(var(--s1)) scale(.98); transform-origin: bottom center;
+  transition: opacity var(--t-1) ease, transform var(--t-2) var(--ease), display var(--t-2) allow-discrete, overlay var(--t-2) allow-discrete;
+}
+.quota:popover-open { opacity: 1; transform: none; }
+@starting-style { .quota:popover-open { opacity: 0; transform: translateY(var(--s1)) scale(.98); } }
+
+.quota-head { display: flex; align-items: center; gap: var(--s15); padding: var(--s3) var(--s35) var(--s15); }
+.quota-title { font-size: var(--f-s); font-weight: 600; }
+.quota-chip { padding: var(--s05) var(--s2); border-radius: var(--r-full); background: var(--tint); color: var(--ink-2); font-size: var(--f-2xs); font-weight: 500; }
+button.quota-chip { position: relative; border: none; transition: background-color var(--t-1) ease, color var(--t-1) ease; }
+button.quota-chip:active { background: var(--pressed); }
+.quota-chip[data-week]:not(:active), .quota-row[data-flipped] .quota-badge { background: var(--brand-tint); color: var(--brand-ink); }
+.quota-hint { display: flex; align-items: center; gap: var(--s1); margin-left: auto; color: var(--ink-3); font-size: var(--f-2xs); }
+.quota-hint .icon { width: var(--s3); height: var(--s3); animation: spin var(--usage-spin) linear infinite; }
+
+.quota-rows { display: flex; flex-direction: column; margin: 0; padding: 0 var(--s2) var(--s15); list-style: none; }
+.quota-row { display: flex; align-items: center; gap: var(--s25); padding: var(--s15); border-radius: var(--r-control); transition: background-color var(--t-1) ease; }
+.quota-row[data-flipped] { background: var(--hover); }
+.quota-icon { flex: none; padding: 0; border: none; border-radius: var(--r-item); background: transparent; color: inherit; }
+button.quota-icon { transition: box-shadow var(--t-1) ease; }
+.quota-row[data-flipped] button.quota-icon { box-shadow: 0 0 0 var(--quota-halo) var(--brand-tint); }
+
+.quota-body { flex: 1 1 auto; min-width: 0; display: flex; flex-direction: column; gap: var(--s1); }
+.quota-line { display: flex; align-items: center; gap: var(--s15); min-width: 0; line-height: var(--lh-tight); }
+.quota-name { flex: none; font-size: var(--f-s); font-weight: 500; }
+.quota-group { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--ink-2); font-size: var(--f-2xs); }
+.quota-badge { flex: none; padding: 0 var(--s1); border-radius: var(--r-chip); background: var(--tint); color: var(--ink-2); font-size: var(--f-2xs); font-weight: 500; }
+.quota-left { flex: none; margin-left: auto; font-size: var(--f-xs); font-weight: 600; font-variant-numeric: tabular-nums; }
+.quota-left[data-tone="empty"] { color: var(--bad); }
+.quota-left[data-tone="low"] { color: var(--warn); }
+.quota-bar { height: var(--quota-bar); border-radius: var(--r-full); background: var(--tint); overflow: hidden; }
+.quota-bar > i { display: block; height: 100%; width: calc(var(--left) * 100%); border-radius: inherit; background: var(--brand); transition: width var(--t-2) var(--ease), background-color var(--t-2) ease; }
+.quota-bar > i[data-tone="low"] { background: var(--warn-dot); }
+.quota-bar > i[data-tone="full"] { background: var(--ok); }
+.quota-sub { justify-content: space-between; color: var(--ink-3); font-size: var(--f-2xs); white-space: nowrap; }
+.quota-reset { font-variant-numeric: tabular-nums; }
+.quota-none { padding: var(--s4) var(--s35); color: var(--ink-2); font-size: var(--f-s); }
+
+.quota-foot { display: flex; align-items: center; gap: var(--s2); padding: var(--s2) var(--s35) var(--s3); border-top: 1px solid var(--line); }
+.quota-add, .quota-manage { height: var(--h-m); border: none; border-radius: var(--r-item); font-size: var(--f-xs); font-weight: 500; transition: background-color var(--t-1) ease, color var(--t-1) ease; }
+.quota-add { flex: 1 1 auto; background: var(--well); color: var(--ink); }
+.quota-add:hover { background: var(--well-hover); }
+.quota-manage { display: flex; align-items: center; gap: var(--s05); margin-left: auto; padding: 0 var(--s2); background: transparent; color: var(--ink-2); }
+.quota-manage:hover { background: var(--hover); color: var(--ink); }
+.quota-manage .icon { width: var(--s3); height: var(--s3); }
+.quota-menu { position-area: top span-right; margin: 0 0 var(--s1); transform-origin: bottom left; }
+.quota-menu .menu-item { color: inherit; text-decoration: none; }
+.quota-menu .icon { width: var(--s3); height: var(--s3); color: var(--ink-3); }

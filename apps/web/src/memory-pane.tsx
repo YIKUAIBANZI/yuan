@@ -16,6 +16,7 @@ import type { MemFileName } from './route.ts';
 import { command } from './task-thread.tsx';
 import { TasteGroup } from './taste.tsx';
 import { MemoryDoc } from './text-editor.tsx';
+import { ThreadBody } from './thread-body.tsx';
 import { MAIN_THREAD, formatThreadTime } from './thread-state.ts';
 
 type Read = (path: string, init?: RequestInit) => Promise<Response>;
@@ -139,7 +140,7 @@ export function ForgetDetail({ preview, read, onBack, onDone }: { preview: Forge
         <p className="thread-sub" data-tone="warn">{total(preview.counts)} 处</p>
       </div>
     </header>
-    <div className="thread-body">
+    <ThreadBody>
       <section className="result-card" aria-label="范围">
         <div className="facts">{kinds.map(key => <button key={key} type="button" className="fact" data-row={key} aria-expanded={open === key} onClick={() => setOpen(open === key ? null : key)}>
           <span className="fact-label">{COUNT_NAMES[key]}</span>
@@ -155,6 +156,6 @@ export function ForgetDetail({ preview, read, onBack, onDone }: { preview: Forge
       {confirming
         ? <p className="confirm-inline" role="alert">删除后无法恢复<button type="button" className="link-btn link-danger" disabled={busy} onClick={() => void forget()}>删除</button><button type="button" className="link-btn" disabled={busy} onClick={() => setConfirming(false)}>取消</button></p>
         : <button type="button" className="btn btn-danger btn-block" onClick={() => setConfirming(true)}>删除</button>}
-    </div>
+    </ThreadBody>
   </section>;
 }

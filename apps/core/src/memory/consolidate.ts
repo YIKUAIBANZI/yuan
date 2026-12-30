@@ -4,12 +4,13 @@ import { z } from 'zod';
 import type { ConsolidationRun, MemoryBatchEdit, MemoryOp, MemorySnapshot } from '@yuan/shared/memory';
 import type { Config } from '../config.ts';
 import type { Ledger } from '../ledger/db.ts';
-import { logConsolidate } from '../log.ts';
+import { logConsolidate, logFailure } from '../log.ts';
 import { dataBlock } from '../agent/data.ts';
 import { isBanzSaid, readArchiveLines, zonedTimestamp, type ReadableArchiveLine as ArchiveLine } from './archive.ts';
 import { isMemoryStatus, memoryId, parseMemory } from './format.ts';
 import { live } from '../versions/index.ts';
 import { syncPrompt } from '../dream/prompts.ts';
+import { relinkConsolidations } from './forget.ts';
 import { memoryJob } from './jobs.ts';
 import { memoryJSON, memoryModelTier, MemoryModelError } from './llm.ts';
 import type { MemoryModelOptions, ModelTier } from './llm.ts';
@@ -86,6 +87,7 @@ function advance(ledger: Ledger, device: string, to: number, at: string): void {
     WHERE excluded.last_consolidated_seq>COALESCE(memory_progress.last_consolidated_seq,0)`).run(device, to, at);
 }
 export function recoverConsolidation({ writer, ledger, config, now }: Pick<ConsolidateOptions, 'writer' | 'ledger' | 'config' | 'now'>): void {
+  relinkConsolidations(ledger, writer.rewrittenCommits());
   for (const entry of writer.consolidationCommits()) {
     if (entry.device !== config.agent.device_id || entry.to <= progress(ledger, entry.device)) continue;
     ledger.db.transaction(() => {
@@ -203,8 +205,10 @@ export async function consolidate(options: ConsolidateOptions): Promise<Consolid
         result.status = 'ok'; return result;
       }
     } catch (error) {
+      logFailure(dataDir, config.timezone, 'consolidate_failed', error);
       if (error instanceof MemoryModelError) { model = error.model; tokens += error.tokens; }
-      result = { ...result, status: 'failed', error: error instanceof MemoryRejected ? error.reason : '整理失败，请检查模型配置或数据目录' };
+      const logged = logFailure(dataDir, config.timezone, 'consolidate_failed', error);
+      result = { ...result, status: 'failed', error: error instanceof MemoryRejected ? error.reason : error instanceof MemoryModelError ? error.message : logged };
       if (run) {
         run.model = model; run.finished_at = now().toISOString();
         try { saveRun(ledger, run, 'failed', result.commit, result.error); } catch { /* 数据库本身失效仍通过 failed 和日志显式报告；git trailer 保留恢复依据。 */ }

@@ -2,7 +2,7 @@
 import { expect, it } from 'vitest';
 import type { TaskView } from '@yuan/shared';
 import { groupTasks, projectTaskLists, statusOf } from '../src/ui-state.ts';
-import { countWaiting } from '../src/waiting.ts';
+import { waitingOf } from '../src/waiting.ts';
 
 const task = (over: Partial<TaskView> = {}): TaskView => ({ id: 't', rev: 1, report_mode: 'phase', assignment_ids: ['a'], title: '写调研', worker: 'codex', branch: null, baseline: null,
   status: 'stopped', ticket_status: 'waiting_user', waiting_on: 'paused', outcome: null, accepted_at: null, branch_discarded_at: null, steers: [], delegations: [], events: [],
@@ -13,7 +13,7 @@ it('暂停的归进行中、写「已暂停」，不进待处理的数', () => {
   expect(grouped.running.map(t => t.id)).toEqual(['t']);
   expect(grouped.pending).toEqual([]);
   expect(statusOf(task(), []).text).toBe('已暂停');
-  expect(countWaiting({ grouped, taskConvs: [], down: [], skills: 0 }, [])).toBe(0);
+  expect(waitingOf({ grouped, taskConvs: [], channels: [], skills: 0 }, []).list.length).toBe(0);
 });
 
 it.each<[string, Partial<TaskView>]>([

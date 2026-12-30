@@ -1,4 +1,5 @@
 import { mkdirSync, mkdtempSync, writeFileSync } from 'node:fs';
+import Database from 'better-sqlite3';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { expect, it } from 'vitest';
@@ -8,6 +9,7 @@ import { botTools } from '../src/bots/tool.ts';
 import { git } from '../src/workers/worktree.ts';
 import { loadWorkers } from '../src/workers/registry.ts';
 import { yuanFixture } from './agent-helpers.ts';
+import { createGate } from './fakes/fake-llm.ts';
 import { boot } from './conversations-rig.ts';
 import type { Rig } from './conversations-rig.ts';
 import { waitFor } from './helpers.ts';
@@ -42,7 +44,7 @@ it('在 bot 的对话里说话：提示里有岗位块，回话落在它的对�
   expect(await r.messages()).toEqual([]);
 });
 
-it('bot 的技能列表只有它自己的；它带走的主线不再列', async () => {
+it('技能一个库：bot 和主线都列得到全部', async () => {
   const r = await boot();
   skill(r.dir, '记账术', '记账时先对账单');
   skill(r.dir, '写作术', '写东西先列提纲');
@@ -51,13 +53,22 @@ it('bot 的技能列表只有它自己的；它带走的主线不再列', async 
   await ask(r, bot.conv, '记一笔');
   const mine = text(lastRequest(r));
   expect(mine).toContain('- 记账术：记账时先对账单');
-  expect(mine).not.toContain('- 写作术：');
-  expect(mine).not.toContain('- 多步派工：');
+  for (const s of ['- 写作术：', '- 多步派工：']) expect(mine).toContain(s);
   await ask(r, undefined, '随便聊聊');
   const main = text(lastRequest(r));
-  for (const s of ['- 写作术：', '- 多步派工：']) expect(main).toContain(s);
-  expect(main).not.toContain('- 记账术：');
+  for (const s of ['- 记账术：', '- 写作术：', '- 多步派工：']) expect(main).toContain(s);
   expect(main).toContain('技能 记账术');
+});
+
+it('在 bot 对话里用 /技能，不在它名下的也照做', async () => {
+  const r = await boot();
+  skill(r.dir, '写作术', '写东西先列提纲');
+  const bot = await make(r, '记账', '帮主人记账。');
+  r.fake.plan.push({ text: '好' });
+  const sent = await r.json('/api/messages', 'POST', { text: '/写作术 写一段', conv: bot.conv, entities: [{ type: 'skill', offset: 0, length: 4, name: '写作术' }] });
+  expect(sent).toMatchObject({ status: 202 });
+  await waitFor(async () => (await r.replies(bot.conv)).length === 1, 10000);
+  expect(text(lastRequest(r))).toContain('主人显式调用了技能「写作术」');
 });
 
 it('bot 的工具表里没有建 bot、改设置、提议忘记；主线有', async () => {
@@ -143,3 +154,42 @@ it('bot 设了默认工人：它那条对话里不点名的 dispatch_task 派给
   await waitFor(() => r.sql('SELECT worker FROM assignments').length > 0, 30000);
   expect(r.sql<{ worker: string }>('SELECT worker FROM assignments').map((a) => a.worker)).toEqual(['codex']);
 }, 60000);
+
+it('专岗这一轮还没说完，主人换了默认工人再派活：派给新换的那个', async () => {
+  const r = await boot({ workers: true });
+  const repo = join(mkdtempSync(join(tmpdir(), 'yuan-bot-repo-')), 'repo'); mkdirSync(repo);
+  git(repo, ['init']); git(repo, ['-c', 'user.name=Fake', '-c', 'user.email=fake@example.invalid', 'commit', '--allow-empty', '-m', 'base']);
+  const bot = await make(r, '记账', '帮主人记账。');
+  await r.idle(bot.conv);
+  const gate = createGate();
+  r.fake.plan.push({ gate, text: '看看', pauseAfterChars: 1, toolCalls: [{ name: 'recall', arguments: { query: '记账' } }] },
+    { toolCalls: [{ name: 'dispatch_task', arguments: { completion: [], title: '记账的活', goal: '在临时仓库加一个单测', repo } }] }, { text: '记下了' });
+  await r.say('先看看账本', bot.conv);
+  await waitFor(() => r.fake.requests.some((q) => text(q.body).includes('先看看账本')), 10000);
+  expect((await r.json(`/api/bots/${bot.id}`, 'PATCH', { worker: 'codex' })).status).toBe(200);
+  await r.say('把这个活派下去', bot.conv);
+  gate.release();
+  await waitFor(() => r.sql('SELECT worker FROM assignments').length > 0, 30000);
+  expect(r.sql<{ worker: string }>('SELECT worker FROM assignments').map((a) => a.worker)).toEqual(['codex']);
+  // 两句在同一轮里，不然测的就不是「半路换」。
+  expect(new Set(r.sql<{ turn_id: string }>("SELECT turn_id FROM inbound WHERE source = 'chat'").map((x) => x.turn_id)).size).toBe(1);
+}, 60000);
+
+it('岗位说明空着、做过活的专岗：名单列最早三件，多做几件这一行不变；没做过的还是「刚建」', async () => {
+  const r = await boot();
+  const worked = await make(r, '视频运营', '待写。'); const fresh = await make(r, '新人', '待写。'); await make(r, '记账', '帮主人记账。');
+  const db = new Database(join(r.dir, 'ledger.db'));
+  db.prepare("UPDATE bots SET role='' WHERE id IN (?,?)").run(worked.id, fresh.id);
+  const job = (title: string, bot: string | null, conv: string | null = null) =>
+    db.prepare("INSERT INTO tickets (id,title,goal,status,mandate,created_at,updated_at,bot_id,conv) VALUES (?,?,'g','ended','{}','x','x',?,?)").run(`tk-${title}`, title, bot, conv);
+  const line = async (name: string) => { await ask(r, undefined, '聊一句'); return text(lastRequest(r)).split('\n').find((l) => l.startsWith(`- ${name}：`)); };
+  try {
+    job('[已忘掉]', worked.id); job('剪第一条', worked.id); job('在它对话里派的工人活', null, worked.conv); job('写简介\n和标签', worked.id); job('第四件', worked.id);
+    const first = await line('视频运营');
+    expect(first).toBe('- 视频运营：岗位说明还没写，做过：剪第一条、在它对话里派的工人活、写简介 和标签');
+    job('第五件', worked.id); job('第六件', worked.id);
+    expect(await line('视频运营')).toBe(first);
+    expect(await line('新人')).toBe('- 新人：刚建，还在跟主人对岗位');
+    expect(await line('记账')).toBe('- 记账：帮主人记账。');
+  } finally { db.close(); }
+});

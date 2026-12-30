@@ -1,6 +1,9 @@
 import { live, activate, propose } from '../versions/index.ts';
 // bot 的建、改、退役、恢复，元的提议和主人点卡。看板的接口和元的 create_bot 走同一个建法。
 import type { ArchivedItem, BotPatch, BotProposal, BotView, BotsResponse, CoreEvent, NewBot } from '@yuan/shared';
+import { existsSync, mkdirSync } from 'node:fs';
+import { isDeepStrictEqual } from 'node:util';
+import { realFolder } from '../http/folders.ts';
 import type { Ledger } from '../ledger/db.ts';
 import type { WorkersRegistry } from '../workers/registry.ts';
 import { botPulse } from '../pulse/store.ts';
@@ -9,9 +12,10 @@ import { dataBlock } from '../agent/data.ts';
 import { listSkills } from '../agent/skills.ts';
 import { archiveRow, convThread, getArchived, restoreRow } from '../conversations/store.ts';
 import { failBotTickets } from './assign.ts';
+import { botFolder } from './folder.ts';
 import { openerText } from './opener.ts';
 import { routineStates } from './routines.ts';
-import { getBot, getProposal, insertBot, insertProposal, liveBots, nameTaken, openProposal, proposalStates, retiredBots, setStatus, settleProposal, updateBot, type Bot } from './store.ts';
+import { dealLooks, getBot, getProposal, insertBot, insertProposal, liveBots, nameTaken, openProposal, proposalStates, retiredBots, setStatus, settleProposal, updateBot, type Bot } from './store.ts';
 
 export type BotsDeps = { ledger: Ledger; dataDir: string; workers: WorkersRegistry;
   /** 挑技能用整理记忆那一档；没配就抛。 */
@@ -45,7 +49,7 @@ export class Bots {
   }
 
   private view(b: Bot): BotView { return { id: b.id, name: b.name, role: b.role,
-    ...practice(this.deps.ledger,b.id), skills: this.known(b.skills), mcp: b.mcp, worker: b.worker, conv: b.conv, brain: b.brain, look: b.look, pulse: { enabled: b.pulse, ...botPulse(this.deps.ledger.db, b.id) } }; }
+    ...practice(this.deps.ledger,b.id), skills: this.known(b.skills), mcp: b.mcp, worker: b.worker, conv: b.conv, brain: b.brain, look: b.look, folder: botFolder(this.deps.dataDir, b), pulse: { enabled: b.pulse, ...botPulse(this.deps.ledger.db, b.id) } }; }
 
   list(): BotsResponse { const { db } = this.deps.ledger; return { bots: liveBots(db).map((b) => this.view(b)), proposals: proposalStates(db), routines: routineStates(db) }; }
   /** 能归岗的外部服务；自带的浏览器、电脑操控人人都有，不在里面。 */
@@ -155,17 +159,34 @@ export class Bots {
     return undefined;
   }
 
+  /** 打开前把它备好：默认的还没有就建。 */
+  openable(id: string): { path: string } | BotError {
+    const bot = this.live(id);
+    if (!bot) return { error: '没有这个 bot', status: 404 };
+    const { path, custom } = botFolder(this.deps.dataDir, bot);
+    if (!custom) mkdirSync(path, { recursive: true });
+    return existsSync(path) ? { path } : { error: '文件夹不在了', status: 404 };
+  }
+
   patch(id: string, p: BotPatch): BotView | BotError {
     const { db } = this.deps.ledger;
-    if (!this.live(id)) return { error: '没有这个 bot', status: 404 };
+    const bot = this.live(id);
+    if (!bot) return { error: '没有这个 bot', status: 404 };
     const name = p.name?.trim(); const role = p.role?.trim();
     if (name === '' || role === '') return { error: '名字和负责什么不能空着', status: 400 };
     if (name !== undefined && nameTaken(db, name, id)) return { error: `已经有叫「${name}」的了`, status: 409 };
     if (p.worker && !this.deps.workers.workers[p.worker]) return { error: '没有这个工人', status: 400 };
     if (p.brain && !brainOrder(db).includes(p.brain.brain)) return { error: '没连上这家', status: 400 };
     const servers = this.servers();
-    const strange = p.mcp?.find((s) => !servers.includes(s) && !this.live(id)?.mcp.includes(s));
+    const strange = p.mcp?.find((s) => !servers.includes(s) && !bot.mcp.includes(s));
     if (strange !== undefined) return { error: `没有接「${strange}」`, status: 400 };
+    let folder = p.folder && realFolder(p.folder);
+    if (p.folder && !folder) return { error: '没有这个文件夹', status: 400 };
+    // 默认目录跟着名字走：改名前里面已经有资料的，把原来的路径记下。
+    if (name !== undefined && name !== bot.name && folder === undefined && bot.folder === null) {
+      const old = botFolder(this.deps.dataDir, bot).path;
+      if (existsSync(old)) folder = old;
+    }
     // 走 API 的家没有型号可挑；没点型号就没有档位。
     const model = p.brain && isCli(p.brain.brain) ? p.brain.model : null;
     const brain = p.brain && { brain: p.brain.brain, model, effort: model === null ? null : p.brain.effort };
@@ -177,7 +198,7 @@ export class Bots {
         const version=propose(this.deps.ledger,{artifact,body,reason:'主人编辑岗位资料',author:'owner'});
         activate(this.deps.ledger,artifact,version,'live');
       }
-      updateBot(db, id, { ...(name !== undefined && { name }), ...(role !== undefined && { role }), ...(p.skills && { skills: this.known(p.skills) }), ...(p.mcp && { mcp: [...new Set(p.mcp)] }), ...(p.worker !== undefined && { worker: p.worker }), ...(p.look && { look: p.look }), ...(p.pulse !== undefined && { pulse: p.pulse }),
+      updateBot(db, id, { ...(name !== undefined && { name }), ...(role !== undefined && { role }), ...(p.skills && { skills: this.known(p.skills) }), ...(p.mcp && { mcp: [...new Set(p.mcp)] }), ...(p.worker !== undefined && { worker: p.worker }), ...(p.look && { look: p.look }), ...(folder !== undefined && { folder: folder || null }), ...(p.pulse !== undefined && { pulse: p.pulse }),
       ...(brain !== undefined && { brain }) });
     })();
     this.changed(name !== undefined);
@@ -210,7 +231,12 @@ export class Bots {
     const row = bot?.status === 'retired' ? getArchived(db, bot.conv, 'bot') : undefined;
     if (!bot || !row) return { error: '没有这条归档', status: 404 };
     if (nameTaken(db, bot.name)) return { error: `已经有叫「${bot.name}」的了，先给那个改个名`, status: 409 };
-    db.transaction(() => { setStatus(db, id, 'live', this.now().toISOString()); restoreRow(db, row); })();
+    db.transaction(() => {
+      // 不在的时候头像可能发给了别人：撞了就重新发一个。
+      if (liveBots(db).some((b) => isDeepStrictEqual(b.look, bot.look))) updateBot(db, id, { look: null });
+      setStatus(db, id, 'live', this.now().toISOString()); restoreRow(db, row);
+      dealLooks(db);
+    })();
     this.changed(true);
     return undefined;
   }

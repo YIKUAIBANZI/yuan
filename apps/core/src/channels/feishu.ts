@@ -1,6 +1,6 @@
 import { readFileSync } from 'node:fs';
 import { extname } from 'node:path';
-import { Client, Domain, EventDispatcher, LoggerLevel, WSClient } from '@larksuiteoapi/node-sdk';
+import type { Domain, EventDispatcher } from '@larksuiteoapi/node-sdk';
 import type { Readable } from 'node:stream';
 import { channelSecret, SecretRefused } from '../secrets.ts';
 import type { RunSecurity } from '../secrets.ts';
@@ -61,7 +61,9 @@ export function createFeishu(opts: {
   client?: FeishuClient;
 }): ChannelAdapter {
   let ws: FeishuWs | undefined;
+  let stopped = false;
   let client: FeishuClient | undefined = opts.client;
+  let inbox: Promise<unknown> = Promise.resolve();
   const reactions = new Map<string, { messageId: string; reactionId: string }>();
 
   async function toIncoming(event: MessageEvent, sink: ChannelSink): Promise<Incoming> {
@@ -108,13 +110,19 @@ export function createFeishu(opts: {
       const appId = await channelSecret('feishu-app-id', opts);
       const appSecret = await channelSecret('feishu-app-secret', opts);
       if (!appId || !appSecret) { sink.setState({ state: 'off' }); return; }
+      const { Client, Domain, EventDispatcher, LoggerLevel, WSClient } = await import('@larksuiteoapi/node-sdk');
+      // 读钥匙串、加载 SDK 时就被断开了：stop 那会儿还没有长连接可关，这里不能再连。
+      if (stopped) return;
       const domain = opts.domain ?? Domain.Feishu;
       client ??= new Client({ appId, appSecret, domain }) as unknown as FeishuClient;
       const dispatcher = new EventDispatcher({}).register({
         'im.message.receive_v1': async (data: unknown) => {
           const event = data as MessageEvent;
           if (event.message.chat_type !== 'p2p') return;
-          await sink.receive(await toIncoming(event, sink));
+          // SDK 不等上一条处理完就派下一条：附件各下各的，交给元排队，紧跟着的「看这张」不能抢到图前面。
+          const turn = Promise.all([toIncoming(event, sink), inbox]).then(([msg]) => sink.receive(msg));
+          inbox = Promise.allSettled([inbox, turn]);
+          await turn;
         },
       });
       const wsOpts: FeishuWsOpts = {
@@ -129,6 +137,7 @@ export function createFeishu(opts: {
       await ws.start({ eventDispatcher: dispatcher });
     },
     async stop() {
+      stopped = true;
       ws?.close();
       ws = undefined;
       reactions.clear();

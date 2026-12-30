@@ -2,7 +2,6 @@
 // CLI 的会话只是缓存：真相是账本。每轮只补它没见过的那段，超了就换新会话从头喂。
 import { createHash } from 'node:crypto';
 import { readFileSync } from 'node:fs';
-import { runToolCall } from '@earendil-works/pi-agent-core';
 import type { AssistantMessage, JsonObject } from '@earendil-works/pi-ai';
 import type Database from 'better-sqlite3';
 import type { Via } from '@yuan/shared';
@@ -30,11 +29,14 @@ export const CLI_SYSTEM_PROMPT = [
 
 /** 进程的系统提示：固定那几句，后面接不变段。 */
 export const cliSystem = (stable: string): string => [CLI_SYSTEM_PROMPT, stable].filter(Boolean).join('\n\n');
+// Claude Code 见不到没加载的工具，不说清它会以为没有；全是常驻的时候它没有 ToolSearch，不提。
+export const CLAUDE_SYSTEM_PROMPT = `${CLI_SYSTEM_PROMPT}\n外部服务的工具没有全列出来，要用时先拿 ToolSearch 找到再调；没找过，别说没有这个工具。`;
+export const claudeSystem = (stable: string, tools: readonly Pick<YuanTool, 'name'>[]): string =>
+  [tools.some((t) => !alwaysLoad(t.name)) ? CLAUDE_SYSTEM_PROMPT : CLI_SYSTEM_PROMPT, stable].filter(Boolean).join('\n\n');
 /** 不变段的指纹记在会话账上；对不上说明主人改了人设或技能，这个渠道换新会话。记忆块也用它记指纹。 */
 export const stableHash = (stable: string): string => createHash('sha256').update(stable).digest('hex').slice(0, 16);
 
-/** 进程手里那份工具清单的指纹，只看名字：派活工具的描述里带着工人手上几件，每轮都变。
- * Claude、ACP、pi 只在起进程时拉一次清单，连接器接上或断开后要换进程接回原会话，不然新工具一直调不到。 */
+/** 进程手里那份工具清单的指纹，只看名字。Claude、ACP、pi 只在起进程时拉一次清单，连接器接上或断开后要换进程接回原会话，不然新工具一直调不到。 */
 export const toolNames = (tools: readonly Pick<YuanTool, 'name'>[]): string => tools.map((t) => t.name).sort().join('\n');
 
 /** seen_seq：会话见过的最大流水序号；memory_hash：会话里最新那块长期记忆的指纹；input_tokens：上一轮的真实上下文，不报用量的 agent 一直是 null；turn_blocks：会话里最新那几块背景的指纹。 */
@@ -81,6 +83,19 @@ const line = (m: BrainMessage) => m.role === 'assistant' ? `元：${m.text}` : m
 const block = (tag: string, body: string) => body ? `<${tag}>\n${body}\n</${tag}>` : '';
 const MEMORY_UPDATED = '长期记忆有更新，以这一块为准。';
 
+/** 每个工具参数的指纹，和背景块记在同一格。接回的会话里，新加的工具看得见，同名工具却一直是会话开头那份（Claude Code 2.1.357 实测，Codex 的线程也是）：
+ * 参数变了只能换新会话。说明也不会更新，所以会变的东西不写进工具说明，走每轮背景。 */
+const SHAPES = '工具参数';
+const shapesOf = (tools: readonly Pick<YuanTool, 'name' | 'parameters'>[]): Record<string, string> => Object.fromEntries(tools.map((t) => [t.name, stableHash(JSON.stringify(t.parameters)).slice(0, 8)]));
+const reshaped = (row: SessionRow, now: Record<string, string>): boolean => {
+  if (!row.turn_blocks) return false;
+  const seen = (JSON.parse(row.turn_blocks) as Record<string, string>)[SHAPES];
+  // 改版前的账没记过，不知道它手里是哪一份，当作变了。
+  if (seen === undefined) return true;
+  const was = JSON.parse(seen) as Record<string, string>;
+  return Object.entries(now).some(([name, shape]) => was[name] !== undefined && was[name] !== shape);
+};
+
 export type TurnMessage = { text: string; fresh: boolean; seen: string | null; stable: string; seenSeq: number; memoryHash: string; blocks: Record<string, string> };
 
 /** 接着聊时背景里没变的块不重发，点名说没变；上次有、这会儿没了的要明说，不然会被当成没变。 */
@@ -98,7 +113,7 @@ function background(prompt: BrainPrompt, seen: Record<string, string>): string {
 /** 这一轮要写进 CLI 的那条用户消息。新会话从头喂：记忆、摘要、原文、背景、来话；接着聊只补会话没见过的，记忆和背景里的块变了才重发。
  * 没见过的按落盘序号判；序号比会话记的大、但带着上一轮 turnId 的，是会话自己说的、调的、插进去的话，不再补。
  * seen：喂完之后会话见过的最后一条；stable：不变段指纹；seenSeq、memoryHash、blocks：发出去之后会话账上要记的。 */
-export function turnMessage(input: Pick<BrainTurnInput, 'prompt' | 'history' | 'pending' | 'historyNote'>, row: SessionRow | undefined): TurnMessage {
+export function turnMessage(input: Pick<BrainTurnInput, 'prompt' | 'history' | 'pending' | 'historyNote'> & Partial<Pick<BrainTurnInput, 'tools'>>, row: SessionRow | undefined): TurnMessage {
   const { history, pending, prompt } = input;
   const stable = stableHash(prompt.stable);
   const memoryHash = stableHash(prompt.memory);
@@ -106,14 +121,15 @@ export function turnMessage(input: Pick<BrainTurnInput, 'prompt' | 'history' | '
   const now = Object.fromEntries((prompt.standing ?? []).map((s) => [s.name, s.text ? stableHash(s.text) : '']));
   const full = [block('元·长期记忆', prompt.memory), block('更早对话的摘要', prompt.summary),
     block('之前的对话', [...input.historyNote ? [input.historyNote] : [], ...history.map(line)].join('\n')), block('元·本轮背景', prompt.turn), said].filter(Boolean).join('\n\n');
-  const fresh = !row || stale(row, stable) || (overLine(row) && estimateTokens(full) < ROTATE_START);
+  const shapes = input.tools && shapesOf(input.tools);
+  const fresh = !row || stale(row, stable) || (shapes && reshaped(row, shapes)) || (overLine(row) && estimateTokens(full) < ROTATE_START);
   const seenBlocks = !row || fresh ? {} : JSON.parse(row.turn_blocks ?? '{}') as Record<string, string>;
   const text = !row || fresh ? full
     : [row.memory_hash === memoryHash ? '' : block('元·长期记忆', [MEMORY_UPDATED, prompt.memory].filter(Boolean).join('\n')),
       block('之前的对话', history.filter((m) => m.seq > (row.seen_seq ?? 0) && m.turnId !== row.seen_turn).map(line).join('\n')), block('元·本轮背景', background(prompt, seenBlocks)), said]
       .filter(Boolean).join('\n\n');
   return { text, fresh, seen: pending.at(-1)?.id ?? history.at(-1)?.id ?? null, stable,
-    seenSeq: Math.max(0, ...history.map((m) => m.seq), ...pending.map((m) => m.seq)), memoryHash, blocks: { ...seenBlocks, ...now } };
+    seenSeq: Math.max(0, ...history.map((m) => m.seq), ...pending.map((m) => m.seq)), memoryHash, blocks: { ...seenBlocks, ...now, ...(shapes && { [SHAPES]: JSON.stringify({ ...JSON.parse(seenBlocks[SHAPES] ?? '{}') as Record<string, string>, ...shapes }) }) } };
 }
 
 /** 存会话时这三列怎么填。没发出去：新会话什么都没见过，旧会话照旧；这一轮没报真实上下文（失败、被停）就沿用上一轮的。
@@ -135,13 +151,17 @@ export const withBlindNote = (text: string, n: number, standIn?: string): string
 
 export const imageData = (i: BrainImage): string => readFileSync(i.path).toString('base64');
 
-export const toolSpecs = (tools: YuanTool[]) => tools.map((t) => ({ name: t.name, description: t.description, inputSchema: t.parameters }));
+// 连接器的工具说明有近二十万 token，留给 Claude Code 和 Codex 用时再搜；元自带的和浏览器、Chrome、电脑操控常用，一直带着。
+export const alwaysLoad = (name: string): boolean => !name.startsWith('mcp__') || /^mcp__(?:browser|chrome|computer)__/.test(name);
+export const toolSpecs = (tools: readonly Pick<YuanTool, 'name' | 'description' | 'parameters'>[]) => tools.map((t) => ({ name: t.name, description: t.description, inputSchema: t.parameters,
+  ...(alwaysLoad(t.name) && { _meta: { 'anthropic/alwaysLoad': true } }) }));
 
 export const resultText = (r: ToolResult): string => (r?.content ?? []).flatMap((c) => c.type === 'text' && c.text ? [c.text] : []).join('\n');
 
 /** 和 DeepSeek 那条路一样走 pi 的校验、前置检查和执行；只是调用来自 CLI。 */
 export async function runTool(input: BrainTurnInput, id: string, name: string, args: unknown, signal?: AbortSignal): Promise<ToolOutcome> {
   input.onEvent({ type: 'tool_start', id, name, args });
+  const { runToolCall } = await import('@earendil-works/pi-agent-core');
   const outcome = await runToolCall({ type: 'toolCall', id, name, arguments: (args ?? {}) as JsonObject }, {
     tools: input.tools,
     // 只有元自己的 beforeToolCall 会看它，那里不读。

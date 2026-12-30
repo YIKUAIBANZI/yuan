@@ -9,7 +9,7 @@ import { workerViews, type WorkerContext } from '../workers/status.ts';
 
 export type WorkerDeps = { ledger: Ledger; workers: () => WorkersRegistry | undefined; workerContext: () => WorkerContext; brains: () => Record<string, { listModels(): Promise<BrainModel[]> }> };
 
-export function workerPayload(deps: WorkerDeps) {
+function workerPayload(deps: WorkerDeps) {
   return async (registry: WorkersRegistry): Promise<WorkersResponse> => {
     // 命令行报的是模型 id，换成它自己的名字；同一家只问一次。
     const asked = new Map<string, Promise<WorkerModelOption[]>>();

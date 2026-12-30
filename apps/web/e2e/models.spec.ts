@@ -26,9 +26,7 @@ async function fill(page: Page, yuan: Yuan, over: { model?: string; label?: stri
 }
 async function openNew(page: Page) {
   await openAdd(page);
-  await addPage(page).getByRole('button', { name: '展开', exact: true }).click();
-  await addPage(page).locator('[data-tile=custom]').click();
-  await addPage(page).getByRole('button', { name: '下一步', exact: true }).click();
+  await addPage(page).getByRole('button', { name: '添加 自定义 API', exact: true }).click();
   await expect(form(page)).toBeVisible();
 }
 /** 走一遍界面加一个模型，回到模型页。 */
@@ -136,7 +134,7 @@ test('表单的小动作：必填、地址后缀、接口格式、密钥显隐�
   await expect(page.getByRole('button', { name: '重置', exact: true })).toHaveCount(0);
 });
 
-test('改和删：改名不换密钥；删掉后一并清掉密钥', async ({ page, yuan }) => {
+test('改和移除：改名不换密钥；移除后一并清掉密钥', async ({ page, yuan }) => {
   await yuan.open(page);
   await modelsPage(page);
   const before = await names(page).count();
@@ -151,9 +149,9 @@ test('改和删：改名不换密钥；删掉后一并清掉密钥', async ({ pa
   expect([...yuan.modelKeys.values()]).toEqual([KEY]);
 
   await providers(page).locator('button.prov-main', { hasText: '我的模型' }).click();
-  await form(page).getByRole('button', { name: '删除', exact: true }).click();
-  await shotTo(SHOTS, page, '03-删除确认');
-  await form(page).getByRole('group', { name: '确认删除' }).getByRole('button', { name: '删除', exact: true }).click();
+  await form(page).getByRole('button', { name: '移除', exact: true }).click();
+  await shotTo(SHOTS, page, '03-移除确认');
+  await form(page).getByRole('group', { name: '确认移除' }).getByRole('button', { name: '移除', exact: true }).click();
   await expect(form(page)).toHaveCount(0);
   await expect(names(page)).toHaveCount(before);
   await expect(names(page).filter({ hasText: '我的模型' })).toHaveCount(0);
@@ -255,9 +253,9 @@ test('意图：接 Jev 要先试通；改模型不用重填密钥；断开后回
     const { background: bg } = await background(page);
 
     await duty(page, '意图').locator('button.brain-main').click();
-    await expect(intent.locator('.thread-sub')).toHaveText('Jev');
+    await expect(intent.locator('.set-hero-line')).toHaveText('Jev');
     await expect(field('地址')).toHaveValue(bg.intent_url);
-    await expect(intent.getByRole('button', { name: '断开', exact: true })).toHaveCount(0);
+    await expect(intent.getByRole('button', { name: '断开连接', exact: true })).toHaveCount(0);
     await field('模型 ID').fill('jev-1');
     await field('地址').fill(jev.url);
     await field('密钥').fill(JEV_KEY);
@@ -294,7 +292,7 @@ test('意图：接 Jev 要先试通；改模型不用重填密钥；断开后回
 
     // 断开：回到没接，重载后也是。
     await duty(page, '意图').locator('button.brain-main').click();
-    await intent.getByRole('button', { name: '断开', exact: true }).click();
+    await intent.getByRole('button', { name: '断开连接', exact: true }).click();
     await expect(intent).toHaveCount(0);
     await expect(dutyText(page, '意图')).toHaveText('未设置');
     expect(yuan.keychain.size).toBe(0);

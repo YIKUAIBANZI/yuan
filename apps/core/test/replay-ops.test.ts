@@ -3,7 +3,9 @@ import { mkdirSync, mkdtempSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
-import { replayTools } from '../src/agent/replay-tools.ts';
+import { replayHistory, replayTools } from '../src/agent/replay-tools.ts';
+import type { YuanTool } from '../src/agent/types.ts';
+import { estimateTokens } from '../src/memory/inject.ts';
 import { taskTools } from '../src/agent/tools/tasks.ts';
 import { assignTools } from '../src/bots/assign.ts';
 import { insertBot } from '../src/bots/store.ts';
@@ -70,4 +72,42 @@ it('交给专岗：换 attempt 后重交同一份不新建，交不同的 B 另�
   expect(rows.map((t) => t.title)).toEqual(['对账', '记一笔']);
   const inbound = (ledger.db.prepare("SELECT id FROM inbound WHERE source='assign' ORDER BY rowid").all() as { id: string }[]).map((r) => r.id);
   expect(inbound).toEqual(rows.map((t) => `assign:${t.id}`));
+});
+
+// 接手者看到的本轮记录：先照真的路子把调用记进账本，再读出来。
+type Content = Awaited<ReturnType<YuanTool['execute']>>['content'];
+type Seen = { tool: string; args: unknown; result: string };
+async function record(calls: { tool: string; args?: object; content?: Content; lost?: boolean }[]) {
+  const tools = calls.map((c): YuanTool => ({ name: c.tool, label: c.tool, description: '', parameters: { type: 'object' },
+    execute: async () => { if (c.lost) throw new Error('回执丢了'); return { content: c.content ?? [], details: {} }; } }));
+  const wrapped = replayTools(ledger.db, turnId, tools, () => ({}));
+  for (const [i, c] of calls.entries()) await wrapped[i]?.execute(`call-${i}`, c.args ?? {}).catch(() => {});
+  const history = replayHistory(ledger.db, turnId) ?? '';
+  return { history, seen: JSON.parse(history) as Seen[] };
+}
+
+it('换人接手：截图只说有几张，不带图片数据', async () => {
+  const image = { type: 'image' as const, data: 'QUJD'.repeat(1000), mimeType: 'image/png' };
+  const { history, seen } = await record([{ tool: 'screenshot', content: [{ type: 'text', text: '已截屏' }, image, image] }]);
+  expect(seen[0]?.result).toBe('已截屏\n（有 2 张图，略）');
+  expect(history).not.toContain('QUJD');
+});
+
+it('换人接手：超长的结果和参数截短，写明原有多少字', async () => {
+  const body = '长'.repeat(5000);
+  const { seen } = await record([{ tool: 'write', args: { body }, content: [{ type: 'text', text: body }] }]);
+  expect(seen[0]?.result).toBe(`${'长'.repeat(1500)}…（截断，原有 5000 字）`);
+  expect(seen[0]?.args).toContain(`（截断，原有 ${JSON.stringify({ body }).length} 字）`);
+  expect(String(seen[0]?.args).length).toBeLessThan(1600);
+});
+
+it('换人接手：四十多次大结果，整份约两万 token；做过什么一条不少，最近的结果和没确认的那句都在', async () => {
+  const calls = Array.from({ length: 45 }, (_, i) => ({ tool: `tool_${i}`, args: { n: i }, content: [{ type: 'text' as const, text: `结果${i}：${'长'.repeat(3000)}` }], lost: i === 0 }));
+  const { history, seen } = await record(calls);
+  // 上限按逐条估算累加，数组的括号逗号另算，留一点余量。
+  expect(estimateTokens(history)).toBeLessThan(20_500);
+  expect(seen.map((c) => c.tool)).toEqual(calls.map((c) => c.tool));
+  expect(seen[0]?.result).toContain('结果未确认');
+  expect(seen[1]?.result).toBe('结果略，已执行过');
+  expect(seen.at(-1)?.result).toContain('结果44：长长');
 });

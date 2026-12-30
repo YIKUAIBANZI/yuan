@@ -10,7 +10,7 @@ import { afterEach, describe, expect, it } from 'vitest';
 import { ClaudeCodeBrain } from '../src/agent/brain/claude.ts';
 import type { CliBrainOptions } from '../src/agent/brain/claude.ts';
 import { BrainChain } from '../src/agent/brain/chain.ts';
-import { blindNote, CLI_SYSTEM_PROMPT, ROTATE_TOKENS, SessionStore, stableHash } from '../src/agent/brain/cli.ts';
+import { blindNote, CLAUDE_SYSTEM_PROMPT, CLI_SYSTEM_PROMPT, ROTATE_TOKENS, SessionStore, stableHash } from '../src/agent/brain/cli.ts';
 import type { BrainEvent, BrainMessage, BrainTurnInput, BrainTurnResult } from '../src/agent/brain/types.ts';
 import type { YuanTool } from '../src/agent/types.ts';
 import { acceptInput } from '../src/agent/input.ts';
@@ -93,8 +93,9 @@ describe('ClaudeCodeBrain', () => {
       usage: { input: 4, output: 2, totalTokens: 8 } });
     assertMessages(f.events, r); expect(f.events.some((e) => e.type === 'activity')).toBe(true);
     const { argv, env } = required(f.logs()[0]);
-    for (const flag of ['--setting-sources', '--tools']) expect(required(argv)[required(argv).indexOf(flag) + 1]).toBe('');
-    expect(argv).toEqual(expect.arrayContaining(['--strict-mcp-config', '--allowedTools', 'mcp__yuan__*', '--system-prompt', CLI_SYSTEM_PROMPT,
+    expect(required(argv)[required(argv).indexOf('--setting-sources') + 1]).toBe('');
+    expect(required(argv)[required(argv).indexOf('--tools') + 1]).toBe('ToolSearch');
+    expect(argv).toEqual(expect.arrayContaining(['--strict-mcp-config', '--allowedTools', 'mcp__yuan__*,ToolSearch', '--system-prompt', CLI_SYSTEM_PROMPT,
       '--input-format', 'stream-json', '--output-format', '--verbose', '--permission-prompt-tool', 'stdio', '--model', 'fake-model', '--effort', 'low',
       '--exclude-dynamic-system-prompt-sections', '--disable-slash-commands']));
     expect(JSON.parse(required(required(argv)[required(argv).indexOf('--mcp-config') + 1]))).toEqual({ mcpServers: { yuan: { type: 'sdk', name: 'yuan' } } });
@@ -114,6 +115,18 @@ describe('ClaudeCodeBrain', () => {
     expect(replies.find((m) => m.response?.request_id === 'req-1').response.response.mcp_response.result.capabilities).toEqual({ tools: {} });
     expect(replies.find((m) => m.response?.request_id === 'notify').response.response.mcp_response.id).toBe(0);
     expect(replies.find((m) => m.response?.request_id === 'req-3').response.response.mcp_response.error.code).toBe(-32601);
+  });
+  it('外部连接器的工具用到再加载，元自带的和浏览器、Chrome、电脑操控常驻', async () => {
+    const f = fixture('tool');
+    f.input.tools = [echo, ...['mcp__notes__search', 'mcp__browser__open', 'mcp__chrome__click', 'mcp__computer__screenshot'].map((name) => ({ ...echo, name }))];
+    await f.brain.startTurn(f.input).done;
+    const listed = f.logs().flatMap((l) => l.stdin ? [JSON.parse(l.stdin)] : []).find((m) => m.response?.request_id === 'req-2')
+      .response.response.mcp_response.result.tools as { name: string; _meta?: Record<string, unknown> }[];
+    expect(listed.map((t) => [t.name, t._meta?.['anthropic/alwaysLoad'] === true])).toEqual([
+      ['echo', true], ['mcp__notes__search', false], ['mcp__browser__open', true], ['mcp__chrome__click', true], ['mcp__computer__screenshot', true]]);
+    // 有不常驻的工具，CLI 才有 ToolSearch，提示里才提。
+    const argv = required(required(f.logs()[0]).argv);
+    expect(argv[argv.indexOf('--system-prompt') + 1]).toBe(CLAUDE_SYSTEM_PROMPT);
   });
   it.each(['stop', 'hang'])('打断 %s，保留未完成轮游标，进程退出', async (scenario) => {
     const f = fixture(scenario); const turn = f.brain.startTurn(f.input);
@@ -175,6 +188,13 @@ describe('ClaudeCodeBrain', () => {
     const text = required(userLines(f.logs())[1]?.message).content;
     for (const s of ['长期记忆原文', '第一轮独有', '第一轮回复', '第二轮独有']) expect(text).toContain(s);
   });
+  it('压缩的同一轮里还插了话：两句都答完才收尾', async () => {
+    const f = fixture('compact-steer'); const turn = f.brain.startTurn(f.input);
+    await waitFor(() => f.events.some((e) => e.type === 'text'));
+    turn.steer('steer1', '插话', 9);
+    const r = await turn.done; assertMessages(f.events, r);
+    expect(r).toMatchObject({ status: 'finished', text: '你好你好' });
+  });
   it.each(['resume-missing', 'resume-stderr'])('%s 只重来一次 fresh', async (scenario) => {
     const f = fixture(scenario); f.store.save('web', { session_id: 'gone', seen_id: 'old', seen_turn: 't0', injected: 42, pid: null, stable: stableHash(''), memory_hash: stableHash(''), input_tokens: null, seen_seq: 1 });
     f.input.history = [{ id: 'old', role: 'user', text: '旧历史必须重放', at: 0, seq: 1 }];
@@ -192,6 +212,20 @@ describe('ClaudeCodeBrain', () => {
     let ended = false; void turn.done.then(() => { ended = true; }); await delay(100); expect(ended).toBe(false);
     const r = await turn.done; assertMessages(f.events, r); expect(r.text).toBe('你好你好');
     expect(f.store.get('web')).toMatchObject({ seen_id: 'steer1', injected: initial + 2 }); expect(userLines(f.logs())).toHaveLength(2);
+  });
+  it('出字时连插两句，照样答完：两句并成一轮，不干等', async () => {
+    const f = fixture('steer'); const turn = f.brain.startTurn(f.input);
+    await waitFor(() => f.events.some((e) => e.type === 'text'));
+    turn.steer('steer1', '插话一', 9); turn.steer('steer2', '插话二', 10);
+    const r = await turn.done; assertMessages(f.events, r);
+    expect(r).toMatchObject({ status: 'finished', text: '你好你好' }); expect(f.store.get('web')).toMatchObject({ seen_id: 'steer2' });
+  });
+  it('插话正好是 CLI 的内置命令：当普通话送进去，照样答完', async () => {
+    const f = fixture('steer'); const turn = f.brain.startTurn(f.input);
+    await waitFor(() => f.events.some((e) => e.type === 'text'));
+    turn.steer('steer1', '/help', 9);
+    expect(await turn.done).toMatchObject({ status: 'finished', text: '你好你好' });
+    expect(userLines(f.logs()).at(-1)?.message?.content).toBe('\n/help');
   });
   it('启动前插话未确认，立即 abort 不确认插话', async () => {
     const f = fixture(); const turn = f.brain.startTurn(f.input); turn.abort(); turn.steer('early', '过早', 1);

@@ -1,9 +1,11 @@
-import { useEffect, useRef, useState } from 'react';
-import type { ClipboardEvent, DragEvent } from 'react';
+import { useEffect, useId, useRef, useState } from 'react';
+import type { ClipboardEvent, CSSProperties, DragEvent } from 'react';
 import { MAX_ATTACH_BYTES, MAX_ATTACH_FILES, MAX_ATTACH_TOTAL_BYTES } from '@yuan/shared';
 import type { FolderRef, OutgoingFile } from '@yuan/shared';
 import { fileIcon, fileSize, previewKind } from './format.ts';
 import { Icon } from './icon.tsx';
+import { useImageZoom } from './image-zoom.ts';
+import { Sheet, SheetHead } from './sheet.tsx';
 
 /** 输入框里的「+」：点了开系统的选文件窗。 */
 export function AttachButton({ onFiles }: { onFiles: (files: File[]) => void }) {
@@ -18,19 +20,33 @@ export function AttachButton({ onFiles }: { onFiles: (files: File[]) => void }) 
 export const isImage = (name: string) => previewKind(name) === 'image';
 
 /** 还在本机、没发出去的图。地址跟着这个文件建、跟着它收，换了文件不留旧的。 */
-export function LocalImage({ file }: { file: File }) {
+export function LocalImage({ file, className }: { file: File; className?: string }) {
   const [url, setUrl] = useState<string>();
   useEffect(() => { const made = URL.createObjectURL(file); setUrl(made); return () => { URL.revokeObjectURL(made); }; }, [file]);
-  return <img src={url} alt={file.name} />;
+  return <img className={className} src={url} alt={file.name} />;
+}
+
+/** 点开看的那张，和它原图的像素：缩略图里已经读出来了，卡一开就是对的大小。 */
+type Viewed = { file: File; width: number; height: number };
+
+function ImageView({ file, width, height }: Viewed) {
+  const box = useRef<HTMLDivElement>(null);
+  useImageZoom(box, true);
+  return <div ref={box} className="image-view" style={{ '--w': width, '--h': height } as CSSProperties}><LocalImage file={file} className="preview-image" /></div>;
 }
 
 /** 挂在输入框里的文件夹：path 还没回来时 core 正在认是本机哪一个。 */
 export type HeldFolder = { key: string; name: string; ref?: FolderRef };
 
-/** 挂在输入框里、还没发出去的文件：图片是缩略图，别的是一块带名字和大小的小卡；文件夹那块写路径。 */
+/** 挂在输入框里、还没发出去的文件：图片是缩略图，点开看大图；别的是一块带名字和大小的小卡；文件夹那块写路径。 */
 export function FileChips({ files, folders, onRemove, onRemoveFolder }: { files: File[]; folders: HeldFolder[]; onRemove: (index: number) => void; onRemoveFolder: (key: string) => void }) {
+  const id = useId();
+  // 关的时候卡还要淡出一会儿，图得留着，所以开没开另记。
+  const [viewed, setViewed] = useState<Viewed | null>(null);
+  const [open, setOpen] = useState(false);
   if (files.length === 0 && folders.length === 0) return null;
-  return <ul className="composer-files" aria-label="要发的文件">
+  const view = (file: File, img: HTMLImageElement) => { setViewed({ file, width: img.naturalWidth, height: img.naturalHeight }); setOpen(true); };
+  return <><ul className="composer-files" aria-label="要发的文件">
     {folders.map(folder => <li key={folder.key} className="composer-file" data-kind="folder" title={folder.ref?.path ?? folder.name}>
       <span className="file-icon" aria-hidden="true"><Icon name="folder" /></span>
       <span className="composer-file-meta">
@@ -40,7 +56,8 @@ export function FileChips({ files, folders, onRemove, onRemoveFolder }: { files:
       <button className="composer-file-x" type="button" aria-label={`移除${folder.name}`} onClick={() => onRemoveFolder(folder.key)}><Icon name="close" /></button>
     </li>)}
     {files.map((file, index) => <li key={`${index}:${file.name}`} className="composer-file" data-kind={isImage(file.name) ? 'image' : 'file'} title={file.name}>
-      {isImage(file.name) ? <LocalImage file={file} /> : <>
+      {isImage(file.name) ? <button type="button" className="composer-file-open" aria-label={`预览${file.name}`}
+        onClick={event => { const img = event.currentTarget.querySelector('img'); if (img) view(file, img); }}><LocalImage file={file} /></button> : <>
         <span className="file-icon" aria-hidden="true"><Icon name={fileIcon(file.name)} /></span>
         <span className="composer-file-meta">
           <span className="composer-file-name">{file.name}</span>
@@ -49,7 +66,11 @@ export function FileChips({ files, folders, onRemove, onRemoveFolder }: { files:
       </>}
       <button className="composer-file-x" type="button" aria-label={`移除${file.name}`} onClick={() => onRemove(index)}><Icon name="close" /></button>
     </li>)}
-  </ul>;
+  </ul>
+  {viewed && <Sheet id={id} label={viewed.file.name} open={open} onClose={() => setOpen(false)} className="image-sheet" focusContainer>
+    <SheetHead title={viewed.file.name} onClose={() => setOpen(false)} />
+    <ImageView {...viewed} />
+  </Sheet>}</>;
 }
 
 const carriesFiles = (event: DragEvent) => event.dataTransfer.types.includes('Files');

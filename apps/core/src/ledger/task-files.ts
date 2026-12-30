@@ -82,7 +82,8 @@ export function discardTarget(t: Tickets, dataDir: string, id: string): {
 } {
   const ticket = t.get(id);
   const a = t.latest(id);
-  if (!ticket || !a || ticket.status !== 'ended' || t.ledger.db.prepare("SELECT 1 FROM assignments WHERE ticket_id=? AND status IN ('queued','starting','running','unknown','stop_requested')").get(id))
+  // 断线后续上的票，断掉的那一轮一直标着状态未知；接替它的那轮收了工，就没有工人还在动这个分支。
+  if (!ticket || !a || ticket.status !== 'ended' || a.status === 'unknown' || t.ledger.db.prepare("SELECT 1 FROM assignments WHERE ticket_id=? AND status IN ('queued','starting','running','stop_requested')").get(id))
     throw new Error('任务须已结束且没有活跃 Assignment');
   const s = t.session(a.session_id);
   const repo = (JSON.parse(ticket.mandate) as {

@@ -1,4 +1,4 @@
-import type { Page } from '@playwright/test';
+import type { Locator, Page } from '@playwright/test';
 import { createServer } from 'node:http';
 import type { ServerResponse } from 'node:http';
 import { readFileSync, writeFileSync } from 'node:fs';
@@ -9,8 +9,8 @@ import type { Yuan } from './fixture.ts';
 import { createSchedule } from '../../core/src/scheduler/store.ts';
 import { yuanCommand } from '../../core/src/command.ts';
 import { soulText } from '../../core/src/soul.ts';
-import { SECTION_LABELS, closeSettings, openConfig, openSettings, shotTo, visibleText, TICKET, STATUS_EN } from './shared.ts';
-import type { SettingsSection } from './shared.ts';
+import { UNCONFIRMED } from '../src/settings/use-settings.ts';
+import { SECTION_LABELS, closeSettings, openConfig, back, openSettings, shotTo, visibleText, TICKET, STATUS_EN } from './shared.ts';
 
 // v1 界面验收（U1–U6）：每条结尾拍日夜一对，进 ~/yuan-v1/ui/，Banz 点验收前不清。
 const SHOTS = join(homedir(), 'yuan-v1', 'ui');
@@ -168,41 +168,222 @@ test('U3 设置·渠道：四个渠道行有状态词和动作词；详情三态
   await yuan.open(page);
   await openSettings(page, 'channels');
 
-  const rows = page.locator('#settings .ch-row');
+  const rows = page.locator('#settings li.entry[data-channel]');
   await expect(rows).toHaveCount(4);
   expect(await rows.evaluateAll(items => items.map(item => item.getAttribute('data-channel')))).toEqual(['feishu', 'telegram', 'whatsapp', 'weixin']);
-  const expected: [string, string, string][] = [['feishu', '已连接', '断开'], ['telegram', '待绑定', '绑定'], ['whatsapp', '未配置', '配置'], ['weixin', '待扫码', '扫码']];
+  const row = (id: string) => page.locator(`#settings li.entry[data-channel=${id}]`);
+  // 连着的右边只是进去的箭头，没有动作钮。
+  const expected: [string, string, string | null][] = [['feishu', '已连接', null], ['telegram', '待绑定', '绑定'], ['whatsapp', '未登录', '扫码登录'], ['weixin', '待扫码', '扫码']];
   for (const [id, status, action] of expected) {
-    const row = page.locator(`.ch-row[data-channel=${id}]`);
-    await expect(row.locator('.ch-status')).toHaveText(status);
-    await expect(row.locator('button.ch-act')).toHaveText(action);
+    await expect(row(id).locator('.entry-line')).toHaveText(status);
+    if (action) await expect(row(id).locator('button.entry-act')).toHaveText(action);
+    else await expect(row(id).locator('button.entry-act')).toHaveCount(0);
   }
   await clean(page);
   await shot(page, 'U3-列表');
 
-  const back = page.locator('#settings .settings-pushed').getByRole('button', { name: '返回', exact: true });
+  const open = (id: string) => row(id).locator('button.entry-open').click();
+  const detail = (id: string) => page.locator(`#settings section[data-channel-page=${id}]`);
   // 等绑定：6 位码。
-  await page.locator('.ch-row[data-channel=telegram] button.ch-main').click();
-  const code = page.locator('section.channel-detail[aria-label=Telegram详情] p.ch-code[aria-label=绑定码]');
+  await open('telegram');
+  const code = detail('telegram').locator('p.ch-code[aria-label=绑定码]');
   await expect(code).toBeVisible();
   await expect(code).toHaveText(/^\d{3}\s*\d{3}$/);
   await expect(page.getByRole('button', { name: '复制', exact: true })).toBeVisible();
   await shot(page, 'U3-绑定码');
-  await back.click();
+  await back(page, '渠道').click();
 
   // 等扫码：二维码。
-  await page.locator('.ch-row[data-channel=weixin] button.ch-main').click();
-  await expect(page.locator('section.channel-detail[aria-label=微信详情] .ch-qr[role=img][aria-label=登录二维码]')).toBeVisible();
+  await open('weixin');
+  await expect(detail('weixin').locator('.ch-qr[role=img][aria-label=登录二维码]')).toBeVisible();
   await shot(page, 'U3-二维码');
-  await back.click();
+  await back(page, '渠道').click();
 
-  // 已连接：账号和「断开」。
-  await page.locator('.ch-row[data-channel=feishu] button.ch-main').click();
-  const connected = page.locator('section.channel-detail[aria-label=飞书详情]');
-  await expect(connected.locator('[aria-label=主人账号]')).toContainText('飞书主人');
-  await expect(connected.getByRole('button', { name: '断开', exact: true })).toBeVisible();
+  // 已连接：账号和「断开连接」。
+  await open('feishu');
+  await expect(detail('feishu').getByRole('region', { name: '绑定账号' })).toContainText('飞书主人');
+  await expect(detail('feishu').getByRole('button', { name: '断开连接', exact: true })).toBeVisible();
   await clean(page);
   await shot(page, 'U3');
+});
+
+/** 打开某个渠道在设置里的那一页。 */
+async function channelDetail(page: Page, id: 'telegram' | 'feishu' | 'weixin') {
+  await openSettings(page, 'channels');
+  await page.locator(`#settings li.entry[data-channel=${id}] button.entry-open`).click();
+  const detail = page.locator(`#settings section[data-channel-page=${id}]`);
+  await expect(detail).toBeVisible();
+  return detail;
+}
+/** 看板发过的断开请求。 */
+function disconnectCalls(page: Page) {
+  const calls: string[] = [];
+  page.on('request', r => { if (r.method() === 'POST' && r.url().endsWith('/disconnect')) calls.push(r.url()); });
+  return calls;
+}
+/** 最底下「断开连接」，原地那一问里点「断开」。 */
+async function disconnect(detail: Locator) {
+  await detail.getByRole('button', { name: '断开连接', exact: true }).click();
+  await detail.getByRole('group', { name: '确认断开' }).getByRole('button', { name: '断开', exact: true }).click();
+}
+
+test('U3 待绑定的 Telegram：断开就是「未连接」，待处理里没了，刷新还在；列表和详情页点「连接」都重新给绑定码', async ({ page, yuan }) => {
+  yuan.channels.telegram.setState({ state: 'connected' }); // 没绑主人：等绑定
+  await yuan.open(page);
+  await tasks(page);
+  const waiting = page.locator('#workspace button[data-row-channel=telegram]');
+  await expect(waiting).toContainText('待绑定');
+  const detail = await channelDetail(page, 'telegram');
+  const code = detail.locator('p.ch-code[aria-label=绑定码]');
+  await expect(code).toHaveText(/^\d{3}\s*\d{3}$/);
+
+  const status = detail.locator('.set-hero-line');
+  const connect = detail.locator('.set-hero').getByRole('button', { name: '连接', exact: true });
+  const leave = detail.getByRole('button', { name: '断开连接', exact: true });
+  await disconnect(detail);
+  await expect(status).toHaveText('未连接');
+  await expect(connect).toBeEnabled();
+  await expect(code).toHaveCount(0);
+  await expect(leave).toHaveCount(0);
+  // 密钥还在：收着，不摊输入框。
+  await expect(detail.getByRole('button', { name: '更换密钥' })).toHaveAttribute('aria-expanded', 'false');
+  await expect(detail.locator('input')).toHaveCount(0);
+  await expect(waiting).toHaveCount(0);
+
+  await page.reload();
+  await openSettings(page, 'channels');
+  const row = page.locator('#settings li.entry[data-channel=telegram]');
+  await expect(row.locator('.entry-line')).toHaveText('未连接');
+  await expect(row.locator('button.entry-act')).toHaveText('连接');
+  await closeSettings(page);
+  await tasks(page);
+  await expect(page.locator('#workspace .ws-tabs')).toBeVisible();
+  await expect(waiting).toHaveCount(0);
+
+  // 列表行尾的「连接」直接连，不进详情页。
+  await openSettings(page, 'channels');
+  await row.locator('button.entry-act').click();
+  // 假适配器起来先报 off：等它报完（不再是断开过的），再推成连上。
+  await expect(row.locator('.entry-line')).toHaveText('未配置');
+  await expect(page.locator('#settings [data-channel-page]')).toHaveCount(0);
+  yuan.channels.telegram.setState({ state: 'connected' });
+  await expect(row.locator('.entry-line')).toHaveText('待绑定');
+  await row.locator('button.entry-open').click();
+  await expect(code).toHaveText(/^\d{3}\s*\d{3}$/);
+
+  // 详情页里的「连接」同样走得通。
+  await disconnect(detail);
+  await expect(status).toHaveText('未连接');
+  await connect.click();
+  await expect(status).toHaveText('未配置');
+  yuan.channels.telegram.setState({ state: 'connected' });
+  await expect(code).toHaveText(/^\d{3}\s*\d{3}$/);
+});
+
+test('U3 绑好的渠道断开先问一句：取消什么都不发生，确认才断开', async ({ page, yuan }) => {
+  await connectChannel(yuan, 'telegram', '@banz');
+  await yuan.open(page);
+  const calls = disconnectCalls(page);
+  const detail = await channelDetail(page, 'telegram');
+  const status = detail.locator('.set-hero-line');
+  const owner = detail.getByRole('region', { name: '绑定账号' });
+  const leave = detail.getByRole('button', { name: '断开连接', exact: true });
+  const ask = detail.getByRole('group', { name: '确认断开' });
+
+  await leave.click();
+  await expect(ask).toContainText('断开Telegram？');
+  await ask.getByRole('button', { name: '取消', exact: true }).click();
+  await expect(ask).toHaveCount(0);
+  await expect(status).toHaveText('已连接');
+  await expect(owner).toContainText('@banz');
+  expect(calls).toEqual([]);
+
+  await disconnect(detail);
+  await expect(status).toHaveText('未连接');
+  await expect(owner).toHaveCount(0);
+  await expect(detail.locator('.set-hero').getByRole('button', { name: '连接', exact: true })).toBeVisible();
+  expect(calls).toHaveLength(1);
+});
+
+test('U3 微信待扫码能断开', async ({ page, yuan }) => {
+  yuan.channels.weixin.setState({ state: 'needs_scan', qr: 'yuan-e2e-qr-payload' });
+  await yuan.open(page);
+  const detail = await channelDetail(page, 'weixin');
+  const qr = detail.getByRole('img', { name: '登录二维码' });
+  await expect(qr).toBeVisible();
+  // 还没登录过的谈不上断开，只有「取消」。
+  await expect(detail.getByRole('button', { name: '断开连接', exact: true })).toHaveCount(0);
+  await detail.getByRole('button', { name: '取消', exact: true }).click();
+  await expect(qr).toHaveCount(0);
+  // 扫码渠道没有密钥可留：回到没连过的样子。
+  await expect(detail.locator('.set-hero-line')).toHaveText('未登录');
+  await expect(detail.getByRole('button', { name: '扫码登录', exact: true })).toBeVisible();
+  await expect(detail.getByRole('button', { name: '断开连接', exact: true })).toHaveCount(0);
+});
+
+const TALK_FIRST = '在微信里先给它发一句话，元才能主动发消息给你';
+
+test('U3 列表里点「扫码登录」直接进页出码，扫上打勾；微信教主人先发一句，他发了就收起', async ({ page, yuan }) => {
+  await yuan.open(page);
+  await openSettings(page, 'channels');
+  const row = page.locator('#settings li.entry[data-channel=weixin]');
+  await expect(row.locator('.entry-line')).toHaveText('未登录');
+  await row.getByRole('button', { name: '扫码登录 微信', exact: true }).click();
+  const detail = page.locator('#settings section[data-channel-page=weixin]');
+  const qr = detail.getByRole('img', { name: '登录二维码' });
+  await expect(qr.locator('svg')).toBeVisible();
+  await expect(detail.locator('.ch-sentence')).toHaveText('用微信扫一扫');
+
+  await connectChannel(yuan, 'weixin', 'o9cq8…im');
+  await expect(detail.locator('.ch-done')).toBeVisible();
+  await expect(detail.locator('.set-hero-line')).toHaveText('已连接');
+  await expect(qr).toHaveCount(0);
+  await expect(detail.locator('.ch-sentence')).toHaveText(TALK_FIRST);
+  await expect(detail.getByRole('button', { name: '取消', exact: true })).toHaveCount(0);
+
+  reply(yuan, '在的');
+  await yuan.channels.weixin.say('在吗');
+  await expect(detail.getByText(TALK_FIRST)).toHaveCount(0);
+  await expect(detail.locator('.ch-done')).toBeVisible();
+});
+
+test('U3 扫完没说话就走开，回到微信那页还提醒先发一句；说了就没了', async ({ page, yuan }) => {
+  await connectChannel(yuan, 'weixin', 'o9cq8…im');
+  await yuan.open(page);
+  const detail = await channelDetail(page, 'weixin');
+  await expect(detail.locator('.conn-note')).toHaveText(TALK_FIRST);
+  reply(yuan, '在的');
+  await yuan.channels.weixin.say('在吗');
+  await expect(detail.locator('.conn-note')).toHaveCount(0);
+  await expect(detail.locator('.set-hero-line')).toHaveText('已连接');
+});
+
+test('U3 断开、连接没收到确认：说一句，状态一变就收，按钮还能点', async ({ page, yuan }) => {
+  yuan.channels.telegram.setState({ state: 'connected' }); // 等绑定
+  await page.route(/\/api\/channels\/telegram\/(disconnect|reconnect)$/, route => route.fulfill({ status: 500, contentType: 'application/json', body: '{}' }));
+  await yuan.open(page);
+  const detail = await channelDetail(page, 'telegram');
+  const leave = detail.getByRole('button', { name: '断开连接', exact: true });
+  await disconnect(detail);
+  // 就在页头下面，不用往下翻着找。
+  const why = detail.locator('.set-hero + *').filter({ hasText: UNCONFIRMED });
+  await expect(why).toBeVisible();
+  await expect(detail.locator('.set-hero-line')).toHaveText('待绑定');
+  await expect(detail.locator('p.ch-code[aria-label=绑定码]')).toBeVisible();
+  await expect(leave).toBeEnabled();
+  // 后来状态变了：那句话跟着收掉。
+  yuan.channels.telegram.setState({ state: 'disconnected', error: '连不上' });
+  await expect(detail.locator('.set-fixbar')).toContainText('连不上');
+  await expect(detail.getByText(UNCONFIRMED)).toHaveCount(0);
+
+  // 列表里写在那一行的名字下面。
+  await back(page, '渠道').click();
+  const row = page.locator('#settings li.entry[data-channel=telegram]');
+  await row.locator('button.entry-act').click();
+  await expect(row.locator('.entry-line')).toHaveText(UNCONFIRMED);
+  await expect(row.locator('button.entry-act')).toBeEnabled();
+  yuan.channels.telegram.setState({ state: 'connected' });
+  await expect(row.locator('.entry-line')).toHaveText('待绑定');
 });
 
 test('U4 SOUL.md 在看板里改，下一轮发给模型的请求带上新内容', async ({ page, yuan }) => {
@@ -266,7 +447,7 @@ test.describe('U5 没仓库的任务', () => {
   });
 });
 
-test('U6 顶栏水滴：读屏名字说在做什么；渠道掉线变「需要你」，任务钮出小点，任务页待你确认顶上多一行', async ({ page, yuan }) => {
+test('U6 顶栏水滴：读屏名字说在做什么；渠道掉线变「需要你」，任务钮出角标，任务页待你确认顶上多一行', async ({ page, yuan }) => {
   const slow = await slowPage();
   try {
     await connectChannel(yuan, 'telegram', '@banz');
@@ -288,7 +469,7 @@ test('U6 顶栏水滴：读屏名字说在做什么；渠道掉线变「需要�
     await expect(float).toHaveAttribute('data-state', 'need', { timeout: 15000 });
     await expect(float).toHaveAccessibleName(/需要你/);
     await expect(float).toHaveAccessibleName(/需要你，Telegram连接已断开/);
-    await expect(page.locator('button.head-toggle[aria-label="任务"] .unread-dot[aria-label=需要你]')).toBeVisible();
+    await expect(page.locator('button.head-toggle[aria-label="任务"] .signal[data-tone=warn]')).toBeVisible();
     await tasks(page);
     const dropped = page.locator('#workspace button[data-row-channel]');
     await expect(dropped).toHaveCount(1);
@@ -360,25 +541,25 @@ test('R4 删除：元提出预览，待删除的记忆里出现一行，点开�
 test('R5 渠道详情页按 Esc 回到列表，设置不关', async ({ page, yuan }) => {
   await yuan.open(page);
   await openSettings(page, 'channels');
-  await page.locator('.ch-row[data-channel=feishu] button.ch-main').click();
-  await expect(page.locator('section.channel-detail')).toBeVisible();
+  await page.locator('#settings li.entry[data-channel=feishu] button.entry-open').click();
+  await expect(page.locator('#settings [data-channel-page]')).toBeVisible();
   await page.keyboard.press('Escape');
-  await expect(page.locator('section.channel-detail')).toHaveCount(0);
+  await expect(page.locator('#settings [data-channel-page]')).toHaveCount(0);
   await expect(page.locator('#settings')).toBeVisible();
-  await expect(page.locator('#settings .ch-row')).toHaveCount(4);
+  await expect(page.locator('#settings li.entry[data-channel]')).toHaveCount(4);
 });
 
 test('R6 没配置的渠道：靠扫码的点一下就出二维码，靠密钥的直接给输入框', async ({ page, yuan }) => {
   await yuan.open(page);
   await openSettings(page, 'channels');
-  await page.locator('.ch-row[data-channel=whatsapp] button.ch-main').click();
-  const detail = page.locator('section.channel-detail');
+  await page.locator('#settings li.entry[data-channel=whatsapp] button.entry-open').click();
+  const detail = page.locator('#settings [data-channel-page]');
   await expect(detail.locator('input')).toHaveCount(0);
   await detail.getByRole('button', { name: '扫码登录', exact: true }).click();
   await expect(detail.getByRole('button', { name: '扫码登录', exact: true })).toHaveCount(0);
   await expect(detail.getByRole('img', { name: '登录二维码' }).locator('svg')).toBeVisible();
-  await page.locator('#settings .settings-pushed').getByRole('button', { name: '返回', exact: true }).click();
-  await page.locator('.ch-row[data-channel=feishu] button.ch-main').click();
+  await back(page, '渠道').click();
+  await page.locator('#settings li.entry[data-channel=feishu] button.entry-open').click();
   await expect(detail.getByLabel('飞书 App ID', { exact: true })).toBeVisible();
   await expect(detail.getByLabel('飞书 App Secret', { exact: true })).toBeVisible();
   await expect(detail.getByRole('button', { name: '扫码登录', exact: true })).toHaveCount(0);
@@ -406,9 +587,13 @@ test('R7 各页没有灰掉的按钮', async ({ page, yuan }) => {
   await profile(page); await none();
   await page.locator('#workspace [data-page=memory]').click(); await none();
   await page.getByRole('button', { name: '返回资料', exact: true }).click();
-  // 设置的八节：模型、渠道、技能这些搬进了设置，一节一节看。
-  for (const id of Object.keys(SECTION_LABELS) as SettingsSection[]) {
-    await openSettings(page, id);
+  // 设置的各节：模型、渠道、技能这些搬进了设置，一节一节看。有几节不一定有，左栏列出哪几节就看哪几节。
+  await openSettings(page, 'general');
+  const labels = await page.locator('#settings .settings-tab').allInnerTexts();
+  expect(labels).toEqual(expect.arrayContaining([SECTION_LABELS.models, SECTION_LABELS.connectors, SECTION_LABELS.channels]));
+  for (const label of labels) {
+    await page.locator('#settings .settings-tab', { hasText: new RegExp(`^${label}$`) }).click();
+    await expect(page.locator(`#settings section.settings-main[aria-label="${label}"]`)).toBeVisible();
     await expect(page.locator('#settings button:disabled')).toHaveCount(0);
   }
   await closeSettings(page);

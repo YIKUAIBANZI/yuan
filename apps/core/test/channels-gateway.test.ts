@@ -155,6 +155,21 @@ describe('网关', () => {
       expect(r.workerStatus()).toBe('pending');
       expect(r.decided).toEqual([]);
     });
+
+    it('两件活的工人同时等批跑命令：只回「批」列出各是哪个任务；带码批的算在那个任务头上', async () => {
+      const r = shared();
+      ticket(r, 'tkt-a', '修登录'); ticket(r, 'tkt-b', '写周报');
+      const ask = (ticketId: string) => r.permits.approve({ brain: 'claude', channel: 'telegram', turnId: null, ticketId, tool: 'Bash', detail: 'rm x' }, new AbortController().signal);
+      const [, second] = [ask('tkt-a'), ask('tkt-b')];
+      const [a = '', b = ''] = r.permits.pending().map(p => p.short_code);
+      const before = r.replyTexts().length;
+      await r.receive(r.msg('telegram', '批'));
+      await r.receive(r.msg('telegram', `批 ${b}`));
+      expect(r.replyTexts().slice(before)).toEqual([`有 2 个在等：${a} 跑命令「修登录」，${b} 跑命令「写周报」。带上码再回。`, `${b} 批了。`]);
+      expect(await second).toMatchObject({ allow: true });
+      expect(r.decided).toEqual(['tkt-b']);
+      expect(r.permits.pending().map(p => p.short_code)).toEqual([a]);
+    });
   });
 
   it('语音条：转出来的字替掉「[语音]」占位写进原话，文件行照留；带字说明的保留原话；转不了说原因；别的文件不转', async () => {

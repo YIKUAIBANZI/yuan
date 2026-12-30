@@ -1,9 +1,9 @@
 import { expect, it } from 'vitest';
 import { insertBot } from '../src/bots/store.ts';
-import { settleByReport } from '../src/bots/assign.ts';
+import { settleTicket } from '../src/bots/assign.ts';
 import { fixture } from './m3-fixture.ts';
 import { filesFor } from '../src/agent/turns.ts';
-import { steerViews, requestSteer } from '../src/ledger/steers.ts';
+import { steerViewsFor, requestSteer } from '../src/ledger/steers.ts';
 import { recordReport, stageReports } from '../src/ledger/reports.ts';
 
 const addFile = (f: ReturnType<typeof fixture>, id: string, turnId: string | null, ticketId: string | null, name: string) =>
@@ -36,8 +36,8 @@ it('进展汇报不带文件', () => {
 it('补充的视图带 created_at', () => {
   const f = fixture();
   const s = requestSteer(f.ledger, { ticketId: f.ticket.id, text: '再加一条', source: 'card', op: 'steer:t1' });
-  expect(steerViews(f.ledger, f.ticket.id)).toEqual([expect.objectContaining({ id: s.id, created_at: s.created_at })]);
-  expect(steerViews(f.ledger, f.ticket.id)[0]?.created_at).toMatch(/^\d{4}-\d\d-\d\dT/);
+  expect(steerViewsFor(f.ledger, [f.ticket.id]).get(f.ticket.id)).toEqual([expect.objectContaining({ id: s.id, created_at: s.created_at })]);
+  expect(steerViewsFor(f.ledger, [f.ticket.id]).get(f.ticket.id)?.[0]?.created_at).toMatch(/^\d{4}-\d\d-\d\dT/);
 });
 
 const completeReport = (f: ReturnType<typeof fixture>, facts?: object) => {
@@ -64,8 +64,7 @@ it.each([{ deliverables: undefined }, { deliverables: ['/tmp/成品.html'] }, { 
   const artifacts = ['调研.md', '成品.html', 'source/main.ts', 'assets/a.png'].map(name => ({ path: `/tmp/${name}`, name }));
   db.prepare("INSERT INTO inbound (id,source,ticket_id,body,created_at) VALUES ('child-worker','worker','child',?,'x')")
     .run(JSON.stringify({ outcome: 'done', task_dir: '/tmp', artifacts, deliverables }));
-  db.prepare("INSERT INTO inbound (id,source,ticket_id,body,created_at) VALUES ('child-report','report','child','{}','x')").run();
-  expect(settleByReport(f.ledger, ['child-report'], '交活了', [])).toEqual([f.ticket.id]);
+  expect(settleTicket(f.ledger, f.ticket.id, { kind: 'result', text: '交活了', files: [] })).toBe(true);
   const row = db.prepare("SELECT body FROM inbound WHERE source='bot'").get() as { body: string };
   expect(JSON.parse(row.body).files).toEqual(deliverables ?? ['/tmp/调研.md']);
 });

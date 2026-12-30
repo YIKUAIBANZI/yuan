@@ -1,5 +1,5 @@
 // 初识的材料：各路来源读出来的一条条，和几个上限。代码只按形状挑「是不是他说的」，值不值得记交给读材料的工人。
-import { createReadStream, existsSync, readdirSync, statSync, type Dirent } from 'node:fs';
+import { createReadStream, existsSync, readdirSync, type Dirent } from 'node:fs';
 import { resolve, sep } from 'node:path';
 import { createInterface } from 'node:readline';
 import type { IntroSource } from '@yuan/shared';
@@ -47,6 +47,5 @@ export async function eachLine(path: string, fn: (row: Record<string, unknown>) 
 }
 
 export const dirents = (dir: string): Dirent[] => existsSync(dir) ? readdirSync(dir, { withFileTypes: true }) : [];
-export const mtime = (path: string) => statSync(path).mtimeMs;
 export const str = (v: unknown): string | undefined => typeof v === 'string' ? v : undefined;
 export const obj = (v: unknown): Record<string, unknown> | undefined => v && typeof v === 'object' && !Array.isArray(v) ? v as Record<string, unknown> : undefined;

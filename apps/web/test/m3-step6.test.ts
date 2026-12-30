@@ -1,5 +1,4 @@
 import { beforeEach, expect, it, vi } from 'vitest';
-import { renderToStaticMarkup } from 'react-dom/server';
 import type { ReactElement } from 'react';
 import type { TaskView, WorkerEvent } from '@yuan/shared';
 const h = vi.hoisted(() => ({ values: [] as unknown[], cursor: 0, effects: false }));
@@ -18,18 +17,12 @@ type E = ReactElement<{ children?: unknown; onClick?: () => unknown; 'aria-label
 function nodes(x: unknown): E[] { if (Array.isArray(x)) return x.flatMap(nodes); if (!x || typeof x !== 'object' || !('props' in x)) return []; const e = x as E; return [e, ...nodes(e.props.children)]; }
 function text(x: unknown): string { if (Array.isArray(x)) return x.map(text).join(''); if (x && typeof x === 'object' && 'props' in x) return text((x as E).props.children); return typeof x === 'string' || typeof x === 'number' ? String(x) : ''; }
 const task: TaskView = { id: 't', rev: 1, assignment_ids: ['a'], report_mode: 'phase', title: 'task', worker: 'fake', branch: null, baseline: null, status: 'completed', ticket_status: 'ended', outcome: 'end', accepted_at: null, branch_discarded_at: null, steers: [], delegations: [], events: [], wording: { recorded: '任务已记下', delivered: null, confirmed: '工人已结束' } };
-const event = (id: number, kind = 'tool_call', value = `事件${id}`): WorkerEvent => ({ id, assignment_id: 'a', kind, payload: JSON.stringify({ title: value, content: { text: value } }), at: '' });
 const read = vi.fn<(path: string, init?: RequestInit) => Promise<Response>>(); const changed = vi.fn();
 const json = (data: unknown, status = 200) => new Response(JSON.stringify(data), { status });
 let currentTask = task; let events: WorkerEvent[] = [];
-const render = (debug = false) => { h.cursor = 0; return TaskStrip({ task: currentTask, events, read, changed, debug, ops: fakeOps() }); };
+const render = () => { h.cursor = 0; return TaskStrip({ task: currentTask, events, read, changed, ops: fakeOps() }); };
 beforeEach(() => { h.values = []; currentTask = task; events = []; read.mockReset(); changed.mockReset(); });
 
-it('调试面板里是全部原始事件，碎片和标记都当纯文本', () => {
-  events = [event(7,'message_chunk','<script>data</script>')];
-  expect(renderToStaticMarkup(render(true))).toContain('&lt;script&gt;data&lt;/script&gt;');
-  expect(text(render())).not.toContain('原始详情');
-});
 it('describeApproval：工人数据畸形时不崩、不猜，只取已知字段', () => {
   const card=(action:string,detail:unknown,worker:string|null='fake')=>describeApproval({id:'i',kind:'approval',status:'open',created_at:'',body:{},context:{task_title:'t',worker,worktree:null,branch:null},approval:{id:'a',ticket_id:'t',action,status:'pending',detail}} as never);
   expect(card('worker_permission',{action:'push',request:{toolCall:{title:'Bash',rawInput:{command:'git push'}}}})).toEqual({title:'fake 请求推送代码',scope:'git push',attempted:null});

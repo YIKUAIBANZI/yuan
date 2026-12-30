@@ -5,8 +5,10 @@ import type { FolderRef, MessageAbout, MessageEntity, ReactionPut, ReactionsResp
 import { useChatIO } from '../chat-io.ts';
 import { reveal } from '../chat-parts.tsx';
 import { chatReducer, initialState, type ChatMessage } from '../chat-state.ts';
+import { useHoldPlace } from '../hold-place.ts';
 import { readOutbox } from '../kept.ts';
 import { toggled } from '../msg-actions.tsx';
+import { resettle } from '../resettle.ts';
 import { CONV_KEY, readConv } from '../route.ts';
 import type { Conversation } from '../route.ts';
 import { nextPinned } from '../stick.ts';
@@ -55,6 +57,7 @@ export function useChatLog(read: BoardRead, chat: Chat, tasks: TaskView[]) {
   // 往上翻页前记下高度，翻完把眼前这句留在原地。
   const anchor = useRef<{ height: number; top: number } | null>(null);
   const tailRef = useRef('');
+  const shown = useRef<{ first: string | undefined; height: number }>({ first: undefined, height: 0 });
   // 点了「回到最新」正在往下滚：滚到底之前不算离开底部，免得那个钮闪一下。
   const landing = useRef(false);
 
@@ -62,11 +65,16 @@ export function useChatLog(read: BoardRead, chat: Chat, tasks: TaskView[]) {
   useLayoutEffect(() => {
     const log = logRef.current;
     if (log === null) return;
+    const paged = anchor.current !== null;
     if (anchor.current) { log.scrollTop = anchor.current.top + log.scrollHeight - anchor.current.height; anchor.current = null; }
     if (pendingJump.current) {
       const node = document.getElementById(`message-${pendingJump.current}`);
       if (node) { pendingJump.current = null; pinnedRef.current = false; reveal(node); }
     } else if (pinnedRef.current && state.live) log.scrollTop = log.scrollHeight;
+    // 换对话、忘掉、跳到远处的一句：整段换了或变矮了。往上翻页也会换掉第一条，那是接着滚，不碰。
+    const was = shown.current;
+    shown.current = { first: state.messages[0]?.event_id, height: log.scrollHeight };
+    if (!paged && (was.first !== shown.current.first || shown.current.height < was.height)) resettle(log);
     // 没贴着底时，末尾多了东西才算「下面有新的」；往上翻出来的旧消息不算。
     const tail = `${state.messages.at(-1)?.event_id ?? ''}:${state.stream?.length ?? 0}`;
     if (!pinnedRef.current && state.live && tailRef.current !== '' && tail !== tailRef.current) setBelow(true);
@@ -76,15 +84,8 @@ export function useChatLog(read: BoardRead, chat: Chat, tasks: TaskView[]) {
   }, [state.messages, state.outbox, state.stream, state.failureText, state.notes, state.live, tasks]);
   useGutter(logRef);
 
-  // 贴着底时，版面变了（右栏开合、输入框变高）或内容自己长高了（图片加载出来）也跟着贴住。
-  useEffect(() => {
-    const log = logRef.current;
-    if (log === null || typeof ResizeObserver === 'undefined') return;
-    const observer = new ResizeObserver(() => { if (pinnedRef.current) log.scrollTop = log.scrollHeight; });
-    observer.observe(log);
-    if (log.firstElementChild) observer.observe(log.firstElementChild);
-    return () => { observer.disconnect(); };
-  }, []);
+  // 贴着底时，版面变了（右栏开合、输入框变高）或内容自己长高了（图片加载出来）也跟着贴住；没贴底时眼前那行不动。
+  useHoldPlace(logRef, () => pinnedRef.current, lastTop);
   useViewReport(logRef, read, state.messages);
   useEffect(() => { known.current ??= state.messages.length > 0 ? new Set() : null; for (const m of state.messages) known.current?.add(m.event_id); }, [state.messages]);
   // 刚点的表情先照点的画；core 收下就换成它给的那一排，没收下退回点之前。
@@ -149,13 +150,16 @@ export function useChatLog(read: BoardRead, chat: Chat, tasks: TaskView[]) {
     const log = logRef.current;
     if (log === null || log.clientHeight === 0) return;
     const fromBottom = log.scrollHeight - log.scrollTop - log.clientHeight;
-    const up = log.scrollTop < lastTop.current; lastTop.current = log.scrollTop;
+    const up = log.scrollTop < lastTop.current; const still = log.scrollTop === lastTop.current; lastTop.current = log.scrollTop;
     if (landing.current) { if (fromBottom >= PIN_PX) return; landing.current = false; }
     // 贴着底、没往上翻，却离底远了：是内容自己长高了（图片加载出来），不是主人翻走的，接着贴住。
     if (pinnedRef.current && !up && fromBottom >= PIN_PX) { log.scrollTop = log.scrollHeight; return; }
-    pinnedRef.current = nextPinned(pinnedRef.current, up, fromBottom, PIN_PX);
-    setAway(!pinnedRef.current);
-    if (pinnedRef.current) setBelow(false);
+    // 位置没变的滚动事件（resettle 挪 1px 再挪回来）不是主人滚的：内容变矮时人正好被夹在底上，不能当成他自己滚回了底。
+    if (!still) {
+      pinnedRef.current = nextPinned(pinnedRef.current, up, fromBottom, PIN_PX);
+      setAway(!pinnedRef.current);
+      if (pinnedRef.current) setBelow(false);
+    }
     if (state.older && log.scrollTop < PAGE_PX) void loadPage('older');
     if (state.newer && fromBottom < PAGE_PX) void loadPage('newer');
   };

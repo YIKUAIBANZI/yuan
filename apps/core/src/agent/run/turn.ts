@@ -19,7 +19,7 @@ export type Turn = { id: string; threadId: string; via: Via;
   /** 上一轮之后主人在这条对话里点的表情，一行一条：开这一轮时取出并记成已告诉，每次重试都并进现场。 */
   reacted: string[];
   /** bot 的对话或它的旁聊：哪个 bot。made：这一轮应主人的话建的 bot，回复上带它的链接。proposed：这一轮提议的 bot，回复下面带卡。routine：这一轮提议的定时，回复下面带卡。card：这一轮照别人写的存的技能，回复下面带卡。opened：这一轮开的旁聊，只留最后一条。 */
-  bot?: Bot; made?: { id: string; name: string; conv: string }; proposed?: BotProposal; routine?: RoutineProposal; card?: SkillCard; opened?: { conv: string; title: string };
+  bot?: Bot; made?: { id: string; name: string; conv: string }; proposed?: BotProposal; routine?: RoutineProposal; card?: SkillCard; opened?: { conv: string; title: string }; handover?: { ask: string; paths: string[] };
   source: TurnSource; scheduleName: string | null; batch: Inbound[]; episodeId: string | null;
   consumed: Set<string>; files: string[]; tools: Map<string, string>; steps: StepLog;
   abort: AbortController; stopVia?: Via; brain?: BrainTurn;
@@ -31,12 +31,12 @@ export type Turn = { id: string; threadId: string; via: Via;
   askedRecents: Set<string>;
   /** 这一轮已确定性注入并记过 skill_events 的 /skill 名称，重试不重复记账。 */
   injectedSkills: Set<string>;
-  /** bot 做元交来的那张票；asked 是它这一轮问元的话。working 是没在跑工具时状态那句。 */
+  /** bot 在做的那张票：元刚交来的，或它派的工人都结束了、来看结果的；asked 是它这一轮问元的话。working 是没在跑工具时状态那句。 */
   workId?: string; ticket?: { id: string; title: string; asked?: string; peer?: { ticket: string; name: string } };
   /** 这一轮填的交接单：做清单里那一步时、或汇报它派的工人时。 */
   hand?: HandBack; working?: string };
 export type ReplayState = Pick<Turn, 'made' | 'proposed' | 'routine' | 'card' | 'opened' | 'files' | 'hand'> & { askedRecents: string[]; asked?: string; peer?: { ticket: string; name: string } };
-export type ToolTurn = Pick<Turn, 'id' | 'threadId' | 'via' | 'source' | 'batch' | 'consumed' | 'files' | 'abort' | 'episodeId' | 'conv' | 'bot' | 'made' | 'proposed' | 'routine' | 'card' | 'opened' | 'ticket' | 'askedRecents' | 'workId' | 'hand'>;
+export type ToolTurn = Pick<Turn, 'id' | 'threadId' | 'via' | 'source' | 'batch' | 'consumed' | 'files' | 'abort' | 'episodeId' | 'conv' | 'bot' | 'made' | 'proposed' | 'routine' | 'card' | 'opened' | 'handover' | 'ticket' | 'askedRecents' | 'workId' | 'hand'>;
 /** bot 的定时轮把结果另发到哪、署谁的名。 */
 export type Relay = { bot: { id: string; name: string; conv: string }; via: Via };
 /** 点在主人某句来话上的一个表情。 */

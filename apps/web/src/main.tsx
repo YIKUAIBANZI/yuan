@@ -11,8 +11,10 @@ import './styles/doc.css';
 import './styles/side.css';
 import './styles/sheet.css';
 import './styles/settings.css';
+import './styles/connectors.css';
 import './styles/providers.css';
 import './styles/usage.css';
+import './styles/quota.css';
 import { applyTheme, readTheme } from './ui-state.ts';
 
 // 手动选过主题的，首帧前就套上，避免先闪一下系统色。

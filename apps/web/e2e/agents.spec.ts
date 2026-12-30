@@ -3,7 +3,7 @@ import { homedir } from 'node:os';
 import { join } from 'node:path';
 import type { Page } from '@playwright/test';
 import { test, expect, createGate } from './fixture.ts';
-import { addPage, backToModels, brainNames, closeSettings, connectFound, openAdd, openModels, openOrder, openSettings, orderNames, orderPage, orderRadios, otherNames, sectionOf, shotTo, toFront } from './shared.ts';
+import { addPage, backToModels, brainNames, closeSettings, connectFound, dropHere, openAdd, openModels, openOrder, openSettings, orderNames, orderPage, orderRadios, otherNames, sectionOf, shotTo, toFront } from './shared.ts';
 
 const SHOTS = join(homedir(), 'yuan-v1', 'models');
 const names = (page: Page) => brainNames(page);
@@ -174,7 +174,7 @@ test.describe('每家的设置页', () => {
     await expect(acp).toHaveAttribute('aria-pressed', 'false');
   });
 
-  test('core 不肯断开时留在这一页，把原因写在按钮旁边', async ({ page, yuan }) => {
+  test('core 不肯断开时留在这一页，把原因写在页上', async ({ page, yuan }) => {
     await yuan.open(page);
     await modelsPage(page);
     // core 现在什么情况回 409 还没定，这里直接让那一下回 409，看界面怎么接。
@@ -183,9 +183,9 @@ test.describe('每家的设置页', () => {
       : route.fallback());
     await row(page, 'claude').locator('button.prov-main').click();
     const own = page.locator('[data-brain-page=claude]');
-    await own.getByRole('button', { name: '断开', exact: true }).click();
+    await dropHere(own);
     await expect(own.getByRole('alert')).toHaveText('它手上还有活');
-    await expect(own.getByRole('button', { name: '断开', exact: true })).toBeEnabled();
+    await expect(own.getByRole('button', { name: '断开连接', exact: true })).toBeEnabled();
     await back(page);
     await expect(names(page)).toHaveText(['DeepSeek', 'Claude', 'Codex']);
   });
@@ -194,7 +194,7 @@ test.describe('每家的设置页', () => {
     await yuan.open(page);
     await modelsPage(page);
     await row(page, 'claude').locator('button.prov-main').click();
-    await page.locator('[data-brain-page=claude]').getByRole('button', { name: '断开', exact: true }).click();
+    await dropHere(page.locator('[data-brain-page=claude]'));
     await expect(names(page)).toHaveText(['DeepSeek', 'Codex']);
     await expect(row(page, 'claude')).toHaveCount(0);
   });
@@ -206,7 +206,7 @@ test('断开 Hermes 回模型页，添加页里又有；它排第一时下一家
   await connect(page, 'hermes', 'Hermes');
   await toFront(page, 'Hermes');
   await row(page, 'hermes').locator('button.prov-main').click();
-  await page.locator('[data-brain-page=hermes]').getByRole('button', { name: '断开', exact: true }).click();
+  await dropHere(page.locator('[data-brain-page=hermes]'));
   await expect(names(page)).toHaveText(['DeepSeek']);
   await openAdd(page);
   await expect(tile(page, 'hermes')).toHaveCount(1);
@@ -257,7 +257,7 @@ test('连上的第三方 agent 马上成了工人，不用刷新；断开就没�
   expect(await workerNames(page)).not.toContain('pi');
 
   await row(page, 'hermes').locator('button.prov-main').click();
-  await page.locator('[data-brain-page=hermes]').getByRole('button', { name: '断开', exact: true }).click();
+  await dropHere(page.locator('[data-brain-page=hermes]'));
   await expect(names(page)).toHaveText(['DeepSeek']);
   expect(await workerNames(page)).not.toContain('hermes');
 });
@@ -291,9 +291,9 @@ test('工人手上有活时断开：留在这一页，写着它手上还有活�
   await modelsPage(page);
   await row(page, 'hermes').locator('button.prov-main').click();
   const own = page.locator('[data-brain-page=hermes]');
-  await own.getByRole('button', { name: '断开', exact: true }).click();
+  await dropHere(own);
   await expect(own.getByRole('alert')).toHaveText('它手上还有活');
-  await expect(own.getByRole('button', { name: '断开', exact: true })).toBeEnabled();
+  await expect(own.getByRole('button', { name: '断开连接', exact: true })).toBeEnabled();
   await back(page);
   await expect(names(page)).toHaveText(['DeepSeek', 'Hermes']);
   expect(await workerNames(page)).toContain('hermes');

@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { elapsedWords, excerpt, fileSize, fileIcon, previewKind, needsYou, placeSys, summaryText } from '../src/format.ts';
+import { elapsedWords, excerpt, fileSize, fileIcon, previewKind, placeSys, summaryText } from '../src/format.ts';
 
 describe('fileSize', () => {
   it('B、KB 取整，MB 以上一位小数', () => {
@@ -43,32 +43,6 @@ describe('previewKind', () => {
 describe('summaryText', () => {
   it('把各段拼成读屏文字', () => {
     expect(summaryText([{ text: '搜了 2 次', tone: 'done' }, { text: ' · ', tone: 'done' }, { text: '在读文件', tone: 'now' }])).toBe('搜了 2 次 · 在读文件');
-  });
-});
-
-describe('needsYou', () => {
-  const inbox = (kind: 'approval' | 'question' | 'alert') => ({ kind, status: 'open' as const });
-  it('没有事返回 null', () => {
-    expect(needsYou([], [])).toBeNull();
-    expect(needsYou([{ kind: 'approval', status: 'resolved' }], [])).toBeNull();
-  });
-  it('一件事说具体的', () => {
-    expect(needsYou([inbox('approval')], [])).toBe('待批准');
-    expect(needsYou([inbox('question')], [])).toBe('待回答');
-    expect(needsYou([inbox('alert')], [])).toBe('待确认');
-    expect(needsYou([], [{ id: 'weixin', label: '微信', state: 'needs_scan' }])).toBe('微信待扫码');
-    expect(needsYou([], [{ id: 'telegram', label: 'Telegram', state: 'needs_binding' }])).toBe('Telegram待绑定');
-    expect(needsYou([], [{ id: 'feishu', label: '飞书', state: 'disconnected' }])).toBe('飞书连接已断开');
-    expect(needsYou([{ kind: 'alert', status: 'open', ref_id: 'channel:feishu' }], [{ id: 'feishu', label: '飞书', state: 'disconnected' }])).toBe('飞书连接已断开');
-  });
-  it('两件以上说件数', () => {
-    expect(needsYou([inbox('approval'), inbox('question')], [])).toBe('2 件事待处理');
-  });
-  it('给了右栏那个数就照它说，不自己另数', () => {
-    expect(needsYou([inbox('approval'), inbox('question')], [], 7)).toBe('7 件事待处理');
-    expect(needsYou([inbox('approval')], [], 1)).toBe('待批准');
-    expect(needsYou([], [], 1)).toBe('1 件事待处理');
-    expect(needsYou([], [], 0)).toBeNull();
   });
 });
 

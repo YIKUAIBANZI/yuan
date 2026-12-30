@@ -102,7 +102,7 @@ test('1c2 元的回答还在流式时主人插一句「满意」，模型最后�
   const gate=createGate();
   yuan.llm.plan.push({text:'三份各有用处，先看 Word 版。',pauseAfterChars:3,gate},{text:'👍'});
   try{
-    await yuan.send(page,'为啥你会给我三种格式的结果');
+    await yuan.send(page,'这份清单怎么有好几个版本');
     await expect(page.getByLabel('流式回复',{exact:true})).toHaveAttribute('aria-busy','true',{timeout:15000});
     await yuan.send(page,'满意');
   }finally{gate.release();}
@@ -414,7 +414,7 @@ test('8 ⌘\\ 开合工作区并记住；窄屏工作区是抽屉，无横向滚
   await expect(board).toHaveAttribute('data-workspace','closed');
 });
 
-test('9 资料页有模型；设置里有主题、调试；记忆页有线索目录',async({page,yuan})=>{
+test('9 资料页有模型；设置里能换外观；记忆页有线索目录',async({page,yuan})=>{
   await yuan.open(page);
   await profile(page);
   const agent=page.locator('#workspace');
@@ -435,14 +435,13 @@ test('9 资料页有模型；设置里有主题、调试；记忆页有线索目
   await expect(agent.getByLabel('设置',{exact:true})).toHaveCount(0);
   await openSettings(page,'general');
   const settings=page.locator('#settings');
-  const themes=settings.getByRole('group',{name:'主题模式'}).getByRole('button');
-  await expect(themes).toHaveText(['跟随系统','日间','夜间']);
+  const themes=settings.getByRole('radiogroup',{name:'外观'});
+  await expect(themes.getByRole('radio')).toHaveText(['日间','夜间','跟随系统']);
   // 点了就换：夜间套上深色，再点回跟随系统。
-  await themes.nth(2).click();
+  await themes.getByRole('radio',{name:'夜间'}).click();
   await expect(page.locator('html')).toHaveAttribute('data-theme','dark');
-  await themes.nth(0).click();
+  await themes.getByRole('radio',{name:'跟随系统'}).click();
   await expect(page.locator('html')).not.toHaveAttribute('data-theme');
-  await expect(settings.getByRole('switch',{name:'显示原始数据'})).not.toBeChecked();
   await shot(page,'设置');
   await page.keyboard.press('Escape');
   await expect(settings).toBeHidden();

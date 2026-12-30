@@ -69,12 +69,13 @@ export async function executeApproval(run: RunnerState, effect: Effect): Promise
   })();
   const record = (payload: CorePushEvidence) => { const target = typeof detail.assignment_id === 'string' ? detail.assignment_id : a?.id; if (target) run.event(target, 'core_push', payload); };
   const tickets = run.tickets;
+  // 上一轮可能本来就是被补话打断的，只认执行期间新来的停止。
   const signal = {
     get aborted() {
       const current = tickets.get(ticketId);
       const latest = tickets.latest(ticketId);
       return !current || current.status === 'ended' || latest?.id !== a?.id || latest?.status === 'stop_requested'
-        || latest?.status === 'stopped' || !!latest?.cancel_kind;
+        || latest?.status === 'stopped' || latest?.cancel_kind !== a?.cancel_kind;
     },
   };
   try { text = await executor({ approval: row, signal, detail, ticket, dataDir: run.options.dataDir, session, verified, record }); }
@@ -110,9 +111,9 @@ export async function executeApproval(run: RunnerState, effect: Effect): Promise
   })());
   return text;
 }
-// 工人已正常结束、任务在等 Banz 时，按落盘证据重新结算；其余情况只刷新看板。
+// 工人已正常结束、任务在等 Banz 时，按落盘证据重新结算；其余情况（含被打断的那一轮，活没做完）只刷新看板。
 function settleApproval(run: RunnerState, ticketId: string, approvalId: string): void {
   const a = run.tickets.latest(ticketId); const ticket = run.tickets.get(ticketId);
-  if (a && ticket && a.status === 'completed' && ticket.status === 'waiting_user') report(run, a.id, '工人已结束', '', `approval-exec:${approvalId}`, savedEvidence(run, a, ticket), false);
+  if (a && ticket && a.status === 'completed' && !a.cancel_kind && ticket.status === 'waiting_user') report(run, a.id, '工人已结束', '', `approval-exec:${approvalId}`, savedEvidence(run, a, ticket), false);
   else run.update(ticketId);
 }

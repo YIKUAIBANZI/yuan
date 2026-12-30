@@ -2,6 +2,7 @@
 import type { Hono } from 'hono';
 import type { CoreEvent } from '@yuan/shared';
 import type { ApiModel } from '../agent/brain/api-models.ts';
+import type { Balance } from '../agent/brain/balance.ts';
 import type { McpHub } from '../agent/mcp.ts';
 import type { BrowserWindow } from '../agent/mcp-browser.ts';
 import type { ChromeDesk } from '../chrome/desk.ts';
@@ -22,6 +23,7 @@ import { mountMcp } from './mcp.ts';
 import { mountNotify } from './notify.ts';
 import { mountOwner } from './owner.ts';
 import { mountPolicy } from './policy.ts';
+import { mountQuota } from './quota.ts';
 import { mountRules } from './rules.ts';
 import { mountSearch } from './search.ts';
 import { applySettings, setSetting, type Actor, type Live, type SettingKey, type SettingValues } from './store.ts';
@@ -38,10 +40,16 @@ export type SettingsDeps = {
   apiModels: () => ApiModel[];
   /** 用量页打开或点刷新：向能按需读额度的那几家现读一次，记进 quota_samples。 */
   quota?: () => Promise<void>;
+  /** 现查一次 DeepSeek 的账户余额；没存 key 是 null。 */
+  balance?: () => Promise<Balance | null>;
   /** 浏览器页的登录窗口；只有真入口给。 */
   browserWindow?: BrowserWindow;
   /** 主人自己的 Chrome；只有真入口给。 */
   chrome?: ChromeDesk;
+  /** 从元.app 点的网页登录完了，把它叫回前台；只有真入口给。 */
+  front?: () => void;
+  /** MCP 登记处的地址；测试给假的，不给就是官方那个。 */
+  mcpRegistry?: string;
   /** 连着的手机；配了中继才有。 */
   phones?: Phones;
 };
@@ -68,6 +76,7 @@ export function mountSettings(app: Hono, deps: SettingsDeps): void {
   mountLooks(app, deps);
   mountOwner(app, deps);
   mountUsage(app, deps);
+  mountQuota(app, deps);
   mountDevices(app, deps);
   mountMac(app, deps);
   mountUpdate(app, deps);

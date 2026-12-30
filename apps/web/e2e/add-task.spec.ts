@@ -61,11 +61,11 @@ test('点「标记为已完成」：这一行消失，主线里出一张做完�
 test('元问了没回：点「去回话」，输入框上挂着元问的那句', async ({ page, yuan }) => {
   const ask = '可以排。先要你定几样：从哪出发、几号走、几个人、预算多少。';
   yuan.llm.plan.push(
-    { text: ask, toolCalls: [{ name: 'wait_owner', arguments: { about: '韩国行程规划', missing: '出发城市、出发日期、几个人、预算', due: '2027-01-01' } }] },
+    { text: ask, toolCalls: [{ name: 'wait_owner', arguments: { about: '云南行程规划', missing: '出发城市、出发日期、几个人、预算', due: '2027-01-01' } }] },
     { text: '你回我就开排。' },
   );
   await yuan.open(page);
-  await yuan.send(page, '我下下个月要去韩国玩给我规划一下');
+  await yuan.send(page, '春天想去云南走走，帮我排几天');
   await openTasks(page);
   const wait = page.locator('#workspace [data-wait]');
   await expect(wait).toHaveCount(1, { timeout: 20000 });

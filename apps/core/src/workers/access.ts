@@ -1,8 +1,8 @@
 // 任务内按需提权：工人最后一行 YUAN_ACCESS: {json} 提出要哪一项，这里判它能不能拿去问主人。
-// 能问的只有三样：只读一个指定的文件或目录、浏览器加一个精确网站、一个指定的外部工具。地板动作和密钥不成卡。
+// 能问的只有四样：只读一个指定的文件或目录、浏览器加一个精确网站、一个指定的外部工具、命令里用主人的 Claude Code 登录。地板动作和别的密钥不成卡。
 import { lstatSync, readdirSync, realpathSync, statSync } from 'node:fs';
 import { isAbsolute, join, sep } from 'node:path';
-import { actionLabel, type GrantScope, type GrantTarget } from '@yuan/shared';
+import { LOGIN_APPS, actionLabel, type GrantScope, type GrantTarget, type LoginApp } from '@yuan/shared';
 import { z } from 'zod';
 import type { McpToolInfo } from '../agent/mcp.ts';
 import type { Ledger } from '../ledger/db.ts';
@@ -79,8 +79,8 @@ function checkSite(site: string): string {
   return host;
 }
 
-const askSchema = z.object({ can: z.string(), path: z.string().optional(), tool: z.string().optional(), site: z.string().optional(), files: z.array(z.string()).max(20).optional(), scope: z.enum(['once', 'ticket']), why: z.string().trim().min(1).max(300) });
-const SHAPE = '写成一行 JSON：can（read 或 tool）、path 或 tool、scope（once 或 ticket）、why（300 字以内）';
+const askSchema = z.object({ can: z.string(), path: z.string().optional(), tool: z.string().optional(), site: z.string().optional(), files: z.array(z.string()).max(20).optional(), app: z.string().optional(), scope: z.enum(['once', 'ticket']), why: z.string().trim().min(1).max(300) });
+const SHAPE = '写成一行 JSON：can（read、tool 或 login）、对应的 path、tool 或 app、scope（once 或 ticket）、why（300 字以内）';
 
 /** 能拿去问主人的，回规范过的那一项；不能的，回给工人看的原因。 */
 export function checkAccess(ledger: Ledger, line: string, ctx: Places & { ticketId: string; assignmentId: string; tier: WorkerTier; allow: string[]; catalog: McpToolInfo[] }): AccessAsk | string {
@@ -90,7 +90,7 @@ export function checkAccess(ledger: Ledger, line: string, ctx: Places & { ticket
   if (!parsed.success) return `申请的格式不对。${SHAPE}`;
   const { can, scope, why } = parsed.data;
   try {
-    const grant = can === 'read' ? readTarget(parsed.data.path, ctx) : can === 'tool' ? toolTarget(parsed.data, ctx)
+    const grant = can === 'read' ? readTarget(parsed.data.path, ctx) : can === 'tool' ? toolTarget(parsed.data, ctx) : can === 'login' ? loginTarget(parsed.data.app, ctx)
       : no(`「${actionLabel(can)}」不能提前放开，推送、发布、花钱、外发、删除和动用凭据每次都要主人单独点头`);
     if (liveGrants(ledger, ctx.ticketId, ctx.assignmentId).some((g) => g.scope === 'ticket' && covers(g.target, grant))) return '这一项已经放开了，直接用';
     if (refusedByOwner(ledger, ctx.ticketId, grant)) return '主人已经拒绝过这一项，别再申请，按没有它接着做';
@@ -108,6 +108,11 @@ function readTarget(path: string | undefined, ctx: Places & { tier: WorkerTier }
   if (!statSync(real).isDirectory()) return { can: 'read', path: checkFile(path, ctx) };
   checkDir(real);
   return { can: 'read', path: real, dir: true };
+}
+function loginTarget(app: string | undefined, ctx: { tier: WorkerTier }): GrantTarget {
+  if (app === undefined || !Object.hasOwn(LOGIN_APPS, app)) return no(`app 只能是 ${Object.keys(LOGIN_APPS).join('、')}，别的登录和密钥要不到`);
+  if (ctx.tier !== 'open') no('这一单的命令在沙盒里跑，读不到钥匙串，批了也用不上');
+  return { can: 'login', app: app as LoginApp };
 }
 function toolTarget(ask: { tool?: string; site?: string; files?: string[] }, ctx: Places & { allow: string[]; catalog: McpToolInfo[] }): GrantTarget {
   const tool = ask.tool;
@@ -133,6 +138,7 @@ export const sameSite = (site: string, host: string | undefined): boolean => hos
 function covers(have: GrantTarget, want: GrantTarget): boolean {
   if (have.can === 'read' && want.can === 'read') return have.path === want.path || !!have.dir && inside(have.path, want.path);
   if (have.can === 'tool' && want.can === 'tool') return have.tool === want.tool && (have.site === undefined || sameSite(have.site, want.site)) && (want.files ?? []).every((f) => have.files?.includes(f));
+  if (have.can === 'login' && want.can === 'login') return have.app === want.app;
   return false;
 }
 // 主人拒过之后又补了话，可能就是改主意了，允许再问一次。

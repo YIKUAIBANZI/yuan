@@ -6,7 +6,7 @@ import { clip, clipMiddle } from '../../activities/text.ts';
 import { activityDetail, activityOf, findActivities, markedActivities, ownerOf, reviewedAt } from '../../activities/view.ts';
 import { liveBots, type Bot } from '../../bots/store.ts';
 import type { Ledger } from '../../ledger/db.ts';
-import { dataBlock } from '../data.ts';
+import { result, say } from '../data.ts';
 import { localWhen } from '../prompt.ts';
 import type { YuanTool } from '../types.ts';
 
@@ -17,8 +17,6 @@ const HEAD_STEPS = 20;
 const TAIL_STEPS = 60;
 
 const args = z.strictObject({ which: z.enum(['marked', 'failed', 'all']), bot: z.string().trim().min(1).optional(), id: z.string().trim().min(1).optional() });
-const say = (text: string) => ({ content: [{ type: 'text' as const, text }], details: { text } });
-const result = (details: unknown) => ({ content: [{ type: 'text' as const, text: dataBlock('tool_result', JSON.stringify(details)) }], details });
 
 /** 看做过的事和每一步怎么走的，只读。元看得到自己和每个 bot 的，bot 只看得到自己的。 */
 export function activityTools(deps: { ledger: Ledger; timezone: string; bot?: Bot; now: () => Date; emit: (event: CoreEvent) => void }): YuanTool[] {

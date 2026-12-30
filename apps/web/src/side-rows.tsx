@@ -7,11 +7,18 @@ import { Icon } from './icon.tsx';
 import { menuKeys, menuToggled } from './menu.tsx';
 import { clockTime } from './thread-state.ts';
 import { convMood } from './ui-state.ts';
+import { WEEKDAYS } from './when.ts';
 
-/** 今天的写几点几分，更早的写日期。 */
-export const shortTime = (at: string) => {
+const DAY = 86_400_000;
+/** 行尾的时间，越短越好，右缘才齐：今天几点几分、昨天、周几，满一周写 12/24，往年的带上年份。 */
+export const shortTime = (at: string, now = Date.now()) => {
   const date = new Date(at);
-  return date.toDateString() === new Date().toDateString() ? clockTime(at) : `${date.getMonth() + 1}月${date.getDate()}日`;
+  const days = Math.round((new Date(now).setHours(0, 0, 0, 0) - new Date(at).setHours(0, 0, 0, 0)) / DAY);
+  if (days <= 0) return clockTime(at);
+  if (days === 1) return '昨天';
+  if (days < 7) return `周${WEEKDAYS[date.getDay()]}`;
+  const day = `${date.getMonth() + 1}/${date.getDate()}`;
+  return date.getFullYear() === new Date(now).getFullYear() ? day : `${date.getFullYear()}/${day}`;
 };
 
 /** 一行能做的事；pin 只有直连对话有。 */

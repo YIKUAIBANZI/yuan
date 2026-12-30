@@ -2,6 +2,7 @@
 import type Database from 'better-sqlite3';
 import { MAIN_CONV, type ArchiveEvent } from '@yuan/shared';
 import { newId } from '../ledger/ids.ts';
+import { isBanzSaid } from '../memory/archive.ts';
 import { estimateTokens } from '../memory/inject.ts';
 
 export type ConvRow = { id: string; kind: 'side' | 'agent' | 'bot'; parent_id: string | null; title: string; agent: string | null; cwd: string | null;
@@ -69,7 +70,7 @@ export function recentRounds(events: ArchiveEvent[], other: string, budget: numb
   for (const e of [...events].reverse()) {
     if (e.type !== 'user_message' && e.type !== 'assistant_message') continue;
     if (e.type === 'assistant_message' && e.reaction_to !== undefined) continue;
-    const line = `${e.type === 'user_message' ? '主人' : other}：${e.text}`;
+    const line = `${e.type === 'assistant_message' ? other : isBanzSaid(e) ? '主人' : '定时'}：${e.text}`;
     used += estimateTokens(line);
     if (used > budget && lines.length) break;
     lines.unshift(line);

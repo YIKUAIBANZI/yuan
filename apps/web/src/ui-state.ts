@@ -1,4 +1,4 @@
-import type { AgentStatus, AgentStep, BrainResponse, InboxItem, PlanView, SteerView, TaskView, WorkerEvent } from '@yuan/shared';
+import type { AgentStatus, AgentStep, BrainResponse, BrainView, InboxItem, PlanView, SteerView, TaskView, WorkerEvent } from '@yuan/shared';
 import type { IconName } from './icon.tsx';
 import type { Mood } from './look.tsx';
 import { activityText } from '@yuan/shared';
@@ -15,6 +15,7 @@ export function ticketOf(item: InboxItem): string | null {
 }
 
 export type Group = 'running' | 'pending' | 'ended';
+const DELEGATING = '工人提了问题，元正在处理';
 
 /** 交给 bot 的票走到哪：没有工人和分支，也不用主人验收，只看票本身。 */
 export type BotState = 'queued' | 'running' | 'asking' | 'done' | 'failed' | 'cancelled';
@@ -28,16 +29,20 @@ export function botState(task: Pick<TaskView, 'ticket_status' | 'outcome' | 'wai
   return task.outcome === 'cancelled' ? 'cancelled' : 'failed';
 }
 
-/** 第 204 条口径。bot 的票没做完就是进行中，做完直接结束，不进「等你」；已结束的票只剩过期恢复卡时也不拖回「等你」。 */
+/** 第 204 条口径。bot 的票没做完就是进行中，做完直接结束，不进「等你」；已结束的票只剩过期恢复卡时也不拖回「等你」；元在替主人答工人的，主人没有可做的，也算进行中。 */
 export function groupOf(task: TaskView, items: readonly InboxItem[]): Group {
   const live = task.ticket_status === 'ended' ? items.filter(i => !i.recovery) : items;
   // 主人自己暂停的不算等他处理，挂着审批卡也一样（和 core 的分组一致）。
   if (task.waiting_on === 'paused') return 'running';
   if (live.length > 0) return 'pending';
+  if (task.waiting_on === 'delegating') return 'running';
   if (task.bot) return task.ticket_status === 'ended' ? 'ended' : 'running';
   if (task.ticket_status !== 'ended') return WORKER_LIVE.includes(task.status) ? 'running' : 'pending';
   return 'ended';
 }
+
+/** 清单里的一步交了活、还没给结论：等的是元，不是主人；core 在跑核验才叫「核实中」。 */
+export const judgingWord = (name: string) => `等待${name}审核`;
 
 /** 工人做完、你还没标完成：归已结束，行首一个空勾、详情页头一个完成钮；交给 bot 或还在计划里跟着终点一起收的活不用标。 */
 export function awaitingDone(task: TaskView): boolean {
@@ -187,7 +192,6 @@ function pendingReason(task: TaskView, items: readonly InboxItem[]): string {
   if (items.some(item => item.kind === 'approval')) return '待批准';
   if (task.worker_quota) return task.wording.confirmed ?? task.worker_quota.message;
   if (items.some(item => item.kind === 'question') || task.waiting_on === 'question') return '待回答';
-  if (task.waiting_on === 'delegating') return '工人提了问题，元正在处理';
   const recovery = items.find(item => item.recovery);
   if (recovery) {
     const body = recovery.body as { evidence?: { verdict?: string } } | null;
@@ -196,8 +200,8 @@ function pendingReason(task: TaskView, items: readonly InboxItem[]): string {
   }
   const alert = items.find(item => item.kind === 'alert');
   const body = alert?.body as { type?: string; title?: string } | null | undefined;
-  if (body?.type === 'credentials') return '需要你授权凭据';
   if (body?.type === 'plan_stopped') return '清单已停止，待处理';
+  if (body?.type === 'plan_unjudged') return '审核未得出结论，待处理';
   if (Array.isArray(body) && body.length > 0) return '仓库有额外变化，待处理';
   if (body?.title) return `${body.title}，待处理`;
   if (task.status === 'unknown') return '工人状态未知，待处理';
@@ -214,6 +218,7 @@ export function statusOf(task: TaskView, items: readonly InboxItem[]): { group: 
     if (task.switching_to) return { group, text: '正在更换工人', tone: 'run' };
     if (task.pausing) return { group, text: '正在暂停', tone: 'run' };
     if (task.waiting_on === 'paused') return { group, text: '已暂停', tone: 'done' };
+    if (task.waiting_on === 'delegating') return { group, text: DELEGATING, tone: 'run' };
     if (task.status === 'stop_requested') return { group, text: task.wording.delivered ?? task.wording.recorded, tone: 'run' };
     // 排队、启动中还没开工，说账本里已发生的那一步，不提前说"运行中"。
     if (task.status !== 'running') return { group, text: task.wording.delivered ?? task.wording.recorded, tone: 'run' };
@@ -229,6 +234,19 @@ export function statusOf(task: TaskView, items: readonly InboxItem[]): { group: 
   if (task.status === 'stopped') return { group, text: task.wording.confirmed ?? '已结束', tone: 'done' };
   if (task.outcome === 'failed' || task.status === 'failed') return { group, text: '任务失败', tone: 'bad' };
   return { group, text: '已结束', tone: 'done' };
+}
+
+/** 状态图标：在办、卡住、等主人、交付了等主人点完成、完成、失败、停着；清单里还有没轮到的、不做了的，活动里还有办了但没东西作证的。 */
+export type Mark = 'run' | 'stuck' | 'wait' | 'review' | 'ok' | 'bad' | 'paused' | 'todo' | 'drop' | 'seen';
+
+/** 画哪一枚，和 statusOf 的词同一套判定：停下的不画勾；交付了的是空心勾，主人点过才是实心。 */
+export function markOf(task: TaskView, items: readonly InboxItem[], stuck = false): Mark {
+  const { group, tone } = statusOf(task, items);
+  if (group === 'pending') return 'wait';
+  if (group === 'running') return task.waiting_on === 'paused' ? 'paused' : stuck ? 'stuck' : 'run';
+  if (tone === 'bad') return 'bad';
+  if (awaitingDone(task)) return 'review';
+  return task.accepted_at === null && (task.status === 'stopped' || task.outcome === 'cancelled') ? 'paused' : 'ok';
 }
 
 /** 补一句气泡下的小字：没采纳前说"这一步写完接上"，采纳后"已采纳"，被拦/失败用账本措辞。 */
@@ -269,6 +287,7 @@ export function latestLine(events: readonly WorkerEvent[]): string | null {
 
 /** 在跑的活此刻那一句：在等、在跑多久、卡在哪；正常往前走时就是最近一步。stuck 是没在往前走。 */
 export function workLine(task: TaskView, events: readonly WorkerEvent[], now: number): { text: string | null; stuck: boolean } {
+  if (task.waiting_on === 'delegating') return { text: DELEGATING, stuck: false };
   const a = task.activity && activityText(task.activity, now);
   return { text: a?.text ?? latestLine(events), stuck: a?.stuck ?? false };
 }
@@ -296,9 +315,8 @@ export function elapsed(from: string | null | undefined, to: string | number | n
 
 export type FloatState = 'need' | 'work' | 'think' | 'idle';
 
-/** D59 推导表：需要你 > 执行 > 思考 > 空闲；只看 inbox、任务快照和回合状态。 */
-export function floatState({ inbox, tasks, thinking }: { inbox: readonly InboxItem[]; tasks: readonly TaskView[]; thinking: boolean }): FloatState {
-  if (inbox.some(item => item.status === 'open')) return 'need';
+/** 元的状态没取到时的退路：执行 > 思考 > 空闲，只看任务快照和回合状态。「需要你」只由待处理清单说（waiting.ts）。 */
+export function floatState({ tasks, thinking }: { tasks: readonly TaskView[]; thinking: boolean }): FloatState {
   if (tasks.some(t => t.ticket_status !== 'ended' && WORKER_LIVE.includes(t.status))) return 'work';
   if (thinking) return 'think';
   return 'idle';
@@ -312,7 +330,7 @@ export function floatView(needs: string | null, status: AgentStatus | null, fall
   if (status && status.state !== 'idle') return { state: status.state, text: status.doing ?? '' };
   const running = status ? status.tasks_running : fallbackRunning;
   if (running > 0) return { state: 'work', text: `${running} 个任务运行中` };
-  return { state: status ? 'idle' : fallback === 'work' || fallback === 'need' ? 'idle' : fallback, text: '' };
+  return { state: status ? 'idle' : fallback === 'work' ? 'idle' : fallback, text: '' };
 }
 
 export type AvatarState = 'connecting' | 'idle' | 'working' | 'waiting_for_subagents' | 'making_something' | 'milestone_level_up' | 'stuck';
@@ -330,6 +348,11 @@ export const AVATAR_STATUS: Record<AvatarState, HeadStatus> = {
 };
 
 type BrainLine = Pick<BrainResponse, 'chain' | 'brains'>;
+/** 这会儿该谁答话：先后里第一家用得了的；都用不了就还是打头那家。 */
+export function frontBrain({ chain, brains }: BrainLine): BrainView | undefined {
+  const line = chain.map(id => brains.find(b => b.id === id)).filter(b => b !== undefined);
+  return line.find(b => !b.down && !b.unavailable && !b.off) ?? line[0];
+}
 /** 打头的那家大脑用不了时的那句话；stuck 是后面也没有能顶上的，元这会儿答不了话。没选大脑不算卡住，是还没开始用。 */
 function brainIssue(brain: BrainLine): { status: HeadStatus; stuck: boolean } | null {
   const head = brain.brains.find(b => b.id === brain.chain[0]);
@@ -417,6 +440,17 @@ export function writeTheme(choice: ThemeChoice, storage: Pick<Storage, 'setItem'
 export function applyTheme(choice: ThemeChoice, root: { dataset: DOMStringMap } | undefined = globalThis.document?.documentElement): void {
   if (!root) return;
   if (choice === 'system') delete root.dataset.theme; else root.dataset.theme = choice;
+}
+
+/** 对话里可以收起来的两样：回话下面的来源模型、步骤行。没关过就是显示。 */
+const SHOWN_KEYS = { brain: 'yuan.show-brain', steps: 'yuan.show-steps' } as const;
+export type ChatPart = keyof typeof SHOWN_KEYS;
+
+export function readShown(part: ChatPart, storage: Pick<Storage, 'getItem'> | undefined = globalThis.localStorage): boolean {
+  try { return storage?.getItem(SHOWN_KEYS[part]) !== 'false'; } catch { return true; }
+}
+export function writeShown(part: ChatPart, shown: boolean, storage: Pick<Storage, 'setItem' | 'removeItem'> | undefined = globalThis.localStorage): void {
+  try { if (shown) storage?.removeItem(SHOWN_KEYS[part]); else storage?.setItem(SHOWN_KEYS[part], 'false'); } catch { /* 存不了就只在本页生效。 */ }
 }
 
 /** 浏览器本地记的小偏好：工作区开合、已看过的进度。读写失败都当没有。 */

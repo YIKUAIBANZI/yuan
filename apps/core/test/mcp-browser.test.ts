@@ -1,14 +1,16 @@
 import { execFileSync } from 'node:child_process';
 import { EventEmitter } from 'node:events';
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { Client } from '@modelcontextprotocol/sdk/client/index.js';
 import { StdioClientTransport } from '@modelcontextprotocol/sdk/client/stdio.js';
 import { chromium, type BrowserContext } from 'playwright';
 import { expect, it, vi } from 'vitest';
-import { browserBuiltin, browserGuard, browserWindow, hostOf, profileOf, siteOf } from '../src/agent/mcp-browser.ts';
-import { rules } from './browser-rig.ts';
+import { browserBuiltin, browserGuard, browserWindow, hostOf, profileOf, siteOf, stageUploads } from '../src/agent/mcp-browser.ts';
+import { chromeBuiltin } from '../src/agent/mcp-chrome.ts';
+import { uploadsDir } from '../src/workers/sandbox.ts';
+import { browserRig, rules, toolEnv } from './browser-rig.ts';
 
 // 假窗口：close() 时发 close 事件，和 Playwright 的 BrowserContext 一样。
 function fakeLaunch(opts: { fail?: boolean; order?: string[] } = {}) {
@@ -254,4 +256,144 @@ it.runIf(process.platform === 'darwin')('元自己的 Chrome 由助手代起，�
   writeFileSync(helper, '#!/bin/sh\nprintf "%s|" "$@"\n', { mode: 0o755 });
   expect(execFileSync(executablePath, ['--user-data-dir=/a b', 'about:blank'], { encoding: 'utf8' })).toBe('--user-data-dir=/a b|about:blank|');
   expect(readFileSync(b.args[b.args.indexOf('--init-script') + 1] as string, 'utf8')).toContain('attachShadow');
+});
+
+// —— 元自己传文件 ——
+async function uploadRig(o: { allow?: boolean; onAsk?: () => void; name?: string } = {}) {
+  let dataDir = '';
+  const b = await browserRig(rules([]), o.allow ?? true, undefined, { stage: (paths, id) => stageUploads(dataDir, paths, id), ...(o.name && { name: o.name }) }, o.onAsk);
+  dataDir = b.dataDir;
+  // 像真的 Playwright：只读得到自己的 output-dir。
+  writeFileSync(join(dataDir, 'allowed-root'), join(dataDir, 'run', 'browser'));
+  const run = async (name: string, args: object = {}) => {
+    const tool = b.hub.tools(toolEnv()).find((t) => t.name === `mcp__${o.name ?? 'browser'}__${name}`);
+    if (!tool) throw new Error(`没有工具 ${name}`);
+    const r = await tool.execute('1' as never, args as never, undefined as never) as { content: { text: string }[] };
+    return r.content[0]?.text ?? '';
+  };
+  const mine = realpathSync(mkdtempSync(join(tmpdir(), 'yuan-up-')));
+  const file = (name: string, body = '主人的内容') => { const p = join(mine, name); writeFileSync(p, body); return p; };
+  const uploads = () => b.calls().filter((c) => c.tool.startsWith('browser_file_upload'));
+  const flag = (name: string, body = '') => writeFileSync(join(dataDir, name), body);
+  await run('browser_navigate', { url: 'https://ok.com/' });
+  return { ...b, run, mine, file, uploads, flag };
+}
+
+it.each([
+  ['不存在的文件', (mine: string) => join(mine, '没有.csv')],
+  ['目录', (mine: string) => mine],
+  ['密钥文件', (mine: string) => { writeFileSync(join(mine, '.env'), 'K=1'); return join(mine, '.env'); }],
+])('要传%s：不出卡、浏览器没收到，话里带路径', async (_what, make) => {
+  const b = await uploadRig();
+  try {
+    const path = make(b.mine);
+    const out = await b.run('browser_file_upload', { paths: [path] });
+    expect(out).toContain('没有上传');
+    expect(out).toContain(path.endsWith('.env') ? '密钥' : path);
+    expect(b.asks).toEqual([]);
+    expect(b.uploads()).toEqual([]);
+  } finally { await b.hub.close(); }
+});
+
+it('上传：卡上写着网站和原路径，批了以后浏览器收到的是它读得到的那份副本，内容一样', async () => {
+  const b = await uploadRig();
+  try {
+    const path = b.file('结果.csv');
+    expect(await b.run('browser_file_upload', { paths: [path] })).not.toContain('没有');
+    expect(b.asks).toHaveLength(1);
+    expect(b.asks[0]?.detail).toContain(`往 ok.com 上传 ${path}`);
+    const [sent] = b.uploads()[0]?.args.paths as [string];
+    expect(sent.startsWith(join(b.dataDir, 'run', 'browser', 'uploads'))).toBe(true);
+    expect(readFileSync(sent, 'utf8')).toBe('主人的内容');
+  } finally { await b.hub.close(); }
+});
+
+it('出卡以后原文件改了：传出去的还是主人批的那份', async () => {
+  let path = '';
+  const b = await uploadRig({ onAsk: () => writeFileSync(path, '批完又改的') });
+  try {
+    path = b.file('a.txt', '批的那份');
+    await b.run('browser_file_upload', { paths: [path] });
+    const [sent] = b.uploads()[0]?.args.paths as [string];
+    expect(readFileSync(sent, 'utf8')).toBe('批的那份');
+  } finally { await b.hub.close(); }
+});
+
+it('主人不批上传：浏览器没收到', async () => {
+  const b = await uploadRig({ allow: false });
+  try {
+    expect(await b.run('browser_file_upload', { paths: [b.file('a.txt')] })).toContain('没有执行');
+    expect(b.asks).toHaveLength(1);
+    expect(b.uploads()).toEqual([]);
+  } finally { await b.hub.close(); }
+});
+
+it('传到一半断了：不带 paths 关掉选择框不用批，接着能读快照', async () => {
+  const b = await uploadRig();
+  try {
+    b.flag('chooser-open');
+    b.flag('upload-dies');
+    expect(await b.run('browser_file_upload', { paths: [b.file('a.txt')] })).toContain('先不带 paths');
+    expect(await b.run('browser_file_upload')).not.toContain('没有执行');
+    expect(b.asks).toHaveLength(1);
+    expect(b.uploads().at(-1)).toEqual({ tool: 'browser_file_upload', args: {} });
+    expect(await b.run('browser_snapshot')).toContain('评论 12');
+  } finally { await b.hub.close(); }
+});
+
+it('浏览器读不到那个位置（outside allowed roots）：说清没传上，不用重新列标签页就能接着看', async () => {
+  const b = await uploadRig();
+  try {
+    b.flag('allowed-root', '/只读得到这里');
+    expect(await b.run('browser_file_upload', { paths: [b.file('a.txt')] })).toContain('没有上传：浏览器读不到这个位置的文件');
+    expect(await b.run('browser_snapshot')).toContain('评论 12');
+  } finally { await b.hub.close(); }
+});
+
+it('没有选择框时不带 paths 调上传：不算错，之后能读快照', async () => {
+  const b = await uploadRig();
+  try {
+    b.flag('no-chooser');
+    const out = await b.run('browser_file_upload');
+    expect(out).toContain('没有打开的文件选择框');
+    expect(out).not.toContain('调用失败');
+    expect(await b.run('browser_snapshot')).toContain('评论 12');
+  } finally { await b.hub.close(); }
+});
+
+const seed = (root: string, name: string) => { mkdirSync(join(root, name, 'x'), { recursive: true }); writeFileSync(join(root, name, 'x', 'f'), name); };
+
+it('主人的 Chrome 传文件用副本，放在它自己读得到的 run/chrome 下', () => {
+  const dataDir = mkdtempSync(join(tmpdir(), 'yuan-chrome-up-'));
+  const src = join(dataDir, 'a.txt'); writeFileSync(src, '内容');
+  const [to] = chromeBuiltin(dataDir, () => rules([]), {} as never).stage?.([src], 'front') as [string];
+  expect(to.startsWith(join(dataDir, 'run', 'chrome', 'uploads', 'front'))).toBe(true);
+  expect(readFileSync(to, 'utf8')).toBe('内容');
+});
+
+it.each([
+  ['元的浏览器', (d: string) => uploadsDir(d, 'front'), (d: string) => browserBuiltin(d, () => rules([]), browserWindow(profileOf(d), fakeLaunch().launch))],
+  ['主人的 Chrome', (d: string) => join(d, 'run', 'chrome', 'uploads', 'front'), (d: string) => chromeBuiltin(d, () => rules([]), {} as never)],
+])('%s：启动时清掉上次元自己传的副本，工单的副本不动', (_name, front, start) => {
+  const dataDir = mkdtempSync(join(tmpdir(), 'yuan-front-'));
+  const root = join(front(dataDir), '..');
+  seed(root, 'front'); seed(root, 'tkt-1');
+  start(dataDir);
+  expect(readdirSync(root)).toEqual(['tkt-1']);
+  rmSync(dataDir, { recursive: true, force: true });
+});
+
+it('浏览器工具的说明里带着选路和怎么传文件', async () => {
+  for (const name of ['browser', 'chrome']) {
+    const b = await uploadRig({ name });
+    try {
+      const about = (tool: string) => b.hub.catalog().find((t) => t.name === tool)?.description;
+      expect(about('browser_file_upload'), name).toContain('先点网页上的上传按钮');
+      expect(about('browser_file_upload'), name).toContain('不带 paths 是关掉选择框');
+      if (name === 'browser') {
+        expect(about('browser_navigate')).toContain('官方命令行');
+        expect(about('browser_file_upload')).toContain('官方命令行');
+      }
+    } finally { await b.hub.close(); }
+  }
 });

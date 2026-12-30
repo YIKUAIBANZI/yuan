@@ -93,9 +93,9 @@ export function insertRun(ledger: Ledger, r: { scheduleId: string; dueAt: Date; 
   return id;
 }
 
-/** 这些 inbound 对应的、还没结束的运行。 */
+/** 这些 inbound 对应的、还没定下来的运行：失败的来话会留着重试，结果以最后一轮为准。 */
 export function runsForInbound(ledger: Ledger, inboundIds: string[]): { id: string; schedule_id: string }[] {
-  const q = ledger.db.prepare("SELECT id,schedule_id FROM schedule_runs WHERE inbound_id=? AND status='running'");
+  const q = ledger.db.prepare("SELECT id,schedule_id FROM schedule_runs WHERE inbound_id=? AND status IN ('running','failed')");
   return inboundIds.flatMap((id) => { const r = q.get(id) as { id: string; schedule_id: string } | undefined; return r ? [r] : []; });
 }
 

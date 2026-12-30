@@ -39,7 +39,7 @@ async function read(url: string) {
   if (!safe) throw Error('invalid_url');
   const host = new URL(safe).hostname;
   const address = await resolvePublic(host, (await lookup(host, { family: 4 })).address);
-  return new Promise<string>((resolve, reject) => {
+  const data = await new Promise<string>((resolve, reject) => {
     get(safe, { agent: false, family: 4, lookup: (_, __, cb) => cb(null, address, 4),
       signal: AbortSignal.timeout(12000), headers: { 'User-Agent': 'Mozilla/5.0', Accept: 'text/html,text/plain' },
     }, res => {
@@ -59,14 +59,14 @@ async function read(url: string) {
         try {
           const bytes = Buffer.concat(chunks);
           const gb = /charset=["']?gb/i.test((res.headers['content-type'] ?? '') + bytes.toString('ascii',0,2048));
-          const data = new TextDecoder(gb ? 'gb18030' : 'utf-8').decode(bytes);
-          const text = data.includes('<') ? htmlToMarkdown(data) : data;
-          if (text.length < 120) throw Error('thin');
-          resolve(text.slice(0, 2400));
+          resolve(new TextDecoder(gb ? 'gb18030' : 'utf-8').decode(bytes));
         } catch (err) { reject(err); }
       });
     }).on('error', reject);
   });
+  const text = data.includes('<') ? await htmlToMarkdown(data) : data;
+  if (text.length < 120) throw Error('thin');
+  return text.slice(0, 2400);
 }
 
 export function evidenceTools(deps: WebDeps) {
