@@ -5,7 +5,7 @@ import type { PermissionPolicy, Via } from '@yuan/shared';
 import { evaluateCommand, evaluateToolCall } from '../../policy/pdp.ts';
 import { getPermissionPolicy } from '../../settings/store.ts';
 import { noteFailure } from './failure.ts';
-import { cliSystem, LiveSessions, SessionStore, runTool, toolSpecs, turnMessage, viewColumns, withBlindNote } from './cli.ts';
+import { alwaysLoad, cliSystem, LiveSessions, SessionStore, runTool, turnMessage, viewColumns, withBlindNote } from './cli.ts';
 import { cliEnv, reapStale, runOnce, startProc, STOP_GRACE_MS } from './proc.ts';
 import type { Proc } from './proc.ts';
 import { zeroUsage } from './types.ts';
@@ -18,7 +18,7 @@ import type { Approver, Availability, BrainAbout, BrainFailure, BrainLogin, Brai
 export type CliBrainOptions = { dataDir: string; db: Database.Database; env: NodeJS.ProcessEnv; bin?: string[]; installation?: { bundled: boolean; local: () => string | undefined }; approve?: Approver; policy?: () => PermissionPolicy };
 type CliError = { message: string; codexErrorInfo?: unknown; data?: { codexErrorInfo?: unknown } };
 type Item = { id: string; type: string; changes?: { path: string }[] };
-type Params = { threadId: string; turnId: string; itemId: string; item: Item; delta: string; tool: string; arguments: unknown;
+type Params = { threadId: string; turnId: string; itemId: string; item: Item; delta: string; tool: string; namespace?: string | null; arguments: unknown;
   callId: string; command?: string | string[]; reason?: string; grantRoot?: string; fileChanges?: Record<string, unknown>;
   permissions: Record<string, unknown>; error: CliError; willRetry?: boolean;
   turn: { id: string; status: string; error?: CliError }; tokenUsage: { last: CodexTokens; total?: CodexTokens }; rateLimits: CodexRateLimits };
@@ -41,7 +41,29 @@ const LOGIN_MS = 10 * 60_000;
 // Codex 把 mcp__ 开头的动态工具名留给自己，名字也只认字母数字、下划线、横线；有一个不合规整个 thread/start 就被拒。
 // 外接工具换成 ext__ 前缀发过去，调用回来按同一规则在本轮工具里认回原名。
 const codexName = (name: string) => name.startsWith('mcp__') ? `ext__${name.slice(5)}`.replace(/[^a-zA-Z0-9_-]/g, '_') : name;
-const dynamicTools = (tools: YuanTool[]) => toolSpecs(tools).map((t) => ({ ...t, name: codexName(t.name) }));
+const functionTool = (name: string, t: YuanTool) => ({ type: 'function', name, description: t.description, inputSchema: t.parameters });
+type FunctionTool = ReturnType<typeof functionTool>;
+type NamespaceTool = { type: 'namespace'; name: string; description: string; tools: (FunctionTool & { deferLoading: true })[] };
+// 不常驻的说明留到用时再加载；Codex 只收挂在命名空间下的延后工具，所以按服务分组。
+function deferredTools(tools: YuanTool[]): NamespaceTool[] {
+  const groups = new Map<string, NamespaceTool>();
+  for (const t of tools.filter((x) => !alwaysLoad(x.name))) {
+    const [, server = '', ...rest] = t.name.split('__');
+    const name = codexName(`mcp__${server}`);
+    const group = groups.get(name) ?? { type: 'namespace', name, description: `外部服务 ${server} 的工具。`, tools: [] };
+    group.tools.push({ ...functionTool(rest.join('__').replace(/[^a-zA-Z0-9_-]/g, '_'), t), deferLoading: true });
+    groups.set(name, group);
+  }
+  return [...groups.values()];
+}
+const dynamicTools = (tools: YuanTool[]): (FunctionTool | NamespaceTool)[] =>
+  [...tools.filter((t) => alwaysLoad(t.name)).map((t) => functionTool(codexName(t.name), t)), ...deferredTools(tools)];
+// 命名空间的说明进不进请求随 Codex 版本变，不在这里列名字，它会当自己没有这些工具。
+function codexSystem(stable: string, tools: YuanTool[]): string {
+  const groups = deferredTools(tools).map((g) => `- ${g.name}：${g.tools.map((t) => t.name).join('、')}`);
+  const listed = groups.length ? ['外部服务的工具没有全列出来，下面是名字，要用时先用 tool_search 找到再调；没找过，别说没有这个工具。', ...groups].join('\n') : '';
+  return cliSystem([listed, stable].filter(Boolean).join('\n\n'));
+}
 const textInput = (text: string) => [{ type: 'text', text, text_elements: [] }];
 type ModelEntry = { id: string; displayName: string; hidden?: boolean; supportedReasoningEfforts: (string | { reasoningEffort: string })[]; defaultReasoningEffort?: string; inputModalities?: string[] };
 type ModelList = { data: ModelEntry[]; nextCursor?: string | null };
@@ -319,7 +341,9 @@ export class CodexBrain implements BrainProvider {
       const p = m.params, method = m.method ?? '';
       let result: unknown;
       if (method === 'item/tool/call') {
-        const r = await runTool(input, p.callId, input.tools.find((t) => codexName(t.name) === p.tool)?.name ?? p.tool, p.arguments, controller.signal);
+        // 旧会话的外接工具是平铺的，没有命名空间；拼起来两种是同一个名字。
+        const called = p.namespace ? `${p.namespace}__${p.tool}` : p.tool;
+        const r = await runTool(input, p.callId, input.tools.find((t) => codexName(t.name) === called)?.name ?? called, p.arguments, controller.signal);
         result = { contentItems: [{ type: 'inputText', text: r.text }, ...(r.images ?? []).map((i) => ({ type: 'inputImage', imageUrl: `data:${i.mimeType};base64,${i.data}` }))], success: !r.isError };
       } else if (['item/commandExecution/requestApproval', 'item/fileChange/requestApproval', 'item/permissions/requestApproval', 'execCommandApproval', 'applyPatchApproval'].includes(method)) {
         const commandText = Array.isArray(p.command) ? p.command.join(' ') : p.command;
@@ -389,7 +413,7 @@ export class CodexBrain implements BrainProvider {
       await s.ready;
       if (settled) return;
       const params = { model: input.model, cwd: join(this.o.dataDir, 'brain', 'codex', channel), approvalPolicy: 'on-request', sandbox: 'read-only',
-        baseInstructions: cliSystem(input.prompt.stable) };
+        baseInstructions: codexSystem(input.prompt.stable, input.tools) };
       if (!s.threadId) {
         let response: { thread: { id: string } };
         try {

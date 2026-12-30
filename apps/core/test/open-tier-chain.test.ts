@@ -5,6 +5,7 @@ import { afterEach, expect, it } from 'vitest';
 import type { Effect } from '@yuan/shared';
 import { fixture } from './m3-fixture.ts';
 import { present, waitFor } from './helpers.ts';
+import { listInbox } from '../src/ledger/inbox.ts';
 import { clearApprovalExecutors, registerApprovalExecutor } from '../src/ledger/approval-executors.ts';
 import { createPushExecutor } from '../src/ops/push.ts';
 import { runCommand } from '../src/ops/secret-scan.ts';
@@ -53,11 +54,12 @@ it('开放档：工人试了 npm publish → 没有待批卡，任务照常收�
   expect(JSON.parse(present(rows(f, 'denied')[0]).detail)).toMatchObject({ reason: '命令垫片拦下', command: 'npm publish' });
 });
 
-it('开放档：工人碰了 security → 一条凭据提醒，没有待批卡', async () => {
+it('开放档：工人碰了别的凭据 → 账上一条已拒记录，不出提醒卡和待批卡，任务照常收尾', async () => {
   const f = open('commit+security'); setup(f, false);
   await run(f);
   await waitFor(() => f.tickets.get(f.ticket.id)?.status === 'ended');
   expect(rows(f, 'pending')).toHaveLength(0);
-  const alerts = (f.ledger.db.prepare("SELECT body FROM inbox_items WHERE kind='alert'").all() as { body: string }[]).map(r => JSON.parse(r.body) as { type: string });
-  expect(alerts.filter(a => a.type === 'credentials')).toHaveLength(1);
+  expect(rows(f, 'denied')).toHaveLength(1);
+  expect(JSON.parse(present(rows(f, 'denied')[0]).detail)).toMatchObject({ reason: '命令垫片拦下', command: 'security find-generic-password -s x' });
+  expect(listInbox(f.ledger).filter(i => i.kind === 'alert' || i.kind === 'approval')).toEqual([]);
 });

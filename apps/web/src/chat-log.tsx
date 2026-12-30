@@ -3,7 +3,7 @@ import { Fragment } from 'react';
 import type { Dispatch, RefObject } from 'react';
 import type { ChatSysLine, ConversationView, FailureAction, MessageAbout, PlanView, ReportTicket, ScheduleView, SettingChangeView, SkillCardState, TaskView, ThreadView, WorkerEvent } from '@yuan/shared';
 import { choices } from '@yuan/shared/choices';
-import { Cmd } from './channel-detail.tsx';
+import { Cmd } from './cmd.tsx';
 import { ChannelMark } from './channel-mark.tsx';
 import { AboutTag, Evidence, Outgoing, SideLine, StreamText, TaskLine, Typing } from './chat-parts.tsx';
 import { convTitle } from './conversations.ts';
@@ -63,6 +63,8 @@ type Props = {
   /** 点了元末尾给的一个选项：照输入框发一句一样发出去。 */
   onChoice: (text: string) => void;
   failed: boolean; typing: boolean;
+  /** 设置「通用」里的两个开关：回话下面的来源模型、步骤行。 */
+  showBrain?: boolean; showSteps?: boolean;
   /** 这条对话没拉到时点「重试」。 */
   onReload: () => void;
   /** 失败之后要去设置里动手的那一页：模型，或用量的上限。 */
@@ -71,7 +73,9 @@ type Props = {
 
 /** 主对话的一列：不用 hook，Board 每次重画都整列跟着画。 */
 export function ChatLog({ state, dispatch, name, read, tasks, threads, grouped, eventsOf, fresh, viewingId, previewId, known, arrived, brainLabel,
-  reactions, onReact, changes, onUndo, receipts, onRetry, onReply, onJump, onFile, onTask, onAbout, onSteer, onConv, convOf, taskConvs, plans, onPlan, workerLabel, bots, schedules, onSchedule, skillCards, onSkill, onChoice, failed, typing, onReload, onFix }: Props) {
+  reactions, onReact, changes, onUndo, receipts, onRetry, onReply, onJump, onFile, onTask, onAbout, onSteer, onConv, convOf, taskConvs, plans, onPlan, workerLabel, bots, schedules, onSchedule, skillCards, onSkill, onChoice, failed, typing, showBrain = true, showSteps = true, onReload, onFix }: Props) {
+  // 关了就整行不画，在跑的、失败的也一样：在忙看三个点和头像下的小字，这一轮失败和等批准的各有自己的卡。
+  const steps = showSteps ? state.steps : {};
   const placed = placeOutbox(state.messages, state.outbox);
   // 元给的选项不进气泡；只挂在整条对话最新的那句元的话下面，主人说了话（或正要发、元又开口）就收起。
   const picks = new Map(state.messages.flatMap(m => m.actor === 'yuan' ? [[m.event_id, choices(m.text)] as const] : []));
@@ -111,12 +115,14 @@ export function ChatLog({ state, dispatch, name, read, tasks, threads, grouped, 
   for (const message of state.messages) cuts.get(message.event_id)?.pieces.forEach((p, n) => { if (p.before !== null) above.set(p.before, [...(above.get(p.before) ?? []), [message, n]]); });
   const stream = state.live ? state.stream : null;
   const streamAt = stream ? placeStream(stream, state.messages, state.outbox, state.keyByEvent) : [];
+  // 说了半句再去跑工具时 typing 已经让位给字了；步骤行又收着，就由三个点说还在忙。
+  const quietly = !showSteps && stream !== null && (state.steps[stream.turnId] ?? []).some(s => s.status === 'running');
   // 第一段摆在了某句上面：这一轮的步骤跟着它走，不再挂在末尾。
   const streamLifted = stream !== null && streamAt[0] !== null;
   // 整条流接一次，各段自己切：段多、字多时不用每段都把整条再接一遍。
   const streamText = stream?.chunks.join('') ?? '';
   const streamPart = (n: number) => stream && <Fragment key={`${stream.turnId}:${n}`}>
-    {n === 0 && streamLifted && <StepsLine steps={state.steps[stream.turnId] ?? []} />}
+    {n === 0 && streamLifted && <StepsLine steps={steps[stream.turnId] ?? []} />}
     <StreamText name={name} stream={stream} full={streamText} part={n} />
   </Fragment>;
   const streamAbove = (key: string) => streamAt.flatMap((at, n) => at === key ? [streamPart(n)] : []);
@@ -179,13 +185,13 @@ export function ChatLog({ state, dispatch, name, read, tasks, threads, grouped, 
         {offered.map((o, n) => <button key={n} type="button" className="pill msg-choice" onClick={() => onChoice(o)}>{o}</button>)}
       </div>}
       <div className="msg-meta">
-        {message.brain && brainLabel(message.brain) && <span className="msg-brain" aria-label="回这句的大脑">{brainLabel(message.brain)}</span>}
+        {showBrain && message.brain && brainLabel(message.brain) && <span className="msg-brain" aria-label="回这句的大脑">{brainLabel(message.brain)}</span>}
         {thread && <span className="msg-thread" aria-label="消息所属线索">{thread.title}</span>}
       </div>
     </article>;
   };
   // 开好的旁聊、建好的 bot 在这句话下面有小签，步骤行不再说一遍。
-  const stepsOf = (message: ChatMessage) => (state.steps[message.turn_id ?? ''] ?? []).filter(s =>
+  const stepsOf = (message: ChatMessage) => (steps[message.turn_id ?? ''] ?? []).filter(s =>
     s.status !== 'done' || !(s.tool === 'open_side' && message.opened || s.tool === 'create_bot' && message.bot));
   // 切开的回复的第 n 段：第一段带这一轮的步骤，最后一个有字的段是回复本身，别的是普通气泡。
   const piece = (message: ChatMessage, n: number) => {
@@ -261,10 +267,10 @@ export function ChatLog({ state, dispatch, name, read, tasks, threads, grouped, 
     {cardsTail.map(taskCard)}
     {state.live && placed.tail.flatMap((item, i, list) => [...streamAbove(`o:${item.localId}`), outgoing(item, i > 0 ? list[i - 1] : state.messages.at(-1))])}
     {/* 回复要到一轮结束才落账；这一轮还在跑时步骤先挂在末尾。 */}
-    {state.live && state.status === 'running' && Object.entries(state.steps).filter(([turn]) => !state.messages.some(m => m.turn_id === turn) && !(streamLifted && turn === stream.turnId)).map(([turn, steps]) => <StepsLine key={turn} steps={steps} />)}
+    {state.live && Object.entries(steps).filter(([turn]) => (state.status === 'running' || turn === stream?.turnId) && !state.messages.some(m => m.turn_id === turn) && !(streamLifted && turn === stream.turnId)).map(([turn, list]) => <StepsLine key={turn} steps={list} />)}
     {sysAt.tail.map(sysLine)}
     {streamAt.flatMap((at, n) => at === null ? [streamPart(n)] : [])}
-    {typing && <Typing name={name} />}
+    {(typing || quietly) && <Typing name={name} />}
     {failed && (
       <div className="chat-failure" role="alert">
         <p>{state.failureText}</p>

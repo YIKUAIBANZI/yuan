@@ -1,4 +1,4 @@
-import { appendFileSync, readFileSync } from 'node:fs';
+import { appendFileSync, readdirSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { expect, it, vi } from 'vitest';
 import { consolidate, consolidationPrompt, consolidationTemplate } from '../src/memory/consolidate.ts';
@@ -237,4 +237,21 @@ it('记忆任务模型超时默认 180 秒（真跑 qwen3.8-flash 整理思考�
   const ok = setup(); const v = ok.writer.user('默认中文'); const late = createGate();
   ok.fake.plan.push({ text: JSON.stringify({ actions: [add([v.event_id])] }), gate: late }); setTimeout(late.release, 300);
   expect(await ok.run({ timeoutMs: 5000 })).toMatchObject({ status: 'ok', actions: { add: 1 } });
+});
+
+it('整理失败：账本和结果里写得出原因，日志里有原始报错', async () => {
+  const f = setup(); f.writer.user('默认中文'); f.fake.plan.push({ status: 500, error: '上游炸了-甲' });
+  const byModel = await f.run();
+  expect(byModel).toMatchObject({ status: 'failed', error: expect.stringContaining('模型没答上') });
+  respond(f, [add([f.writer.user('默认中文').event_id])]);
+  const byOther = await f.run({ afterCommit: () => { throw new Error('磁盘写坏了-乙'); } });
+  // 别的错误只给一句固定的话，原因去日志里看。
+  expect(byOther).toMatchObject({ status: 'failed', error: '出错了，原因在日志里' });
+  const saved = f.ledger.db.prepare("SELECT error FROM consolidation_runs WHERE status='failed'").pluck().all() as string[];
+  expect(saved.join('\n')).not.toContain('请检查模型配置或数据目录');
+  expect(saved).toContain(byModel.error);
+  // 出错日志按真实日期落盘，不跟整理用的假钟。
+  const failed = readdirSync(join(f.dataDir, 'logs')).flatMap((n) => readFileSync(join(f.dataDir, 'logs', n), 'utf8').split('\n')).filter((l) => l.includes('consolidate_failed')).join('\n');
+  expect(failed).toContain('上游炸了-甲');
+  expect(failed).toContain('磁盘写坏了-乙');
 });

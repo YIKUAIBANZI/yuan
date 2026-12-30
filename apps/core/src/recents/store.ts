@@ -89,12 +89,15 @@ export function updateRecent(ledger: Ledger, o: {
   // 日程变化不重置旧通知的触发标志。
   const moved = date !== old.on_date || time !== old.at_time || until !== old.end_date;
   const at = o.now.toISOString();
+  const fresh = expiry({ date, until, keepDays: o.keepDays, timezone: o.timezone, now: o.now });
+  // 再提到只往后推：没说留几天、日子也没变，不能把原来留得更久的缩短。
+  const expires = o.keepDays === undefined && !moved && old.expires_at > fresh ? old.expires_at : fresh;
   ledger.db.prepare(`UPDATE recents SET text=?,topic=?,on_date=?,at_time=?,end_date=?,remind_at=?,reminded_at=?,asked_at=?,src_event_ids=?,expires_at=?,touched_at=?,updated_at=? WHERE id=?`)
     .run(o.text === undefined ? old.text : oneLine(o.text), o.topic === undefined ? old.topic : o.topic, date, time, until, remindAt,
       remindAt !== old.remind_at ? null : old.reminded_at, moved ? null : old.asked_at,
       // 主人这一句改了它，忘掉这句时这一条也得跟着走。
       JSON.stringify([...new Set([...old.src_event_ids, ...o.srcEventIds ?? []])]),
-      expiry({ date, until, keepDays: o.keepDays, timezone: o.timezone, now: o.now }), at, at, o.id);
+      expires, at, at, o.id);
   return liveRecent(ledger, o.id) as Recent;
 }
 

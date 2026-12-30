@@ -115,6 +115,27 @@ it.each([true, false])('Codex：命令、改文件、联网逐张出卡，看板
   expect(f.turns().at(-1)?.status).toBe('replied');
 });
 
+it('两件活同时等批：看板和渠道的卡都写明是哪个任务，前台自己要的不写', async () => {
+  const { f, permits, app, board } = setup('claude');
+  const add = (id: string, title: string) => f.ledger.db.prepare("INSERT INTO tickets (id,title,goal,status,mandate,created_at,updated_at) VALUES (?,?,'g','running','{}','x','x')").run(id, title);
+  add('tkt-a', '修登录'); add('tkt-b', '写周报');
+  const ask = { brain: 'claude', turnId: null, tool: 'Bash' }; const stop = new AbortController();
+  const answers = [
+    permits.approve({ ...ask, channel: 'web', ticketId: 'tkt-a', detail: 'rm a' }, stop.signal),
+    permits.approve({ ...ask, channel: 'telegram', ticketId: 'tkt-b', detail: 'rm b' }, stop.signal),
+    permits.approve({ ...ask, channel: 'telegram', detail: 'rm c' }, stop.signal)];
+  const listed = async () => ((await (await app.request('/api/brain')).json()) as { permits: { id: string; task?: { id: string; title: string } }[] }).permits;
+  const cards = await listed();
+  expect(cards.map((p) => p.task)).toEqual([{ id: 'tkt-a', title: '修登录' }, { id: 'tkt-b', title: '写周报' }, undefined]);
+  const sent = f.sends().filter((s) => s.op.startsWith('brain-permit:')).map((s) => s.text);
+  expect(sent[0]).toContain('要你批：跑命令\n任务：写周报\n动作：rm b');
+  expect(sent[1]).toContain('前台要你批：跑命令\n动作：rm c');
+  await board(cards[1]?.id as string, 'approve');
+  expect(await answers[1]).toMatchObject({ allow: true });
+  expect((await listed()).map((p) => p.task?.title)).toEqual(['修登录', undefined]);
+  stop.abort(); await Promise.all(answers);
+});
+
 const PNG = 'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg==';
 const clickAsk = { brain: '元', channel: 'web', turnId: null, tool: 'mcp__computer__click', detail: '在微信里点「发送按钮」' };
 type Listed = { permits: { id: string; detail: string; shot?: { x?: number; y?: number } }[] };

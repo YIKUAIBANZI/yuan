@@ -21,7 +21,7 @@ const HEAD = 200 * 1024;
 const save = z.strictObject({ content: z.string(), base_mtime_ms: z.number(), force: z.boolean().optional() });
 
 const openInFinder = (path: string) => { spawn('open', ['-R', path], { stdio: 'ignore', detached: true }).unref(); };
-const openFolder = (path: string) => { spawn('open', [path], { stdio: 'ignore', detached: true }).unref(); };
+export const openFolder = (path: string) => { spawn('open', [path], { stdio: 'ignore', detached: true }).unref(); };
 
 export function mountAgentPage(app: Hono, o: { dataDir: string; config: Config; ledger: Ledger; skills: () => SkillView[]; emit: (e: CoreEvent) => void; reveal?: (path: string) => void; openDir?: (path: string) => void }): void {
   const { dataDir, config, ledger } = o;

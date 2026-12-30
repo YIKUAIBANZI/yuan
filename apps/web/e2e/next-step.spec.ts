@@ -3,6 +3,8 @@ import type { Page } from '@playwright/test';
 import { test, expect } from './fixture.ts';
 import type { Yuan } from './fixture.ts';
 import { closeSettings, sectionOf } from './shared.ts';
+import { addApproval } from '../../core/src/ledger/inbox.ts';
+import { present } from '../../core/test/helpers.ts';
 
 const NOW = () => new Date().toISOString();
 /** 一张外部动作试完次数的告警卡：补给工人的话没转过去。 */
@@ -34,6 +36,23 @@ test('告警卡能重试：和「已处理」并排，点了卡收走、动作�
   await retry.click();
   await expect(card(page)).toHaveCount(0);
   expect(yuan.ledger.db.prepare("SELECT status FROM inbox_items WHERE id='e2e-retry'").get()).toEqual({ status: 'resolved' });
+});
+
+test('临时权限卡长过卡高：批准、拒绝钉在卡底，底下不露正文', async ({ page, yuan }) => {
+  await page.setViewportSize({ width: 1200, height: 640 });
+  await yuan.open(page);
+  const ticket = await yuan.dispatch(page);
+  yuan.ledger.db.prepare("UPDATE inbox_items SET status='resolved'").run();
+  addApproval(yuan.ledger, ticket, 'task_grant', { action: 'task_grant', assignment_id: present(yuan.tickets.latest(ticket)).id, grant: { can: 'login', app: 'claude' }, scope: 'once', why: '理由写得很长。'.repeat(60), targets: ['Claude Code'], text: '在命令里用你的登录：Claude Code（仅本单一次）' });
+  await page.reload();
+  await expect(card(page).getByRole('button', { name: '批准', exact: true })).toBeInViewport();
+  const seen = await card(page).evaluate(el => {
+    const box = el.getBoundingClientRect(); const acts = el.querySelector('.card-actions');
+    // 按钮那一条往下到卡底，每一行像素最上面的都得是它自己。
+    const below = []; for (let y = box.bottom - 2; y > (acts?.getBoundingClientRect().top ?? 0) + 2; y -= 2) below.push(!!document.elementFromPoint(box.left + box.width / 2, y)?.closest('.card-actions'));
+    return { scrolls: el.scrollHeight > el.clientHeight, covered: below.length > 10 && below.every(Boolean) };
+  });
+  expect(seen).toEqual({ scrolls: true, covered: true });
 });
 
 test.describe('没配模型', () => {

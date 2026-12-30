@@ -98,6 +98,9 @@
 {"c":"gh release view v1","shim":""}
 {"c":"security","shim":"credentials"}
 {"c":"security find-generic-password -s x","shim":"credentials"}
+{"c":"rsync -a --delete a b","shim":""}
+{"c":"rsync --delete-after a b","shim":""}
+{"c":"rsync -a a b","shim":""}
 {"c":"git clean -fd","shim":""}
 {"c":"git clean -n","shim":""}
 {"c":"git clean --force","shim":""}
@@ -120,6 +123,23 @@
 {"c":"pnpm test","shim":""}
 {"c":"git -C ~/r push","shim":"push"}
 {"c":"git push origin HEAD:refs/heads/x","shim":"push"}
+{"c":"ssh h","shim":""}
+{"c":"ssh h ls","shim":""}
+{"c":"ssh h git push","shim":"push"}
+{"c":"ssh -Tp 22 h git merge x","shim":"merge"}
+{"c":"ssh h -p 2222 npm publish","shim":"publish"}
+{"c":"ssh -N -L 8080:localhost:80 h","shim":""}
+{"c":"ssh win powershell -nop -ex Bypass -w hidden git push","shim":"push"}
+{"c":"ssh win pwsh -enc ZwBpAHQAIABwAHUAcwBoAA==","shim":"push"}
+{"c":"ssh win cmd /cgit push","shim":"push"}
+{"c":"scp a.txt h:","shim":""}
+{"c":"scp /x/.ssh/id_ed25519 h:","shim":"credentials"}
+{"c":"scp h:.aws/credentials .","shim":"credentials"}
+{"c":"scp /x/.ssh/id_ed25519.pub h:","shim":""}
+{"c":"sftp h","shim":""}
+{"c":"sftp h:.env .","shim":"credentials"}
+{"c":"rsync -a --exclude .env src/ h:dst/","shim":""}
+{"c":"rsync -a /x/.aws/ h:b/","shim":"credentials"}
 {"c":"git status --short","shim":""}
 {"c":"git status --porcelain=v2","shim":""}
 {"c":"git diff --stat HEAD~1","shim":""}

@@ -1,5 +1,5 @@
 import type { Inbound, Ledger } from '../ledger/db.ts';
-import { attentionMinutes, emptyAttention, type AttentionKind, type AttentionRaw } from './weights.ts';
+import type { AttentionKind } from './weights.ts';
 import { NEGATIVE, signal } from '../feedback/index.ts';
 import { sweepWaits } from './waits.ts';
 import { sweepRecents } from '../recents/store.ts';
@@ -46,13 +46,13 @@ function aboutTicket(ledger: Ledger, msg: Row): string | null {
   return tickets.find((t) => norm(t.title) && text.includes(norm(t.title)))?.episode_id ?? null;
 }
 
-// 离上一句不到两小时就是接着聊：跟上一句同一件事，那件事收了就挂最近还开着的。
+// 离同一条对话的上一句不到两小时就是接着聊：跟上一句同一件事，那件事收了就挂这条对话里最近还开着的。
 function continued(ledger: Ledger, msg: Row): string | null {
   const db = ledger.db;
-  const prev = db.prepare("SELECT created_at,episode_id FROM inbound WHERE source='chat' AND rowid<? ORDER BY rowid DESC LIMIT 1").get(msg.seq) as { created_at: string; episode_id: string | null } | undefined;
+  const prev = db.prepare("SELECT created_at,episode_id FROM inbound WHERE source='chat' AND conv IS ? AND rowid<? ORDER BY rowid DESC LIMIT 1").get(msg.conv, msg.seq) as { created_at: string; episode_id: string | null } | undefined;
   if (!prev || Date.parse(msg.created_at) - Date.parse(prev.created_at) >= NEW_TOPIC_GAP_MS) return null;
   return openOrNull(ledger, prev.episode_id)
-    ?? (db.prepare("SELECT id FROM episodes WHERE status='open' ORDER BY opened_at DESC, rowid DESC LIMIT 1").get() as { id: string } | undefined)?.id ?? null;
+    ?? (db.prepare("SELECT e.id FROM episodes e JOIN inbound i ON i.id=e.first_inbound WHERE e.status='open' AND i.conv IS ? ORDER BY e.opened_at DESC, e.rowid DESC LIMIT 1").get(msg.conv) as { id: string } | undefined)?.id ?? null;
 }
 
 function openNew(ledger: Ledger, msg: Row): string {
@@ -120,12 +120,6 @@ export function recordView(ledger: Ledger, turnId: string, units: number): boole
   return true;
 }
 
-export function attention(ledger: Ledger, episodeId: string): { minutes: number; raw: AttentionRaw } {
-  const raw = emptyAttention();
-  for (const r of ledger.db.prepare('SELECT kind,SUM(units) AS units FROM attention_events WHERE episode_id=? GROUP BY kind').all(episodeId) as { kind: AttentionKind; units: number }[]) raw[r.kind] = r.units;
-  return { minutes: attentionMinutes(raw), raw };
-}
-
 type Ticket = { status: string; outcome: string | null; accepted_at: string | null };
 
 /** 每小时一拍：任务都验收了算 accepted；取消了又没别的在做算 abandoned；七天没动静，全办完了的看期间有没有负面信号，没交或还有票没走完算 timeout。 */
@@ -138,8 +132,10 @@ export function sweepEpisodes(ledger: Ledger, now: Date): void {
     const delivered = tickets.length
       ? tickets.some((t) => t.status === 'ended' && (t.outcome === 'done' || t.outcome === 'end'))
       : db.prepare("SELECT 1 FROM turns WHERE episode_id=? AND status='replied'").get(id) !== undefined;
-    if (tickets.length && tickets.every((t) => t.accepted_at)) { close.run('accepted', at, id); continue; }
-    if (!delivered && tickets.some((t) => t.outcome === 'cancelled') && tickets.every((t) => t.status === 'ended')) { close.run('abandoned', at, id); continue; }
+    // 还在等主人回话就没办完：收了这件事，那个问题会跟着消失。
+    const asking = db.prepare("SELECT 1 FROM waits WHERE episode_id=? AND status='open'").get(id) !== undefined;
+    if (!asking && tickets.length && tickets.every((t) => t.accepted_at)) { close.run('accepted', at, id); continue; }
+    if (!asking && !delivered && tickets.some((t) => t.outcome === 'cancelled') && tickets.every((t) => t.status === 'ended')) { close.run('abandoned', at, id); continue; }
     // 各处时间的写法不一样（来话带时区偏移，别的是 UTC），解析成毫秒再比。
     const stamps = db.prepare(`SELECT ? AS x UNION ALL SELECT MAX(at) FROM attention_events WHERE episode_id=?
       UNION ALL SELECT MAX(COALESCE(ended_at,started_at)) FROM turns WHERE episode_id=?
@@ -149,9 +145,7 @@ export function sweepEpisodes(ledger: Ledger, now: Date): void {
     const last = Math.max(...stamps.flatMap((r) => (r.x ? [Date.parse(r.x)] : [])));
     if (now.getTime() - last < IDLE_CLOSE_MS) continue;
     // 有票没走完或还在等主人回话，这件事就没办成，别的票交了结果也不能当沉默接受。
-    const unfinished = tickets.some((t) => t.status !== 'ended')
-      || db.prepare("SELECT 1 FROM waits WHERE episode_id=? AND status='open'").get(id) !== undefined;
-    if (!delivered || unfinished) { close.run('timeout', at, id); continue; }
+    if (!delivered || asking || tickets.some((t) => t.status !== 'ended')) { close.run('timeout', at, id); continue; }
     silentClose(ledger, id, tickets.length > 0, at);
   }
   sweepWaits(ledger, now);

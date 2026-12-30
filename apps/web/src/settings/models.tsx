@@ -23,7 +23,7 @@ export function ModelPage({ ctx, page, nav }: { ctx: SettingsContext; page: stri
   if (page === 'consolidate') return <ConsolidatePage {...props} />;
   if (page === 'notice') return <NoticePage {...props} />;
   if (page === 'add') return <AddProviderPage {...props} onOpen={nav.push} onLand={nav.land} />;
-  if (page === 'new' || page.startsWith('new:')) return <ModelForm {...props} id={null} preset={page.slice('new:'.length)} onSaved={() => nav.land(null)} />;
+  if (page === 'new' || page.startsWith('new:')) return <ModelForm {...props} id={null} preset={page.slice('new:'.length)} from="添加提供方" onSaved={() => nav.land(null)} />;
   const view = data.brains.find(b => b.id === page);
   if (view?.custom) return <ModelForm {...props} id={page} onSaved={nav.back} />;
   return view && data.order.includes(view.id) ? <BrainPage brain={ctx.brain} view={view} onBack={nav.back} /> : null;

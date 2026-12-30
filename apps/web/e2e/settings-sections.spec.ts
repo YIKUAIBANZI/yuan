@@ -1,10 +1,10 @@
-// 设置大卡的八个分区：每个分区改过的东西，刷新后还在。
+// 设置大卡的各个分区：每个分区改过的东西，刷新后还在。
 import { fileURLToPath } from 'node:url';
 import { join } from 'node:path';
 import type { Page } from '@playwright/test';
 import { test, expect } from './fixture.ts';
 import type { Yuan } from './fixture.ts';
-import { closeSettings, openSettings, sectionOf } from './shared.ts';
+import { closeSettings, dropHere, openSettings, sectionOf } from './shared.ts';
 
 const must = <T>(v: T | null | undefined): T => { if (v == null) throw new Error('页面上没找到'); return v; };
 const NOTES = fileURLToPath(new URL('../../core/test/fakes/fake-notes-mcp.ts', import.meta.url));
@@ -55,13 +55,13 @@ test.describe('用量', () => {
   });
 });
 
-test('运行：开机时自动启动和不休眠，刷新后还在', async ({ page, yuan }) => {
+test('通用页「本机」组：开机时自动启动和两个防休眠，刷新后还在', async ({ page, yuan }) => {
   await yuan.open(page);
-  await openSettings(page, 'runtime');
-  await expect(sectionOf(page, 'runtime').locator('.health-row')).toContainText('运行中');
-  const autostart = () => sectionOf(page, 'runtime').locator('#mac-autostart');
-  const awake = () => sectionOf(page, 'runtime').locator('#mac-awake');
-  const plugged = () => sectionOf(page, 'runtime').locator('#mac-awake-plugged');
+  await openSettings(page, 'general');
+  const local = () => sectionOf(page, 'general').getByRole('region', { name: '本机', exact: true });
+  const autostart = () => local().locator('#mac-autostart');
+  const awake = () => local().locator('#mac-awake');
+  const plugged = () => local().locator('#mac-awake-plugged');
   await autostart().click();
   await awake().click();
   await plugged().click();
@@ -70,7 +70,7 @@ test('运行：开机时自动启动和不休眠，刷新后还在', async ({ pa
   await expect(plugged()).toHaveAttribute('aria-checked', 'true');
   expect(yuan.mac.state.autostart).toBe(true);
   expect(yuan.mac.state.plugged).toBe(true);
-  await reopen(page, yuan, 'runtime');
+  await reopen(page, yuan, 'general');
   await expect(autostart()).toHaveAttribute('aria-checked', 'true');
   await expect(awake()).toHaveAttribute('aria-checked', 'true');
   await expect(plugged()).toHaveAttribute('aria-checked', 'true');
@@ -79,56 +79,32 @@ test('运行：开机时自动启动和不休眠，刷新后还在', async ({ pa
   expect(yuan.mac.state.autostart).toBe(false);
 });
 
-test.describe('连接器', () => {
-  const server = (page: Page, name: string) => sectionOf(page, 'connectors').locator(`li.mcp[data-server="${name}"]`);
-  async function paste(page: Page, servers: Record<string, unknown>) {
-    const box = sectionOf(page, 'connectors').getByLabel('添加连接器');
-    await box.fill(JSON.stringify({ mcpServers: servers }));
-    await box.press('Enter');
-  }
+test('自己加的连接器：停用的那台刷新后还停着，断开的那台刷新后不回来', async ({ page, yuan }) => {
+  await yuan.open(page);
+  await openSettings(page, 'connectors');
+  const section = sectionOf(page, 'connectors');
+  const row = (name: string) => section.locator(`li[data-server="${name}"]`);
+  const pushed = page.locator('#settings .settings-pushed');
+  await section.getByRole('button', { name: '自定义', exact: true }).click();
+  const box = pushed.getByRole('textbox', { name: '链接、命令或配置' });
+  await box.fill(JSON.stringify({ mcpServers: { notes: stdio(NOTES, { FAKE_NOTES_LOG: join(yuan.data, 'calls.log') }), echo: stdio(ECHO) } }));
+  await box.press('Enter');
+  await expect(row('notes')).toHaveAttribute('data-state', 'on', { timeout: 20000 });
+  await expect(row('echo')).toHaveAttribute('data-state', 'on', { timeout: 20000 });
 
-  test('两个服务一开一关，开关刷新后还在', async ({ page, yuan }) => {
-    await yuan.open(page);
-    await openSettings(page, 'connectors');
-    await paste(page, { notes: stdio(NOTES, { FAKE_NOTES_LOG: join(yuan.data, 'calls.log') }), echo: stdio(ECHO) });
-    await expect(server(page, 'notes')).toHaveAttribute('data-state', 'on', { timeout: 20000 });
-    await expect(server(page, 'echo')).toHaveAttribute('data-state', 'on', { timeout: 20000 });
-    await server(page, 'echo').getByRole('switch', { name: '断开 echo' }).click();
-    await expect(server(page, 'echo')).toHaveAttribute('data-state', 'off');
-    await reopen(page, yuan, 'connectors');
-    await expect(server(page, 'notes')).toHaveAttribute('data-state', 'on', { timeout: 20000 });
-    await expect(server(page, 'echo')).toHaveAttribute('data-state', 'off');
-  });
+  await row('echo').locator('.entry-open').click();
+  await pushed.getByRole('switch', { name: '启用 echo' }).click();
+  await expect(pushed.getByRole('switch', { name: '启用 echo' })).toHaveAttribute('aria-checked', 'false');
+  await reopen(page, yuan, 'connectors');
+  await expect(row('echo')).toHaveAttribute('data-state', 'off');
+  await expect(row('notes')).toHaveAttribute('data-state', 'on', { timeout: 20000 });
 
-  test('把一个工具改成「先问我」，刷新后还在', async ({ page, yuan }) => {
-    await yuan.open(page);
-    await openSettings(page, 'connectors');
-    await paste(page, { notes: stdio(NOTES, { FAKE_NOTES_LOG: join(yuan.data, 'calls.log') }) });
-    await expect(server(page, 'notes')).toHaveAttribute('data-state', 'on', { timeout: 20000 });
-    await server(page, 'notes').locator('button.mcp-main').click();
-    const direct = server(page, 'notes').locator('section.chip-col[data-col=direct]');
-    const ask = server(page, 'notes').locator('section.chip-col[data-col=ask]');
-    await expect(ask.locator('li.chip[data-tool=send_message]')).toBeVisible();
-    await expect(direct.locator('li.chip[data-tool=create_note]')).toBeVisible();
-    await direct.locator('li.chip[data-tool=create_note]').click();
-    await expect(ask.locator('li.chip[data-tool=create_note]')).toBeVisible();
-    await reopen(page, yuan, 'connectors');
-    await server(page, 'notes').locator('button.mcp-main').click();
-    await expect(server(page, 'notes').locator('section.chip-col[data-col=ask] li.chip[data-tool=create_note]')).toBeVisible();
-  });
-
-  test('粘一段 JSON 加一个，再删掉', async ({ page, yuan }) => {
-    await yuan.open(page);
-    await openSettings(page, 'connectors');
-    await paste(page, { echo: stdio(ECHO) });
-    await expect(server(page, 'echo')).toHaveAttribute('data-state', 'on', { timeout: 20000 });
-    await server(page, 'echo').locator('button.mcp-main').click();
-    await server(page, 'echo').getByRole('button', { name: '移除', exact: true }).click();
-    await server(page, 'echo').getByRole('group', { name: '确认移除' }).getByRole('button', { name: '移除', exact: true }).click();
-    await expect(server(page, 'echo')).toHaveCount(0);
-    await reopen(page, yuan, 'connectors');
-    await expect(server(page, 'echo')).toHaveCount(0);
-  });
+  await row('notes').locator('.entry-open').click();
+  await dropHere(pushed);
+  await expect(row('notes')).toHaveCount(0);
+  await reopen(page, yuan, 'connectors');
+  await expect(row('echo')).toHaveCount(1);
+  await expect(row('notes')).toHaveCount(0);
 });
 
 test('技能：点一条在用的，看到它的正文', async ({ page, yuan }) => {
@@ -157,6 +133,9 @@ test.describe('权限', () => {
     await yuan.open(page);
     await openSettings(page, 'access');
     const access = sectionOf(page, 'access');
+    // 安全底线平时收成一行，点开看。
+    const showFloor = () => access.getByRole('button', { name: /^安全底线/ }).click();
+    await showFloor();
     await expect(access.locator('li.rule[data-floor]')).toHaveCount(3);
     await expect(access.locator('li.rule[data-floor]').getByRole('button')).toHaveCount(0);
     await expect(access.locator('li.rule[data-floor] input')).toHaveCount(0);
@@ -173,6 +152,7 @@ test.describe('权限', () => {
     await expect(access.locator('li.rule[data-rule]')).toHaveCount(0);
     await reopen(page, yuan, 'access');
     await expect(access.locator('li.rule[data-rule]')).toHaveCount(0);
+    await showFloor();
     await expect(access.locator('li.rule[data-floor]')).toHaveCount(3);
   });
 });
@@ -200,7 +180,7 @@ test.describe('渠道', () => {
     await page.keyboard.press('Alt+ArrowUp');
     await expect.poll(names).toEqual([before[1], before[0]]);
     await reopen(page, yuan, 'channels');
-    expect(await names()).toEqual([before[1], before[0]]);
+    await expect.poll(names).toEqual([before[1], before[0]]);
     // 鼠标拖回去。
     const a = must(await rows().nth(0).boundingBox());
     const b = must(await rows().nth(1).boundingBox());
@@ -231,12 +211,12 @@ test.describe('通用', () => {
   test('主题：切到夜间，刷新后还是夜间', async ({ page, yuan }) => {
     await yuan.open(page);
     await openSettings(page, 'general');
-    const theme = () => sectionOf(page, 'general').getByRole('group', { name: '主题模式' });
-    await theme().getByRole('button', { name: '夜间', exact: true }).click();
-    await expect(theme().getByRole('button', { name: '夜间', exact: true })).toHaveAttribute('aria-pressed', 'true');
+    const night = () => sectionOf(page, 'general').getByRole('radiogroup', { name: '外观' }).getByRole('radio', { name: '夜间', exact: true });
+    await night().click();
+    await expect(night()).toHaveAttribute('aria-checked', 'true');
     await expect(page.locator('html')).toHaveAttribute('data-theme', 'dark');
     await reopen(page, yuan, 'general');
-    await expect(theme().getByRole('button', { name: '夜间', exact: true })).toHaveAttribute('aria-pressed', 'true');
+    await expect(night()).toHaveAttribute('aria-checked', 'true');
   });
 
   test('设备列表里有「这台」，且收不回自己', async ({ page, yuan }) => {
@@ -246,4 +226,14 @@ test.describe('通用', () => {
     await expect(me).toHaveCount(1);
     await expect(me.getByRole('button', { name: /撤销/ })).toHaveCount(0);
   });
+});
+
+test('通用页「本机」「版本」「称呼」读不出来时写「读取失败」', async ({ page, yuan }) => {
+  await page.route(/\/api\/settings\/(mac|update|owner)$/, route => route.fulfill({ status: 500, json: { error: '坏了' } }));
+  await yuan.open(page);
+  await openSettings(page, 'general');
+  const general = sectionOf(page, 'general');
+  await expect(general.getByRole('region', { name: '本机', exact: true }).locator('..').getByRole('alert')).toHaveText('读取失败');
+  await expect(general.getByRole('region', { name: '版本', exact: true })).toContainText('读取失败');
+  await expect(general.getByRole('textbox', { name: '你的称呼' })).toHaveAttribute('placeholder', '读取失败');
 });

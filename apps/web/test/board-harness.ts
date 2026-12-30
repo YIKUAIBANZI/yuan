@@ -32,14 +32,14 @@ export class FakeSource {
 }
 export const source = () => { const current = FakeSource.instances.at(-1); if (!current) throw new Error('缺少 EventSource'); return current; };
 
-const element = () => ({ addEventListener: () => {}, removeEventListener: () => {}, firstElementChild: null, querySelector: () => null, querySelectorAll: () => [], contains: () => false, focus: () => {}, scrollTo: () => {}, scrollTop: 0, scrollHeight: 0, clientHeight: 0, dataset: {} });
+const element = () => ({ addEventListener: () => {}, removeEventListener: () => {}, firstElementChild: null, querySelector: () => null, querySelectorAll: () => [], contains: () => false, focus: () => {}, showModal: () => {}, scrollTo: () => {}, scrollTop: 0, scrollHeight: 0, clientHeight: 0, dataset: {} });
 
 /** 看板自己碰到的那点浏览器对象。extra 并进 window（比如 Mac 壳的 webkit）。 */
 export function stubBoard(extra: Record<string, unknown> = {}) {
   const target = new EventTarget();
   FakeSource.instances = [];
   vi.stubGlobal('EventSource', FakeSource);
-  vi.stubGlobal('window', { addEventListener: target.addEventListener.bind(target), removeEventListener: target.removeEventListener.bind(target), ...extra });
+  vi.stubGlobal('window', { addEventListener: target.addEventListener.bind(target), removeEventListener: target.removeEventListener.bind(target), setInterval: () => 0, clearInterval: () => {}, ...extra });
   vi.stubGlobal('document', { title: '', visibilityState: 'visible', addEventListener: () => {}, removeEventListener: () => {}, getElementById: () => null, querySelector: () => null, documentElement: { dataset: {} } });
   vi.stubGlobal('getComputedStyle', () => ({ getPropertyValue: () => '0' }));
   vi.stubGlobal('IntersectionObserver', class { observe() {} unobserve() {} disconnect() {} });

@@ -1,7 +1,6 @@
 import { setTimeout as delay } from 'node:timers/promises';
 import { MAIN_CONV } from '@yuan/shared';
 import type { AssistantMessage } from '@yuan/shared';
-import { ApiBrain } from '../brain/api.ts';
 import { providerSpec } from '../brain/api-models.ts';
 import { isCli, SWITCH_NOW } from '../brain/chain.ts';
 import type { Link } from '../brain/chain.ts';
@@ -57,6 +56,8 @@ export async function generate(deps: ToolDeps, turn: Turn): Promise<Result> {
   // 停、或 core 关闭都会打断重试前的等待。
   const signal = AbortSignal.any([state.stopping.signal, turn.abort.signal]);
   if (state.options.toolsReady && !signal.aborted) await Promise.race([state.options.toolsReady(), new Promise<void>((resolve) => signal.addEventListener('abort', () => resolve(), { once: true }))]);
+  // 只有走 API 的几家用它；光靠本机 agent 的不加载。
+  const apiBrain = async () => (await import('../brain/api.ts')).ApiBrain;
   const deepseek: Link[] = [];
   let missing: string | undefined;
   // 这个月花到上限了：走 API 的几家这一轮都不在场，订阅的照走。
@@ -67,7 +68,7 @@ export async function generate(deps: ToolDeps, turn: Turn): Promise<Result> {
     if (!provider) continue;
     const apiKey = await resolveKey(provider, { env, runSecurity });
     if (!apiKey) { missing ??= NO_KEY; break; }
-    deepseek.push({ brain: new ApiBrain({ id: 'deepseek', spec: providerSpec(selected, provider), apiKey, dataDir: state.options.dataDir }), model: selected.model, provider: selected.provider,
+    deepseek.push({ brain: new (await apiBrain())({ id: 'deepseek', spec: providerSpec(selected, provider), apiKey, dataDir: state.options.dataDir }), model: selected.model, provider: selected.provider,
       ...(selected.thinking !== undefined && { effort: selected.thinking }) });
   }
   if (!config.models.router) missing = NO_MODEL;
@@ -76,7 +77,7 @@ export async function generate(deps: ToolDeps, turn: Turn): Promise<Result> {
   // 主人加的模型：日志和 model_calls 里 provider 记它的 id，model 记模型 ID。没存密钥的这一轮不算在场。
   for (const m of full === null ? state.models.list() : []) {
     const apiKey = await state.models.keys.get(m.id);
-    if (apiKey) api.set(m.id, [{ brain: new ApiBrain({ id: m.id, spec: specOf(m), apiKey, dataDir: state.options.dataDir }), model: m.model, provider: m.id }]);
+    if (apiKey) api.set(m.id, [{ brain: new (await apiBrain())({ id: m.id, spec: specOf(m), apiKey, dataDir: state.options.dataDir }), model: m.model, provider: m.id }]);
   }
   const { preferred, links, own } = await state.chain.links(api, turn.bot?.brain);
   if (!links.length && full !== null && state.chain.ready().some((id) => !isCli(id))) return { kind: 'failed', waitForBrain: true, text: monthFullText(full) };

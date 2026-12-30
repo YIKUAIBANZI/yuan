@@ -60,7 +60,7 @@ function setup() {
   const brief = (id: string) => {
     const t = present(new Tickets(f.ledger).get(id));
     const raw = (f.ledger.db.prepare('SELECT brief FROM tickets WHERE id=?').get(id) as { brief: string | null }).brief;
-    return renderBrief({ goal: t.goal, mandate: t.mandate, pack: raw ? JSON.parse(raw) as BriefPack : null, cwd: '/w', branch: null });
+    return renderBrief({ goal: t.goal, mandate: t.mandate, acceptance: null, pack: raw ? JSON.parse(raw) as BriefPack : null, cwd: '/w', branch: null });
   };
   return { ...f, wait, root, repo, dispatch, mandateRepo, finish, lane, tick, noted, calls, notes, brief };
 }

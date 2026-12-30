@@ -152,7 +152,7 @@ export function findModel(participant: ParticipantItem, token: string): Particip
 
 /**
  * 光标处的 Trigger Character 与上下文槽位检测：
- * - `/` 只在行首触发，且 token 内出现第二个 `/`（如 `/Users/a`）立刻退出，不误伤路径；
+ * - `/` 命令只认整段话的开头，和 parseCommandInput 一致；别处的 `/` 只补技能。token 内出现第二个 `/`（如 `/Users/a`）立刻退出，不误伤路径；
  * - `@` 只在行首或空白后触发，不误伤邮箱 `a@b.com`；
  * - 依次识别 `/cmd` → `/cmd <arg>`、`@target` → `@target <model>` → `@target <model> <effort>`。
  */
@@ -163,8 +163,8 @@ export function detectTrigger(text: string, cursor: number, catalog: CommandsRes
   const lineStart = before.lastIndexOf('\n') + 1;
   const line = before.slice(lineStart);
 
-  // 1) 行首 `/` 触发（允许前导空格）。
-  const slashMatch = /^(\s*)\/(.*)$/.exec(line);
+  // 1) 开头的 `/` 触发（允许前导空格和空行）。
+  const slashMatch = text.slice(0, lineStart).trim() === '' ? /^(\s*)\/(.*)$/.exec(line) : null;
   if (slashMatch) {
     const lead = (slashMatch[1] ?? '').length;
     const rest = slashMatch[2] ?? '';
@@ -187,6 +187,8 @@ export function detectTrigger(text: string, cursor: number, catalog: CommandsRes
     }
   }
 
+  // 动作命令后面整段都是它的参数，补出来的技能和指派不会生效。
+  if (leadingAction(text, catalog)) return null;
   const inlineSlash = /(?:^|[^A-Za-z0-9._:/-])\/([^\s/]*)$/.exec(line);
   const slashStart = inlineSlash ? line.length - (inlineSlash[1] ?? '').length - 1 : -1;
 
@@ -267,18 +269,21 @@ function inCode(text: string): boolean {
   return fence || inline;
 }
 
+function leadingAction(text: string, catalog: CommandsResponse): { name: string; offset: number } | null {
+  const head = /^(\s*)\/([^\s/]+)/.exec(text);
+  const cmd = head && catalog.commands.find((c) => c.kind === 'action' && c.name.toLowerCase() === head[2]?.toLowerCase());
+  return cmd ? { name: cmd.name, offset: (head[1] ?? '').length } : null;
+}
+
 export function parseCommandInput(text: string, catalog: CommandsResponse): ParseResult {
   const directives: ParsedDirective[] = [];
-  const action = /^(\s*)\/([^\s/]+)/.exec(text);
+  const action = leadingAction(text, catalog);
   if (action) {
-    const cmd = catalog.commands.find((c) => c.kind === 'action' && c.name.toLowerCase() === action[2]?.toLowerCase());
-    if (cmd) {
-      const offset = (action[1] ?? '').length;
-      const length = 1 + cmd.name.length;
-      const args = text.slice(offset + length).trim();
-      const entity: Extract<MessageEntity, { type: 'command' }> = { type: 'command', offset, length, name: cmd.name, ...(args && { args }) };
-      return { directives: [{ kind: 'action', name: cmd.name, args, entity }], body: '' };
-    }
+    const { name, offset } = action;
+    const length = 1 + name.length;
+    const args = text.slice(offset + length).trim();
+    const entity: Extract<MessageEntity, { type: 'command' }> = { type: 'command', offset, length, name, ...(args && { args }) };
+    return { directives: [{ kind: 'action', name, args, entity }], body: '' };
   }
   const seen = new Set<string>();
   const participants = catalog.participants.flatMap((p) => [p.id, p.label].map((name) => ({ p, name })))

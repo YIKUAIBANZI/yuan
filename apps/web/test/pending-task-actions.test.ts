@@ -6,6 +6,7 @@ import { TasksPane } from '../src/tasks-pane.tsx';
 import { TaskStrip } from '../src/task-thread.tsx';
 import { awaitingDone, groupTasks, statusOf } from '../src/ui-state.ts';
 import { fakeOps } from './fake-ops.ts';
+import { waitingFor } from './pane-waiting.ts';
 
 const task = (over: Partial<TaskView> = {}): TaskView => ({ id: 't', rev: 1, report_mode: 'phase', assignment_ids: ['a'], title: '接手 MCP/Gmail 修复', worker: 'fake', branch: null, baseline: null,
   status: 'completed', ticket_status: 'waiting_user', waiting_on: 'blocked', outcome: null, accepted_at: null, branch_discarded_at: null, steers: [], delegations: [], events: [],
@@ -24,9 +25,9 @@ const cases: [string, TaskView, InboxItem[], string, boolean][] = [
   ['元在代答', task({ waiting_on: 'delegating' }), [], '工人提了问题，元正在处理', false],
   ['问题卡缺失', task({ waiting_on: 'question' }), [], '待回答', false],
   ['运行中有告警', task({ ticket_status: 'running', status: 'running', waiting_on: undefined }), [alert()], '有提醒，待处理', false],
-  ['凭据受阻', task(), [alert({ body: { type: 'credentials' } })], '需要你授权凭据', false],
   ['仓库漂移', task(), [alert({ body: [{ name: 'HEAD' }] })], '仓库有额外变化，待处理', false],
   ['清单停止', task(), [alert({ body: { type: 'plan_stopped' } })], '清单已停止，待处理', false],
+  ['清单审核没结论', task(), [alert({ body: { type: 'plan_unjudged', title: '第一步', note: '审核被你停止' } })], '审核未得出结论，待处理', false],
   ['预算暂停', task(), [alert({ body: { type: 'watchdog', title: '任务超过预算' } })], '任务超过预算，待处理', false],
   ['批准后执行失败', task(), [alert({ body: { type: 'approval_exec_failed', title: '你批准的推送没执行成功' } })], '你批准的推送没执行成功，待处理', false],
   ['收尾失败', task(), [alert({ body: { type: 'worker_finish_failed', title: '工人收尾出错' } })], '工人收尾出错，待处理', false],
@@ -37,8 +38,8 @@ const cases: [string, TaskView, InboxItem[], string, boolean][] = [
 
 it.each(cases)('%s：列表和详情说清原因，只有核实卡能标记完成', (_name, t, items, reason, accept) => {
   expect(statusOf(t, items).text).toBe(reason);
-  const props: Parameters<typeof TasksPane>[0] = { tab: 'today', grouped: groupTasks([t], items), plans: [], down: [], eventsOf: () => [], fresh: () => false, incomplete: false,
-    onTask: vi.fn(), onPlan: vi.fn(), onItem: vi.fn(), onChannel: vi.fn(), skills: 0, onSkills: vi.fn(), taskConvs: [], onConv: vi.fn(), onConvDone: vi.fn(), onAnswer: vi.fn(), onWait: vi.fn(), onDone: vi.fn(), ops: fakeOps(), onStopPlan: vi.fn(), suggestions: [], onTake: vi.fn(), onDrop: vi.fn() };
+  const props: Parameters<typeof TasksPane>[0] = { tab: 'today', grouped: groupTasks([t], items), waiting: waitingFor(groupTasks([t], items)), plans: [], eventsOf: () => [], fresh: () => false, incomplete: false,
+    onTask: vi.fn(), onPlan: vi.fn(), onItem: vi.fn(), onChannel: vi.fn(), onSkills: vi.fn(), taskConvs: [], onConv: vi.fn(), onConvDone: vi.fn(), onAnswer: vi.fn(), onWait: vi.fn(), onDone: vi.fn(), ops: fakeOps(), onStopPlan: vi.fn(), suggestions: [], onTake: vi.fn(), onDrop: vi.fn() };
   const list = renderToStaticMarkup(createElement(TasksPane, props));
   const detail = renderToStaticMarkup(createElement(TaskStrip, { task: t, items, events: [], read: vi.fn(), changed: vi.fn(), ops: fakeOps() }));
   const head = detail.slice(0, detail.indexOf('</header>'));
@@ -68,8 +69,8 @@ it.each([
   ['提问', [alert({ kind: 'question' })], false],
 ] as const)('正常结束的 blocked（%s）：服务器确认可验收时，列表和详情给标记完成入口', (_name, inbox, accept) => {
   const t = { ...task(), can_accept: true };
-  const list = renderToStaticMarkup(createElement(TasksPane, { tab: 'today', grouped: groupTasks([t], inbox), plans: [], down: [], eventsOf: () => [], fresh: () => false, incomplete: false,
-    onTask: vi.fn(), onPlan: vi.fn(), onItem: vi.fn(), onChannel: vi.fn(), skills: 0, onSkills: vi.fn(), taskConvs: [], onConv: vi.fn(), onConvDone: vi.fn(), onAnswer: vi.fn(), onWait: vi.fn(), onDone: vi.fn(), ops: fakeOps(), onStopPlan: vi.fn(), suggestions: [], onTake: vi.fn(), onDrop: vi.fn() }));
+  const list = renderToStaticMarkup(createElement(TasksPane, { tab: 'today', grouped: groupTasks([t], inbox), waiting: waitingFor(groupTasks([t], inbox)), plans: [], eventsOf: () => [], fresh: () => false, incomplete: false,
+    onTask: vi.fn(), onPlan: vi.fn(), onItem: vi.fn(), onChannel: vi.fn(), onSkills: vi.fn(), taskConvs: [], onConv: vi.fn(), onConvDone: vi.fn(), onAnswer: vi.fn(), onWait: vi.fn(), onDone: vi.fn(), ops: fakeOps(), onStopPlan: vi.fn(), suggestions: [], onTake: vi.fn(), onDrop: vi.fn() }));
   const detail = renderToStaticMarkup(createElement(TaskStrip, { task: t, items: [...inbox], events: [], read: vi.fn(), changed: vi.fn(), ops: fakeOps() }));
   expect(list.includes('class="row-mark row-check" aria-label="标记为已完成"')).toBe(accept);
   expect(/<button[^>]*aria-label="标记为已完成"/.test(detail.slice(0, detail.indexOf('</header>')))).toBe(accept);

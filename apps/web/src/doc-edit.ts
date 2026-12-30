@@ -23,6 +23,8 @@ export type Mark = { kind: 'strong' | 'em' | 'del' | 'code' | 'link'; open: Span
 
 const HEADING = /^ {0,3}(#{1,6})\s+/;
 const ITEM = /^(\s*)([-*+]|\d{1,9}[.)])\s+/;
+// 记忆里的编号保存时换成「- 」，所以只认两位以内的；更长的是主人写的数，比如年份。
+const MEMORY_ITEM = /^(\s*)([-*+]|\d{1,2}[.)])\s+/;
 const QUOTE = /^ {0,3}>\s?/;
 const FENCE = /^ {0,3}(?:```|~~~)/;
 const RULE = /^ {0,3}([-*_])(?:\s*\1){2,}\s*$/;
@@ -35,7 +37,7 @@ function shapeOf(text: string, mode: DocMode): Shape {
   if (RULE.test(text)) return { ...base, kind: 'rule' };
   const heading = HEADING.exec(text);
   if (heading) return { ...base, kind: 'h', level: (heading[1] as string).length, lead: heading[0].length };
-  const item = ITEM.exec(text);
+  const item = (mode === 'memory' ? MEMORY_ITEM : ITEM).exec(text);
   if (item) {
     const marker = item[2] as string;
     const li: Shape = { ...base, kind: 'li', ordered: /\d/.test(marker), marker, depth: Math.floor((item[1] as string).length / 2), lead: item[0].length };
@@ -361,7 +363,7 @@ export function splitHead(text: string, mode: DocMode): [head: string, body: str
   return [head, text.slice(head.length)];
 }
 
-/** 记忆写完收拾一遍：空条目、空标题、丢了正文的编号去掉；直接写的一行也算一条，不然元认不出来。原来就在文件里的行不动。 */
+/** 记忆写完收拾一遍：空条目、空标题、丢了正文的编号去掉；直接写的一行也算一条。元只认顶格的「- 」「- [状态] 」「## 」，别的写法换成这几种。原来就在文件里的行不动。 */
 export function tidy(doc: Text, before: string): ChangeSpec[] {
   const old = new Set(before.split('\n'));
   return shapes(doc, 'memory').flatMap((s, i): ChangeSpec[] => {
@@ -369,6 +371,11 @@ export function tidy(doc: Text, before: string): ChangeSpec[] {
     if (old.has(line.text)) return [];
     const orphan = s.kind === 'p' && /^\s*<!--\s*m:/.test(line.text);
     if (orphan || ((s.kind === 'li' || s.kind === 'h') && body(line, s).trim() === '') || /^\s*(?:[-*+]|#{1,6})\s*$/.test(line.text)) return [{ from: line.from, to: Math.min(line.to + 1, doc.length) }];
-    return s.kind === 'p' || s.kind === 'quote' ? [{ from: line.from, to: line.from + s.lead, insert: '- ' }] : [];
+    if (s.kind === 'rule' || s.kind === 'blank') return [];
+    const text = s.kind === 'p' || s.kind === 'quote' ? `- ${line.text.slice(s.lead).trimStart()}` : line.text;
+    const as = shapeOf(text, 'memory');
+    const lead = as.kind === 'h' ? '## ' : as.status ? `- [${as.status}] ` : '- ';
+    const had = line.text.length - (text.length - as.lead);
+    return line.text.slice(0, had) === lead ? [] : [{ from: line.from, to: line.from + had, insert: lead }];
   });
 }

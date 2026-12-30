@@ -12,14 +12,21 @@ export function snapshotRefs(repo: string): RefsSnapshot {
   }
   return { refs, worktrees };
 }
+export type RefChange = { name: string; before: string | null; after: string | null };
 export type RefOwner = { branch: string | null; cwd: string | null };
-export function refsDrift(before: RefsSnapshot, after: RefsSnapshot, ownBranch: string, ownWorktree: string, others: RefOwner[] = []): { name: string; before: string | null; after: string | null }[] {
-  const changes: { name: string; before: string | null; after: string | null }[] = [];
-  const branches = new Set(others.filter(s => s.branch?.startsWith('yuan/')).map(s => `refs/heads/${s.branch}`));
-  const worktrees = new Set(others.map(s => s.cwd).filter(p => p !== null));
+/** 账本里别的票的分支和目录，它们自己会变。 */
+export function ofOthers(change: RefChange, others: RefOwner[]): boolean {
+  return others.some((s) => s.cwd === change.name || (s.branch?.startsWith('yuan/') && change.name === `refs/heads/${s.branch}`));
+}
+/** worktree 的 HEAD 只是跟着它检出的分支走时，留分支那一条就够了。 */
+export function withoutFollowers(changes: RefChange[]): RefChange[] {
+  const moved = new Set(changes.filter((c) => c.name.startsWith('refs/heads/')).map((c) => `${c.before} ${c.after}`));
+  return changes.filter((c) => c.name.startsWith('refs/') || !moved.has(`${c.before} ${c.after}`));
+}
+export function refsDrift(before: RefsSnapshot, after: RefsSnapshot, ownBranch: string, ownWorktree: string): RefChange[] {
+  const changes: RefChange[] = [];
   for (const kind of ['refs','worktrees'] as const) for (const name of [...new Set([...Object.keys(before[kind]),...Object.keys(after[kind])])].sort()) {
     if (name === (kind === 'refs' ? `refs/heads/${ownBranch}` : ownWorktree)) continue;
-    if (kind === 'refs' ? branches.has(name) : worktrees.has(name)) continue;
     const old = before[kind][name] ?? null; const next = after[kind][name] ?? null;
     if (old !== next) changes.push({ name, before: old, after: next });
   }

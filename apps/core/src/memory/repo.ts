@@ -20,7 +20,8 @@ export class MemoryRejected extends Error {
 
 const hash = (text: string) => createHash('sha256').update(text).digest('hex');
 function singleLine(value: string): void {
-  if (/[\r\n\0]|<!--|-->/.test(value)) throw new Error('记忆字段必须是单行，不能包含元数据注释');
+  // 只挡冒充行尾元数据的 <!-- m:；主人平时写的箭头和批注不影响解析。
+  if (/[\r\n\0]|<!--\s*m:/.test(value)) throw new Error('记忆字段必须是单行，不能包含元数据注释');
 }
 function sourceIds(ids: string[]): void {
   // 现有工人事件使用 worker:assignment:event；只排除注释中的分隔符。
@@ -88,12 +89,17 @@ export class MemoryRepo {
     this.git(['add', '-A']); this.git(['commit', '-m', 'initialize memory']);
   }
 
+  // 不走进 .git：git 会在后台收拾自己的文件夹，走到一半没了就整个报错，那次记忆写不进去。
+  private entries() {
+    return readdirSync(this.root, { withFileTypes: true }).filter(e => e.name !== '.git')
+      .flatMap(e => e.isDirectory() ? [e, ...readdirSync(join(this.root, e.name), { recursive: true, withFileTypes: true })] : [e]);
+  }
+
   // git add -A 会遍历整个目录，所以手改文件也不能通过软链带出界。
   private assertTree(): void {
     this.assertRoot();
-    for (const entry of readdirSync(this.root, { recursive: true, withFileTypes: true })) {
+    for (const entry of this.entries()) {
       const path = join(entry.parentPath, entry.name);
-      if (relative(this.root, path).split(sep)[0] === '.git') continue;
       if (entry.isSymbolicLink()) {
         const rel = relative(realpathSync(this.root), realpathSync(path));
         if (rel === '..' || rel.startsWith(`..${sep}`) || isAbsolute(rel) || rel.split(sep).some(part => part.startsWith('.'))) throw new Error('记忆软链越界');
@@ -138,7 +144,7 @@ export class MemoryRepo {
     this.git(['reflog', 'expire', '--expire=now', '--all']); this.git(['gc', '--prune=now']);
   }
 
-  forgetFilterHistory(terms: string[], eventIds: string[]): void {
+  forgetFilterHistory(terms: string[], eventIds: string[], itemIds: string[] = []): void {
     const temporary = mkdtempSync(join(tmpdir(), 'yuan-forget-'));
     const textFile = join(temporary, 'text'); const messageFile = join(temporary, 'message');
     // filter-repo 按 bytes 运行；全部转为十六进制正则，关键词里的 regex:/==>/反斜线都是普通文字。
@@ -146,8 +152,14 @@ export class MemoryRepo {
     const token = (id: string) => `(?<![A-Za-z0-9_-])${hex(id)}(?![A-Za-z0-9_:-])`;
     const sourceLines = eventIds.map(id => `regex:(?m)^[^\\n]*${token(id)}[^\\n]*$==>[已忘掉]`);
     const replacements = terms.map(term => `regex:${hex(term)}==>[已忘掉]`);
+    // 现在的文件里整行删的，历史里也整行删：留个空壳，撤那次整理时会和旁边的行撞上；留着删掉那条的旧版本，一撤又回来了。
+    const drop = (start: string, hits: string[]) => hits.map(hit => `regex:(?m)^${start}[^\\n]*${hit}[^\\n]*(?:\\n|\\Z)==>`);
+    // 墓碑也在这个仓库里，关键词碰巧撞上它的哈希时只擦字，不能把整条墓碑删了。
+    const gone = [...drop('- ', [...eventIds, ...itemIds.map(id => `m:${id}`)].map(token)), ...drop('(?!\\{"tombstone_id":)', terms.map(hex))];
+    // 上次跑过的标记放过一天，filter-repo 会停下来问要不要接着上次，这里没人答。
+    const ran = join(this.root, '.git', 'filter-repo', 'already_ran'); if (existsSync(ran)) unlinkSync(ran);
     try {
-      writeFileSync(textFile, [...sourceLines, ...replacements].join('\n') + '\n', { mode: 0o600, flag: 'wx' });
+      writeFileSync(textFile, [...gone, ...sourceLines, ...replacements].join('\n') + '\n', { mode: 0o600, flag: 'wx' });
       const sourceMessages = eventIds.map(id => `regex:(?s)\\A(?=.*src: ${hex(id)}(?![A-Za-z0-9_:-])).*\\Z==>[已忘掉]`);
       writeFileSync(messageFile, [...sourceMessages, ...sourceLines, ...replacements, ...eventIds.map(id => `regex:${token(id)}==>[已忘掉]`)].join('\n') + '\n', { mode: 0o600, flag: 'wx' });
       execFileSync('git', ['-c', 'core.hooksPath=/dev/null', '-c', 'commit.gpgsign=false', '-C', this.root,
@@ -162,8 +174,18 @@ export class MemoryRepo {
     }
   }
 
+  /** 最近一次改写历史时，旧提交号对应的新提交号；整个没了的是 null。 */
+  rewrittenCommits(): Map<string, string | null> {
+    const file = join(this.root, '.git', 'filter-repo', 'commit-map');
+    if (!existsSync(file)) return new Map();
+    return new Map(readFileSync(file, 'utf8').trim().split('\n').slice(1).map(line => {
+      const [old = '', now = ''] = line.split(' '); return [old, /^0+$/.test(now) ? null : now];
+    }));
+  }
+
   private validate(item: MemoryItem, by: MemoryEditMeta['by']): void {
-    singleLine(item.text); if (item.status && !isMemoryStatus(item.status)) throw new Error('记忆状态无效');
+    // 不查 item.text：新写的字在各操作里查过，剩下的是文件里本来就有的，主人写了什么都不能让整理一直失败。
+    if (item.status && !isMemoryStatus(item.status)) throw new Error('记忆状态无效');
     sourceIds(item.src);
     if (by !== 'yuan') return;
     if (!item.src.length) throw new MemoryRejected('src_missing');
@@ -307,7 +329,7 @@ export class MemoryRepo {
 
   files(): { file: string; text: string; hash: string }[] {
     this.ensure(); this.assertTree();
-    return readdirSync(this.root, { recursive: true, withFileTypes: true })
+    return this.entries()
       .filter(entry => entry.isFile() && entry.name.endsWith('.md') && !relative(this.root, join(entry.parentPath, entry.name)).split(sep).some(p => p.startsWith('.')))
       .map(entry => relative(this.root, join(entry.parentPath, entry.name)).split(sep).join('/')).sort()
       .map(file => ({ file, ...this.read(file) }));
@@ -372,7 +394,8 @@ export class MemoryRepo {
    * 提交信息不带 Seq-Range，consolidationCommits 不会把它当成一次整理，进度也就不回退。 */
   revertConsolidation(commit: string): { commit: string } {
     this.ensure(); this.commitHumanEdits();
-    if (!this.consolidationCommits().some(c => c.commit === commit)) throw new Error('不是一次整理的提交');
+    // 提交不在了要照实报，不能混进下面的「之后又改过」。
+    this.git(['cat-file', '-e', `${commit}^{commit}`]);
     try { this.git(['revert', '--no-commit', commit]); }
     catch { this.git(['reset', '--hard', 'HEAD']); throw new MemoryConflict(); }
     this.git(['commit', '--allow-empty', '-m', `revert consolidation ${commit.slice(0, 12)}\n\nReverts: ${commit}`]);

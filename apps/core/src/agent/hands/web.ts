@@ -63,7 +63,7 @@ export function webTools(env: WebEnv): YuanTool[] {
         try {
           return await searchWeb(q, deps, signalOf(signal));
         } catch (e) {
-          if (e instanceof NoSearchKey) throw new Error('没配搜索 key。让主人打开设置 → 连接器 → 可用，在「搜索」里填 Brave 或 Tavily 的 key，填完马上能搜', { cause: e });
+          if (e instanceof NoSearchKey) throw new Error('没配搜索 key。让主人打开设置 → 连接器，搜 Brave 或 Tavily，填上 key，填完马上能搜', { cause: e });
           throw e;
         }
       });

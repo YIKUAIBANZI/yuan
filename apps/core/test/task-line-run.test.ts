@@ -7,6 +7,7 @@ import type { Effect, Via, WorkerResult, WorkerStart } from '@yuan/shared';
 import { Ledger } from '../src/ledger/db.ts';
 import { Tickets } from '../src/ledger/tickets.ts';
 import { WorkerRunner } from '../src/workers/runner.ts';
+import { checkDelivery } from '../src/verify/delivery.ts';
 import { MemoryWriter } from '../src/memory/writer.ts';
 import { taskTools } from '../src/agent/tools/tasks.ts';
 import { initDataDir } from '../src/init.ts';
@@ -26,13 +27,16 @@ afterEach(async () => { for (const fn of cleanup.splice(0).reverse()) await fn()
 const sandbox = (input: WorkerStart) => input.sandbox as ReturnType<typeof buildPlainSandboxConfig>;
 type Facts = { outcome: string | null; task_dir?: string; artifacts?: { path: string; name: string; size: number }[]; worker_said?: string | null; branch?: unknown; git_log?: unknown };
 
+// 查成品照真的跑，网页和链接换成替身：单测不起 Chrome、不连网。
+const offline: typeof checkDelivery = (input) => checkDelivery({ ...input, openPages: async (_dir, rels) => rels.map(() => ({ missing: [], backend: false, offsite: false, error: null, blank: false })), fetch: async () => new Response(null) });
+
 async function fixture(opts: { worker?: 'claude-code' | 'codex'; via?: Via } = {}) {
   const d = realpathSync(mkdtempSync(join(tmpdir(), 'yuan-plain-run-'))); initDataDir(d);
   const ledger = new Ledger(d); const tickets = new Tickets(ledger);
   const writer = new MemoryWriter({ dataDir: d, deviceId: 'mac', timezone: 'Asia/Shanghai' });
   const workers = testWorkers({ 'claude-code': { adapter: 'claude-agent-acp', executable: process.execPath }, codex: { adapter: 'codex-acp', executable: 'bundled' } }, { sandbox: true });
   const inputs: WorkerStart[] = []; const results: ((r: WorkerResult) => void)[] = [];
-  const runner = new WorkerRunner({ ledger, dataDir: d, workers, env: { PATH: process.env.PATH, HOME: d }, emit: () => {}, wakeEffects: () => {}, wakeRouter: () => {}, cancelGraceMs: 10, adapter: { start: async (input) => {
+  const runner = new WorkerRunner({ ledger, dataDir: d, workers, env: { PATH: process.env.PATH, HOME: d }, emit: () => {}, wakeEffects: () => {}, wakeRouter: () => {}, cancelGraceMs: 10, checkDelivery: offline, adapter: { start: async (input) => {
     inputs.push(input); input.onSpawn(0, 'fake'); input.onSession('fake-session'); input.onEvent('init_verified', {});
     return { pid: 0, command: 'fake', result: new Promise<WorkerResult>((resolve) => { results.push(resolve); }), cancel: async () => {}, kill: async () => {} };
   } } });
@@ -211,7 +215,15 @@ it('工人交活标关键成品：完整产物进任务，主聊天与渠道只�
     expect(input.prompt).toContain('YUAN_DELIVERABLES:');
     mkdirSync(join(f.taskDir, 'source')); mkdirSync(join(f.taskDir, 'assets')); mkdirSync(join(f.taskDir, 'docs'));
     for (const name of ['调研.md', 'docs/说明.md', '成品.html', 'source/README.md', 'source/main.ts', 'assets/logo.png', 'run.log']) writeFileSync(join(f.taskDir, name), 'x');
-    await f.end('做完了。' + (marked ? '\nYUAN_DELIVERABLES: ["成品.html", "source/main.ts", "assets/logo.png", "../outside.md"]' : ''));
+    const report = '做完了。' + (marked ? '\nYUAN_DELIVERABLES: ["成品.html", "source/main.ts", "assets/logo.png", "../outside.md"]' : '');
+    // 标了目录里没有的 ../outside.md：core 说没找到，催一次，催完照样交付。
+    if (marked) {
+      present(f.results.at(-1))({ stopReason: 'end_turn', lastMessage: report });
+      await waitFor(() => f.lastEffect().kind === 'resume');
+      expect((await f.start()).prompt).toContain('../outside.md');
+    }
+    await f.end(report);
+    expect(f.facts().at(-1)).toMatchObject(marked ? { delivery: expect.arrayContaining([{ kind: 'file', target: '../outside.md', status: 'fail', text: '没找到' }]) } : { outcome: 'done' });
     const names = marked ? ['成品.html'] : ['docs/说明.md', '调研.md'];
     expect(f.facts().at(-1)).toMatchObject({ deliverables: names.map(n => join(f.taskDir, n)) });
     expect(f.files()).toHaveLength(7);

@@ -1,3 +1,4 @@
+import { execFile } from 'node:child_process';
 import { readFileSync, unlinkSync } from 'node:fs';
 import { homedir } from 'node:os';
 import { join, resolve } from 'node:path';
@@ -142,14 +143,17 @@ async function main(): Promise<number> {
           try { if (readFileSync(lock, 'utf8').trim() === String(process.pid)) unlinkSync(lock); } catch { /* 照退 */ }
           process.exit(signal === 'SIGINT' ? 130 : 143);
         }
-        off();
+        // 晚一拍再卸：依赖里的 signal-exit 排在后面，这时看不到别的处理就会当场杀掉进程，锁和账本都来不及收。
+        setImmediate(off);
         void core.close().catch(() => { process.stderr.write('core 退出失败\n'); process.exitCode = 1; });
       }
       process.on('SIGINT', shutdown); process.on('SIGTERM', shutdown);
       // 装配失败时 createCore 自己放锁再抛；这里卸掉信号处理，免得残留句柄让 Ctrl-C 失灵。
       const login = browserWindow(profileOf(dataDir));
       const chrome = new ChromeDesk();
-      core = await createCore({ dataDir, env: process.env, browserWindow: login, chrome, mcpBuiltins: (ledger) => [browserBuiltin(dataDir, () => sitesOf(ledger), login), computerBuiltin(dataDir, appList(ledger), () => sitesOf(ledger)), chromeBuiltin(dataDir, () => sitesOf(ledger), chrome)] })
+      core = await createCore({ dataDir, env: process.env, browserWindow: login, chrome,
+        ...(process.platform === 'darwin' && { front: () => { execFile('open', ['-b', 'cn.yikuaibanz.yuan'], (error) => { if (error) process.stderr.write(`元.app 没叫到前台：${error.message}\n`); }); } }),
+        mcpBuiltins: (ledger) => [browserBuiltin(dataDir, () => sitesOf(ledger), login), computerBuiltin(dataDir, appList(ledger), () => sitesOf(ledger)), chromeBuiltin(dataDir, () => sitesOf(ledger), chrome)] })
         .catch((error: unknown) => { off(); throw error; });
       if (stopping) shutdown('SIGTERM');
       return 0;

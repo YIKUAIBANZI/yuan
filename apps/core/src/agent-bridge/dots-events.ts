@@ -5,7 +5,7 @@ import { isIPv4 } from 'node:net';
 import { z } from 'zod';
 
 export const event = {
-  name: 'message.created', description: 'A new test message in the isolated YUAN dots inbox.',
+  name: 'message.created', description: 'A new request is waiting in the YUAN mailbox. Call read_inbox, handle only the message_id in this payload, and answer it with reply_message.',
   delivery: ['webhook'],
   inputSchema: { type: 'object', properties: {}, additionalProperties: false },
   payloadSchema: { type: 'object', properties: { message_id: { type: 'string' } }, required: ['message_id'], additionalProperties: false },
@@ -18,6 +18,28 @@ const subscription = z.object({
 });
 export function publicAddress(ip: string) {
   return isIPv4(ip) && !/^(?:0|10|127|169\.254|172\.(?:1[6-9]|2\d|3[01])|192\.(?:0|168|88\.99)|100\.(?:6[4-9]|[7-9]\d|1[01]\d|12[0-7])|198\.(?:18|19|51\.100)|203\.0\.113|22[4-9]|2[3-5]\d)\./.test(ip);
+}
+/** 验过形状和回调地址的订阅请求。订阅号由地址得出，同一地址再来就是续订。 */
+export function parseSubscription(input: unknown) {
+  const { delivery: { url: raw, secret } } = subscription.parse(input);
+  const url = new URL(raw);
+  if (url.protocol !== 'https:' || url.port || url.username || url.password || url.hash ||
+      !/(^|\.)(chatgpt|openai)\.com$/.test(url.hostname)) throw Error('invalid_callback');
+  return { id: 'sub_' + createHash('sha256').update('yuan-dots-test:message.created:{}:' + url.href).digest('hex'), url, secret };
+}
+/** 按 Standard Webhooks 签好的一次回调。 */
+export function signed(sub: { id: string; secret: string }, msg: string, data: unknown) {
+  const body = JSON.stringify(data);
+  const ts = String(Math.floor(Date.now() / 1000));
+  const signature = createHmac('sha256', Buffer.from(sub.secret.slice(6), 'base64')).update([msg, ts, body].join('.')).digest('base64');
+  return { body, headers: { 'Content-Type': 'application/json', 'webhook-id': msg, 'webhook-timestamp': ts,
+    'webhook-signature': 'v1,' + signature, 'X-MCP-Subscription-Id': sub.id } };
+}
+export async function verifyCallback(publish: (id: string, data: unknown) => Promise<string>) {
+  const challenge = randomUUID();
+  const response = JSON.parse(await publish('verify_' + randomUUID(), { type: 'verification', challenge }));
+  const echo = Buffer.from(String(response?.challenge));
+  if (echo.length !== challenge.length || !timingSafeEqual(echo, Buffer.from(challenge))) throw Error('challenge_failed');
 }
 async function post(url: URL, headers: Record<string,string>, body: string) {
   const { address } = await lookup(url.hostname, { family: 4 });
@@ -57,26 +79,16 @@ export function dotsEvents(send = post, deadline = Infinity) {
     },
     async subscribe(input: unknown, trace?: (stage: Stage) => void) {
       if (Date.now() >= deadline) throw Error('expired');
-      const { delivery } = subscription.parse(input);
-      const url = new URL(delivery.url);
-      const key = Buffer.from(delivery.secret.slice(6), 'base64');
-      if (key.length < 24 || key.length > 64 || url.protocol !== 'https:' || url.port || url.username || url.password ||
-          url.hash || !/(^|\.)(chatgpt|openai)\.com$/.test(url.hostname)) throw Error('invalid_callback');
-      const id = 'sub_' + createHash('sha256').update('yuan-dots-test:message.created:{}:' + url.href).digest('hex');
+      const { id, url, secret } = parseSubscription(input);
       if (current && current.expires > Date.now() && current.id !== id) throw Error('occupied');
-      function publish(msg: string, data: unknown) {
-        const body = JSON.stringify(data);
-        const ts = String(Math.floor(Date.now() / 1000));
-        const signature = createHmac('sha256', key).update([msg, ts, body].join('.')).digest('base64');
-        return send(url, { 'Content-Type': 'application/json', 'webhook-id': msg, 'webhook-timestamp': ts,
-          'webhook-signature': 'v1,' + signature, 'X-MCP-Subscription-Id': id }, body);
-      }
+      const publish = (msg: string, data: unknown) => {
+        const { headers, body } = signed({ id, secret }, msg, data);
+        return send(url, headers, body);
+      };
       const previous = current;
-      const challenge = randomUUID();
       trace?.('challenge_started');
-      const response = JSON.parse(await publish('verify_' + randomUUID(), { type: 'verification', challenge }));
-      const echo = Buffer.from(String(response?.challenge));
-      if (echo.length !== challenge.length || !timingSafeEqual(echo, Buffer.from(challenge)) || current !== previous) throw Error('challenge_failed');
+      await verifyCallback(publish);
+      if (current !== previous) throw Error('challenge_failed');
       trace?.('challenge_verified');
       const expires = Math.min(deadline, Date.now() + 3600000);
       if (Date.now() >= expires) throw Error('expired');

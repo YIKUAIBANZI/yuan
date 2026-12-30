@@ -12,6 +12,8 @@ export type ModelEffortCheck = { ok: true } | { ok: false; code: 'model_unknown'
 /** 工人对应模型页的哪一家：同一家的默认模型、档位和模型列表，大脑和工人共用。子 agent 不是哪一家。 */
 export const brainOf = (w: Worker): string | undefined =>
   w.adapter === 'claude-agent-acp' ? 'claude' : w.adapter === 'codex-acp' ? 'codex' : w.adapter === 'acp' ? w.agent : undefined;
+/** 设置页挑的是命令行的别名（opus、sonnet[1m]），工人开工回报的是全名，含着别名就算对上。 */
+export const modelMatches = (got: unknown, want?: string | null): boolean => !want || got === want || (typeof got === 'string' && got.includes(want.replace(/\[[^\]]*\]$/, '')));
 // 子 agent 的档位就是 pi 的 thinking；模型本身没开 thinking 的不给档位，硬开会让不支持的接口报错。
 const THINKING = ['off', 'low', 'high'];
 

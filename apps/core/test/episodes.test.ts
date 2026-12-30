@@ -10,6 +10,7 @@ import { ChannelManager } from '../src/channels/manager.ts';
 import { createSender } from '../src/channels/sender.ts';
 import type { ChannelAdapter } from '../src/channels/types.ts';
 import { sweepEpisodes } from '../src/episodes/episodes.ts';
+import { attentionMinutes, type AttentionKind, type AttentionRaw } from '../src/episodes/weights.ts';
 import { report } from '../src/metrics/report.ts';
 import { createHttpApp, StreamHub } from '../src/http/server.ts';
 import { loadWorkers } from '../src/workers/registry.ts';
@@ -148,10 +149,9 @@ describe('注意力', () => {
     expect(await (await view(`turn-${u.event_id}`, 3)).json()).toEqual({ ok: true, counted: false });
     expect((await view(`turn-${u2.event_id}`, -1)).status).toBe(400);
 
-    const got = await (await client(`/api/episodes/${ep}/attention`)).json() as { minutes: number; raw: Record<string, number> };
-    expect(got.raw).toEqual({ type: 11, read: 3, confirm: 1, switch: 1, view: 400 });
-    expect(got.minutes).toBeCloseTo(11 / 60 + 3 / 400 + 0.25 + 1 + 400 / 400, 10);
-    expect((await client('/api/episodes/ep-none/attention')).status).toBe(404);
+    const raw = Object.fromEntries((r.ledger.db.prepare('SELECT kind,SUM(units) AS units FROM attention_events WHERE episode_id=? GROUP BY kind').all(ep) as { kind: AttentionKind; units: number }[]).map((x) => [x.kind, x.units])) as AttentionRaw;
+    expect(raw).toEqual({ type: 11, read: 3, confirm: 1, switch: 1, view: 400 });
+    expect(attentionMinutes(raw)).toBeCloseTo(11 / 60 + 3 / 400 + 0.25 + 1 + 400 / 400, 10);
   });
 });
 

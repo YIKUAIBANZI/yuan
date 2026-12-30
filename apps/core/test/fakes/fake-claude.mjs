@@ -32,15 +32,22 @@ const stream = (event) => { if (argv.includes('--include-partial-messages')) sen
 const start = (usage) => stream({ type: 'message_start', ...(usage && { message: { usage } }) });
 const text = (value) => stream({ type: 'content_block_delta', delta: { type: 'text_delta', text: value } });
 const end = () => stream({ type: 'message_stop' });
-// 真 claude 一次只跑一轮：轮中到的话先排着，这轮 result 出了才开下一轮；absorb 剧本里工具回来时把排着的话并进当前轮。
+// 真 claude 一次只跑一轮：轮中到的话先排着，这轮 result 出了把排着的几条并成下一轮；absorb 剧本里工具回来时把排着的话并进当前轮。
 let busy = false; const queued = [];
 const result = (extra = {}) => {
   send({ type: 'result', subtype: 'success', is_error: false, session_id: session,
     usage: { input_tokens: 4, output_tokens: 2, cache_read_input_tokens: 1, cache_creation_input_tokens: 1 }, ...extra });
-  busy = false; const next = queued.shift(); if (next) turn(next);
+  busy = false; flush();
 };
 // 真 claude 带 --replay-user-messages 才在吃进一条 stdin 的 user 消息时回显它，替身照做。
 const replay = (m) => { if (argv.includes('--replay-user-messages')) send({ type: 'user', message: m.message, session_id: session, uuid: randomUUID(), timestamp: new Date().toISOString(), isReplay: true }); };
+const flush = () => { if (queued.length) turn(queued.splice(0)); };
+// 并成一轮的几条：都带 uuid 才逐条回显，不带就只回显并好的那一条；内置命令它自己处理，从不回显。
+const replayBatch = (batch) => {
+  const said = batch.filter((m) => !/^\/(?:help|clear|compact)\b/.test(m.message.content));
+  if (said.length > 1 && !said.every((m) => m.uuid)) replay({ message: { role: 'user', content: said.map((m) => m.message.content).join('\n') } });
+  else said.forEach(replay);
+};
 const say = (value) => { start(); text(value); end(); };
 const request = (id, method, params = {}) => send({ type: 'control_request', request_id: 'req-' + id,
   request: { subtype: 'mcp_message', server_name: 'yuan', message: { jsonrpc: '2.0', id, method, params } } });
@@ -53,7 +60,7 @@ const models = () => {
     : [{ value: 'fake-model', displayName: '假模型', supportsEffort: true, supportedEffortLevels: ['low', 'high'] },
       { value: 'simple', displayName: '简单', supportsEffort: false }] } } });
   initialized = true;
-  const next = queued.shift(); if (next) turn(next);
+  flush();
 };
 const lines = createInterface({ input: process.stdin });
 lines.on('line', (line) => {
@@ -72,7 +79,7 @@ lines.on('line', (line) => {
     end(); result(); if (scenario === 'stop') setTimeout(() => process.exit(0), 10);
   } else if (m.type === 'user') {
     // 初始化期间来的话先排队：MCP 清单回来了才开始模型轮。
-    if (!initialized || busy) queued.push(m); else turn(m);
+    if (!initialized || busy) queued.push(m); else turn([m]);
   } else if (m.type === 'control_response') {
     if (scenario === 'models-mcp' && m.response.request_id === 'req-2') models();
     if (m.response.request_id === 'req-4') {
@@ -82,8 +89,8 @@ lines.on('line', (line) => {
     if (m.response.request_id === 'permit') { say(m.response.response.behavior); result(); }
   }
 });
-function turn(m) {
-  busy = true; users++; if (scenario !== 'quota-unreplayed') replay(m);
+function turn(batch) {
+  busy = true; users++; if (scenario !== 'quota-unreplayed') replayBatch(batch);
   if ((scenario === 'resume-missing' && argv.includes('--resume') && !existsSync(join(process.cwd(), 'missing-once'))) || scenario === 'resume-always-missing') {
     writeFileSync(join(process.cwd(), 'missing-once'), '1');
     result({ is_error: true, subtype: 'error_during_execution', result: 'No conversation found with session ID' }); return;
@@ -91,8 +98,11 @@ function turn(m) {
   if (scenario === 'resume-stderr' && argv.includes('--resume')) { process.stderr.write('No conversation found'); process.exit(1); }
   send({ type: 'system', subtype: 'init', session_id: session });
   // 真 claude 自动压缩时在回复前发这一条；只压第一轮。
-  if (scenario === 'compact' && users === 1) send({ type: 'system', subtype: 'compact_boundary', session_id: session,
-    compact_metadata: { trigger: 'auto', pre_tokens: 160000, post_tokens: 12000, duration_ms: 3000 } });
+  if ((scenario === 'compact' || scenario === 'compact-steer') && users === 1) {
+    send({ type: 'system', subtype: 'compact_boundary', session_id: session, compact_metadata: { trigger: 'auto', pre_tokens: 160000, post_tokens: 12000, duration_ms: 3000 } });
+    // 压缩后 CLI 自己插一条续写提示：也是 user 消息，但带 isSynthetic、不带 isReplay。
+    send({ type: 'user', isSynthetic: true, session_id: session, uuid: randomUUID(), message: { role: 'user', content: 'This session is being continued from a previous conversation that ran out of context.' } });
+  }
   if (['ratelimit', 'auth', 'error'].includes(scenario)) {
     if (scenario === 'ratelimit') send({ type: 'rate_limit_event', rate_limit_info: { status: 'rejected' } });
     result({ is_error: true, subtype: 'error_during_execution', result: scenario === 'auth' ? 'Invalid API key 401' : scenario }); return;
@@ -126,8 +136,9 @@ function turn(m) {
   start(); text('你好'); stream({ type: 'content_block_delta', delta: { type: 'thinking_delta', thinking: 'thinking' } });
   if (scenario === 'crash') process.exit(1);
   if (scenario === 'stop' || scenario === 'hang') { setInterval(() => text('。'), 100); return; }
-  if (scenario === 'steer' && users === 1) { end(); setTimeout(() => result(), 80); return; }
-  if (scenario === 'steer') { end(); setTimeout(() => result(), 160); return; }
+  const steered = scenario === 'steer' || scenario === 'compact-steer';
+  if (steered && users === 1) { end(); setTimeout(() => result(), 80); return; }
+  if (steered) { end(); setTimeout(() => result(), 160); return; }
   // quota：真 claude 每轮发 rate_limit_event，各窗口的读数在 unifiedWindows 里，utilization 是 0..1（形状录自 2.1.330）。
   if (scenario === 'quota') send({ type: 'rate_limit_event', rate_limit_info: { status: 'allowed', resetsAt: 1795000000, rateLimitType: 'five_hour', unifiedWindows: { five_hour: { utilization: 0.42, resetsAt: 1795000000, status: 'allowed' } } } });
   text('，Banz。'); end(); say('收到。'); result();

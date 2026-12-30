@@ -12,6 +12,7 @@ import { steerViewsFor } from './steers.ts';
 import { delegationsFor, delegationPending, questionOpen } from './delegations.ts';
 import { cancelApprovals, expireToolApprovals, resolveQuestionCards, resolveRecoveryCards, resolveWatchdogCards } from './inbox.ts';
 import { newId } from './ids.ts';
+import { withoutBlobs } from './blobs.ts';
 import { ticketSignal } from '../feedback/index.ts';
 import { assignmentQuota } from './worker-quota.ts';
 import { canAcceptTicket } from './accept.ts';
@@ -33,6 +34,9 @@ function revOf(db: Database.Database, id: string, content: unknown): number {
   seen.set(id, { stamp, rev: lastRev });
   return lastRev;
 }
+// 一张票走了几步、最近五步是哪几条：事件只往后加（清理只删连着刷的思考，不改步数），记住数到哪条，下次接着数。
+type Tally = { last: number; entries: number; previous: string; steps: number[] };
+const tallies = new WeakMap<Database.Database, Map<string, Tally>>();
 const IDS = '(SELECT value FROM json_each(?))';
 function group<T>(rows: T[], key: (row: T) => string): Map<string, T[]> {
   const out = new Map<string, T[]>();
@@ -53,7 +57,9 @@ export function ticketTransition(from: TicketStatus, to: TicketStatus, reopen?: 
 // 没仓库的票：projectDir 是同一件事几单共用的目录，taskDir 是这一单的工作目录（项目目录本身或它下面的子目录）；joinedProject 是接进了已有的项目。
 export type DispatchInput = { title: string; goal: string; repo?: string | null; taskDir?: string; projectDir?: string; joinedProject?: boolean; originVia?: Via; worker: string; threadId: string; nodeId: string; paths?: string[]; actions?: string[]; needsApproval?: string[]; preapproved?: string[]; pushRemote?: string; floorAllowed?: string[]; asked?: string; completion?: string[]; testsNotRun?: boolean; testsExemptReason?: string; srcEventIds?: string[]; acceptance?: AcceptanceCheck[]; allowTestEdits?: boolean; verifyLevel?: number; tools?: string[]; brief?: string; continueFrom?: ContinueFrom; inputs?: InputProduct[]; model?: string; effort?: string;
   /** bot 做元交来的活时派的：那张 bot 票的票号，工人的汇报出来后那张票才交回元。 */
-  forTicket?: string };
+  forTicket?: string;
+  /** 主人点名要这个工人：额度用完也不自己换人，以后同类的活照着派。 */
+  keepWorker?: boolean };
 // 新票接着哪张票做：带仓库的从它的任务分支顶端起（runner 第一次开工时取作基线），不带仓库的在它的项目目录 dir 里做。
 // worker、reason 只在接手没做成的票时有：上一个工人是谁、为什么没做完；看板的接管链和换人分隔靠它们。
 export type ContinueFrom = { ticket_id: string; title: string; branch?: string; dir?: string; worker?: string; reason?: string };
@@ -65,10 +71,21 @@ export function planHeld(ledger: Ledger, ticketId: string): boolean {
     FROM plan_steps s JOIN plans p ON p.id=s.plan_id WHERE s.ticket_id=? OR s.redo_of=? OR EXISTS (SELECT 1 FROM json_each(s.old_tickets) o WHERE o.value=?) LIMIT 1`).get(ticketId, ticketId, ticketId, ticketId) as { terminal: number } | undefined;
   return row !== undefined && row.terminal !== 1;
 }
-/** 后面哪一单拿这一单的产物接着做；那一单没做成或分支丢了就不算，这一单回到自己等验收。 */
-const USERS = "FROM tickets c, json_each(c.mandate,'$.inputs') i WHERE NOT (c.status='ended' AND c.outcome IN ('failed','cancelled')) AND c.branch_discarded_at IS NULL";
+/** 哪一单用掉了这一单：后面拿它的产物接着做的，或派它的那张专岗票（没仓库的，专岗看过就算）。那一单没做成或分支丢了就不算，这一单回到自己等验收。 */
+const LIVE = "NOT (c.status='ended' AND c.outcome IN ('failed','cancelled')) AND c.branch_discarded_at IS NULL";
+// 逐字照抄 tickets_uses 索引的条件（迁移 0079），不然又是每次把全部票的 mandate 解析一遍。
+const USING = "CASE WHEN json_valid(mandate) THEN json_type(mandate,'$.inputs') IS NOT NULL OR json_type(mandate,'$.for_ticket') IS NOT NULL ELSE 1 END";
+const using = (t: string) => USING.replaceAll('mandate', `${t}.mandate`);
+const USES = `FROM (SELECT json_extract(i.value,'$.ticket_id') AS input,c.id,c.rowid AS n FROM tickets c, json_each(c.mandate,'$.inputs') i WHERE ${using('c')} AND ${LIVE}
+  UNION ALL SELECT w.id,c.id,c.rowid FROM tickets w JOIN tickets c ON c.id=json_extract(w.mandate,'$.for_ticket') WHERE ${using('w')} AND json_type(w.mandate,'$.repo')='null' AND ${LIVE})`;
 export function usedBy(ledger: Ledger, id: string): string | undefined {
-  return (ledger.db.prepare(`SELECT c.id ${USERS} AND json_extract(i.value,'$.ticket_id')=? ORDER BY c.rowid DESC LIMIT 1`).get(id) as { id: string } | undefined)?.id;
+  return (ledger.db.prepare(`SELECT id ${USES} WHERE input=? ORDER BY n DESC LIMIT 1`).get(id) as { id: string } | undefined)?.id;
+}
+/** 一次看很多张票时用：第一次问才扫一遍，之后查表。后写的覆盖先写的 = usedBy 的 ORDER BY n DESC LIMIT 1。ids 是会问到的那几张：别的票 mandate 坏了不连累它们。 */
+export function usedByMany(ledger: Ledger, ids?: readonly string[]): (id: string) => string | undefined {
+  let used: Map<string, string> | undefined;
+  const only = ids ? `WHERE input IN ${IDS}` : '';
+  return (id) => (used ??= new Map((ledger.db.prepare(`SELECT input,id ${USES} ${only} ORDER BY n`).all(...ids ? [JSON.stringify(ids)] : []) as { input: string; id: string }[]).map(r => [r.input, r.id]))).get(id);
 }
 type PlanRef = { id: string; key: string };
 const HIDDEN_KINDS: ReadonlySet<string> = new Set(LEDGER_ONLY_EVENT_KINDS);
@@ -110,8 +127,8 @@ export class Tickets {
       const forbidden = ['push', 'merge', 'publish', 'external_send', 'credentials'].filter((a) => !input.floorAllowed?.includes(a));
       const said = { ...(input.floorAllowed?.length && { floor_allowed: input.floorAllowed }), ...(input.asked && { asked: input.asked }) };
       const mandate = input.taskDir !== undefined
-        ? JSON.stringify({ src_event_ids: [...new Set(input.srcEventIds ?? [])], repo: null, task_dir: input.taskDir, ...(input.projectDir !== undefined && { project_dir: input.projectDir }), ...(input.joinedProject && { project_joined: true }), completion: [], allowed: ['task_dir_read_write'], forbidden, declared_actions: input.actions ?? [], needs_approval: input.needsApproval ?? [], ...said, ...(input.tools?.length && { tools: input.tools }), ...(input.continueFrom && { continue_from: input.continueFrom }), ...(input.inputs?.length && { inputs: input.inputs }), ...(input.model && { model: input.model }), ...(input.effort && { effort: input.effort }), ...(input.forTicket && { for_ticket: input.forTicket }) })
-        : JSON.stringify({ src_event_ids: [...new Set(input.srcEventIds ?? [])], completion: input.completion ?? [...COMPLETION_CRITERIA], ...(input.testsExemptReason !== undefined ? { tests_not_run: 'repo_exempt', tests_not_run_reason: input.testsExemptReason } : input.testsNotRun === true ? { tests_not_run: 'repo_unconfigured' } : {}), repo: input.repo, allowed: ['worktree_read_write', 'test', 'local_commit'], forbidden, paths: input.paths ?? [], declared_actions: input.actions ?? [], needs_approval: input.needsApproval ?? [], ...(input.preapproved?.length && { preapproved: input.preapproved, push_remote: input.pushRemote ?? 'origin' }), ...said, ...(input.allowTestEdits === true && { allow_test_edits: true }), ...(input.verifyLevel !== undefined && { verify_level: input.verifyLevel }), ...(input.tools?.length && { tools: input.tools }), ...(input.continueFrom && { continue_from: input.continueFrom }), ...(input.inputs?.length && { inputs: input.inputs }), ...(input.model && { model: input.model }), ...(input.effort && { effort: input.effort }), ...(input.forTicket && { for_ticket: input.forTicket }) });
+        ? JSON.stringify({ src_event_ids: [...new Set(input.srcEventIds ?? [])], repo: null, task_dir: input.taskDir, ...(input.projectDir !== undefined && { project_dir: input.projectDir }), ...(input.joinedProject && { project_joined: true }), completion: [], allowed: ['task_dir_read_write'], forbidden, declared_actions: input.actions ?? [], needs_approval: input.needsApproval ?? [], ...said, ...(input.tools?.length && { tools: input.tools }), ...(input.continueFrom && { continue_from: input.continueFrom }), ...(input.inputs?.length && { inputs: input.inputs }), ...(input.model && { model: input.model }), ...(input.effort && { effort: input.effort }), ...(input.forTicket && { for_ticket: input.forTicket }), ...(input.keepWorker && { keep_worker: true }) })
+        : JSON.stringify({ src_event_ids: [...new Set(input.srcEventIds ?? [])], completion: input.completion ?? [...COMPLETION_CRITERIA], ...(input.testsExemptReason !== undefined ? { tests_not_run: 'repo_exempt', tests_not_run_reason: input.testsExemptReason } : input.testsNotRun === true ? { tests_not_run: 'repo_unconfigured' } : {}), repo: input.repo, allowed: ['worktree_read_write', 'test', 'local_commit'], forbidden, paths: input.paths ?? [], declared_actions: input.actions ?? [], needs_approval: input.needsApproval ?? [], ...(input.preapproved?.length && { preapproved: input.preapproved, push_remote: input.pushRemote ?? 'origin' }), ...said, ...(input.allowTestEdits === true && { allow_test_edits: true }), ...(input.verifyLevel !== undefined && { verify_level: input.verifyLevel }), ...(input.tools?.length && { tools: input.tools }), ...(input.continueFrom && { continue_from: input.continueFrom }), ...(input.inputs?.length && { inputs: input.inputs }), ...(input.model && { model: input.model }), ...(input.effort && { effort: input.effort }), ...(input.forTicket && { for_ticket: input.forTicket }), ...(input.keepWorker && { keep_worker: true }) });
       db.prepare('INSERT INTO tickets (id,title,goal,status,mandate,origin_thread_id,created_at,updated_at,report_mode,origin_via,acceptance,brief) VALUES (?,?,?,?,?,?,?,?,?,?,?,?)').run(ticketId, input.title, input.goal, 'open', mandate, input.threadId, at, at, this.defaultMode, input.originVia ?? 'web', input.acceptance ? JSON.stringify(input.acceptance) : null, input.brief ?? null);
       for (const id of [input.threadId, card]) db.prepare('INSERT INTO subscriptions VALUES (?,?)').run(id, ticketId);
       db.prepare('INSERT INTO sessions (id,worker,node_id,created_at) VALUES (?,?,?,?)').run(sessionId, input.worker, input.nodeId, at);
@@ -130,7 +147,7 @@ export class Tickets {
   event(id: string, kind: string, payload: unknown): WorkerEvent {
     const db = this.ledger.db;
     return db.transaction(() => {
-      const inserted = db.prepare('INSERT INTO worker_events (assignment_id,kind,payload,at) VALUES (?,?,?,?)').run(id, kind, JSON.stringify(payload), new Date().toISOString());
+      const inserted = db.prepare('INSERT INTO worker_events (assignment_id,kind,payload,at) VALUES (?,?,?,?)').run(id, kind, JSON.stringify(payload, withoutBlobs), new Date().toISOString());
       db.prepare('UPDATE assignments SET last_event_seq=? WHERE id=?').run(inserted.lastInsertRowid, id);
       const event = db.prepare('SELECT * FROM worker_events WHERE id=?').get(inserted.lastInsertRowid) as WorkerEvent;
       const ticket = this.get(this.assignment(id).ticket_id);
@@ -158,8 +175,8 @@ export class Tickets {
     const events = rows.slice(0, limit);
     return { events, through, next_after: rows.length > limit ? events.at(-1)?.id ?? null : null };
   }
-  cancel(op: string, ticketId: string): { text: string } {
-    const result = this.ledger.db.transaction(() => {
+  cancel(op: string, ticketId: string): { text: string; already?: true } {
+    const result = this.ledger.db.transaction((): { text: string; already?: true } => {
       const a = this.latest(ticketId); if (!a) throw new Error('任务不存在');
       this.ledger.db.prepare("UPDATE steers SET status='dropped',reason='任务已停止，未转给工人' WHERE ticket_id=? AND status IN ('recorded','cancelling','blocked')").run(ticketId);
       cancelApprovals(this.ledger,ticketId);
@@ -171,19 +188,19 @@ export class Tickets {
         return { text: '已请求停止' };
       }
       if (a.status === 'stop_requested') return { text: '停止请求已记录' };
-      if (this.get(ticketId)?.status === 'waiting_user' && ['completed', 'stopped', 'failed'].includes(a.status)) {
+      const over = ['completed', 'stopped', 'failed'].includes(a.status);
+      // 工人已经停了、票还没结束：不管票停在哪个状态，后面都没人再推它，当场收掉。
+      if (over && this.get(ticketId)?.status !== 'ended') {
         this.setState(ticketId, 'ended', 'cancelled');
         const ticket = this.get(ticketId);
         if (ticket) recordReport(this.ledger,`ticket:${ticketId}:${a.id}:ended:cancelled`,ticketId,classifyReport({source:'ticket',status:'ended',outcome:'cancelled'}));
         ticketSignal(this.ledger, ticketId, 'ticket', 'cancel');
         return { text: '已确认停止' };
       }
-      if (['completed', 'stopped', 'failed'].includes(a.status)) {
-        if (this.get(ticketId)?.status === 'ended') {
-          resolveQuestionCards(this.ledger, ticketId);
-          resolveRecoveryCards(this.ledger, ticketId);
-        }
-        return { text: '任务已经结束，无运行中的工人' };
+      if (over) {
+        resolveQuestionCards(this.ledger, ticketId);
+        resolveRecoveryCards(this.ledger, ticketId);
+        return { text: '任务已经结束，无运行中的工人', already: true };
       }
       this.ledger.db.prepare("UPDATE assignments SET cancel_kind='user' WHERE id=?").run(a.id);
       this.transition(a.id, 'stop_requested');
@@ -235,17 +252,23 @@ export class Tickets {
     const sent = new Set(done.filter(e => e.kind !== 'send_cancel').map(e => e.assignment));
     const cancelled = new Set(done.filter(e => e.result === '已送达工人').map(e => e.assignment));
     // 步数和最近五步只看 kind，一趟走索引数完；正文只取要显示的那几条。
-    const entries = new Map<string, number>();
-    const previous = new Map<string, string>();
-    const steps = new Map<string, number[]>();
-    for (const e of all<{ ticket: string; id: number; kind: WorkerEvent['kind'] }>(`SELECT a.ticket_id AS ticket,e.id,e.kind FROM assignments a JOIN worker_events e ON e.assignment_id=a.id WHERE a.ticket_id IN ${IDS} ORDER BY e.id`, json)) {
-      if (STEP_KINDS.has(e.kind)) steps.set(e.ticket, [...(steps.get(e.ticket) ?? []).slice(-4), e.id]);
+    const { db } = this.ledger;
+    let counted = tallies.get(db);
+    if (!counted) tallies.set(db, counted = new Map());
+    const tally = new Map(ids.map(id => [id, { ...(counted.get(id) ?? { last: 0, entries: 0, previous: '', steps: [] }) }]));
+    for (const e of all<{ ticket: string; id: number; kind: WorkerEvent['kind'] }>('SELECT f.key AS ticket,e.id,e.kind FROM json_each(?) f CROSS JOIN assignments a ON a.ticket_id=f.key CROSS JOIN worker_events e ON e.assignment_id=a.id AND e.id>f.value ORDER BY e.id',
+      JSON.stringify(Object.fromEntries([...tally].map(([id, t]) => [id, t.last]))))) {
+      const t = tally.get(e.ticket) as Tally;
+      t.last = e.id;
+      if (STEP_KINDS.has(e.kind)) t.steps = [...t.steps.slice(-4), e.id];
       if (HIDDEN_KINDS.has(e.kind)) continue;
       // 连着的几段话、几段思考算一步。
-      if (!(e.kind === 'message_chunk' || e.kind === 'thought') || previous.get(e.ticket) !== e.kind) entries.set(e.ticket, (entries.get(e.ticket) ?? 0) + 1);
-      previous.set(e.ticket, e.kind);
+      if (!(e.kind === 'message_chunk' || e.kind === 'thought') || t.previous !== e.kind) t.entries += 1;
+      t.previous = e.kind;
     }
-    const tail = group(all<WorkerEvent & { ticket: string }>(`SELECT e.id,e.assignment_id,e.kind,e.payload,e.at,a.ticket_id AS ticket FROM worker_events e JOIN assignments a ON a.id=e.assignment_id WHERE e.id IN ${IDS} ORDER BY e.id`, JSON.stringify([...steps.values()].flat())), e => e.ticket);
+    // 事务里看到的事件可能回滚，回滚后同一个 id 会给别的事件用。
+    if (!db.inTransaction) for (const [id, t] of tally) counted.set(id, t);
+    const tail = group(all<WorkerEvent & { ticket: string }>(`SELECT e.id,e.assignment_id,e.kind,e.payload,e.at,a.ticket_id AS ticket FROM worker_events e JOIN assignments a ON a.id=e.assignment_id WHERE e.id IN ${IDS} ORDER BY e.id`, JSON.stringify([...tally.values()].flatMap(t => t.steps))), e => e.ticket);
     const events = this.withLatestUpdates([...tail.values()].flat());
     const moving = latest.filter(a => tickets.get(a.ticket_id)?.status !== 'ended');
     const plans = new Map(all<{ assignment_id: string; payload: string }>(`SELECT assignment_id,payload FROM worker_events WHERE id IN (SELECT MAX(id) FROM worker_events WHERE assignment_id IN ${IDS} AND kind='plan' GROUP BY assignment_id)`,
@@ -278,10 +301,12 @@ export class Tickets {
       const stop = a.status === 'stop_requested' || a.status === 'stopped';
       const delivered = session.external_id !== null && sent.has(a.id);
       const mandate = JSON.parse(ticket.mandate) as { repo?: string | null; tests_not_run?: string; tests_not_run_reason?: string; tools?: string[] };
+      // 催着改的那一轮没做成、照上一轮的交付：对外是交付了，不是失败。
+      const shown = a.status === 'failed' && ticket.outcome === 'done' ? 'completed' : a.status;
       const pausing = isPausing(a); const paused = isPaused(ticket, a);
       const wording = pausing || paused ? { recorded: '暂停请求已记录', delivered: cancelled.has(a.id) ? '已送达工人' : null, confirmed: paused ? '已暂停' : '正在暂停' }
         : stop ? { recorded: '停止请求已记录', delivered: cancelled.has(a.id) ? '已送达工人' : null, confirmed: a.status === 'stopped' ? '已确认停止' : null }
-        : { recorded: '任务已记下', delivered: delivered ? `已交给 ${workerName(this.ledger, a.worker)}` : null, confirmed: a.status === 'completed' ? (ticket.outcome === 'done' ? (mandate.repo === null ? '工人已交付' : '已确认完成') : '工人已结束') : a.status === 'failed' ? '任务失败' : a.status === 'unknown' ? '工人状态未知' : a.status === 'running' ? '工人已开工' : null };
+        : { recorded: '任务已记下', delivered: delivered ? `已交给 ${workerName(this.ledger, a.worker)}` : null, confirmed: shown === 'completed' ? (ticket.outcome === 'done' ? (mandate.repo === null ? '工人已交付' : '已确认完成') : '工人已结束') : a.status === 'failed' ? '任务失败' : a.status === 'unknown' ? '工人状态未知' : a.status === 'running' ? '工人已开工' : null };
       const waiting_on: WaitingOn | undefined = ticket.status !== 'waiting_user' || pausing ? undefined : paused ? 'paused' : delegationPending(this.ledger,id) ? 'delegating' : questionOpen(this.ledger,id) ? 'question' : 'blocked';
       if (waiting_on && !paused) wording.confirmed = waiting_on === 'delegating' ? '工人提了问题，元在看' : waiting_on === 'question' ? '工人在问你问题，等你回答' : '卡住了，等你处理';
       const quota = ticket.status === 'waiting_user' ? assignmentQuota(this.ledger, a.id) : undefined;
@@ -313,7 +338,7 @@ export class Tickets {
       const started_at = list.reduce<string | null>((min, r) => r.started_at !== null && (min === null || r.started_at < min) ? r.started_at : min, null);
       const switching_to = switchTarget(this.ledger, a);
       return [finish({ controls: controlsOf(this.ledger, ticket, a, taken !== undefined), ...(pausing && { pausing }), ...(switching_to !== undefined && { switching_to }), ...(started_at !== null && { started_at }), ...(activity && { activity }), ...(progress && { progress }), ...(handover && { handover: { from: handover.ticket_id, worker: handover.worker, reason: handover.reason }, chain }), ...(taken && { taken_over_by: taken }),
-        ...(ticket.status === 'waiting_user' && { can_accept: canAcceptTicket(this.ledger, ticket) }), ...(plan && { plan }), ...(mandate.tools?.length && { tools: mandate.tools }), ...(quota && { worker_quota: quota }), ...(waiting_on && { waiting_on }), ...(used_by && { used_by }), id, event_entry_count: entries.get(id) ?? 0, report_mode: ticket.report_mode, assignment_ids: list.map(r => r.id), title: ticket.title, worker: a.worker, branch: session.branch, baseline: session.baseline, status: a.status, ticket_status: ticket.status, outcome: ticket.outcome, accepted_at: ticket.accepted_at, branch_discarded_at: ticket.branch_discarded_at, steers: steers.get(id) ?? [], delegations: delegations.get(id) ?? [], wording,
+        ...(ticket.status === 'waiting_user' && { can_accept: canAcceptTicket(this.ledger, ticket) }), ...(plan && { plan }), ...(mandate.tools?.length && { tools: mandate.tools }), ...(quota && { worker_quota: quota }), ...(waiting_on && { waiting_on }), ...(used_by && { used_by }), id, event_entry_count: (tally.get(id) as Tally).entries, report_mode: ticket.report_mode, assignment_ids: list.map(r => r.id), title: ticket.title, worker: a.worker, branch: session.branch, baseline: session.baseline, status: shown, ticket_status: ticket.status, outcome: ticket.outcome, accepted_at: ticket.accepted_at, branch_discarded_at: ticket.branch_discarded_at, steers: steers.get(id) ?? [], delegations: delegations.get(id) ?? [], wording,
         events: (tail.get(id) ?? []).map(e => events.get(e.id) ?? plain(e)) })];
     });
   }
@@ -389,15 +414,14 @@ export class Tickets {
   }
   private batch(ids: string[]): TaskView[] {
     // 原来每张票各扫一遍全部票的 mandate 和全部计划步，票一多就是平方；这里各扫一遍。
-    // 后写的覆盖先写的 = usedBy 的 ORDER BY rowid DESC LIMIT 1；计划步先到先得。
-    const used = new Map((this.ledger.db.prepare(`SELECT json_extract(i.value,'$.ticket_id') AS input,c.id ${USERS} ORDER BY c.rowid`).all() as { input: string; id: string }[]).map(r => [r.input, r.id]));
+    // 计划步先到先得。
     const steps = this.ledger.db.prepare('SELECT s.plan_id AS id,s.key,s.ticket_id,s.redo_of,s.old_tickets,s.after,p.status FROM plan_steps s JOIN plans p ON p.id=s.plan_id ORDER BY s.rowid').all() as (PlanRef & { ticket_id: string | null; redo_of: string | null; old_tickets: string; after: string; status: string })[];
     const followed = new Set(steps.flatMap(s => (JSON.parse(s.after) as string[]).map(key => JSON.stringify([s.id, key]))));
     const plans = new Map<string, PlanRef & { held: boolean }>();
     for (const s of steps) for (const t of [s.ticket_id, s.redo_of, ...JSON.parse(s.old_tickets) as string[]])
       if (t !== null && !plans.has(t)) plans.set(t, { id: s.id, key: s.key, held: !(s.ticket_id === t && s.status === 'done' && !followed.has(JSON.stringify([s.id, s.key]))) });
     const next = successors(this.ledger);
-    return this.views(ids, { used: t => used.get(t), next: t => next.get(t), plan: t => plans.get(t) });
+    return this.views(ids, { used: usedByMany(this.ledger), next: t => next.get(t), plan: t => plans.get(t) });
   }
 }
 /** ACP 的 plan 更新每次发整份清单，取最后一份数完成项。 */

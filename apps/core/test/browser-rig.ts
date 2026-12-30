@@ -13,12 +13,12 @@ const BROWSER = fileURLToPath(new URL('./fakes/fake-browser-mcp.ts', import.meta
 
 export const toolEnv = (ownerAsked?: (s: string) => boolean) => ({ config: { agent: { name: '元' } }, turn: { who: { of: 'main', name: '主对话' }, turnId: 'turn-1', threadId: 'th', via: 'web', signal: new AbortController().signal }, ...(ownerAsked && { ownerAsked }) }) as unknown as ToolEnv;
 
-export async function browserRig(sites: BrowserSites, allow = true, sitesNow?: () => BrowserSites, extra: Partial<Builtin> = {}) {
+export async function browserRig(sites: BrowserSites, allow = true, sitesNow?: () => BrowserSites, extra: Partial<Builtin> = {}, onAsk?: () => void) {
   const dataDir = mkdtempSync(join(tmpdir(), 'yuan-br-'));
   mkdirSync(join(dataDir, 'config'));
   const state = { sites };
   const asks: PermissionAsk[] = [];
-  const approve: Approver = async (ask) => { asks.push(ask); return allow ? { allow: true, reason: '' } : { allow: false, reason: '主人拒绝了。' }; };
+  const approve: Approver = async (ask) => { asks.push(ask); onAsk?.(); return allow ? { allow: true, reason: '' } : { allow: false, reason: '主人拒绝了。' }; };
   const builtin: Builtin = { name: 'browser', label: '浏览器', command: process.execPath, args: [BROWSER], page: true, guard: browserGuard(sitesNow ?? (() => state.sites)), ...extra };
   const hub: McpHub = await startMcp({ callbackUrl: () => 'http://localhost/oauth/callback', dataDir, env: { PATH: process.env.PATH, HOME: dataDir }, log: () => undefined, approve, builtins: [builtin] });
   const log = join(dataDir, 'browser-calls.jsonl');

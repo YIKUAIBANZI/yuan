@@ -4,7 +4,8 @@ import { join } from 'node:path';
 import { tmpdir } from 'node:os';
 import { fileURLToPath } from 'node:url';
 import { afterEach } from 'vitest';
-import type { CoreEvent, Effect, WorkerStart, WorkerHandle } from '@yuan/shared';
+import type { CoreEvent, Effect, PermissionPolicy, WorkerStart, WorkerHandle } from '@yuan/shared';
+import type { Approver } from '../src/agent/brain/types.ts';
 import { Ledger } from '../src/ledger/db.ts';
 import { recordRedactions } from '../src/ledger/redactions.ts';
 import { Tickets } from '../src/ledger/tickets.ts';
@@ -25,7 +26,7 @@ afterEach(async () => {
   for (const cleanup of cleanups.splice(0).reverse())
     await cleanup();
 });
-export function fixture(scene = 'cancel', startHook?: (input: WorkerStart, adapter: AcpAdapter) => Promise<WorkerHandle>, options: { delegationTimeoutMs?: number; cancelGraceMs?: number; workerEvent?: () => void; externalTools?: () => McpHub | undefined } = {}) {
+export function fixture(scene = 'cancel', startHook?: (input: WorkerStart, adapter: AcpAdapter) => Promise<WorkerHandle>, options: { delegationTimeoutMs?: number; cancelGraceMs?: number; workerEvent?: () => void; externalTools?: () => McpHub | undefined; approve?: Approver; policy?: () => PermissionPolicy } = {}) {
   const d = mkdtempSync(join(tmpdir(), 'yuan-m3-'));
   initDataDir(d);
   const repo = join(d, 'repo');

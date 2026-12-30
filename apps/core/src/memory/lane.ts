@@ -10,7 +10,7 @@ import { skillsJob } from '../agent/skill-growth.ts';
 import { improveJob } from '../rsi/index.ts';
 import { tasteJob } from '../taste/job.ts';
 import { isBanzSaid, readArchiveLines, zonedTimestamp } from './archive.ts';
-import { consolidate, recoverConsolidation } from './consolidate.ts';
+import { consolidate, ownerTalk, recoverConsolidation } from './consolidate.ts';
 import { memoryBaseUrl } from './llm.ts';
 import { monthFull } from '../metrics/month.ts';
 import { nextNoteTicket, noteRepo } from './repo-notes.ts';
@@ -67,7 +67,7 @@ export function startLane(options: MemoryModelOptions & { dataDir: string; ledge
       const timezone = config.timezone; const day = zonedTimestamp(now(), timezone).slice(0, 10);
       const count = (ledger.db.prepare("SELECT COUNT(*) AS n FROM consolidation_runs WHERE device_id=? AND day=? AND status='ok'").get(config.agent.device_id, day) as { n: number }).n;
       const seq = (ledger.db.prepare('SELECT last_consolidated_seq AS seq FROM memory_progress WHERE device_id=?').get(config.agent.device_id) as { seq: number } | undefined)?.seq ?? 0;
-      const hasNew = all.some(e => e.device_seq > seq && (e.type === 'user_message' || e.type === 'assistant_message'));
+      const hasNew = all.some(e => e.device_seq > seq && ownerTalk(e));
       // 先处理不依赖网络的门槛，空流水也给出 no_new，而非无结果返回。
       const input = { now: now(), lastEventAt: new Date(all.at(-1)?.occurred_at ?? ''), todayRunsOk: count, hasNew, idleMin: config.memory.consolidate_idle_min, dailyMax: config.memory.consolidate_daily_max, manual };
       const precheck = shouldConsolidate({ ...input, online: true });

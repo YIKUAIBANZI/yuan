@@ -17,7 +17,7 @@ vi.setConfig({ testTimeout: 30000 });
 const HOUR = 3_600_000;
 const DAY = 24 * HOUR;
 const JSON_HEADERS = { 'Content-Type': 'application/json' };
-const KOREA = '出发城市、出发日期、几个人、预算、想去哪';
+const TRIP = '出发城市、出发日期、几个人、预算、想去哪';
 
 type Step = { text?: string; toolCalls?: { name: string; arguments: Record<string, unknown> }[] };
 type Wait = { id: string; episode_id: string; missing: string; due: string | null; status: string; snooze_until: string | null };
@@ -38,7 +38,7 @@ function rig() {
   };
   const chat = async (text: string, ...steps: Step[]) => { f.fake.plan.push(...steps); f.say(text); await f.yuan.settled(); };
   const tick = async (text: string, ...steps: Step[]) => { f.fake.plan.push(...steps); f.tick('晨报', text); await f.yuan.settled(); };
-  const ask = (missing: string, due?: string, about = '韩国行程', id?: string): Step => ({ text: '先问几件事。', toolCalls: [{ name: 'wait_owner', arguments: { about, missing, ...(due && { due }), ...(id && { id }) } }] });
+  const ask = (missing: string, due?: string, about = '云南行程', id?: string): Step => ({ text: '先问几件事。', toolCalls: [{ name: 'wait_owner', arguments: { about, missing, ...(due && { due }), ...(id && { id }) } }] });
   const settle = (id: string, outcome: string, until?: string): Step => ({ toolCalls: [{ name: 'settle_wait', arguments: { id, outcome, ...(until && { until }) } }] });
   const listing: Step = { toolCalls: [{ name: 'list_waits', arguments: {} }] };
   const waits = () => db.prepare('SELECT id,episode_id,missing,due,status,snooze_until FROM waits ORDER BY rowid').all() as Wait[];
@@ -63,30 +63,30 @@ const localDay = (d: Date, tz: string) => new Intl.DateTimeFormat('en-CA', { tim
 describe('等回话', () => {
   it('问出口记一笔、看板出一行；主人聊别的它还在，晨报带一行；主人回了，元 resume，卡收起、记一条 resume', async () => {
     const r = rig();
-    await r.chat('帮我规划去韩国玩', r.ask(KOREA, '2027-01-01'), { text: '你回我这几样就开排。' });
+    await r.chat('帮我规划去云南玩', r.ask(TRIP, '2027-01-01'), { text: '你回我这几样就开排。' });
     const w = r.wait();
-    expect(w).toMatchObject({ missing: KOREA, due: '2027-01-01', status: 'open' });
+    expect(w).toMatchObject({ missing: TRIP, due: '2027-01-01', status: 'open' });
     const first = (r.db.prepare('SELECT first_inbound FROM episodes WHERE id=?').get(w.episode_id) as { first_inbound: string }).first_inbound;
-    expect(listInbox(r.ledger).filter((i) => i.kind === 'wait')).toMatchObject([{ id: `wait:${w.id}`, wait: { id: w.id, title: '韩国行程', missing: KOREA, due: '2027-01-01', event_id: first } }]);
+    expect(listInbox(r.ledger).filter((i) => i.kind === 'wait')).toMatchObject([{ id: `wait:${w.id}`, wait: { id: w.id, title: '云南行程', missing: TRIP, due: '2027-01-01', event_id: first } }]);
     expect(r.events.some((e) => e.type === 'inbox.added' && e.data.id === `wait:${w.id}`)).toBe(true);
     expect(r.request(0)).not.toContain('还在等他回话的事');
 
     // 主人没答，聊别的去了：这件事还在等，元这一轮看得到它。
     const other = r.fake.requests.length;
     await r.chat('今天中午吃什么好', { text: '吃面。' });
-    expect(r.request(other)).toContain(`${w.id} · 韩国行程 · 缺：${KOREA}`);
+    expect(r.request(other)).toContain(`${w.id} · 云南行程 · 缺：${TRIP}`);
     expect(r.wait().status).toBe('open');
     expect(r.card(w.id)).toBe('open');
     // 第二天晨报带了一行。
     r.pass(18 * HOUR);
-    await r.tick('晨报', r.listing, { text: '韩国那趟还差出发城市和日期，告诉我就接着排。' });
-    expect(r.toolResult()).toContain(KOREA);
+    await r.tick('晨报', r.listing, { text: '云南那趟还差出发城市和日期，告诉我就接着排。' });
+    expect(r.toolResult()).toContain(TRIP);
     expect(r.db.prepare('SELECT COUNT(*) AS n FROM wait_mentions WHERE wait_id=?').get(w.id)).toEqual({ n: 1 });
 
     const before = r.fake.requests.length;
-    await r.chat('上海出发，1 月 2 号走，两个人，一万块，想去首尔和釜山', r.settle(w.id, 'resume'), { text: '好，按这个排。' });
+    await r.chat('杭州出发，1 月 2 号走，三个人，八千块，想去昆明和大理', r.settle(w.id, 'resume'), { text: '好，按这个排。' });
     expect(r.request(before)).toContain('还在等他回话的事');
-    expect(r.request(before)).toContain(`${w.id} · 韩国行程 · 缺：${KOREA}`);
+    expect(r.request(before)).toContain(`${w.id} · 云南行程 · 缺：${TRIP}`);
     expect(r.wait().status).toBe('resumed');
     expect(r.card(w.id)).toBe('resolved');
     expect(listInbox(r.ledger).filter((i) => i.kind === 'wait')).toEqual([]);
@@ -97,12 +97,12 @@ describe('等回话', () => {
 
   it('晨报、收尾最多提两次；都没回就不再列', async () => {
     const r = rig();
-    await r.chat('帮我规划去韩国玩', r.ask(KOREA), { text: '等你回。' });
+    await r.chat('帮我规划去云南玩', r.ask(TRIP), { text: '等你回。' });
     const w = r.wait();
     for (let i = 0; i < 2; i++) {
       r.pass(21 * HOUR);
       const at = r.fake.requests.length;
-      await r.tick('晨报', r.listing, { text: '韩国那趟还差出发城市。' });
+      await r.tick('晨报', r.listing, { text: '云南那趟还差出发城市。' });
       expect(r.request(at)).not.toContain('还在等他回话的事');
       expect(r.toolResult()).toContain(w.id);
     }
@@ -114,7 +114,7 @@ describe('等回话', () => {
 
   it('刚问不到 3 小时不列；NO_REPLY 那轮不算提过；提过不到 20 小时不再列', async () => {
     const r = rig();
-    await r.chat('帮我规划去韩国玩', r.ask(KOREA), { text: '等你回。' });
+    await r.chat('帮我规划去云南玩', r.ask(TRIP), { text: '等你回。' });
     const w = r.wait();
     r.pass(2 * HOUR);
     await r.tick('晨报', r.listing, { text: 'NO_REPLY' });
@@ -123,20 +123,20 @@ describe('等回话', () => {
     await r.tick('晨报', r.listing, { text: 'NO_REPLY' });
     expect(r.toolResult()).toContain(w.id);
     r.pass(HOUR);
-    await r.tick('晨报', r.listing, { text: '韩国那趟还差出发城市。' });
+    await r.tick('晨报', r.listing, { text: '云南那趟还差出发城市。' });
     expect(r.toolResult()).toContain(w.id);
     expect(r.toolResult()).toContain('"mentioned":0');
     r.pass(10 * HOUR);
     await r.tick('收尾', r.listing, { text: 'NO_REPLY' });
     expect(r.toolResult()).toContain('没有等回话的事');
     r.pass(11 * HOUR);
-    await r.tick('晨报', r.listing, { text: '韩国那趟还差出发城市。' });
+    await r.tick('晨报', r.listing, { text: '云南那趟还差出发城市。' });
     expect(r.toolResult()).toContain('"mentioned":1');
   });
 
   it('闲置七天：等着回话的那件事关成 timeout、不算沉默接受；对照组没在等的照常 accepted', async () => {
     const r = rig();
-    await r.chat('帮我规划去韩国玩', r.ask(KOREA), { text: '等你回。' });
+    await r.chat('帮我规划去云南玩', r.ask(TRIP), { text: '等你回。' });
     const w = r.wait();
     r.pass(3 * HOUR);
     await r.chat('今天上海天气怎么样', { text: '晴，二十度。' });
@@ -151,9 +151,9 @@ describe('等回话', () => {
 
   it('主人说不做了：元 drop，没任务的这件事关成 abandoned；看板上点「不做了」也一样，第二次点回 404', async () => {
     const r = rig();
-    await r.chat('帮我规划去韩国玩', r.ask(KOREA), { text: '等你回。' });
+    await r.chat('帮我规划去云南玩', r.ask(TRIP), { text: '等你回。' });
     const a = r.wait();
-    await r.chat('算了，韩国不去了', r.settle(a.id, 'drop'), { text: '好，不排了。' });
+    await r.chat('算了，云南不去了', r.settle(a.id, 'drop'), { text: '好，不排了。' });
     expect(r.wait().status).toBe('dropped');
     expect(r.episode(a.episode_id)).toBe('abandoned');
     expect(r.card(a.id)).toBe('resolved');
@@ -177,7 +177,7 @@ describe('等回话', () => {
   it('先放着：到他说的那天之前不提、不进看板、不因闲置关掉；到日子回到看板。看板上点「先放着」是七天', async () => {
     const r = rig();
     const tz = r.config.timezone;
-    await r.chat('帮我规划去韩国玩', r.ask(KOREA), { text: '等你回。' });
+    await r.chat('帮我规划去云南玩', r.ask(TRIP), { text: '等你回。' });
     const a = r.wait();
     const day = localDay(new Date(Date.now() + 10 * DAY), tz);
     await r.chat('先放着，下个月再说', r.settle(a.id, 'later', day), { text: '好，到时候再提。' });
@@ -208,7 +208,7 @@ describe('等回话', () => {
 
   it('点了「不做了」「先放着」能撤回：卡和这件事都回来，那一下的反馈不留；撤第二次回 409', async () => {
     const r = rig();
-    await r.chat('帮我规划去韩国玩', r.ask(KOREA), { text: '等你回。' });
+    await r.chat('帮我规划去云南玩', r.ask(TRIP), { text: '等你回。' });
     const w = r.wait(); const client = await r.client();
     const press = (verb: string) => client(`/api/waits/${w.id}/${verb}`, { method: 'POST', headers: JSON_HEADERS, body: '{}' });
     for (const verb of ['drop', 'later']) {
@@ -231,30 +231,30 @@ describe('等回话', () => {
     r.pass(3 * HOUR);
     await r.chat('帮我订明年的年会场地', r.ask('人数、城市', '2027-03-01', '年会场地'), { text: '等你回。' });
     r.pass(3 * HOUR);
-    await r.chat('帮我规划去韩国玩', r.ask(KOREA, '2027-01-01'), { text: '等你回。' });
+    await r.chat('帮我规划去云南玩', r.ask(TRIP, '2027-01-01'), { text: '等你回。' });
     r.pass(3 * HOUR);
     await r.chat('帮我写个周报', { text: '好。' });
     const turn = (r.db.prepare("SELECT id FROM turns ORDER BY rowid DESC LIMIT 1").get() as { id: string }).id;
     const list = listWaits(r.ledger, { turnId: turn, now: new Date(), timezone: r.config.timezone });
-    expect(list.map((w) => w.title)).toEqual(['韩国行程', '年会场地', '挑显示器']);
-    expect(list[0]).toMatchObject({ said: '帮我规划去韩国玩', missing: KOREA, waited: '3 小时', due: '2027-01-01', mentioned: 0 });
+    expect(list.map((w) => w.title)).toEqual(['云南行程', '年会场地', '挑显示器']);
+    expect(list[0]).toMatchObject({ said: '帮我规划去云南玩', missing: TRIP, waited: '3 小时', due: '2027-01-01', mentioned: 0 });
     expect(list[2]).not.toHaveProperty('days_left');
     expect(r.db.prepare('SELECT COUNT(*) AS n FROM wait_mentions').get()).toEqual({ n: 0 });
   });
 
   it('接着聊的同一段里交代了两件事：各记各的，各回到各自那句话；回了一部分带 id 再问，只换缺什么', async () => {
     const r = rig();
-    const korea = r.say('帮我规划去韩国玩'); r.fake.plan.push(r.ask(KOREA), { text: '等你回。' }); await r.yuan.settled();
+    const trip = r.say('帮我规划去云南玩'); r.fake.plan.push(r.ask(TRIP), { text: '等你回。' }); await r.yuan.settled();
     const monitor = r.say('再帮我挑一台显示器'); r.fake.plan.push(r.ask('预算、尺寸', undefined, '挑显示器'), { text: '等你回。' }); await r.yuan.settled();
     const [a, b] = r.waits() as [Wait, Wait];
     expect(a.episode_id).toBe(b.episode_id);
     expect(listInbox(r.ledger).filter((i) => i.kind === 'wait').map((i) => i.wait)).toMatchObject([
-      { id: a.id, title: '韩国行程', missing: KOREA, event_id: korea.event_id }, { id: b.id, title: '挑显示器', missing: '预算、尺寸', event_id: monitor.event_id }]);
+      { id: a.id, title: '云南行程', missing: TRIP, event_id: trip.event_id }, { id: b.id, title: '挑显示器', missing: '预算、尺寸', event_id: monitor.event_id }]);
 
-    await r.chat('韩国那个，上海出发，两个人', r.ask('出发日期、预算', undefined, '韩国行程', a.id), { text: '还差两样。' });
+    await r.chat('云南那个，杭州出发，三个人', r.ask('出发日期、预算', undefined, '云南行程', a.id), { text: '还差两样。' });
     expect(r.waits()).toHaveLength(2);
     expect(listInbox(r.ledger).filter((i) => i.kind === 'wait').map((i) => i.wait)).toMatchObject([
-      { id: a.id, title: '韩国行程', missing: '出发日期、预算', event_id: korea.event_id }, { id: b.id, missing: '预算、尺寸' }]);
+      { id: a.id, title: '云南行程', missing: '出发日期、预算', event_id: trip.event_id }, { id: b.id, missing: '预算、尺寸' }]);
     // 不做了其中一件：另一件还在等，这一段不关。
     await r.chat('显示器不买了', r.settle(b.id, 'drop'), { text: '好。' });
     expect(r.episode(a.episode_id)).toBe('open');
@@ -285,7 +285,7 @@ describe('等回话', () => {
 
   it('定时轮里调 wait_owner 记不了', async () => {
     const r = rig();
-    await r.tick('晨报', { toolCalls: [{ name: 'wait_owner', arguments: { about: '韩国行程', missing: '出发城市' } }] }, { text: 'NO_REPLY' });
+    await r.tick('晨报', { toolCalls: [{ name: 'wait_owner', arguments: { about: '云南行程', missing: '出发城市' } }] }, { text: 'NO_REPLY' });
     expect(r.toolResult()).toContain('这一轮没有主人的话，记不了');
     expect(r.waits()).toEqual([]);
   });
@@ -307,8 +307,8 @@ describe('等回话', () => {
 
   it('忘掉：关键词命中等回话里缺的那句', async () => {
     const r = rig();
-    await r.chat('帮我规划去韩国玩', r.ask('想不想去济州岛、几个人'), { text: '等你回。' });
-    const scope = computeForgetScope(r.dataDir, r.ledger, ['济州岛'], null);
+    await r.chat('帮我规划去云南玩', r.ask('想不想去香格里拉、几个人'), { text: '等你回。' });
+    const scope = computeForgetScope(r.dataDir, r.ledger, ['香格里拉'], null);
     expect(scope.ledger_rows.filter((row) => row.table === 'waits')).toMatchObject([{ columns: ['missing'] }]);
   });
 });

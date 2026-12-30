@@ -346,11 +346,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
     dispatchWake()
   }
 
-  // 核心没起或连不上：自己在拉 core 时显示开屏，每秒重试；拉不起来时原生页是标题和一条点了就复制的启动命令，每 3 秒重试。不弹窗。
+  // 核心没起或连不上：自己在拉 core 时显示开屏，每 0.2 秒重试（它一秒多就起来，隔久了是白等）；拉不起来时原生页是标题和一条点了就复制的启动命令，每 3 秒重试。不弹窗。
   func showOffline(_ error: Error) {
     let starting = startCore()
     retry?.invalidate()
-    retry = Timer.scheduledTimer(withTimeInterval: starting ? 1 : 3, repeats: false) { [weak self] _ in self?.load() }
+    retry = Timer.scheduledTimer(withTimeInterval: starting ? 0.2 : 3, repeats: false) { [weak self] _ in self?.load() }
     // 已经是这一页就不重画：重试失败时页面原封不动，悬停和复制后的对勾不被打断。
     guard !showingOffline || offlineStarting != starting else { return }
     showingOffline = true

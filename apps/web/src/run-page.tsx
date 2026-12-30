@@ -12,6 +12,7 @@ import { pastText } from './schedule-text.ts';
 import { useNow } from './schedules-pane.tsx';
 import { StepsLine } from './steps-line.tsx';
 import type { BoardRead } from './task-thread.tsx';
+import { ThreadBody } from './thread-body.tsx';
 
 const TONES: Partial<Record<ActivityState, string>> = { running: 'run', wait: 'wait', failed: 'bad' };
 
@@ -86,7 +87,7 @@ export function RunPage({ id, seed, read, timezone, hasTask, onBack, onFile, onT
       {/* 放在页头：在输入框旁边冒出来会把正打着的字挤得换行。 */}
       <SaveState status={save.status} onRetry={() => save.retry(note)} />
     </header>
-    <div className="thread-body">
+    <ThreadBody>
       {detail === 'failed' && <p className="ws-empty" role="alert">活动读取失败</p>}
       {detail === 'gone' && <p className="ws-empty" role="status">该活动已不存在</p>}
       {known && <>
@@ -103,7 +104,7 @@ export function RunPage({ id, seed, read, timezone, hasTask, onBack, onFile, onT
         </section>}
         {fact && <p className="card-note">{fact}</p>}
       </>}
-    </div>
+    </ThreadBody>
     {known && <div className="bar thread-input run-note">
       <Rate className="rate" value={known.rating} onRate={next => void rate(known, next)} />
       <textarea className="bar-input" rows={1} aria-label="补充反馈" placeholder="补充反馈" value={note} maxLength={ACTIVITY_NOTE_MAX}

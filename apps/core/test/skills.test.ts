@@ -76,3 +76,9 @@ it('归档只认数据目录里的技能，内置的动不了', () => {
   expect(archiveLiveSkill(empty, deps.ledger, '多步派工')).toBe(false);
   expect(listSkills(empty).some((s) => s.name === '多步派工')).toBe(true);
 });
+
+it('内置技能「设备操作」读得到，说明不空', () => {
+  const found = listSkills(mkdtempSync(join(tmpdir(), 'yuan-skills-empty-'))).find((s) => s.name === '设备操作');
+  expect(found).toMatchObject({ builtin: true });
+  expect(found?.description.trim().length).toBeGreaterThan(0);
+});

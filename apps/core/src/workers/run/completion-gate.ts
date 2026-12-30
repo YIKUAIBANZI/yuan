@@ -2,10 +2,12 @@ import type { Assignment, CompletionCriterion, CorePushEvidence, Ticket } from '
 import { realpathSync } from 'node:fs';
 import { deniedActions } from '../../ledger/approval-actions.ts';
 import { classifyDenied } from '../permission-policy.ts';
-import { criteriaOf, reconcileRefs, type CompletionEvidence } from '../completion.ts';
+import { criteriaOf, reconcileRefs, type CompletionEvidence, type Drift } from '../completion.ts';
 import type { VerifyReport } from '../../verify/index.ts';
 import { looksLikeUnmarkedQuestion } from '../question.ts';
 import { actionLabel } from '@yuan/shared';
+import { ofOthers, withoutFollowers } from '../refs-snapshot.ts';
+import { sameBaseline, touchedBy } from './refs-touched.ts';
 import type { RunnerState } from './state.ts';
 // 没有验收报告的旧证据（核实前落盘的、测试直接传的）按完成标准判，和接验收之前一样。
 export type Evidence = CompletionEvidence & Partial<Pick<VerifyReport, 'checks' | 'tamper' | 'test_edits' | 'verdict'>>;
@@ -58,9 +60,20 @@ export function completionBlockers(run: RunnerState, a: Assignment, ticket: Tick
     // 读不出的推送记录不当作推过。
     try { const p = JSON.parse(payload) as CorePushEvidence; return p.pushed && p.verified && p.ref.startsWith('refs/heads/') ? [`refs/remotes/${p.remote}/${p.ref.slice('refs/heads/'.length)} ${p.sha}`] : []; } catch { return []; }
   }));
-  const drift = repo === null ? [] : reconcileRefs(saved?.payload,repo,s.branch,s.cwd,others,(error) => run.note('worker_refs_failed', error, { assignment_id: a.id })).filter(d => !pushedRefs.has(`${d.name} ${d.after}`));
+  let drift: Drift = []; let elsewhere: Drift = [];
+  if (repo !== null) {
+    touchedBy(run, a, repo);
+    const failed = (error: unknown) => run.note('worker_refs_failed', error, { assignment_id: a.id });
+    const changes = withoutFollowers(reconcileRefs(saved?.payload,repo,s.branch,s.cwd,failed)).filter(d => !pushedRefs.has(`${d.name} ${d.after}`));
+    // 基线缺了、坏了或 git 读不出时只有一条说明，没有 ref 名，照旧停下。
+    const rounds = saved && s.branch && changes.every(d => /^(refs)?\//.test(d.name)) ? sameBaseline(run, a, saved.payload, `refs/heads/${s.branch}`, repo) : null;
+    if (rounds) {
+      drift = changes.filter(d => rounds.fresh.has(d.name)).map(d => ({ ...d, by: 'worker' as const }));
+      elsewhere = changes.filter(d => !rounds.ever.has(d.name) && !ofOthers(d, others));
+    } else drift = changes.filter(d => !ofOthers(d, others));
+  }
   const pendingApproval = !!db.prepare("SELECT 1 FROM approvals WHERE ticket_id=? AND status='pending'").get(ticket.id);
-  return { denied, pending, mandate, needs, attempted, drift, pendingApproval, approvedOpen, unused, done };
+  return { denied, pending, mandate, needs, attempted, drift, elsewhere, pendingApproval, approvedOpen, unused, done };
 }
 // 复用正常结束时 core 落盘的核实证据，不重跑工人或测试；缺证据按未核实处理。
 export function savedEvidence(run: RunnerState, a: Assignment, ticket: Ticket): Evidence {

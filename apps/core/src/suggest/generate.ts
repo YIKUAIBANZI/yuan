@@ -1,5 +1,5 @@
 import { z } from 'zod';
-import { dataBlock } from '../agent/data.ts';
+import { dataBlock, oneLine } from '../agent/data.ts';
 import { planView, STEP_WORD } from '../agent/plans.ts';
 import type { Ledger } from '../ledger/db.ts';
 import { PAUSED_SQL } from '../ledger/assignments.ts';
@@ -36,7 +36,7 @@ const item = z.object({
 
 const DAY = 86_400_000;
 export const OWNER_TOKENS = 3000;
-export const oneLine = (s: string) => s.replace(/\s+/g, ' ').trim();
+export { oneLine };
 export const block = (kind: string, lines: string[]) => dataBlock(kind, lines.join('\n') || '（无）');
 
 /** 主人近 7 天的原话，从新往旧取到预算为止，再按时间正序摆。 */

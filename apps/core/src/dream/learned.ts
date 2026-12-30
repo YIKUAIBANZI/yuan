@@ -19,7 +19,6 @@ const HOUR = 3_600_000;
 const DAY = 24 * HOUR;
 /** 两周前的就不再提了：主人多半已经在看板上看过，或者这条早过时了。 */
 const UNTOLD_WINDOW_MS = 14 * DAY;
-const RECENT_WINDOW_MS = 30 * DAY;
 /** 晨报有机会先说；过了这么久还没说的，并进主人下一次说话后的那条回复。 */
 const CHAT_AFTER_MS = 20 * HOUR;
 
@@ -46,10 +45,6 @@ export function pendingLearned(ledger: Ledger, now: Date): Learned[] {
 export function markTold(ledger: Ledger, ids: number[], turnId: string): void {
   const mark = ledger.db.prepare('UPDATE learned SET told_turn=? WHERE id=?');
   ledger.db.transaction(() => { for (const id of ids) mark.run(turnId, id); })();
-}
-
-export function recentLearned(ledger: Ledger, now: Date): Learned[] {
-  return ledger.db.prepare('SELECT * FROM learned WHERE at>=? ORDER BY at DESC, id DESC').all(new Date(now.getTime() - RECENT_WINDOW_MS).toISOString()) as Learned[];
 }
 
 const tag = (r: Learned) => r.action === 'undo' ? '（能撤）' : r.action === 'approve' ? '（要他在设置里点）' : '';
@@ -94,6 +89,7 @@ export function settleLearned(deps: SettleDeps, id: number, as: SettleAs): { ok:
   if (row.settled_at) return { error: '这一条已经处理过了', status: 409 };
   const settle = settlers[row.kind]?.[as];
   if (!settle) return { error: '这一条不能这么处理', status: 409 };
+  if (row.action === null) return { error: '这一条已经撤不了了', status: 409 };
   try { settle(deps, row); }
   catch (error) { if (error instanceof MemoryConflict) return { error: '这之后又改过，撤不了', status: 409 }; throw error; }
   deps.ledger.db.prepare('UPDATE learned SET settled_at=?,settled_as=? WHERE id=?').run(new Date().toISOString(), as, id);

@@ -4,6 +4,7 @@ import type { FileView } from '@yuan/shared';
 import { MAX_TEXT_LENGTH } from '@yuan/shared';
 import { revealFile } from './file-card.tsx';
 import { fileUrl, filesChanged } from './file-url.ts';
+import { useHoldPlace } from './hold-place.ts';
 import { Icon } from './icon.tsx';
 import { fileSize, previewKind } from './format.ts';
 import { Markdown } from './markdown.tsx';
@@ -16,6 +17,8 @@ type Read = (path: string, init?: RequestInit) => Promise<Response>;
 type Pick = { text: string; x: number; below: number; above: number };
 
 let quoteSeq = 0;
+// 纯文本每五十行一个文本节点，排出来一样：几千行放在一个节点里，记一次眼前那个字（hold-place.ts）要量十几毫秒，滚动会掉帧。
+const LINES = /(?:[^\n]*\n){1,50}|[^\n]+$/g;
 
 /** 网页里报上来的消息是外面来的，在这儿验一次形状。 */
 function framePick(data: unknown): Pick | null | undefined {
@@ -48,6 +51,7 @@ export function FilePreview({ id, read, open, onBack, onSay, quotes, onQuotes }:
   const inputRef = useRef<HTMLInputElement>(null);
   const formRef = useRef<HTMLFormElement>(null);
   const fresh = useRef<string | null>(null);
+  useHoldPlace(scrollRef, () => false, useRef(0));
   const [big, setBig] = useZoom(scrollRef, () => inputRef.current?.focus());
   // 换了一份文件后，上一份晚到的回应不认。
   useEffect(() => {
@@ -168,7 +172,7 @@ export function FilePreview({ id, read, open, onBack, onSay, quotes, onQuotes }:
       </div>}
       {file?.exists && kind !== 'none' && text === 'fail' && <p className="preview-note" role="alert">读取失败</p>}
       {file?.exists && kind === 'text' && text && text !== 'fail' && <div ref={bodyRef} className={md ? 'preview' : 'preview preview-plain'}>
-        {md ? <Markdown text={text.body} /> : text.body}
+        {md ? <Markdown text={text.body} /> : text.body.match(LINES)}
         {text.cut && <p className="preview-more">内容未完，请在访达中查看</p>}
       </div>}
       {file?.exists && file.page && <iframe ref={frameRef} className="preview-web" title={file.name} sandbox="allow-scripts" src={file.page} />}

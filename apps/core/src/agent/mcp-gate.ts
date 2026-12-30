@@ -7,20 +7,36 @@ const READ = new Set(['get', 'list', 'search', 'read', 'fetch', 'find', 'query',
 const SPEND = new Set(['pay', 'purchase', 'buy', 'order', 'checkout', 'charge', 'transfer', 'subscribe', 'donate', 'refund']);
 const SEND = new Set(['send', 'post', 'publish', 'reply', 'comment', 'tweet', 'share', 'invite', 'forward', 'submit', 'notify', 'broadcast', 'deploy', 'release', 'merge', 'push']);
 
+// 名词说明不了在做什么（createPosts 是发，payments_list 是看），名字里一个读动词都没有才算。payment 不进 SPEND：那个还拿去判网页上的字，「付款记录」会多问。
+// retrieve 只在判名词时算读动词：放进 READ，原来要问的 retrieve_order 就不问了。
+const single = (w: string) => w.replace(/s$/, '');
+const spendNoun = (w: string) => SPEND.has(single(w)) || ['payment', 'payout'].includes(single(w));
+const sendNoun = (w: string) => SEND.has(single(w));
+
 const words = (name: string): string[] =>
   name.replace(/([a-z0-9])([A-Z])/g, '$1 $2').replace(/([A-Z]+)([A-Z][a-z])/g, '$1 $2').toLowerCase().split(/[^a-z0-9]+/).filter(Boolean);
 
 /** 名字的第一个词是读动词：初识给读邮箱的工人挑工具用，写草稿这类不用批的也不给。 */
 export const readsFirst = (name: string): boolean => READ.has(words(name)[0] ?? '');
 
+/** 有的服务把自己的名字写在工具名最前面（notion-search）：去掉它再看第一个词。 */
+export function readsAfter(server: string, name: string): boolean {
+  const w = words(name), own = words(server);
+  return READ.has(w[own.every((x, i) => x === w[i]) ? own.length : 0] ?? '');
+}
+
 // 读动词仍可区分 get_comment 和 post_comment。第三方的提示不能替已知动作免批。
 export function gateOf(tool: { name: string; readOnly: boolean; forced: boolean }): GateCategory | null {
   const w = words(tool.name);
   const sensitive = /\b(cookies?|storage|cdp|evaluate|credentials?|tokens?|secrets?|network (requests?|responses?|headers?|body)|run code|execute (script|code)|webmcp|localstorage|sessionstorage)\b/.test(w.join(' '));
-  const read = READ.has(w[0] ?? '');
-  if ((!read || w.includes('and')) && w.some((x) => SPEND.has(x))) return 'spend';
+  const both = w.includes('and');
+  const acts = both || !READ.has(w[0] ?? '');
+  const nouns = both || !w.some((x) => READ.has(x) || x === 'retrieve');
+  if ((acts && w.some((x) => SPEND.has(x))) || (nouns && w.some(spendNoun))) return 'spend';
   const claimedReadWrite = tool.readOnly && w.some((x) => ['delete', 'remove', 'write', 'upload', 'execute', 'update'].includes(x));
-  if (tool.forced || sensitive || claimedReadWrite || ((!read || w.includes('and')) && w.some((x) => SEND.has(x)))) return 'external_send';
+  // 发消息不一定叫 send（createDirectMessages…、conversations_add_message、slack_schedule_message）；Zapier 接进来的应用，什么写操作都从 execute_zapier_write_action 走。
+  const sends = (w.some((x) => ['create', 'add', 'schedule'].includes(x)) && w.some((x) => single(x) === 'message')) || (w.includes('execute') && w.includes('write'));
+  if (tool.forced || sensitive || claimedReadWrite || sends || (acts && w.some((x) => SEND.has(x))) || (nouns && w.some(sendNoun))) return 'external_send';
   return null;
 }
 

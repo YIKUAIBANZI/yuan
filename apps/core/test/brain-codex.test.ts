@@ -334,14 +334,29 @@ describe('CodexBrain once（整理记忆等一次性问答）', () => {
     const f = fixture('once-fail');
     expect(await f.brain.once(ask)).toBeNull();
   });
-  it('外接工具名换成 ext__ 前缀发给 Codex，调用回来认回原名、参数原样', async () => {
+  it('旧会话里平铺的外接工具名照样认回原工具', async () => {
+    const f = fixture('tool-ext-flat'), ext = vi.fn(async () => ({ content: [{ type: 'text' as const, text: '查到了' }], details: {} }));
+    const external: YuanTool = { ...(f.input().tools[0] as YuanTool), name: 'mcp__notes__a.b', execute: ext };
+    expect((await f.brain.startTurn(f.input({ tools: [external] })).done).status).toBe('finished');
+    expect(ext).toHaveBeenCalledTimes(1);
+    expect(f.rpc().find((m) => m.id === 'tool')?.result).toMatchObject({ success: true, contentItems: [{ type: 'inputText', text: '查到了' }] });
+  });
+  it('浏览器、Chrome、电脑操控的工具平铺常驻，不挂命名空间、不延后', async () => {
+    const f = fixture(), own = f.input().tools[0] as YuanTool;
+    await f.brain.startTurn(f.input({ tools: ['mcp__browser__open', 'mcp__chrome__click', 'mcp__computer__screenshot'].map((name) => ({ ...own, name })) })).done;
+    const sent = f.rpc().find((m) => m.method === 'thread/start')?.params?.dynamicTools as { type: string; name: string; deferLoading?: boolean }[];
+    expect(sent.map((t) => [t.type, t.name, t.deferLoading])).toEqual([
+      ['function', 'ext__browser__open', undefined], ['function', 'ext__chrome__click', undefined], ['function', 'ext__computer__screenshot', undefined]]);
+  });
+  it('外接工具按服务挂到 ext__ 命名空间、延后加载发给 Codex，调用回来认回原名、参数原样', async () => {
     const f = fixture('tool-ext'), ext = vi.fn(async (_id: string, args: unknown) => ({ content: [{ type: 'text' as const, text: JSON.stringify(args) }], details: {} }));
     const own = f.input().tools[0] as YuanTool;
     const external: YuanTool = { name: 'mcp__notes__a.b', label: '笔记', description: '外接', parameters: own.parameters, execute: ext };
     const result = await f.brain.startTurn(f.input({ tools: [own, external] })).done;
     expect(result.status).toBe('finished');
-    const names = (f.rpc().find((m) => m.method === 'thread/start')?.params?.dynamicTools as { name: string }[]).map((t) => t.name);
-    expect(names).toEqual(['echo', 'ext__notes__a_b']);
+    expect(f.rpc().find((m) => m.method === 'thread/start')?.params?.dynamicTools).toMatchObject([{ type: 'function', name: 'echo' },
+      { type: 'namespace', name: 'ext__notes', tools: [{ type: 'function', name: 'a_b', deferLoading: true }] }]);
+    expect(f.rpc().find((m) => m.method === 'thread/start')?.params?.baseInstructions).toContain('先用 tool_search 找到再调；没找过，别说没有这个工具。\n- ext__notes：a_b');
     expect(ext).toHaveBeenCalledTimes(1); expect(ext.mock.calls[0]?.slice(0, 2)).toEqual(['call-1', { value: '工具参数' }]);
     expect(f.executed).not.toHaveBeenCalled();
   });

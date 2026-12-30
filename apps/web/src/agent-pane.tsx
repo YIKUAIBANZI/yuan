@@ -1,15 +1,13 @@
 import { useEffect, useRef, useState } from 'react';
 import type { ReactElement, ReactNode } from 'react';
-import type { ChannelId, ChannelView, ProfileResponse, TextFileResponse, TextName } from '@yuan/shared';
+import type { ProfileResponse, TextFileResponse, TextName } from '@yuan/shared';
 import type { MemoryListResponse } from '@yuan/shared/memory';
-import { channelAction } from './channel-detail.tsx';
-import { ChannelGlyph } from './channel-mark.tsx';
-import { channelWord } from './channel-text.ts';
 import { excerpt } from './format.ts';
 import { Icon, type IconName } from './icon.tsx';
 import { LookButton } from './look-page.tsx';
 import { PROFILE_TABS, type ProfileTab } from './route.ts';
 import { Segmented } from './segmented.tsx';
+import { ThreadBody } from './thread-body.tsx';
 import type { AvatarState } from './ui-state.ts';
 import { YuanAvatar } from './yuan-avatar.tsx';
 
@@ -92,10 +90,10 @@ export function NameEdit({ name, onRename }: { name: string; onRename: (name: st
 }
 
 /** 资料里的一张卡：图标（或头像）、名字，底下露里面的内容；wide 占满一行。page、text 是退回来时焦点找它用的。 */
-export function ProfileCard({ icon, tone, label, body, warn, wide, page, text, onClick }: {
-  icon: IconName | ReactElement; tone?: 1 | 2 | 3 | 4 | 5; label: string; body?: string; warn?: string; wide?: boolean; page?: string; text?: TextName; onClick: () => void;
+export function ProfileCard({ icon, tone, label, body, warn, wide, page, text, hint, onClick }: {
+  icon: IconName | ReactElement; tone?: 1 | 2 | 3 | 4 | 5; label: string; body?: string; warn?: string; wide?: boolean; page?: string; text?: TextName; hint?: string; onClick: () => void;
 }) {
-  return <li data-wide={wide || undefined}><button type="button" className="profile-card" data-page={page} data-text={text} onClick={onClick}>
+  return <li data-wide={wide || undefined}><button type="button" className="profile-card" data-page={page} data-text={text} title={hint} onClick={onClick}>
     <span className="profile-mark" data-tone={tone}>{typeof icon === 'string' ? <Icon name={icon} /> : icon}</span>
     <span className="profile-card-text">
       <span className="profile-card-label">{label}{warn && <span className="profile-card-warn">{warn}</span>}</span>
@@ -112,52 +110,6 @@ export function SubPage({ title, onBack, backLabel = '返回资料', tail, child
       <div className="thread-heading"><h2 className="thread-title"><span className="thread-title-text">{title}</span></h2></div>
       {tail}
     </header>
-    <div className="thread-body">{children}</div>
-  </section>;
-}
-
-export function Channels({ list, read, merge, open }: { list: ChannelView[]; read: Read; merge: (view: ChannelView) => void; open: (id: ChannelId) => void }) {
-  const [confirm, setConfirm] = useState<ChannelId | null>(null);
-  const [reconnecting, setReconnecting] = useState<ChannelId | null>(null);
-  // 点别处取消确认。
-  useEffect(() => {
-    if (!confirm) return;
-    const away = (event: MouseEvent) => { if (!(event.target instanceof Element && event.target.closest('[data-confirming]'))) setConfirm(null); };
-    document.addEventListener('mousedown', away);
-    return () => document.removeEventListener('mousedown', away);
-  }, [confirm]);
-  const disconnect = async (id: ChannelId) => {
-    setConfirm(null);
-    const view = await channelAction(read, id, 'disconnect');
-    if (view) merge(view);
-  };
-  const reconnect = async (id: ChannelId) => {
-    setReconnecting(id);
-    const view = await channelAction(read, id, 'reconnect');
-    if (view) merge(view);
-    setReconnecting(null);
-  };
-  return <section className="ws-group" aria-label="渠道">
-    <ul className="ws-rows">{list.map(c => {
-      const word = channelWord(c.state);
-      const trying = reconnecting === c.id || c.state === 'connecting';
-      const status = trying ? '连接中' : word.status;
-      const tone = trying ? 'warn' : word.tone;
-      return <li key={c.id}><div className="ch-row" data-channel={c.id} data-state={c.state} data-confirming={confirm === c.id ? '' : undefined}>
-        <button type="button" className="ch-main" aria-label={`${c.label}，${status}`} onClick={() => open(c.id)}>
-          <ChannelGlyph id={c.id} size={14} />
-          <span className="ch-name">{c.label}</span>
-          {confirm !== c.id && <span className="ch-status" data-tone={tone}>{status}</span>}
-        </button>
-        {confirm === c.id
-          ? <span className="confirm-inline" role="group" aria-label="确认断开">
-            <span>断开{c.label}？</span>
-            <button type="button" className="link-btn link-danger" onClick={() => void disconnect(c.id)}>断开</button>
-            <button type="button" className="link-btn" onClick={() => setConfirm(null)}>取消</button>
-          </span>
-          : word.action && !trying && <button type="button" className={c.state === 'connected' || c.state === 'off' ? 'link-btn ch-act' : 'link-btn link-accent ch-act'} data-act={c.state}
-            onClick={() => c.state === 'connected' ? setConfirm(c.id) : c.state === 'disconnected' ? void reconnect(c.id) : open(c.id)}>{word.action}</button>}
-      </div></li>;
-    })}</ul>
+    <ThreadBody>{children}</ThreadBody>
   </section>;
 }

@@ -245,20 +245,6 @@ test('底线：主界面、任务详情、设置三个分区里没有低于 4.5:
     await openSettings(page, id);
     await page.waitForTimeout(500);
     await scan(`设置-${id}`);
-    if (id === 'connectors') {
-      // 连接器行里的计数：悬停时底色深一档，也要够。
-      const row = page.locator('#settings button.mcp-main', { has: page.locator('.mcp-count') }).first();
-      if (await row.count()) {
-        await row.hover();
-        for (const scheme of ['light', 'dark'] as const) {
-          await page.emulateMedia({ colorScheme: scheme });
-          await page.waitForTimeout(500);
-          await row.hover();
-          for (const t of (await auditPage(page)).text.filter(x => x.sig.includes('mcp-count'))) problems.push(`设置-connectors 悬停·${scheme === 'light' ? '日' : '夜'}：对比度 ${t.ratio}（要 ${t.need}）${t.sig}「${t.sample}」`);
-        }
-        await page.emulateMedia({ colorScheme: 'light' });
-      }
-    }
   }
   await closeSettings(page);
   expect(problems, problems.join('\n')).toEqual([]);

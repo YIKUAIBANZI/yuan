@@ -1,9 +1,11 @@
 import { randomUUID } from 'node:crypto';
 import type { TasteDomain, TasteView } from '@yuan/shared';
+import { SYSTEM_TIMEZONE } from '../config.ts';
 import type { Ledger } from '../ledger/db.ts';
 import { learn } from '../dream/learned.ts';
 import { signal } from '../feedback/index.ts';
 import { estimateTokens } from '../memory/inject.ts';
+import { localDate } from '../scheduler/timing.ts';
 import { activate, live, propose, retire } from '../versions/index.ts';
 
 // 品味（B15）：从主人的反应里归纳的口味。证据来自够多件不同的事就自动生效，出了反例退回观察，主人一键否决。
@@ -37,11 +39,11 @@ function must(ledger: Ledger, id: string): TasteRule {
   return rule;
 }
 
-/** 最近一条反例之后的证据来自几件不同的事；没挂上 episode 的按那天算一件。 */
-function episodesSince(rule: TasteRule): number {
+/** 最近一条反例之后的证据来自几件不同的事；没挂上 episode 的按主人时区的那天算一件。 */
+function episodesSince(rule: TasteRule, timezone: string): number {
   const lastCounter = Math.max(-Infinity, ...rule.counter.map((c) => Date.parse(c.at)));
   const events = new Set(rule.evidence.filter((e) => Date.parse(e.at) > lastCounter)
-    .map((e) => e.episodeId ?? `day:${new Date(e.at).toISOString().slice(0, 10)}`));
+    .map((e) => e.episodeId ?? `day:${localDate(new Date(e.at), timezone)}`));
   return events.size;
 }
 
@@ -50,33 +52,33 @@ const merge = <T extends { signalId: number }>(old: T[], add: T[]): T[] => {
   return [...old, ...add.filter((e) => !seen.has(e.signalId) && seen.add(e.signalId))];
 };
 
-export function proposeTaste(ledger: Ledger, r: { domain: TasteDomain; rule: string; evidence: TasteEvidence[] }, now = new Date()): string {
+export function proposeTaste(ledger: Ledger, r: { domain: TasteDomain; rule: string; evidence: TasteEvidence[] }, now = new Date(), timezone = SYSTEM_TIMEZONE): string {
   // 短 id：模型要在下一次归纳里照抄它。
   const id = randomUUID().slice(0, 8);
   ledger.db.prepare("INSERT INTO taste_rules (id,domain,rule,evidence,counter,status,created_at) VALUES (?,?,?,?,'[]','candidate',?)")
     .run(id, r.domain, r.rule, JSON.stringify(merge([], r.evidence)), now.toISOString());
-  evaluateTaste(ledger, id, now);
+  evaluateTaste(ledger, id, now, timezone);
   return id;
 }
 
-export function addEvidence(ledger: Ledger, id: string, evidence: TasteEvidence[], now = new Date()): TasteStatus {
+export function addEvidence(ledger: Ledger, id: string, evidence: TasteEvidence[], now = new Date(), timezone = SYSTEM_TIMEZONE): TasteStatus {
   const rule = must(ledger, id);
   if (rule.status === 'retired') return 'retired';
   ledger.db.prepare('UPDATE taste_rules SET evidence=? WHERE id=?').run(JSON.stringify(merge(rule.evidence, evidence)), id);
-  return evaluateTaste(ledger, id, now);
+  return evaluateTaste(ledger, id, now, timezone);
 }
 
-export function addCounter(ledger: Ledger, id: string, counter: TasteCounter[], now = new Date()): TasteStatus {
+export function addCounter(ledger: Ledger, id: string, counter: TasteCounter[], now = new Date(), timezone = SYSTEM_TIMEZONE): TasteStatus {
   const rule = must(ledger, id);
   if (rule.status === 'retired') return 'retired';
   ledger.db.prepare('UPDATE taste_rules SET counter=? WHERE id=?').run(JSON.stringify(merge(rule.counter, counter)), id);
-  return evaluateTaste(ledger, id, now);
+  return evaluateTaste(ledger, id, now, timezone);
 }
 
-export function evaluateTaste(ledger: Ledger, id: string, now = new Date()): TasteStatus {
+export function evaluateTaste(ledger: Ledger, id: string, now = new Date(), timezone = SYSTEM_TIMEZONE): TasteStatus {
   const rule = must(ledger, id);
   if (rule.status === 'retired') return 'retired';
-  const n = episodesSince(rule);
+  const n = episodesSince(rule, timezone);
   const next: TasteStatus = n >= TASTE_NEED ? 'active' : 'candidate';
   if (next === rule.status) return next;
   const at = now.toISOString();
@@ -133,13 +135,13 @@ export function tasteBlock(ledger: Ledger, domains: TasteDomain[] = [...DOMAINS]
   return sections.join('\n\n');
 }
 
-export function tasteViews(ledger: Ledger): TasteView[] {
+export function tasteViews(ledger: Ledger, timezone = SYSTEM_TIMEZONE): TasteView[] {
   const latest = (r: TasteRule) => Math.max(0, ...r.evidence.map((e) => Date.parse(e.at)));
   return listTaste(ledger).filter((r): r is TasteRule & { status: 'candidate' | 'active' } => r.status !== 'retired')
     .sort((a, b) => Number(b.status === 'active') - Number(a.status === 'active') || latest(b) - latest(a))
     .map((r) => ({
       id: r.id, domain: r.domain, rule: r.rule, status: r.status,
       evidence: [...r.evidence].sort((a, b) => Date.parse(b.at) - Date.parse(a.at)).map((e) => ({ quote: e.quote, at: e.at, event_id: e.eventId })),
-      episodes: episodesSince(r), need: TASTE_NEED,
+      episodes: episodesSince(r, timezone), need: TASTE_NEED,
     }));
 }

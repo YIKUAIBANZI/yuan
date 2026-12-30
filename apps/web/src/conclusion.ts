@@ -6,7 +6,7 @@ import { inboxActionLabel } from '@yuan/shared';
  * 括号里的解释、"；"后面的补充都是依据，只进可展开的那一层，不进结论句。
  */
 export type Conclusion =
-  | { kind: 'open' | 'running' | 'stopping' | 'delegating' | 'awaiting' | 'done' | 'failed' | 'cancelled' | 'ended' | 'unknown' | 'credentials' | 'blocked' | 'accepted' | 'discarded' | 'used' | 'paused' }
+  | { kind: 'open' | 'running' | 'stopping' | 'delegating' | 'awaiting' | 'done' | 'failed' | 'cancelled' | 'ended' | 'unknown' | 'credentials' | 'blocked' | 'accepted' | 'discarded' | 'used' | 'paused' | 'pausing' | 'switching' }
   // core 的"卡在 X，等你处理"和"等你处理 X"对 Banz 是一回事：等你批准 X。
   | { kind: 'approval'; actions: string[] }
   | { kind: 'quota'; message: string };
@@ -30,6 +30,8 @@ export function conclusionText(c: Conclusion): string {
     case 'discarded': return '分支已丢弃';
     case 'used': return '并入下一步';
     case 'paused': return '已暂停';
+    case 'pausing': return '正在暂停';
+    case 'switching': return '正在更换工人';
     case 'approval': return `待批准${c.actions.map(a => inboxActionLabel(a) ?? a).join('、')}`;
     case 'quota': return c.message;
   }
@@ -37,20 +39,20 @@ export function conclusionText(c: Conclusion): string {
 
 /**
  * 从看板状态推结论（折叠行用）。判定顺序逐条对齐 core reports.ts 的 statusWithoutDecisions，只是不带括号解释：
- * 额度/代答只在等你处理时算；停止请求优先；审批不看工单状态——工人还在跑时也可能有待批的审批。
+ * 主人按的暂停最先，更换工人也是先停下，和右栏一样说在更换；额度/代答只在等你处理时算；停止请求优先；审批不看工单状态——工人还在跑时也可能有待批的审批。
  */
 export function conclusionOf(task: TaskView, items: readonly InboxItem[]): Conclusion {
+  if (task.waiting_on === 'paused') return { kind: 'paused' };
+  if (task.switching_to) return { kind: 'switching' };
+  if (task.pausing) return { kind: 'pausing' };
   const waiting = task.ticket_status === 'waiting_user';
   if (waiting && task.worker_quota) return { kind: 'quota', message: task.worker_quota.message };
   if (waiting && task.delegations.some(d => d.status === 'pending')) return { kind: 'delegating' };
-  if (task.waiting_on === 'paused') return { kind: 'paused' };
   if (task.status === 'stop_requested') return { kind: 'stopping' };
   const actions = [...new Set(items.filter(item => item.kind === 'approval').map(item => {
     const detail = item.approval?.detail;
     return detail !== null && typeof detail === 'object' && 'action' in detail && typeof detail.action === 'string' ? detail.action : null;
   }).filter((action): action is string => action !== null))];
-  const credentials = actions.includes('credentials') || items.some(item => item.body !== null && typeof item.body === 'object' && 'type' in item.body && item.body.type === 'credentials');
-  if (credentials) return { kind: 'credentials' };
   if (actions.length > 0) return { kind: 'approval', actions };
   // core 汇报不分"在问"和"受阻"（都是"核实或运行受阻"），折叠行跟着只说卡住了；问题原话在待你处理卡上。
   if (waiting) return { kind: 'blocked' };
@@ -85,8 +87,9 @@ export function parseClause(raw: string): { conclusion: Conclusion | null; evide
     '停止请求已记录，尚未确认': 'stopping', '工人提了问题，元在看': 'delegating', '核实或运行受阻，等你处理': 'blocked',
     '已结束，未核实为 done': 'awaiting', '已结束，没核实是否完成': 'awaiting', '已结束，还没核实结果': 'awaiting',
     // 代码主线第 175/174 条改过的原文（rebase 合并时补，第 177 条）；"在问你"暂按卡住了显示，问题原话在待你处理卡上。
-    '卡住了：核实或运行受阻，等你处理': 'blocked', '工人在问你问题，等你回答': 'blocked', '请你自己去授权，不能批准工人操作凭据': 'credentials',
-    // 改称呼之前的汇报句，账本里还有。
+    '卡住了：核实或运行受阻，等你处理': 'blocked', '工人在问你问题，等你回答': 'blocked',
+    // 现在不再这样汇报，账本里还有。
+    '请你自己去授权，不能批准工人操作凭据': 'credentials',
     '请 Banz 自己去授权，不能批准工人操作凭据': 'credentials',
   };
   const kind = fixed[head];

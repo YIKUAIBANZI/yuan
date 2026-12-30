@@ -8,7 +8,7 @@ const reply = (id: string, text: string, seq: number, turnId: string): BrainMess
 const worker = (id: string, text: string, seq: number): BrainMessage => ({ id, role: 'user', text: `<yuan_data type="task_event">${text}</yuan_data>`, at: seq, seq });
 const prompt = (memory = '记忆原文'): BrainPrompt => ({ stable: '人设', memory, summary: '摘要原文', turn: '背景原文', system: '' });
 
-type Turn = { history: BrainMessage[]; pending: BrainMessage[]; prompt?: BrainPrompt; historyNote?: string };
+type Turn = { history: BrainMessage[]; pending: BrainMessage[]; prompt?: BrainPrompt; historyNote?: string; tools?: NonNullable<Parameters<typeof turnMessage>[0]['tools']> };
 /** 照大脑文件的存法走一轮：发出去、答完，记下这一轮的 turnId 和真实上下文。 */
 function run(row: SessionRow | undefined, turnId: string, t: Turn, real?: number, compacted = false) {
   const message = turnMessage({ prompt: prompt(), ...t }, row);
@@ -81,6 +81,28 @@ describe('订阅 CLI 每轮写进去的那条消息', () => {
       const seen = run(undefined, 't1', { ...ask(1), prompt: at('现场一', { 清单: plan }) }).row;
       const lost = turnMessage({ ...ask(2), prompt: at('现场二', { 清单: plan2 }) }, seen);
       expect(viewColumns(lost, seen, false).turn_blocks).toBe(seen.turn_blocks);
+    });
+  });
+
+  describe('接回的会话看不到同名工具的更新', () => {
+    const tool = (name: string, parameters: object = {}, description = '说明') => ({ name, label: name, description, parameters, execute: async () => ({ content: [], details: {} }) });
+    const a = tool('a', { type: 'object' }); const b = tool('b');
+    const ask = { history: [], pending: [user('u2', '第二问', 3)] };
+    const after = (tools: ReturnType<typeof tool>[]) => turnMessage({ prompt: prompt(), ...ask, tools }, run(undefined, 't1', { ...ask, tools: [a, b] }).row).fresh;
+
+    it('同名工具参数变了：开新会话', () => {
+      expect(after([tool('a', { type: 'object', properties: { x: {} } }), b])).toBe(true);
+    });
+
+    it('只是说明变了、新加一个、去掉一个：接着聊', () => {
+      expect(after([tool('a', { type: 'object' }, '新说明'), b])).toBe(false);
+      expect(after([a, b, tool('c')])).toBe(false);
+      expect(after([a])).toBe(false);
+    });
+
+    it('改版前的账没记过参数：开新会话', () => {
+      const old = run(undefined, 't1', ask).row;
+      expect(turnMessage({ prompt: prompt(), ...ask, tools: [a] }, old).fresh).toBe(true);
     });
   });
 

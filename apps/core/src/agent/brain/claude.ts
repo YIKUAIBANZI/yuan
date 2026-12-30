@@ -6,7 +6,7 @@ import type Database from 'better-sqlite3';
 import type { PermissionPolicy, Via } from '@yuan/shared';
 import { evaluateToolCall, extractCommand } from '../../policy/pdp.ts';
 import { getPermissionPolicy } from '../../settings/store.ts';
-import { cliSystem, imageData, LiveSessions, rotate, SessionStore, runTool, stableHash, toolNames, toolSpecs, turnMessage, viewColumns } from './cli.ts';
+import { claudeSystem, imageData, LiveSessions, rotate, SessionStore, runTool, stableHash, toolNames, toolSpecs, turnMessage, viewColumns } from './cli.ts';
 import type { SessionRow } from './cli.ts';
 import { cliEnv, cliVersion, reapStale, runOnce, startProc, STOP_GRACE_MS } from './proc.ts';
 import type { Proc } from './proc.ts';
@@ -23,7 +23,7 @@ export type CliBrainOptions = { dataDir: string; db: Database.Database; env: Nod
 type Model = { value: string; displayName: string; description?: string; supportsEffort?: boolean; supportedEffortLevels?: string[] };
 /** 控制请求的回话：initialize 给型号表，get_usage 给额度。 */
 type Answer = { models?: Model[]; rate_limits?: ClaudeUsage | null };
-type Wire = { type: string; subtype?: string; session_id?: string; request_id?: string; is_error?: boolean; error?: string; result?: string; errors?: string[];
+type Wire = { type: string; subtype?: string; isReplay?: boolean; session_id?: string; request_id?: string; is_error?: boolean; error?: string; result?: string; errors?: string[];
   response?: { subtype: string; request_id: string; response?: Answer };
   request?: { subtype: string; server_name?: string; tool_name?: string; input?: Record<string, unknown>;
     message?: { id?: string | number; method?: string; params?: { protocolVersion?: string; name?: string; arguments?: unknown } } };
@@ -40,9 +40,13 @@ type Turn = { input: BrainTurnInput; resolve: (r: BrainTurnResult) => void; cont
   steers: { id: string; text: string; images?: BrainImage[] }[]; failure?: BrainFailure; usage: ReturnType<typeof zeroUsage>; quota: QuotaReading[];
   requests: number; peakInput: number; timer?: NodeJS.Timeout };
 // 带图就换成内容块数组，图在前字在后（官方视觉文档的建议）；没图照旧是纯字符串。CLI 把历史当文字喂，只有这一轮和插话带图。
-const user = (text: string, images: BrainImage[] = []) => ({ type: 'user', message: { role: 'user',
-  content: images.length ? [...images.map((i) => ({ type: 'image', source: { type: 'base64', media_type: i.mime, data: imageData(i) } })), { type: 'text', text }] : text },
-parent_tool_use_id: null, session_id: '' });
+// 没有工具在跑时排队的几句会被 CLI 并成一条，带 uuid 才逐条回显；/help 这类内置命令它自己处理、从不回显，垫个换行就当普通话。
+const user = (said: string, images: BrainImage[] = []) => {
+  const text = said.startsWith('/') ? `\n${said}` : said;
+  return { type: 'user', uuid: randomUUID(), message: { role: 'user',
+    content: images.length ? [...images.map((i) => ({ type: 'image', source: { type: 'base64', media_type: i.mime, data: imageData(i) } })), { type: 'text', text }] : text },
+  parent_tool_use_id: null, session_id: '' };
+};
 const control = (subtype: string) => ({ type: 'control_request', request_id: randomUUID(), request: { subtype, ...(subtype === 'initialize' && { sdkMcpServers: ['yuan'] }),
   // 不跳过的话它会把近七天的会话记录全读一遍。
   ...(subtype === 'get_usage' && { skip_behaviors: true }) } });
@@ -68,11 +72,11 @@ export class ClaudeCodeBrain implements BrainProvider {
   }
   private env(): NodeJS.ProcessEnv { return cliEnv(this.options.env, { CLAUDE_CODE_DISABLE_AUTO_MEMORY: '1' }); }
   private cwd(channel: string): string { const cwd = join(this.options.dataDir, 'brain', this.id, channel); mkdirSync(cwd, { recursive: true }); return cwd; }
-  private args(model?: string, effort?: string, resume?: string, stable = ''): string[] {
+  private args(model?: string, effort?: string, resume?: string, stable = '', tools: YuanTool[] = []): string[] {
     return [...this.bin.slice(1), '--input-format', 'stream-json', '--output-format', 'stream-json', '--verbose', '--include-partial-messages', '--replay-user-messages',
-      '--permission-prompt-tool', 'stdio', '--setting-sources', '', '--tools', '', '--strict-mcp-config', '--mcp-config',
-      JSON.stringify({ mcpServers: { yuan: { type: 'sdk', name: 'yuan' } } }), '--allowedTools', 'mcp__yuan__*',
-      '--system-prompt', cliSystem(stable), '--exclude-dynamic-system-prompt-sections', '--disable-slash-commands',
+      '--permission-prompt-tool', 'stdio', '--setting-sources', '', '--tools', 'ToolSearch', '--strict-mcp-config', '--mcp-config',
+      JSON.stringify({ mcpServers: { yuan: { type: 'sdk', name: 'yuan' } } }), '--allowedTools', 'mcp__yuan__*,ToolSearch',
+      '--system-prompt', claudeSystem(stable, tools), '--exclude-dynamic-system-prompt-sections', '--disable-slash-commands',
       ...(model ? ['--model', model] : []), ...(effort ? ['--effort', effort] : []), ...(resume ? ['--resume', resume] : [])];
   }
   private note(type: string, error: unknown, fields: Record<string, unknown> = {}): void { noteFailure(this.options.dataDir, type, error, { brain: this.id, ...fields }); }
@@ -163,7 +167,7 @@ export class ClaudeCodeBrain implements BrainProvider {
     let ready!: (ok: boolean) => void;
     const session: Session = { model: o.model, effort: o.effort, stable: stableHash(o.stable), listed: toolNames(o.tools), sessionId: o.resume, tools: o.tools, initialized: false,
       ready: new Promise((r) => { ready = r; }),
-      proc: startProc({ command: this.command, args: this.args(o.model, o.effort, o.resume, o.stable), cwd: this.cwd(channel),
+      proc: startProc({ command: this.command, args: this.args(o.model, o.effort, o.resume, o.stable, o.tools), cwd: this.cwd(channel),
         env: this.env(), onMessage: (raw) => {
           const m = raw as Wire;
           if (m.type === 'control_response' && m.response?.request_id === init.request_id) ready(true);
@@ -233,8 +237,8 @@ export class ClaudeCodeBrain implements BrainProvider {
     if (m.type === 'system' && m.subtype === 'init') { s.initialized = true; s.sessionId = t.sessionId = m.session_id ?? t.sessionId; this.save(t); }
     // CLI 自己压缩了会话：这一轮照常跑完，结账时记下，下一轮换新会话。
     else if (m.type === 'system' && m.subtype === 'compact_boundary') t.compacted = true;
-    // --replay-user-messages：CLI 真正吃进一条我们发的话时回显它；工具结果也是 user 消息，不算。
-    else if (m.type === 'user' && !(Array.isArray(m.message?.content) && m.message.content.some((c) => c.type === 'tool_result'))) t.unconsumed--;
+    // --replay-user-messages：CLI 真正吃进一条我们发的话时回显它，带 isReplay；工具结果和它压缩后自己插的续写提示也是 user 消息，都不带。
+    else if (m.type === 'user' && m.isReplay) t.unconsumed--;
     else if (m.type === 'rate_limit_event' && m.rate_limit_info) {
       t.quota.push(...claudeQuota(m.rate_limit_info));
       if (m.rate_limit_info.status === 'rejected') t.failure = 'rate_limit';

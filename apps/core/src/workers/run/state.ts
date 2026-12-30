@@ -2,6 +2,7 @@ import type { CoreEvent, PermissionPolicy, WorkerAdapter, WorkerHandle } from '@
 import type { Approver } from '../../agent/brain/types.ts';
 import { SYSTEM_TIMEZONE, type Config } from '../../config.ts';
 import type { RunSecurity } from '../../secrets.ts';
+import type { checkDelivery } from '../../verify/delivery.ts';
 import { emitInbox } from '../../ledger/inbox.ts';
 import { ProgressThrottle } from '../progress-throttle.ts';
 import type { Ledger } from '../../ledger/db.ts';
@@ -11,13 +12,14 @@ import type { ApiModel } from '../../agent/brain/api-models.ts';
 import { installFloorShims, type FloorShims } from '../floor-shims.ts';
 import type { WorkerIdentity } from '../sandbox.ts';
 import type { runSandboxedTest } from '../srt.ts';
+import type { Catalogs } from '../models.ts';
 import type { WorkersRegistry } from '../registry.ts';
 import { logFailure } from '../../log.ts';
 import type { McpHub } from '../../agent/mcp.ts';
 import { WorkerTools } from '../worker-tools.ts';
 // 打断或停止后等工人回 cancelled 的宽限。claude-agent-acp 实测要 1 秒多才回，等太短会把正常停下的工人判成超时杀掉。
 export const CANCEL_GRACE_MS = 10_000;
-export type RunnerOptions = { config?: Config; runSecurity?: RunSecurity; delegationTimeoutMs?: number; ledger: Ledger; dataDir: string; workers: WorkersRegistry; env: NodeJS.ProcessEnv; adapter: WorkerAdapter; emit: (e: CoreEvent) => void; wakeRouter: () => void; wakeEffects: () => void; workerEvent?: () => void; confirmExit?: ExitCheck; cancelGraceMs?: number; identity?: WorkerIdentity; runTest?: typeof runSandboxedTest; externalTools?: () => McpHub | undefined; apiModels?: () => ApiModel[]; approve?: Approver; policy?: () => PermissionPolicy };
+export type RunnerOptions = { config?: Config; runSecurity?: RunSecurity; delegationTimeoutMs?: number; ledger: Ledger; dataDir: string; workers: WorkersRegistry; env: NodeJS.ProcessEnv; adapter: WorkerAdapter; emit: (e: CoreEvent) => void; wakeRouter: () => void; wakeEffects: () => void; workerEvent?: () => void; confirmExit?: ExitCheck; cancelGraceMs?: number; identity?: WorkerIdentity; runTest?: typeof runSandboxedTest; checkDelivery?: typeof checkDelivery; externalTools?: () => McpHub | undefined; apiModels?: () => ApiModel[]; catalogs?: () => Pick<Catalogs, 'peek'> | undefined; approve?: Approver; policy?: () => PermissionPolicy };
 /** WorkerRunner 各块共用的状态：句柄、进行中的派工，和发事件的两个动作。 */
 export class RunnerState {
   readonly tickets: Tickets;

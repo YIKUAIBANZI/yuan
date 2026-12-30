@@ -1,8 +1,9 @@
 /* 设计令牌：颜色、字、间距、圆角、动效都只在这里定一次，别处只引用。
    日夜两套写在同一个值里（light-dark），跟 color-scheme 走；手动切主题只改 color-scheme。
    12-02 按 Banz 的新稿换成元的四色：米白的面、深灰的字、淡紫只给「活着的东西」（进度、焦点、未读、你说的话）、
-   雾紫给身份；只有「等你」用暖色。 */
-:root {
+   雾紫给身份；只有「等你」用暖色。
+   data-scheme：设置里外观的小样，每一扇自己定日夜；打包后日夜在声明令牌的地方就算死了，要在它身上重新声明一遍。 */
+:root, [data-scheme] {
   --panel-menu-width: 208px;
   --panel-menu-z: 200;
   /* 独立对话导航原型。 */
@@ -47,7 +48,6 @@
   --bubble-me: light-dark(#E6E7FE, #33356A);
   --on-bubble-me: light-dark(#23203A, #F0F0FF);
   --code: light-dark(#F4F2F8, #24222C);
-  --scrim: light-dark(rgba(252, 251, 253, .72), rgba(23, 22, 28, .72));
   /* 浮在对话上的玻璃：顶栏两边的圆钮、名字胶囊。是 --raised 透一点，后面滑过的字隐约看得见。 */
   --glass: light-dark(rgba(255, 255, 255, .72), rgba(36, 34, 44, .72));
   --glass-blur: 18px;
@@ -70,6 +70,12 @@
   --pressed: light-dark(rgba(43, 39, 51, .08), rgba(255, 255, 255, .09));
   /* 左栏里选中的那一行：一张白卡。 */
   --side-on: light-dark(#FFFFFF, rgba(255, 255, 255, .09));
+  /* 元那一块没选中时的底：比左栏深一点的淡紫，一眼和下面的行分开。选中变白卡，淡紫就换到卡里那条任务上。 */
+  --chief: light-dark(#E8E2F8, #2A2540);
+  --chief-hover: light-dark(#E2DBF5, #312B4A);
+  /* 元那块里的任务条：淡紫底上是透一点的白。 */
+  --chief-bar: light-dark(rgba(255, 255, 255, .6), rgba(255, 255, 255, .07));
+  --chief-bar-hover: light-dark(rgba(255, 255, 255, .85), rgba(255, 255, 255, .12));
 
   /* 色：有意义的 */
   --accent: light-dark(#2B2733, #EFEDF5);
@@ -88,12 +94,14 @@
   --hl: light-dark(#ECEBFF, rgba(142, 148, 255, .38));
   --ok: light-dark(#2F9E6E, #5CC596);
   --ok-tint: light-dark(rgba(47, 158, 110, .12), rgba(92, 197, 150, .14));
-  /* 计划步骤做完那颗绿点里的勾 */
-  --on-ok: light-dark(#FFFFFF, #17161C);
+  /* 实心状态图标里的勾、叉、叹号；停着的那几枚垫一层灰。 */
+  --on-mark: light-dark(#FFFFFF, #17161C);
+  --mark-off: light-dark(rgba(138, 133, 150, .22), rgba(167, 162, 180, .2));
   --warn: light-dark(#A8510F, #F0A46A);
   --warn-dot: light-dark(#C2570C, #F08A3E);
+  /* 待处理角标里的数字 */
+  --on-warn: light-dark(#FFFFFF, #17161C);
   --warn-tint: light-dark(rgba(194, 87, 12, .09), rgba(240, 138, 62, .13));
-  --warn-line: light-dark(rgba(168, 81, 15, .3), rgba(240, 164, 106, .35));
   --bad: light-dark(#A2352A, #EB9D8A);
   --bad-tint: light-dark(rgba(162, 53, 42, .08), rgba(235, 157, 138, .12));
   --add-tint: light-dark(rgba(38, 128, 86, .13), rgba(110, 200, 150, .14));
@@ -142,8 +150,6 @@
   --tok-word: light-dark(#7A4FB5, #C6A6F2);
 
   /* 影：平面为主，只给浮起来的东西 */
-  --shadow-field: 0 1px 2px light-dark(rgba(43, 39, 51, .04), transparent);
-  --shadow-field-on: 0 4px 18px light-dark(rgba(43, 39, 51, .08), transparent);
   /* 正在写的那一格：一圈晕开的淡紫加一层软影，不是硬线。 */
   --glow: 0 0 0 .5px light-dark(rgba(124, 131, 253, .22), rgba(142, 148, 255, .3)), 0 3px 18px light-dark(rgba(124, 131, 253, .2), rgba(100, 108, 255, .28));
   /* 菜单和弹层：毛玻璃，靠影子浮起来。 */
@@ -208,6 +214,7 @@
   --r-control: 10px;
   --r-row: 10px;
   --r-side: 12px;
+  --r-chief: 18px;
   --r-card: 14px;
   --r-pop: 12px;
   --r-item: 8px;
@@ -221,6 +228,8 @@
   --h-xs: 24px;
   --h-s: 28px;
   --h-m: 32px;
+  /* 两条侧边栏顶上那格搜索。 */
+  --h-find: 36px;
   --h-pill: 34px;
   --h-bar: 40px;
   --h-l: 40px;
@@ -232,14 +241,18 @@
   --h-id: 80px;
   --h-tag: 22px;
   --tag-overlap: 6px;
-  --h-field: 56px;
   --grant-label: 64px;
   --dot: 8px;
+  --badge: 16px;
+  /* 状态图标多大；它的外沿，给绕着边走的那截光当蒙版（线同 status-mark.tsx 的 EDGE）。 */
+  --mark: 20px;
+  --mark-edge: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 20 20'%3E%3Cpath d='M10 1.6C16.1 1.6 18.4 3.9 18.4 10S16.1 18.4 10 18.4 1.6 16.1 1.6 10 3.9 1.6 10 1.6Z' fill='none' stroke='%23000' stroke-width='2.2'/%3E%3C/svg%3E");
 
   /* 头像：小号、左栏一行、对话头、资料页、配对门 */
   --av-m: 32px;
   --av-row: 36px;
   --av-id: 56px;
+  --av-chief-s: 44px;
   --av-l: 96px;
   --av-xl: 120px;
   /* 头像的线多粗（画在 120 见方里）：越小越粗，缩下去才看得清 */
@@ -290,24 +303,32 @@
   --waiting-max: 40dvh;
   --side-width: 280px;
   /* 左栏：旁聊缩进多少、树线的颜色；拖动落点线；下区最高占半栏。 */
-  --side-indent: 40px;
+  --side-indent: calc(var(--av-m) + var(--s3));
   --side-tree: var(--line-on);
   --side-drop: var(--brand);
   --side-drop-w: 2px;
   --side-lower-max: 50%;
   --h-side-sub: var(--h-m);
   --ws-width: 340px;
-  /* 设置大卡：最宽、最高、左边分区栏的宽；新建工人的小卡最宽 */
-  --sheet-wide: 920px;
+  /* 设置大卡：最宽、最高、左边分区栏的宽（窗口窄了先让它，不挤内容）；新建工人的小卡最宽 */
+  --sheet-wide: 1056px;
   --sheet-tall: 86vh;
-  --settings-nav: 200px;
+  --settings-nav: clamp(216px, 25vw, 272px);
+  /* 设置：左栏一行多高、行首色块多大（窄窗横排时小一档）；右边标题那一条多高；外观小样多高；称呼那一格多宽 */
+  --settings-tab: 40px;
+  --settings-tile: 26px;
+  --settings-tile-s: 22px;
+  --settings-head: 68px;
+  --theme-shot: 92px;
+  --row-field: 200px;
   --sheet-narrow: 440px;
   /* 设置右边内容最宽：全屏时控件不飘到老远 */
-  --settings-measure: 640px;
+  --settings-measure: 680px;
   /* 设置里一组的卡：比大卡的白底深一点，夜里比它浅一点 */
   --set-card: light-dark(#F5F3F9, #2D2A37);
-  /* 两行的设置行：名字一行、一句备注一行（工人、技能、连接器、文件夹） */
+  /* 两行的设置行：名字一行、一句备注一行（技能、文件夹）；带图标能点进去的（连接器、渠道）再高一点 */
   --h-row-2: 56px;
+  --h-entry: 60px;
   /* 用量：总数和每家那一栏的宽、图高、右边纵轴数字那一溜、线粗、悬停的点、线下填色最浓处 */
   --usage-side: 240px;
   --usage-plot: 148px;
@@ -326,6 +347,13 @@
   --usage-hatch-mix: 30%;
   --usage-tick: 2px;
   --usage-spin: 900ms;
+  /* 左栏底下那一行的高、额度那一圈的直径；小窗的宽、圆角、条的高、翻到每周时图标外的一圈 */
+  --h-dock: 36px;
+  --quota-ring: 26px;
+  --quota-w: 320px;
+  --r-pop-l: 16px;
+  --quota-bar: 4px;
+  --quota-halo: 3px;
   /* 数据色：一家一色（Claude、Codex…），按 core 给的 tone 取。六色在日夜两种卡底上都过了色弱和对比度校验 */
   --data-1: light-dark(#797FFA, #8B91FB);
   --data-2: light-dark(#CB7650, #D48964);
@@ -345,15 +373,30 @@
   --undo: 5s;
   /* 技能正文展开最高，再长在里面滚 */
   --skill-body-max: 320px;
-  /* 连接器工具小签一栏最窄，窄了两栏上下摞 */
-  --chip-col: 200px;
+  /* 服务的图标：四档大小、圆角占边长多少、矢量的标在白底里占多大；彩标在夜里也垫白 */
+  --logo-xs: 20px;
+  --logo-s: 36px;
+  --logo-m: 40px;
+  --logo-l: 56px;
+  --logo-round: .24;
+  --logo-mark: 64%;
+  --logo-paper: #FFFFFF;
+  /* 连接器目录：一张卡最窄、多高；拖文件那一格、自定义那一格多高；工具权限里一格图标多宽 */
+  --conn-card: 260px;
+  --conn-card-h: 64px;
+  --conn-drop: 112px;
+  --conn-spec: 104px;
+  --tool-seg: 34px;
+  /* 扫码那一格：码多大，等码时转的圈，连上后的勾，下面那句最宽到哪。 */
+  --qr-size: 216px;
+  --qr-spin: 24px;
+  --qr-done: 56px;
+  --qr-say: 360px;
   /* 月历一格、应用列表最高和图标 */
   --cal-day: 34px;
   --app-list-h: 320px;
   --app-picker-w: 340px;
   --app-icon: 28px;
-  /* 贴配置的框最高 */
-  --paste-max: 160px;
   /* Mac 壳把红绿灯放进网页左上角：对话头让出的宽度、窄屏整页抽屉让出的高度。浏览器里是 0。 */
   --lights-inset: 0px;
   --lights-band: 0px;
@@ -364,8 +407,10 @@
   --t-1: 120ms;
   --t-2: 200ms;
   --t-3: 320ms;
-  /* 对话左边那列点：一颗占多高、最多露多高（11 颗、手指上 9 颗），翻页和换轮滑多久。 */
+  /* 对话右边那列点：一颗占多宽多高（鼠标下正好是滚动条到气泡的空当）、最多露多高（11 颗、手指上 9 颗），翻页和换轮滑多久。 */
   --t-turn: 480ms;
+  --turn-col: 15px;
+  --turn-col-touch: 18px;
   --turn-row: 11px;
   --turn-rail: 121px;
   --turn-row-touch: 28px;
@@ -392,14 +437,10 @@
   /* 卡里的次要胶囊钮：比悬停深一档的灰底 */
   --soft: light-dark(rgba(43, 39, 51, .06), rgba(255, 255, 255, .08));
   --soft-hover: light-dark(rgba(43, 39, 51, .1), rgba(255, 255, 255, .12));
-  /* 等你回话的小卡：比右栏白底灰一点点 */
-  --card-soft: light-dark(#FAF9FC, #2A2833);
   /* 行首转圈的直径 */
   --spin: 14px;
   /* 提供方：停用的那一家、那个型号淡到多少；添加页大块的最低高度和一行几块的最窄宽度；重新检查转一圈 */
   --prov-off: .5;
-  --prov-tile: 64px;
-  --prov-tile-min: 200px;
   --prov-spin: 900ms;
   /* 文件预览放大后，文档那一栏最宽 */
   --preview-measure: 880px;
@@ -423,6 +464,7 @@
   --emoji-grid-h: 236px;
   --permit-shot-h: 280px;
   --permit-detail-h: 160px;
+  --permits-max: 34dvh;
 }
 /* --lights-extra 是 Mac 壳量出来的：系统的灯距比 20 宽多少，就多让多少。 */
 :root[data-mac-lights] { --lights-inset: calc(60px + var(--lights-extra, 0px)); --lights-band: 40px; }

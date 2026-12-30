@@ -1,19 +1,17 @@
 import { z } from 'zod';
 import type { Ledger } from '../../ledger/db.ts';
 import { listWaits, openWait, settleWait } from '../../episodes/waits.ts';
-import { dataBlock } from '../data.ts';
+import { result, say } from '../data.ts';
 import type { YuanTool } from '../types.ts';
 
 const day = z.string().regex(/^\d{4}-\d{2}-\d{2}$/);
 const ownerArgs = z.strictObject({ about: z.string().trim().min(1), missing: z.string().trim().min(1), due: day.optional(), id: z.string().trim().min(1).optional() });
 const settleArgs = z.strictObject({ id: z.string().trim().min(1), outcome: z.enum(['resume', 'later', 'drop']), until: day.optional() });
-const say = (text: string) => ({ content: [{ type: 'text' as const, text }], details: { text } });
-const result = (details: unknown) => ({ content: [{ type: 'text' as const, text: dataBlock('tool_result', JSON.stringify(details)) }], details });
 
 export function waitTools(deps: { ledger: Ledger; turnId: string; timezone: string; now: () => Date; changed: () => void }): YuanTool[] {
   return [{
     name: 'wait_owner', label: '等回话',
-    description: '没有主人这句回话就走不下去时用：先把问题在回话里问出口，再调这个。他只看得到你的回话，missing 只进看板，所以问题本身要写在回话里。有说得过去的默认就按默认做、回话里说一声，不调这个；随口一问、他不答你也能接着做的也不调。一件事调一次：他一句话里有几件要问的，各调各的，about 各起各的名。about 是这件事的短名，十来个字，比如「韩国行程规划」。missing 用一句话写还缺什么，最要紧的在前，比如「出发城市、出发日期、几个人、预算」。他的话里带了时间就填 due（YYYY-MM-DD；只说了月份就填那个月 1 号）。他回了一部分、同一件事还得再问，就再调一次并带上那件事的 id。调完不用再说「记下了」「等你回」，这一轮别的事照常答完。',
+    description: '没有主人这句回话就走不下去时用：先把问题在回话里问出口，再调这个。他只看得到你的回话，missing 只进看板，所以问题本身要写在回话里。有说得过去的默认就按默认做、回话里说一声，不调这个；随口一问、他不答你也能接着做的也不调。一件事调一次：他一句话里有几件要问的，各调各的，about 各起各的名。about 是这件事的短名，十来个字，比如「云南行程规划」。missing 用一句话写还缺什么，最要紧的在前，比如「出发城市、出发日期、几个人、预算」。他的话里带了时间就填 due（YYYY-MM-DD；只说了月份就填那个月 1 号）。他回了一部分、同一件事还得再问，就再调一次并带上那件事的 id。调完不用再说「记下了」「等你回」，这一轮别的事照常答完。',
     parameters: { type: 'object', properties: { about: { type: 'string' }, missing: { type: 'string' }, due: { type: 'string' }, id: { type: 'string' } }, required: ['about', 'missing'], additionalProperties: false },
     execute: async (_id, raw) => {
       const p = ownerArgs.safeParse(raw);

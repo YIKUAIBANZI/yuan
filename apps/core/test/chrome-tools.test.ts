@@ -41,6 +41,12 @@ it('工具清单：多四件认页开页的，没有 browser_tabs、browser_clos
   expect(listed).toEqual(['tabs', 'open_tab', 'use_tab', 'keep_tabs', 'browser_navigate', 'browser_snapshot', 'browser_click']);
 });
 
+it('open_tab 的说明里带着选路提示', async () => {
+  const s = await setup();
+  const { tools } = await s.client.listTools();
+  expect(tools.find((t) => t.name === 'open_tab')?.description).toContain('官方命令行');
+});
+
 it('tabs：不许去的网站不列，但说有几页没列', async () => {
   const s = await setup();
   s.chrome.seed('https://bad.com/secret', { title: '不该看见' });

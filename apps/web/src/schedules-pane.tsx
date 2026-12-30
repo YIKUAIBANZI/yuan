@@ -7,6 +7,7 @@ import { Avatar } from './avatar.tsx';
 import { Icon } from './icon.tsx';
 import { useReminders } from './notebook.tsx';
 import { groupByOwner, nextText, pastText, runTitle, sortSchedules, subLine, timeLine, type BotRow } from './schedule-text.ts';
+import { ThreadBody } from './thread-body.tsx';
 
 type Read = (path: string, init?: RequestInit) => Promise<Response>;
 export type Schedules = ScheduleView[] | 'loading' | 'failed';
@@ -194,7 +195,7 @@ export function ScheduleDetail({ schedule, bot, timezone, read, merge, onBack, o
       </div>
       <button type="button" className="switch" role="switch" aria-checked={enabled} aria-label={enabled ? '已开启' : '已关闭'} onClick={() => void toggle()} />
     </header>
-    <div className="thread-body">
+    <ThreadBody>
       <section className="ws-group" aria-label="提示词">
         <div className="label-row"><h3 className="ws-group-title">提示词</h3><SaveState status={save.status} onRetry={() => save.retry(prompt)} /></div>
         <textarea className="prompt" aria-label="提示词" value={prompt} maxLength={MAX_TEXT_LENGTH}
@@ -215,7 +216,7 @@ export function ScheduleDetail({ schedule, bot, timezone, read, merge, onBack, o
           : <button type="button" className="link-btn link-danger" onClick={() => setConfirm(true)}>删除</button>}
         {deleteError && <p className="form-error" role="alert">{deleteError}</p>}
       </div>
-    </div>
+    </ThreadBody>
     <form className="bar thread-input" onSubmit={submit}>
       <input className="bar-input" aria-label={talk} placeholder={talk} value={say} maxLength={MAX_TEXT_LENGTH} onChange={event => setSay(event.target.value)} />
       {say.trim() !== '' && <button className="bar-go" type="submit" aria-label="发送" title="发送"><Icon name="send" /></button>}

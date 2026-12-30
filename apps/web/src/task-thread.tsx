@@ -2,21 +2,24 @@ import { PanelMore } from './task-panel.tsx';
 import { elapsedWords } from './format.ts';
 import { Fragment, useEffect, useLayoutEffect, useRef, useState } from 'react';
 import type { FormEvent, ReactNode } from 'react';
-import type { ChangesResponse, DelegationView, DeliveryNote, InboxItem, ReportMode, ResultCardResponse, ReviewFile, SteerView, TakeoverResponse, TaskHandover, TaskThreadResponse, TaskTranscriptEntry, TaskTranscriptResponse, TaskView, WorkerEvent } from '@yuan/shared';
-import { MAX_TEXT_LENGTH, REPORT_MODES, describeApproval, grantRows, inboxSentence, questionPills, type TaskGrantDetail } from '@yuan/shared';
+import type { ChangesResponse, DelegationView, DeliveryCheck, DeliveryNote, InboxItem, ReportMode, ResultCardResponse, ReviewFile, SteerView, TakeoverResponse, TaskHandover, TaskThreadResponse, TaskTranscriptEntry, TaskTranscriptResponse, TaskView, WorkerEvent } from '@yuan/shared';
+import { MAX_TEXT_LENGTH, REPORT_MODES, bodyField, describeApproval, grantRows, inboxSentence, questionPills, type TaskGrantDetail } from '@yuan/shared';
 import { splitEvidence } from './conclusion.ts';
 import { AttachButton, encodeFile, FileChips, pastedFiles, useAttached, useFileDrop } from './attach.tsx';
 import { DiffView } from './diff.tsx';
 import { SentFiles } from './msg-files.tsx';
 import { TaskFiles } from './task-files.tsx';
 import { currentFilesRev, onFilesChanged } from './file-url.ts';
+import { useHoldPlace } from './hold-place.ts';
 import { Icon } from './icon.tsx';
 import { isBad } from './task-state.ts';
 import { nextPinned } from './stick.ts';
 import { PushReview } from './push-review.tsx';
+import { StatusMark } from './status-mark.tsx';
 import { ResultRate } from './rate.tsx';
 import { formatThreadTime } from './thread-state.ts';
 import { NodeDetail, Report, Trail } from './task-trail.tsx';
+import { ThreadBody } from './thread-body.tsx';
 import { flowBlocks, type FlowBlock } from './trail-blocks.ts';
 import { useZoom } from './use-zoom.ts';
 import { awaitingDone, canAcceptPending, elapsed, latestEventId, markSegments, statusOf, steerLabel, workLine } from './ui-state.ts';
@@ -66,10 +69,9 @@ const approvalVerb = (item: InboxItem): string | null => {
   const action = (item.approval?.detail as { action?: unknown } | null | undefined)?.action;
   return ({ push: '请求推送代码', merge: '请求合并分支', publish: '请求发布', deploy: '请求部署' } as Record<string, string>)[String(action)] ?? null;
 };
-const bodyField = (item: InboxItem, key: string): unknown => typeof item.body === 'object' && item.body !== null && !Array.isArray(item.body) ? (item.body as Record<string, unknown>)[key] : undefined;
 
-export function InboxCard({ item, read, changed, debug = false, bare = false, workerLabel = workerIdLabel }: {
-  item: InboxItem; read: BoardRead; changed: () => void; debug?: boolean; bare?: boolean;
+export function InboxCard({ item, read, changed, bare = false, workerLabel = workerIdLabel }: {
+  item: InboxItem; read: BoardRead; changed: () => void; bare?: boolean;
   workerLabel?: WorkerLabel;
 }) {
   const [busy, setBusy] = useState(false);
@@ -102,7 +104,6 @@ export function InboxCard({ item, read, changed, debug = false, bare = false, wo
   const approval = item.approval ? describeApproval(item) : null;
   const heading = inboxHeading(item);
   const display = (text: string) => taskText(text, item.context?.task_title ?? '任务', item.context?.worktree);
-  const raw = debug && <details className="card-raw"><summary>原始详情</summary><pre>{JSON.stringify({ ref_id: item.ref_id, context: item.context, body: item.body, approval: item.approval }, null, 2)}</pre></details>;
   const failure = error && <p className="form-error" role="alert">{error}</p>;
   if (item.kind === 'question' && !item.quota) {
     const asked = bodyField(item, 'question');
@@ -116,7 +117,7 @@ export function InboxCard({ item, read, changed, debug = false, bare = false, wo
         <input className="bar-input" aria-label="回答" placeholder="回答" maxLength={MAX_TEXT_LENGTH} value={answer} disabled={busy} onChange={event => setAnswer(event.target.value)} />
         {answer.trim() !== '' && <button className="bar-go" type="submit" aria-label="发送" title="发送" disabled={busy}><Icon name="send" /></button>}
       </form>}
-      {raw}{failure}
+      {failure}
     </article>;
   }
   // 不算数了的审批卡：只说为什么，不留点了没用的「批准」。
@@ -125,7 +126,7 @@ export function InboxCard({ item, read, changed, debug = false, bare = false, wo
     <p className="card-title inbox-title">{approvalVerb(item) ?? display(heading)}</p>
     <p className="card-note" role="status">{dead}</p>
     <div className="card-actions"><button className="btn" disabled={busy} onClick={() => gone ? changed() : void act('resolve')}>关闭</button></div>
-    {raw}{failure}
+    {failure}
   </article>;
   const grant = item.approval?.action === 'task_grant' ? item.approval.detail as TaskGrantDetail : null;
   if (grant) return <article className="card" aria-label={heading} data-inbox-id={item.id} data-inbox-kind={item.kind}>
@@ -138,7 +139,7 @@ export function InboxCard({ item, read, changed, debug = false, bare = false, wo
       <button className="btn btn-danger" disabled={busy} onClick={() => act('resolve')}>拒绝</button>
       {item.approvable && <button className="btn btn-primary" disabled={busy} onClick={() => act('approve')}>批准</button>}
     </div>
-    {raw}{failure}
+    {failure}
   </article>;
   // 核实没过的卡只报一句：收下、不做了在任务页头上。
   return <article className="card" aria-label={heading} data-inbox-id={item.id} data-inbox-kind={item.kind}>
@@ -159,7 +160,7 @@ export function InboxCard({ item, read, changed, debug = false, bare = false, wo
       <button className="btn" disabled={busy} onClick={() => act('resolve')}>已处理</button>
       {item.retryable && <button className="btn btn-primary" disabled={busy} onClick={() => act('retry')}>重试</button>}
     </>}</div>}
-    {raw}{failure}
+    {failure}
   </article>;
 }
 
@@ -227,6 +228,28 @@ export function DeliveryNotes({ notes }: { notes: DeliveryNote[] }) {
       <ul className="push-items">{list.map(n => <li key={n.item} className="push-ask"><span>{n.item}</span><span className="push-answer">{n.why}</span></li>)}</ul>
     </section>;
   });
+}
+const CheckGroup = ({ title, tone, list }: { title?: string; tone?: 'bad'; list: DeliveryCheck[] }) => list.length > 0 && <section className="push-section" data-tone={tone} aria-label={title}>
+  {title && <h4 className="push-title">{title}</h4>}
+  <ul className="push-items">{list.map(c => <li key={`${c.kind}:${c.target}`} className="push-ask"><span>{c.target}</span><span className="push-answer">{c.text}</span></li>)}</ul>
+</section>;
+/** core 亲手查过的成品：没过的直接列出来；过了的和没法判断的收成一行，点开分开列。网址是外面来的，只当字显示。 */
+export function DeliveryChecks({ checks }: { checks: DeliveryCheck[] }) {
+  const [open, setOpen] = useState(false);
+  if (checks.length === 0) return null;
+  const of = (status: DeliveryCheck['status']) => checks.filter(c => c.status === status);
+  const failed = of('fail'), passed = of('pass'), skipped = of('skipped');
+  const allPassed = passed.length === checks.length;
+  const counts = [passed.length > 0 && `${passed.length} 项通过`, skipped.length > 0 && `${skipped.length} 项无法判断`].filter(Boolean).join('，');
+  return <section className="push-review" data-checks={failed.length > 0 ? 'fail' : allPassed ? 'pass' : 'skipped'} aria-label="检查结果">
+    <CheckGroup title="检查未通过" tone="bad" list={failed} />
+    {counts && <div><button type="button" className="steps-line" aria-expanded={open} onClick={() => setOpen(!open)}>
+      {allPassed && <span className="row-mark" data-mark="ok"><StatusMark mark="ok" /></span>}
+      <span className="steps-text">{allPassed ? `检查通过 · ${passed.length} 项` : `${failed.length > 0 ? '其他' : '检查'} · ${counts}`}</span>
+      <span className="steps-chevron" aria-hidden="true"><Icon name="chevron" /></span>
+    </button></div>}
+    {open && <><CheckGroup {...!allPassed && { title: '通过' }} list={passed} /><CheckGroup title="无法判断" list={skipped} /></>}
+  </section>;
 }
 /** 结果卡：2×2 事实格（改动/提交/推送/测试）加权限文件格，点格子看依据。 */
 export function ResultCard({ card, review }: { card: ResultCardResponse | null; review?: ReviewState }) {
@@ -368,7 +391,7 @@ function Goal({ long, children }: { long: boolean; children: ReactNode }) {
 }
 
 /** 任务线程：头部、Banz 原话，然后按时间一轮轮排：过程一条线、工人的交代、你补的话；再是问题气泡、文件、结果；底部输入补给这个任务。放大后过程在左，点哪站右边看哪站。 */
-export function TaskStrip({ task, events, read, changed, items = [], debug = false, previewId = null, onOpenFile = () => undefined, onBack, onSay, plan, workerLabel = workerIdLabel, focusInput = false, onTask, ops }: {
+export function TaskStrip({ task, events, read, changed, items = [], previewId = null, onOpenFile = () => undefined, onBack, onSay, plan, workerLabel = workerIdLabel, focusInput = false, onTask, ops }: {
   task: TaskView;
   /** 打开另一张票：接管链上的原票和接手票互相跳。 */
   onTask?: (id: string) => void;
@@ -381,7 +404,6 @@ export function TaskStrip({ task, events, read, changed, items = [], debug = fal
   read: BoardRead;
   changed: () => void;
   items?: InboxItem[];
-  debug?: boolean;
   previewId?: string | null;
   onOpenFile?: (id: string) => void;
   onBack?: () => void;
@@ -415,6 +437,7 @@ export function TaskStrip({ task, events, read, changed, items = [], debug = fal
     body.scrollTop = said ? body.scrollTop + said.getBoundingClientRect().top - body.getBoundingClientRect().top - parseFloat(getComputedStyle(body).rowGap) : body.scrollHeight;
     lastTop.current = body.scrollTop;
   });
+  useHoldPlace(bodyRef, () => !ended && atEnd.current, lastTop);
   // 提问气泡已经在线程里的代答不再重复列一遍。
   const delegations = task.delegations.filter(d => !items.some(item => item.kind === 'question' && item.status === 'open' && item.ref_id === d.id));
   const discarded = task.branch_discarded_at !== null;
@@ -517,7 +540,7 @@ export function TaskStrip({ task, events, read, changed, items = [], debug = fal
       {onBack && <button type="button" className="icon-btn" aria-label="返回任务列表" title="返回任务列表" onClick={onBack}><Icon name="back" /></button>}
       <div className="thread-heading">
         <h2 className="thread-title"><span className="thread-title-text">{task.title}</span></h2>
-        {plan && <button type="button" className="link-btn thread-plan" data-row-plan={plan.id} onClick={plan.onOpen}>{plan.title} · 第 {plan.step} 步</button>}
+        {plan && <button type="button" className="link-btn thread-plan" data-row-plan={plan.id} onClick={plan.onOpen}><span className="thread-plan-title">{plan.title}</span><span className="thread-plan-step">第 {plan.step} 步</span></button>}
         <p className="thread-sub" data-tone={tone} aria-live="polite"><span className="thread-status">{statusText}</span>{took && <> · <span className="thread-elapsed">{took}</span></>}{task.worker && <> · <span className="thread-worker">{chainLabel(task, workerLabel)}</span></>}{task.tools && task.tools.length > 0 && <> · <span className="thread-tools">外部工具 {task.tools.join('、')}</span></>}{work && !work.stuck && work.text && <> · <span className="thread-activity">{taskText(work.text, task.title)}</span></>}</p>
       </div>
       <button type="button" className="icon-btn task-zoom" aria-label={big ? '缩小' : '放大'} title={big ? '缩小' : '放大'} onClick={() => setBig(!big)}><Icon name={big ? 'shrink' : 'expand'} /></button>
@@ -533,7 +556,7 @@ export function TaskStrip({ task, events, read, changed, items = [], debug = fal
       </button>
     </nav>}
     <div className="task-main">
-    {node && <div className="thread-body"><h3 className="handback-lead">{clean(node.title)}</h3><NodeDetail key={node.id} node={node} {...trail} /></div>}
+    {node && <ThreadBody><h3 className="handback-lead">{clean(node.title)}</h3><NodeDetail key={node.id} node={node} {...trail} /></ThreadBody>}
     <div className="thread-body" hidden={node !== undefined} ref={bodyRef} onClickCapture={() => { atEnd.current = false; }}
       onScroll={event => { const body = event.currentTarget; if (body.scrollTop === lastTop.current) return; const up = body.scrollTop < lastTop.current; lastTop.current = body.scrollTop; atEnd.current = !ended && nextPinned(atEnd.current, up, body.scrollHeight - body.scrollTop - body.clientHeight, END_SLACK); }}
       // 滚动事件下一帧才到，中间工人又吐一段就先被拉回底了：滚轮往上当场松开。
@@ -558,7 +581,7 @@ export function TaskStrip({ task, events, read, changed, items = [], debug = fal
           <p className="steer-label">{steerLabel(line.steer)}</p>
         </div>;
       })}
-      {items.map(item => <InboxCard key={item.id} item={item} read={read} changed={changed} debug={debug} bare workerLabel={workerLabel} />)}
+      {items.map(item => <InboxCard key={item.id} item={item} read={read} changed={changed} bare workerLabel={workerLabel} />)}
       {control?.id === 'resume' && <section className="held" aria-label={statusText}>
         <Icon name="pause" /><p>{task.waiting_on === 'paused' ? '已暂停，进度已保留' : statusText}</p>
         <button type="button" className="btn btn-primary btn-pill" disabled={busy} onClick={() => void act(async () => { await control.run?.(); })}>继续</button>
@@ -570,6 +593,7 @@ export function TaskStrip({ task, events, read, changed, items = [], debug = fal
       </div>}
       {ended && task.controls?.includes('switch') && <TakeoverCard task={task} read={read} label={workerLabel} onTask={onTask} />}
       {ended && card && <TaskFiles taskId={task.id} docs={card.plain?.docs ?? []} folder={card.folder} count={card.plain ? card.plain.artifacts.length : null} read={read} openId={previewId} onOpen={onOpenFile} />}
+      {ended && card?.plain && <DeliveryChecks checks={card.plain.checks} />}
       {ended && card?.plain && <DeliveryNotes notes={card.judge} />}
       {ended && !card?.plain && <ResultCard card={card} review={review} />}
       {!card?.plain && <div className="artifact">
@@ -588,7 +612,6 @@ export function TaskStrip({ task, events, read, changed, items = [], debug = fal
         {task.accepted_at && <span role="status">已完成 · {formatThreadTime(task.accepted_at)}</span>}
         {rate}
       </div>}
-      {debug && <details className="card-raw"><summary>原始详情</summary><pre>{JSON.stringify({ task, events }, null, 2)}</pre></details>}
     </div>
     {error && <p className="form-error thread-error" role="alert">{error}</p>}
     {(!ended || onSay) && <form className="bar thread-input" data-drop={drop.over ? '' : undefined} onSubmit={submit}>

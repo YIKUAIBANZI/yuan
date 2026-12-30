@@ -3,7 +3,7 @@ import { resolve } from 'node:path';
 import { MAIN_CONV } from '@yuan/shared';
 import type { AgentStatus, AssistantMessage, CoreEvent, LastModelCall, Via } from '@yuan/shared';
 import { apiModels, type ApiModel } from '../brain/api-models.ts';
-import { BrainChain } from '../brain/chain.ts';
+import { BrainChain, HEALTH_EVERY_MS } from '../brain/chain.ts';
 import type { AgentShelf, CliBrains } from '../brain/chain.ts';
 import { CustomModels, isCustom, labelOf } from '../brain/custom.ts';
 import type { BrainId, Approver } from '../brain/types.ts';
@@ -12,12 +12,14 @@ import type { Ledger, Inbound } from '../../ledger/db.ts';
 import { LIVE_ASSIGNMENT_TICKETS_SQL, PAUSED_SQL } from '../../ledger/assignments.ts';
 import { logFailure } from '../../log.ts';
 import { readArchive } from '../../memory/archive.ts';
+import { promptText } from '../../memory/format.ts';
 import { redact } from '../../memory/redact.ts';
 import { memoryPath } from '../../memory/paths.ts';
 import type { MemoryWriter } from '../../memory/writer.ts';
 import { monthFull } from '../../metrics/month.ts';
 import type { ConsolidationRequest } from '../../memory/lane.ts';
 import type { ModelKeys, RunSecurity } from '../../secrets.ts';
+import { catalogCache } from '../../workers/models.ts';
 import type { WorkersRegistry } from '../../workers/registry.ts';
 import type { WorkerContext } from '../../workers/status.ts';
 import type { McpToolInfo } from '../mcp.ts';
@@ -95,6 +97,8 @@ export class RunState {
   readonly options: YuanOptions;
   readonly chain: BrainChain;
   readonly models: CustomModels;
+  /** 每个工人能点名的模型：一轮开头不等，用已经取到的；列不出来的隔一次探活的工夫再问。 */
+  readonly catalogs = catalogCache(() => this.options.workers, { brains: () => this.chain.brains, apiModels: () => this.apiModels() }, HEALTH_EVERY_MS);
   constructor(options: YuanOptions, chain: BrainChain, models: CustomModels) {
     this.options = options;
     this.chain = chain;
@@ -105,7 +109,7 @@ export class RunState {
   /** 子 agent 工人能用的模型：和前台答话的是同一批。 */
   apiModels(): ApiModel[] { return apiModels(this.options.config, this.models); }
   /** 设置页和元挑工人看的是同一份工人状态。 */
-  workerContext(): WorkerContext { return { ledger: this.options.ledger, env: this.options.env, apiModels: () => this.apiModels(), monthFull: () => monthFull(this.options.ledger, this.options.config) }; }
+  workerContext(): WorkerContext { return { ledger: this.options.ledger, env: this.options.env, apiModels: () => this.apiModels(), monthFull: () => monthFull(this.options.ledger, this.options.config), catalogs: this.catalogs }; }
   agentStatus(conv?: string): AgentStatus {
     if (conv === undefined) return computeStatus(this.options.ledger, this.turns.get(MAIN_CONV));
     // 后台任务算在主线上；旁聊没在跑就是闲着。
@@ -125,7 +129,7 @@ export class RunState {
   memoryInput(): { index: string; profile: string; preferences: string; taste: string; intro: string } {
     const { dataDir } = this.options;
     const read = (path: string) => {
-      try { return redact(readFileSync(memoryPath(dataDir, path, ['memory']), 'utf8')).text; }
+      try { return promptText(redact(readFileSync(memoryPath(dataDir, path, ['memory']), 'utf8')).text); }
       catch { return ''; } // 未初始化或文件缺失的不进入模型。
     };
     const taste = tasteBlock(this.options.ledger); const intro = introBlock(this.options.ledger) ?? '';

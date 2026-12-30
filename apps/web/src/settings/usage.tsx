@@ -17,7 +17,7 @@ const VIEWS = [['usd', '花费'], ['tokens', '词元'], ['quota', '额度'], ['w
 type View = (typeof VIEWS)[number][0];
 
 export function UsageSection({ ctx, item }: { ctx: SettingsContext; item?: string }) {
-  const [view, setView] = useState<View>(item === 'limits' ? 'quota' : 'usd');
+  const [view, setView] = useState<View>(item === 'limits' || item === 'quota' ? 'quota' : 'usd');
   const [range, setRange] = useState<UsageRangeId | null>(null);
   const [source, setSource] = useState<UsageSourceId | null>(null);
   const query = new URLSearchParams([...range ? [['range', range]] : [], ...source ? [['source', source]] : []]).toString();

@@ -10,7 +10,7 @@ import { noticePick } from './brain/api-models.ts';
 import type { BrainChain } from './brain/chain.ts';
 import type { CustomModels } from './brain/custom.ts';
 import { dataBlock } from './data.ts';
-import { errorStatus, vendorError } from './brain/api.ts';
+import { errorStatus, vendorError } from './brain/failure.ts';
 import { modelFor } from './model.ts';
 import { localWhen, readSoul } from './prompt.ts';
 

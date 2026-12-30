@@ -1,10 +1,12 @@
-import { Fragment } from 'react';
+import { Fragment, useRef } from 'react';
 import type { ReactNode, RefObject } from 'react';
 import { Mark, names, type Contact } from './bridge-mark.tsx';
 import type { Target } from './bridge-desk.tsx';
 import { useCopied } from './copied.ts';
+import { useHoldPlace } from './hold-place.ts';
 import { Icon, type IconName } from './icon.tsx';
 import { Markdown } from './markdown.tsx';
+import { nextPinned } from './stick.ts';
 import { clockTime } from './thread-state.ts';
 import { timeDivider, type Tone } from './ui-state.ts';
 import { useGutter } from './use-gutter.ts';
@@ -22,6 +24,7 @@ const PROGRESS: Record<string, Progress> = {
   draft: { text: '待确认', tone: 'wait' }, cancelled: { text: '已取消' },
   queued: { text: '排队中', tone: 'run' }, preparing: { text: '准备发信', tone: 'run' }, sending: { text: '正在发信', tone: 'run' },
   sent: { text: '邮件已发出，等待回信', tone: 'run' }, unknown: { text: '没有收到发信确认，不会重发', tone: 'wait' },
+  woken: { text: '已叫醒，等待取信', tone: 'run' }, read: { text: '已取信，等待回信', tone: 'run' },
   pending: { text: '已存入本机，等待领取' }, claimed: { text: '已领取', tone: 'run' },
 };
 /** 到期没人回时只改状态、没有回信，和对方回一句「没办成」分得开。 */
@@ -41,6 +44,8 @@ export function BridgeLog({ items, contact, target, name, busy, decide, logRef, 
   logRef: RefObject<HTMLDivElement | null>; pinned: RefObject<boolean>;
 }) {
   useGutter(logRef);
+  const lastTop = useRef(0);
+  useHoldPlace(logRef, () => pinned.current, lastTop);
   const who = contact.name || names[target];
   let prev: string | undefined;
   const divider = (at: number) => {
@@ -50,7 +55,12 @@ export function BridgeLog({ items, contact, target, name, busy, decide, logRef, 
     return text && <p className="chat-time">{text}</p>;
   };
   return <div className="chat-log bridge-log" ref={logRef} role="log" aria-label={`${who}的对话`} tabIndex={0}
-    onScroll={e => { const el = e.currentTarget; pinned.current = el.scrollHeight - el.scrollTop - el.clientHeight < 60; }}>
+    onScroll={e => {
+      const el = e.currentTarget; const top = el.scrollTop;
+      if (top === lastTop.current) return;
+      pinned.current = nextPinned(pinned.current, top < lastTop.current, el.scrollHeight - top - el.clientHeight, 60);
+      lastTop.current = top;
+    }}>
     <div className="chat-column">
       {/* 邮件连上的那句是元自己填的，不是对方说的话。 */}
       {contact.state === 'verified' && contact.transport !== 'mail' && contact.greeting && <Said who={who} text={contact.greeting} />}

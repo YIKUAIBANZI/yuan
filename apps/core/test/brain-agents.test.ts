@@ -152,7 +152,7 @@ describe('连上、断开', () => {
     expect(gone.status).toBe(200);
     expect(gone.json.order).not.toContain('deepseek');
     expect(gone.json.brains.map((b) => b.id)).toContain('deepseek');
-    expect(gone.json.found).toEqual([{ id: 'deepseek', label: 'DeepSeek', via: 'API' }]);
+    expect(gone.json.found).toEqual([{ id: 'deepseek', label: 'DeepSeek', via: 'API', icon: expect.stringMatching(/^data:image\/svg\+xml,.*%3Ctitle%3EDeepSeek%3C%2Ftitle%3E/) }]);
     expect(await call('/api/brain/agents/deepseek', 'DELETE')).toMatchObject({ status: 409, json: { error: '未连接' } });
 
     const again = mount(f.open());

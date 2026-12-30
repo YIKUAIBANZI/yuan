@@ -1,6 +1,7 @@
 import type { Ticket } from '@yuan/shared';
 import { policyFloorAllowList } from '../../policy/pdp.ts';
 import { getPermissionPolicy } from '../../settings/store.ts';
+import { liveGrants } from '../../ledger/task-grants.ts';
 import { Tickets, type ContinueFrom } from '../../ledger/tickets.ts';
 import type { WorkerTier } from '../permission-policy.ts';
 import { ensureWorktree, git, validateRepo } from '../worktree.ts';
@@ -10,6 +11,8 @@ import { plainTaskDir, plainHands } from '../task-dir.ts';
 import type { Hands } from '../../agent/types.ts';
 import { looseTier, workerTier, type WorkersRegistry } from '../registry.ts';
 import { snapshotRefs } from '../refs-snapshot.ts';
+import { openGitTrace } from '../git-trace.ts';
+import { touchedBefore } from './refs-touched.ts';
 import { openEnv } from './open-env.ts';
 import type { RunnerState } from './state.ts';
 // 坏基线原样带过去，由 reconcileRefs 判 fail closed。
@@ -35,18 +38,20 @@ export function prepareWorkspace(run: RunnerState, turn: { id: string; ticket: T
     run.options.ledger.db.prepare('UPDATE sessions SET cwd=?,branch=?,baseline=? WHERE id=?').run(worktree.cwd, worktree.branch, worktree.baseline, s.id);
     tmp = prepareTicketTmp(ticket.id);
     // 假设：未注入启动身份的独立 runner 也使用本地工人身份。
-    env = workerEnvironment(tmp,run.options.identity ?? { name: 'YUAN Worker', email: 'yuan-worker@localhost' });
+    env = workerEnvironment(tmp,run.options.identity ?? { name: 'YUAN Worker', email: 'yuan-worker@localhost' }, tier === 'open' ? home : undefined);
     if (tier !== 'open') sandbox = resolveSandbox({ repo, worktree: worktree.cwd, tmp, branch: worktree.branch, home, dataDir: run.options.dataDir });
     // 崩溃恢复：上一轮没走到对账，沿用旧基线，否则漂移会被新快照吃掉。nudge 的上一轮已对账，重拍。
     const unreconciled = nudgeEffect ? undefined : run.options.ledger.db.prepare("SELECT w.payload FROM worker_events w JOIN assignments x ON x.id=w.assignment_id WHERE x.ticket_id=? AND w.kind='refs_snapshot' ORDER BY w.id DESC LIMIT 1").get(ticket.id) as { payload: string } | undefined;
     run.event(id,'refs_snapshot',unreconciled ? carriedSnapshot(unreconciled.payload) : snapshotRefs(repo));
+    touchedBefore(run, ticket.id, id, repo);
+    Object.assign(env, openGitTrace(tmp, id));
     target = { repo, worktree }; cwd = worktree.cwd;
   } else {
     // 没仓库：没有 worktree、分支和基线，工人直接在任务目录里干活。
     run.options.ledger.db.prepare('UPDATE sessions SET cwd=?,branch=NULL,baseline=NULL WHERE id=?').run(taskDir, s.id);
     tier = looseTier(run.options.workers); cwd = taskDir;
     tmp = prepareTicketTmp(ticket.id);
-    env = workerEnvironment(tmp,run.options.identity ?? { name: 'YUAN Worker', email: 'yuan-worker@localhost' });
+    env = workerEnvironment(tmp,run.options.identity ?? { name: 'YUAN Worker', email: 'yuan-worker@localhost' }, tier === 'open' ? home : undefined);
     const hands = plainHands(run.options.dataDir, run.options.config);
     if (tier !== 'open') sandbox = buildPlainSandboxConfig({ hands, taskDir, tmp, openNetwork: worker.adapter === 'claude-agent-acp' });
     plain = { hands, taskDir, tmp };
@@ -57,6 +62,8 @@ export function prepareWorkspace(run: RunnerState, turn: { id: string; ticket: T
   // 主人派活时明说了的地板动作：垫片放行，权限请求也放行。
   const livePolicy = run.options.policy?.() ?? getPermissionPolicy(run.options.ledger);
   const shimAllow = [...new Set([...floorAllowed, ...policyFloorAllowList(livePolicy)])];
-  if (tier === 'open') Object.assign(env, openEnv(run, worker), { YUAN_FLOOR_LOG: floorLog }, shimAllow.length && { YUAN_FLOOR_ALLOW: shimAllow.join(',') });
+  // 主人给这一单放开的登录：垫片认这个变量，工人起来以后改不了，所以批了是重起一轮。
+  const logins = liveGrants(run.options.ledger, ticket.id, id).flatMap(({ target: g }) => (g.can === 'login' ? [g.app] : []));
+  if (tier === 'open') Object.assign(env, openEnv(run, worker), { YUAN_FLOOR_LOG: floorLog }, shimAllow.length && { YUAN_FLOOR_ALLOW: shimAllow.join(',') }, logins.length && { YUAN_FLOOR_LOGIN: logins.join(',') });
   return { target, plain, tier, cwd, tmp, env, sandbox, floorLog, allow, floorAllowed };
 }

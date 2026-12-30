@@ -26,8 +26,9 @@ export type LocalMessage = {
   /** 发出时眼前最后一条的 device_seq：没发成的就排在那条后面，不一直钉在最底下。 */
   after?: number;
 };
-/** chunks 是整条流按 offset 接起来的字；parts 是主人插话切出的段，每段从 from 起。 */
-export type Stream = { turnId: string; chunks: string[]; length: number; parts: StreamPart[] };
+/** chunks 是整条流按 offset 接起来的字；parts 是主人插话切出的段，每段从 from 起。
+ *  landing：说完了，等落盘的这一句（event_id）跟快照到了就换下来；先收掉的话对话会矮一下再撑开，正在看的那段跟着跳。 */
+export type Stream = { turnId: string; chunks: string[]; length: number; parts: StreamPart[]; landing?: string };
 /** before：core 说这段摆在主人哪句上面（还在出的最后一段没有）。since：这段开始出字时眼前的末尾，之后来的主人的话排在这段下面。 */
 export type StreamPart = { from: number; before?: string; since: Since };
 type Since = { seq: number; local: string[] };
@@ -125,10 +126,15 @@ function landedOut(state: ChatState, messages: ChatMessage[]): Pick<ChatState, '
 }
 
 /** 最近一段读回来之后，和消息排法无关的那几样。 */
+/** 说完的那条流，正式的那句到了就换下来。 */
+const landed = (stream: Stream | null, messages: readonly ChatMessage[]): Stream | null =>
+  stream?.landing !== undefined && messages.some((m) => m.event_id === stream.landing) ? null : stream;
+
 function settledBy(state: ChatState, { messages, pending, status, failure_text: text, failure_hint: hint, failure_command: command, failure_action: act }: Snapshot) {
   return {
     pending, status, failureText: text ?? null, failureHint: hint ?? null, failureCommand: command ?? null, failureAction: act ?? null,
     ended: state.ended && { ...state.ended, synced: true },
+    stream: landed(state.stream, messages),
     ...landedOut(state, messages),
     unreached: false,
   };
@@ -164,7 +170,7 @@ export function chatReducer(state: ChatState, action: Action): ChatState {
     case 'page': {
       const { snapshot } = action;
       const ids = new Set(snapshot.messages.map(m => m.event_id));
-      return { ...state, ...landedOut(state, snapshot.messages), messages: arrivalOrder([...state.messages.filter(m => !ids.has(m.event_id)), ...snapshot.messages]),
+      return { ...state, ...landedOut(state, snapshot.messages), stream: landed(state.stream, snapshot.messages), messages: arrivalOrder([...state.messages.filter(m => !ids.has(m.event_id)), ...snapshot.messages]),
         notes: { ...state.notes, ...snapshot.notes }, steps: { ...state.steps, ...snapshot.steps }, files: { ...state.files, ...snapshot.files }, sys: mergeSys(state.sys, snapshot.sys),
         ...(action.dir === 'older' ? { older: snapshot.older === true } : { newer: snapshot.newer === true, live: snapshot.newer !== true }) };
     }
@@ -172,7 +178,7 @@ export function chatReducer(state: ChatState, action: Action): ChatState {
     case 'latest': {
       const { snapshot } = action;
       const live = action.type === 'latest' || snapshot.newer !== true;
-      return { ...state, ...landedOut(state, snapshot.messages), unreached: false, messages: arrivalOrder(snapshot.messages), notes: snapshot.notes, steps: snapshot.steps ?? {}, files: snapshot.files ?? {}, sys: snapshot.sys ?? [],
+      return { ...state, ...landedOut(state, snapshot.messages), stream: landed(state.stream, snapshot.messages), unreached: false, messages: arrivalOrder(snapshot.messages), notes: snapshot.notes, steps: snapshot.steps ?? {}, files: snapshot.files ?? {}, sys: snapshot.sys ?? [],
         pending: snapshot.pending, status: snapshot.status, failureText: snapshot.failure_text ?? null, failureHint: snapshot.failure_hint ?? null, failureCommand: snapshot.failure_command ?? null, failureAction: snapshot.failure_action ?? null,
         live, older: snapshot.older === true, newer: !live };
     }
@@ -192,7 +198,7 @@ export function chatReducer(state: ChatState, action: Action): ChatState {
     case 'snapshot': {
       const { messages, notes, status } = action.snapshot;
       const known = new Set(messages.map((message) => message.event_id));
-      const common = { ...settledBy(state, action.snapshot), stream: action.afterReconnect && status !== 'running' ? null : state.stream };
+      const common = { ...settledBy(state, action.snapshot), ...(action.afterReconnect && status !== 'running' && { stream: null }) };
       if (!state.live) return { ...state, ...common };
       // 快照只有最近一段：已经在眼前的更早的消息留着。断线重连后中间可能有缺口，那时整段换成新的。
       const first = messages[0]?.device_seq ?? Infinity;
@@ -215,7 +221,8 @@ export function chatReducer(state: ChatState, action: Action): ChatState {
     }
     case 'done': {
       const { done } = action;
-      const stream = state.stream?.turnId === done.turn_id ? null : state.stream;
+      const kept = done.ok && done.event_id !== null && !done.reaction_to ? done.event_id : null;
+      const stream = state.stream?.turnId !== done.turn_id ? state.stream : kept === null ? null : landed({ ...state.stream, landing: kept }, state.messages);
       // 流过的回复和表情不在快照到之前再占位；没流过的那句跟快照一起换上来。
       const ended = { turnId: done.turn_id, reply: done.ok && done.event_id !== null && !done.reaction_to && state.stream?.turnId !== done.turn_id, synced: false };
       const settled = { ...state, stream, ended, ...(state.stopping === (done.conv ?? MAIN_CONV) && { stopping: undefined }) };

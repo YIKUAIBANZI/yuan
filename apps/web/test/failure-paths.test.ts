@@ -8,7 +8,7 @@ vi.mock('react', async original => {
 import { MAIN_CONV } from '@yuan/shared';
 import { useAutosave } from '../src/autosave.tsx';
 import { useBrain } from '../src/brain.tsx';
-import { channelAction } from '../src/channel-detail.tsx';
+import { channelAction } from '../src/settings/channel-page.tsx';
 import { useChatIO } from '../src/chat-io.ts';
 import { UNCONFIRMED, useSettings } from '../src/settings/use-settings.ts';
 import { renderHook } from './intro-harness.ts';
@@ -138,7 +138,7 @@ it('权限卡：同一张的请求没回来前再点不发第二次，回来后�
 });
 
 it('渠道动作：断网回 null', async () => {
-  expect(await channelAction(vi.fn(cut), 'tg', 'disconnect')).toBeNull();
+  expect(await channelAction(vi.fn(cut), 'telegram', 'disconnect')).toBeNull();
 });
 
 const stopIO = (stopResponse: Response) => {

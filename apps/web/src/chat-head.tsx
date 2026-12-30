@@ -3,6 +3,7 @@ import { Icon } from './icon.tsx';
 import { useEffect, useState } from 'react';
 import type { ReactNode, WheelEvent } from 'react';
 import type { AgentStatus } from '@yuan/shared';
+import { Signal, signalText, type Signals } from './signal.tsx';
 import { askingStatus } from './ui-state.ts';
 import type { Mood } from './look.tsx';
 import type { AvatarState, FloatState, HeadStatus } from './ui-state.ts';
@@ -21,8 +22,8 @@ export function ChatHead({ who, name, state, avatar, mood, status: settled, aski
   profileOpen: boolean; onProfile: () => void;
   /** 左栏收着时才有展开钮。 */
   expand: { onClick: () => void; onEnter: () => void; onLeave: () => void } | null;
-  /** 任务面板开着就是按下的；有事等你（暖色）或有新东西（淡紫）时带一个点。 */
-  tasks: { pressed: boolean; needsMe: boolean; unread: boolean; onToggle: () => void };
+  /** 任务面板开着就是按下的；有事等你带件数角标，只有新进展带一个点，停上去说各有几件。 */
+  tasks: { pressed: boolean; signals: Signals; onToggle: () => void };
   /** 顶栏盖在对话上却不是它的祖先，停在这里的滚轮要转给对话。 */
   onWheel: (event: WheelEvent<HTMLElement>) => void;
 }) {
@@ -36,7 +37,7 @@ export function ChatHead({ who, name, state, avatar, mood, status: settled, aski
   const status = waiting && slow ? askingStatus(asking) : settled;
   const line = <span className="who-tag">
     <span className="who-name">{name}</span>
-    <span className="who-status" key={status.text} data-tone={status.tone}><Icon name={status.icon} />{status.text}</span>
+    <span className="who-status" key={status.text} data-tone={status.tone}><Icon name={status.icon} /><span>{status.text}</span></span>
   </span>;
   return <header className="chat-head" data-drag="" onWheel={onWheel}>
     <div className="chat-head-lead">
@@ -53,9 +54,9 @@ export function ChatHead({ who, name, state, avatar, mood, status: settled, aski
         </div>}
     </div>
     <div className="chat-head-tools">
-      <button type="button" className="icon-btn head-toggle" aria-label="任务" title="任务（⌘\\）" aria-pressed={tasks.pressed} aria-controls="workspace" onClick={tasks.onToggle}>
+      <button type="button" className="icon-btn head-toggle" aria-label="任务" title={['任务（⌘\\）', signalText(tasks.signals)].filter(Boolean).join(' · ')} aria-pressed={tasks.pressed} aria-controls="workspace" onClick={tasks.onToggle}>
         <Icon name="tasks" />
-        {tasks.needsMe ? <span className="unread-dot" data-tone="warn" aria-label="需要你" /> : tasks.unread && <span className="unread-dot" aria-label="有新内容" />}
+        <Signal {...tasks.signals} />
       </button>
     </div>
   </header>;

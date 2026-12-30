@@ -4,6 +4,7 @@ import { writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { insertConv } from '../src/conversations/store.ts';
 import { Ledger } from '../src/ledger/db.ts';
+import { AcpBrain } from '../src/agent/brain/acp.ts';
 import { ClaudeCodeBrain } from '../src/agent/brain/claude.ts';
 import { acceptInput } from '../src/agent/input.ts';
 import { yuanFixture } from './agent-helpers.ts';
@@ -30,6 +31,43 @@ it.each(['quota-success', 'quota-assistant', 'quota-result', 'quota-unreplayed',
   expect(deltas).toBe('接着答：你现在的上下文是多少');
   expect(f.ledger.pending()).toHaveLength(0);
   expect(f.ledger.db.prepare('SELECT reason FROM brain_switches').get()).toEqual({ reason: scenario === 'network-success' ? 'other' : 'rate_limit' });
+});
+
+// Antigravity 那条路：一家按 ACP 连的 agent，不管问什么都把 said 逐字流出来；后面排着备用大脑。
+async function antigravity(said: string) {
+  const codex = new ScriptedBrain('codex', () => '接手答完');
+  const f = yuanFixture({ brains: { codex }, ackJudge: null });
+  const agy = new AcpBrain({ dataDir: f.dataDir, db: f.ledger.db, env: { PATH: process.env.PATH, HOME: f.dataDir },
+    kind: { id: 'antigravity-acp', command: process.execPath, args: [fileURLToPath(new URL('./fakes/fake-acp-brain.mjs', import.meta.url)), `--say=${encodeURIComponent(said)}`], login: 'agy' } });
+  await f.yuan.close();
+  const y = f.open({ brains: { 'antigravity-acp': agy, codex }, streamIdleTimeoutMs: 10_000 });
+  f.ledger.db.prepare("INSERT OR IGNORE INTO brain_order(brain, position) VALUES ('antigravity-acp', 99)").run();
+  y.chain.setChain(['antigravity-acp', 'codex']);
+  acceptInput({ ...f, yuan: y }, { source: 'chat', via: 'telegram', text: '今天有什么事' });
+  await y.settled();
+  const deltas = f.events.flatMap((e) => e.type === 'chat.delta' ? [e.data.text] : []).join('');
+  return { f, deltas };
+}
+
+it.each([
+  ['⚠ Third-party quota reached. Please switch to Gemini models or upgrade your subscription to increase your limits. Resets in 98h12m4s.', 'rate_limit'],
+  ['⚠ Individual quota reached. Please upgrade your subscription to increase your limits. Resets in 3h12m5s.', 'rate_limit'],
+  ['⚠ failed to construct executor: plan model not specified; you must specify a valid model', 'other'],
+  ['Agent execution error: model unreachable: dial tcp: i/o timeout', 'other'],
+])('Antigravity 的报错不是回答：主人看不到原文，换下一家答（%s）', async (notice, reason) => {
+  const { f, deltas } = await antigravity(notice);
+  expect(deltas).toBe('接手答完');
+  expect(f.replies()).toMatchObject([{ text: '接手答完', brain: 'codex' }]);
+  expect(f.sends().map((s) => s.text)).toEqual(['接手答完']);
+  expect(f.ledger.db.prepare('SELECT reason FROM brain_switches').all()).toEqual([{ reason }]);
+});
+
+it.each(['⚠ 明天上午 10 点面试，别忘了带简历。', '⚠️ 证书还有 3 天到期。', '⚠ failed 的那次构建我看过了，是网络问题。'])('元自己以「⚠」开头的提醒完整送达（%s）', async (reminder) => {
+  const { f, deltas } = await antigravity(reminder);
+  expect(deltas).toBe(reminder);
+  expect(f.replies()).toMatchObject([{ text: reminder }]);
+  expect(f.sends().map((s) => s.text)).toEqual([reminder]);
+  expect(f.ledger.db.prepare('SELECT reason FROM brain_switches').all()).toEqual([]);
 });
 
 function outage() {
@@ -150,8 +188,10 @@ it.each([false, true])('工具记录随等待消息落盘；重开账本后不�
   f.yuan.chain.setChain(['claude']);
   f.say('发送这封假邮件', 'telegram'); await f.yuan.settled();
   expect(send.count()).toBe(1);
+  // 主人又说了话：拿到过回执的同样调用真的再执行；没拿到回执的仍不重发。没有新话的重开账本都不重发。
+  const sends = unknown ? 1 : 2;
   f.say('也记一下结果', 'telegram'); await f.yuan.settled();
-  expect(send.count()).toBe(1);
+  expect(send.count()).toBe(sends);
   await f.yuan.close();
   const disk = new Ledger(f.dataDir);
   const codex = new SendingBrain('codex', () => '接上了');
@@ -159,11 +199,11 @@ it.each([false, true])('工具记录随等待消息落盘；重开账本后不�
   try {
     y.chain.setChain(['codex']);
     await y.recoverInterrupted(); y.kick(); await y.settled();
-    expect(send.count()).toBe(1);
+    expect(send.count()).toBe(sends);
     if (unknown) {
       expect(JSON.stringify(codex.results)).toContain('可能已生效，不再重复执行');
       expect(codex.inputs[0]?.prompt.turn).toContain('结果未确认');
-    } else expect(codex.results).toEqual([claude.results[0]]);
+    } else expect(codex.results).toEqual([claude.results.at(-1)]);
     expect(f.replies()).toMatchObject([{ text: '接上了' }]);
     expect(disk.pending()).toHaveLength(0);
   } finally { await y.close(); disk.close(); }

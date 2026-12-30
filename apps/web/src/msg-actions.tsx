@@ -63,7 +63,8 @@ export function reactionChips(message: ChatMessage, list: readonly string[], onR
 /** 弹层贴着谁：右键是鼠标那一点，点钮是钮的上下沿。 */
 type Anchor = { left: number; top: number; bottom: number };
 // react：点「回应」出的那排表情；more：点「更多」，只有复制和时间；menu：右键，表情、回复、复制都在。
-type Open = { id: string; mode: 'react' | 'more' | 'menu'; at: Anchor; sel: string; panel: boolean };
+// from：键盘按开的那颗钮，关掉时焦点还给它，旁边那条接着亮；鼠标开的没有，焦点回到那句。
+type Open = { id: string; mode: 'react' | 'more' | 'menu'; at: Anchor; sel: string; panel: boolean; from: HTMLElement | null };
 // 弹层离窗口边、离钮留多少。
 const EDGE = 8;
 const GAP = 4;
@@ -90,7 +91,7 @@ export function MessageMenu({ messages, reactionsOf, onReact, onReply }: {
   const [open, setOpen] = useState<Open | null>(null);
   const [copied, copy] = useCopied();
   const copiedFor = useRef<Open | null>(null);
-  const lastId = useRef<string | null>(null);
+  const back = useRef<HTMLElement | null>(null);
   const message = open ? messages.find(m => m.event_id === open.id) ?? null : null;
 
   useEffect(() => {
@@ -102,7 +103,7 @@ export function MessageMenu({ messages, reactionsOf, onReact, onReply }: {
       const article = articleOf(target);
       if (!article?.dataset.messageId || target.closest('a, img, video, .msg-files, .file-card')) return;
       event.preventDefault();
-      setOpen({ id: article.dataset.messageId, mode: 'menu', at: { left: event.clientX, top: event.clientY, bottom: event.clientY }, sel: picked(article), panel: false });
+      setOpen({ id: article.dataset.messageId, mode: 'menu', at: { left: event.clientX, top: event.clientY, bottom: event.clientY }, sel: picked(article), panel: false, from: null });
     };
     const onClick = (event: MouseEvent) => {
       const button = event.target instanceof Element ? event.target.closest<HTMLElement>('[data-msg-act]') : null;
@@ -112,7 +113,7 @@ export function MessageMenu({ messages, reactionsOf, onReact, onReply }: {
       const mode = button.dataset.msgAct === 'react' ? 'react' : 'more';
       const r = button.getBoundingClientRect();
       // 再点同一个钮是收起。
-      setOpen(o => o?.id === id && o.mode === mode ? null : { id, mode, at: { left: r.left, top: r.top, bottom: r.bottom }, sel: picked(article), panel: false });
+      setOpen(o => o?.id === id && o.mode === mode ? null : { id, mode, at: { left: r.left, top: r.top, bottom: r.bottom }, sel: picked(article), panel: false, from: event.detail === 0 ? button : null });
     };
     column.addEventListener('contextmenu', onContext);
     column.addEventListener('click', onClick);
@@ -149,13 +150,13 @@ export function MessageMenu({ messages, reactionsOf, onReact, onReply }: {
     const article = open && message ? document.getElementById(`message-${open.id}`) : null;
     if (!open || !message) {
       if (menu.matches(':popover-open')) {
-        if (menu.contains(document.activeElement) && lastId.current) document.getElementById(`message-${lastId.current}`)?.focus({ preventScroll: true });
+        if (menu.contains(document.activeElement)) back.current?.focus({ preventScroll: true });
         menu.hidePopover();
       }
       return;
     }
     if (!menu.matches(':popover-open')) { menu.showPopover(); menu.focus({ preventScroll: true }); }
-    lastId.current = open.id;
+    back.current = open.from ?? article;
     place(menu, open.at);
     article?.setAttribute('data-menu', '');
     return () => article?.removeAttribute('data-menu');

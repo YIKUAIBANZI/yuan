@@ -116,12 +116,12 @@ export const tasteJob: DreamJobFn = async (ctx) => {
       // 先记反例再加证据：同一晚两样都有时只按最终结果变一次状态。
       const counter: TasteCounter[] = valid(r.against).map(({ episodeId, signalId, at }) => ({ episodeId, signalId, at }));
       const evidence = valid(r.support);
-      if (counter.length) addCounter(ledger, r.id, counter, now);
-      if (evidence.length) addEvidence(ledger, r.id, evidence, now);
+      if (counter.length) addCounter(ledger, r.id, counter, now, config.timezone);
+      if (evidence.length) addEvidence(ledger, r.id, evidence, now, config.timezone);
       if (counter.length || evidence.length) touched.add(r.id);
     } else {
       const evidence = valid(r.support);
-      if (evidence.length) touched.add(proposeTaste(ledger, { domain: r.domain, rule: r.rule, evidence }, now));
+      if (evidence.length) touched.add(proposeTaste(ledger, { domain: r.domain, rule: r.rule, evidence }, now, config.timezone));
     }
   }
   const learnedLines = (ledger.db.prepare("SELECT line FROM learned WHERE id > ? AND kind IN ('taste_active','taste_back') ORDER BY id").all(before) as { line: string }[]).map((l) => l.line);

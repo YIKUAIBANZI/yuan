@@ -7,14 +7,16 @@ import type { BlobStore } from '../secrets.ts';
 // SDK 存下去的两样都带 issuer，原样存、原样读回，它靠这个认是不是同一家授权服务器。
 type Stored = { client?: OAuthClientInformationMixed; tokens?: OAuthTokens };
 
-/** redirect：最近一次 SDK 要主人去点的授权页，带着 state。 */
+/** redirect：最近一次 SDK 要主人去点的授权页，带着 state。refused：对方回过 401。 */
 export type McpOAuth = OAuthClientProvider & {
   redirect?: URL;
+  refused?: true;
   saveClientInformation: NonNullable<OAuthClientProvider['saveClientInformation']>;
   invalidateCredentials: NonNullable<OAuthClientProvider['invalidateCredentials']>;
 };
 
-export function mcpOAuth(account: string, secrets: BlobStore, callbackUrl: () => string): McpOAuth {
+/** own：主人自备的客户端。SDK 续期撞上「不认识这个客户端」会让人把它删了重新登记，可这种没处登记：只丢令牌，客户端留着。 */
+export function mcpOAuth(account: string, secrets: BlobStore, callbackUrl: () => string, own = false): McpOAuth {
   // 传输层每个请求都要 tokens()：只在头一回读钥匙串。
   let stored: Promise<Stored> | undefined;
   const load = () => (stored ??= secrets.get(account).then((text) => (text ? JSON.parse(text) as Stored : {})));
@@ -28,21 +30,25 @@ export function mcpOAuth(account: string, secrets: BlobStore, callbackUrl: () =>
   const provider: McpOAuth = {
     get redirectUrl() { return callbackUrl(); },
     get clientMetadata() {
-      return { client_name: '元 YUAN', redirect_uris: [callbackUrl()], grant_types: ['authorization_code', 'refresh_token'], response_types: ['code'], token_endpoint_auth_method: 'none' };
+      // 2026-07-28 版规范要求回调在本机的客户端写明 application_type；SDK 的类型还没有这个字段，先放进变量才过得了多余字段检查。
+      const metadata = { application_type: 'native', client_name: '元 YUAN', redirect_uris: [callbackUrl()], grant_types: ['authorization_code', 'refresh_token'], response_types: ['code'], token_endpoint_auth_method: 'none' };
+      return metadata;
     },
     // 回调地址里的 state 是防伪的唯一凭据。
     state: () => randomBytes(32).toString('base64url'),
     clientInformation: async () => (await load()).client,
     saveClientInformation: (client) => write((s) => ({ ...s, client })),
     tokens: async () => (await load()).tokens,
-    saveTokens: (tokens) => write((s) => ({ ...s, tokens })),
+    // 续期的回应可以不写 scope，意思是没变：留住原来那份，不然分不清给了哪些权限。
+    saveTokens: (tokens) => write((s) => ({ ...s, tokens: { ...(s.tokens?.scope !== undefined && { scope: s.tokens.scope }), ...tokens } })),
     redirectToAuthorization: (url) => { provider.redirect = url; },
     saveCodeVerifier: (v) => { verifier = v; },
     codeVerifier: () => verifier,
     saveDiscoveryState: (state) => { discovery = state; },
     discoveryState: () => discovery,
     invalidateCredentials: async (scope) => {
-      if (scope === 'all') await write(() => ({}));
+      if (own && (scope === 'all' || scope === 'client')) await write(({ client }) => ({ client }));
+      else if (scope === 'all') await write(() => ({}));
       else if (scope === 'client') await write(({ tokens }) => ({ tokens }));
       else if (scope === 'tokens') await write(({ client }) => ({ client }));
       else if (scope === 'verifier') verifier = '';

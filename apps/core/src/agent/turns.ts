@@ -1,6 +1,6 @@
 import { statSync } from 'node:fs';
 import { basename } from 'node:path';
-import { isVia, MAIN_CONV, type AgentFile, type AgentStep, type AssistantMessage, type ChannelSendPayload, type CoreEvent, type Via } from '@yuan/shared';
+import { ALREADY, isVia, MAIN_CONV, type AgentFile, type AgentStep, type AssistantMessage, type ChannelSendPayload, type CoreEvent, type Via } from '@yuan/shared';
 import type { EffectInput, Ledger } from '../ledger/db.ts';
 import { newId } from '../ledger/ids.ts';
 import { taskFileEffects } from '../workers/task-dir.ts';
@@ -53,8 +53,10 @@ export function failRunningSteps(ledger: Ledger, turnId: string, at: string): Ag
 
 export type ToolResult = { content?: { type: string; text?: string }[]; details?: unknown } | undefined;
 const resultText = (r: ToolResult) => (r?.content ?? []).flatMap((c) => (c.type === 'text' && c.text ? [c.text] : [])).join('\n');
-const failedResult = (r: ToolResult, isError: boolean) =>
-  isError || (!!r?.details && typeof r.details === 'object' && (r.details as { ok?: unknown }).ok === false);
+const detailsOf = (r: ToolResult) => (r?.details ?? {}) as { ok?: unknown; already?: unknown };
+// 目标本来就已经成立的不算失败，哪怕工具回的是 ok:false。
+const alreadyResult = (r: ToolResult, isError: boolean) => !isError && detailsOf(r).already === true;
+const failedResult = (r: ToolResult, isError: boolean) => isError || (detailsOf(r).ok === false && !alreadyResult(r, isError));
 
 /** 一轮的步骤行：seq 跨 attempt、跨重开接着编。 */
 export class StepLog {
@@ -87,8 +89,9 @@ export class StepLog {
     this.open.delete(callId);
     const failed = failedResult(result, isError);
     const { args, ...base } = open;
-    const step: AgentStep = { ...base, status: failed ? 'failed' : 'done', detail: describeStep(tool, args, { text: resultText(result), failed }, this.lookups).detail, ended_at: this.now().toISOString() };
-    this.ledger.db.prepare('UPDATE agent_steps SET status=?,detail=?,ended_at=? WHERE id=?').run(step.status, step.detail, step.ended_at, step.id);
+    const verb = (alreadyResult(result, isError) ? ALREADY[base.tool]?.verb : undefined) ?? base.verb;
+    const step: AgentStep = { ...base, verb, status: failed ? 'failed' : 'done', detail: describeStep(tool, args, { text: resultText(result), failed }, this.lookups).detail, ended_at: this.now().toISOString() };
+    this.ledger.db.prepare('UPDATE agent_steps SET verb=?,status=?,detail=?,ended_at=? WHERE id=?').run(step.verb, step.status, step.detail, step.ended_at, step.id);
     this.emit({ type: 'agent.step', data: step });
   }
 }

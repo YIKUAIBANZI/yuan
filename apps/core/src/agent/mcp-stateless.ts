@@ -18,6 +18,10 @@ const inputRequired = z.object({
 });
 const toolResult = z.union([inputRequired, CallToolResultSchema.extend({ resultType: z.literal('complete') })]);
 
+/** 一次调用：主人批过这一步没有；ask 是服务要确认、主人还没批时它问的那句。 */
+export type Call = { approved: boolean; ask?: string };
+type Confirm = (params: ElicitRequestFormParams, call: Call) => ElicitResult;
+
 /** 只切换目录里这四家已明确采用无状态协议的服务；普通 HTTP、SSE 和 stdio 仍用 SDK Client。 */
 export const workspaceMcp = (url: URL) => url.protocol === 'https:' && /^(gmail|calendar|drive|docs)mcp\.googleapis\.com$/.test(url.hostname);
 
@@ -29,6 +33,8 @@ export function statelessTransport(url: URL, options: StreamableHTTPClientTransp
     if (new URL(input instanceof Request ? input.url : input).href !== url.href || typeof init?.body !== 'string') return fetch(input, init);
     const rpc = JSON.parse(init.body) as Request;
     const headers = new Headers(init.headers);
+    // 确认那句话按这个给中文，原样上卡。
+    headers.set('Accept-Language', 'zh-CN');
     headers.set('Mcp-Method', rpc.method);
     if (rpc.method === 'tools/call') headers.set('Mcp-Name', rpc.params?.name as string);
     else headers.delete('Mcp-Name');
@@ -37,8 +43,8 @@ export function statelessTransport(url: URL, options: StreamableHTTPClientTransp
 }
 
 export class StatelessMcpClient extends Protocol<Request, Notification, Result> {
-  private readonly confirm: (params: ElicitRequestFormParams) => ElicitResult;
-  constructor(confirm: (params: ElicitRequestFormParams) => ElicitResult) { super(); this.confirm = confirm; }
+  private readonly confirm: Confirm;
+  constructor(confirm: Confirm) { super(); this.confirm = confirm; }
 
   override async connect(transport: StreamableHTTPClientTransport, options?: RequestOptions) {
     transport.setProtocolVersion(VERSION);
@@ -50,13 +56,17 @@ export class StatelessMcpClient extends Protocol<Request, Notification, Result> 
     return this.request({ method: 'tools/list', params: { ...params, _meta: META } }, ListToolsResultSchema, options);
   }
 
-  async callTool(params: CallToolRequest['params']) {
+  callTool(params: CallToolRequest['params']) { return this.run(params, { approved: false }); }
+
+  async run(params: CallToolRequest['params'], step: Call) {
     const call = (extra: object = {}) => this.request({ method: 'tools/call', params: { ...params, _meta: META, ...extra } }, toolResult);
     const first = await call();
     if (first.resultType === 'complete') return first;
     const inputResponses = Object.fromEntries(Object.entries(first.inputRequests).map(([key, request]) => [key,
-      request.params.mode === 'url' ? { action: 'decline' as const } : this.confirm(request.params),
+      request.params.mode === 'url' ? { action: 'decline' as const } : this.confirm(request.params, step),
     ]));
+    // 主人还没批：不续交，服务那边这一步就没做。批了再从头调一次。
+    if (step.ask !== undefined) return { content: [], isError: true };
     // 这是服务明确暂停执行后的协议续交，不对 HTTP/工具错误重试；参数和绑定状态不变，不缓存批准。
     const result = await call({ requestState: first.requestState, inputResponses });
     if (result.resultType === 'input_required') throw new Error('服务再次要求确认，未继续执行；请检查确认状态与参数绑定');

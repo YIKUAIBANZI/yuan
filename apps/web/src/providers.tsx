@@ -55,7 +55,6 @@ export function ProvidersGroup({ brain, data, onModel }: { brain: Brain; data: B
   return <section className="ws-group prov" aria-label="提供方">
     <div className="label-row prov-head">
       <h3 className="ws-group-title">提供方</h3>
-      <button type="button" className="icon-btn prov-head-btn" aria-label="添加提供方" title="添加提供方" onClick={() => onModel('add')}><Icon name="plus" /></button>
       <span className="prov-checked"><time dateTime={data.checked_at}>{ago(data.checked_at, now)}</time>检查</span>
       <button type="button" className="icon-btn prov-head-btn" aria-label="重新检查" title="重新检查" data-busy={checking ? '' : undefined} disabled={checking} onClick={check}><Icon name="refresh" /></button>
     </div>

@@ -48,7 +48,7 @@ const ROUTES: [string, string, 'board' | 'strict' | 'plan' | 'memory'][] = [
   ['POST', '/api/tasks/x/steer', 'board'], ['POST', '/api/tasks/x/cancel', 'board'], ['POST', '/api/tasks/x/takeover', 'board'],
   ['POST', '/api/tasks/x/delegations/y/overturn', 'board'], ['POST', '/api/inbox/x/quota', 'board'], ['POST', '/api/inbox/x/answer', 'board'],
   ['POST', '/api/inbox/x/retry', 'board'], ['POST', '/api/inbox/x/resolve', 'board'],
-  ['GET', '/api/session', 'strict'], ['GET', '/api/privileged/sessions', 'strict'], ['POST', '/api/privileged/sessions/x/revoke', 'strict'],
+  ['GET', '/api/session', 'strict'], ['POST', '/api/privileged/sessions/x/revoke', 'strict'],
   ['POST', '/api/privileged/nonces', 'strict'], ['POST', '/api/privileged/inbox/x/abandon', 'strict'],
   ['POST', '/api/privileged/tasks/x/accepted', 'strict'], ['POST', '/api/privileged/tasks/x/discard-branch', 'strict'],
   ['POST', '/api/privileged/approvals/x/approve', 'strict'], ['POST', '/api/privileged/approvals/x/reject', 'strict'],

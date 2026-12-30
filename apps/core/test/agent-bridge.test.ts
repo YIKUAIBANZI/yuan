@@ -1,5 +1,3 @@
-import { StreamableHTTPClientTransport } from '@modelcontextprotocol/sdk/client/streamableHttp.js';
-import { bridgeHttp } from '../src/agent-bridge/server.ts';
 import { mkdtempSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
@@ -86,7 +84,10 @@ test('两个独立 stdio MCP 进程争抢，进度与最终回执只入库一次
     expect((await call('confirm_pairing', pairing)).isError).toBeFalsy();
     expect((await call('confirm_pairing', pairing)).isError).toBe(true);
     expect(store.pairing.contact('dots')).toMatchObject({ state: 'verified', name: '小七' });
-    expect((await call('list_pending_messages', { channel: 'default' })).content).toMatchObject([{ text: expect.stringContaining(id.message_id) }]);
+    store.bind('muse').send({ ...message, text: '隔离内容' });
+    const listed = (await call('list_pending_messages', { channel: 'default' })).content;
+    expect(listed).toMatchObject([{ text: expect.stringContaining(id.message_id) }]);
+    expect(JSON.stringify(listed)).not.toContain('隔离内容');
     const results = await Promise.all(clients.map((c, i) => c.callTool({
       name: 'claim_message', arguments: { ...id, idempotency_key: 'worker-' + i },
     })));
@@ -102,28 +103,6 @@ test('两个独立 stdio MCP 进程争抢，进度与最终回执只入库一次
     expect(box.inspect(id.message_id)).toMatchObject({ state: 'done', updates: [{ text: '处理中' }, { text: '完成' }] });
   } finally {
     await Promise.all(clients.map(c => c.close()));
-    store.close();
-  }
-});
-
-test('HTTP MCP 使用宿主认证身份，拒绝匿名并忽略 URL 中伪造的服务名', async () => {
-  const store = openMailbox(':memory:');
-  const client = new Client({ name: 'test', version: '1' });
-  const handle = bridgeHttp(store, req => req.headers.get('authorization') === 'Bearer test-only' ? 'muse' : undefined);
-  const url = new URL('http://localhost/mcp?provider=dots');
-  try {
-    expect((await handle(new Request(url, { method: 'POST' }))).status).toBe(401);
-    const id = store.bind('muse').send(message);
-    store.bind('dots').send({ ...message, text: '隔离内容' });
-    await client.connect(new StreamableHTTPClientTransport(url, {
-      requestInit: { headers: { authorization: 'Bearer test-only' } },
-      fetch: (input, init) => handle(new Request(input, init)),
-    }));
-    const result = await client.callTool({ name: 'list_pending_messages', arguments: { channel: 'default' } });
-    expect(JSON.stringify(result)).toContain(id.message_id);
-    expect(JSON.stringify(result)).not.toContain('隔离内容');
-  } finally {
-    await client.close();
     store.close();
   }
 });

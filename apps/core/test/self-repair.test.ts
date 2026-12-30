@@ -112,8 +112,21 @@ it('派工改元自己：大脑没点技能也带上做法，并把没提交的�
   expect(pack).toContain(SELF_SKILL); expect(pack).toContain('b.txt');
 });
 
+it('改元自己的单点满 3 个技能，做法照样自动带上', async () => {
+  const r = rig();
+  const names = ['甲术', '乙术', '丙术'];
+  for (const name of [...names, SELF_SKILL]) {
+    mkdirSync(join(r.dataDir, 'skills', name), { recursive: true });
+    writeFileSync(join(r.dataDir, 'skills', name, 'SKILL.md'), `---\nname: ${name}\ndescription: d\n---\n做法\n`);
+  }
+  const out = await r.use('dispatch_task', '把回复改短点', { title: '回复改短', goal: '回复改短', repo: r.repo, skills: names });
+  expect(out).toMatchObject({ ok: true });
+  const { brief } = r.db.prepare('SELECT brief FROM tickets WHERE id=?').get(out.ticket_id) as { brief: string };
+  for (const name of [...names, SELF_SKILL]) expect(brief).toContain(name);
+});
+
 it('任务书：改元自己的单要求真用一遍，别的仓库没有', () => {
-  const brief = (repo: string) => renderBrief({ goal: 'g', mandate: JSON.stringify({ repo }), pack: null as BriefPack | null, cwd: '/w', branch: 'yuan/x' }, '/self');
+  const brief = (repo: string) => renderBrief({ goal: 'g', mandate: JSON.stringify({ repo }), acceptance: null, pack: null as BriefPack | null, cwd: '/w', branch: 'yuan/x' }, '/self');
   expect(brief('/self')).toContain('pnpm try'); expect(brief('/other')).not.toContain('pnpm try');
 });
 

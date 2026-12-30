@@ -8,7 +8,7 @@ import { Ledger } from '../src/ledger/db.ts';
 import { MemoryWriter } from '../src/memory/writer.ts';
 import { quotaSample } from '../src/metrics/calls.ts';
 import { setSetting } from '../src/settings/store.ts';
-import { taskTools } from '../src/agent/tools/tasks.ts';
+import { dispatchBlocks } from '../src/agent/tools/tasks.ts';
 import { usageView } from '../src/settings/usage-view.ts';
 import { present, testConfig, testLive, testWorkers } from './helpers.ts';
 import { ScriptedBrain } from './fakes/scripted-brain.ts';
@@ -78,7 +78,7 @@ it.each([{}, { refresh: true }])('默认和显式刷新都等实时采样落库�
   expect(result.details).toMatchObject({ refresh: { requested: true, status: 'refreshed', completed_at: freshAt }, quotas: [{ id: 'claude', quotas: [{ left_pct: 45, read_at: freshAt, resets_at: RESET }] }] });
 });
 
-it('刷新读到额度回来了：同一次返回里工人就是可用，dispatch_task 的工人清单也跟着变；历史额度事件还在', async () => {
+it('刷新读到额度回来了：同一次返回里工人就是可用，派活看的工人清单也跟着变；历史额度事件还在', async () => {
   const f = await fixture();
   const hitAt = '2026-12-13T11:30:00.000Z';
   f.ledger.db.prepare("INSERT INTO tickets(id,title,goal,status,mandate,created_at,updated_at) VALUES('t','t','g','ended','{}',?,?)").run(hitAt, hitAt);
@@ -88,8 +88,7 @@ it('刷新读到额度回来了：同一次返回里工人就是可用，dispatc
   const dispatchLine = () => {
     vi.useFakeTimers({ toFake: ['Date'] }); vi.setSystemTime(NOW);
     try {
-      return present(present(taskTools({ status: { env: f.deps.env, apiModels: f.deps.apiModels }, ledger: f.ledger, writer: new MemoryWriter({ dataDir: f.dir, deviceId: 'mac', timezone: 'Asia/Shanghai' }), workers: f.live.workers,
-        dataDir: f.dir, deviceId: 'mac', turnId: 'q', threadId: 'thr-main', wake() {}, updated() {} }).find(t => t.name === 'dispatch_task')).description.split('\n').find(l => l.startsWith('- claude-code：')));
+      return present(dispatchBlocks({ status: { env: f.deps.env, apiModels: f.deps.apiModels }, ledger: f.ledger, workers: f.live.workers }).find((b) => b.name === '工人')?.text?.split('\n').find((l) => l.startsWith('- claude-code：')));
     } finally { vi.useRealTimers(); }
   };
   const claude = async (args: object, quota?: () => Promise<void>) => present(((await f.tool(quota).execute('q', args)).details as { workers: { name: string; status: { ok: boolean; word: string } }[] }).workers.find(w => w.name === 'claude-code')).status;

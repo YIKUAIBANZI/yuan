@@ -110,11 +110,11 @@ export const auditPage = (page: Page): Promise<PageAudit> => page.evaluate((): P
 
 /**
  * 去掉几类已知不算的：
- * `.ws-resize`、`.side-resize` 是左右栏的拖柄，设计上就窄（8px）；`.turn-list` 是左边距里的轮次圆点，鼠标下故意排密（触屏另有加高），只免尺寸、按下态照查；`.mcp-paste` 是卡片里的粘贴输入区，整张卡都能点。
+ * `.ws-resize`、`.side-resize` 是左右栏的拖柄，设计上就窄（8px）；`.turn-list` 是右边距里的轮次圆点，鼠标下故意排密（触屏另有加高），只免尺寸、按下态照查。
  * 「没有按下态」只看 button / a / summary / 带 role 的；`input`、`.chat-log`、`.usage-plot` 这类不是按钮，不报。
  */
 export const filterKnown = (a: PageAudit): PageAudit => {
-  const known = (x: { sig: string }) => /\.ws-resize|\.side-resize|\.mcp-paste/.test(x.sig);
+  const known = (x: { sig: string }) => /\.ws-resize|\.side-resize/.test(x.sig);
   const notButton = (x: { sig: string }) => /(^|> )(input|textarea|select)\b|\.chat-log|\.usage-plot/.test(x.sig);
   return { ...a, small: a.small.filter(x => !known(x) && !/\.turn-list/.test(x.sig)), noPress: a.noPress.filter(x => !known(x) && !notButton(x)), noFocus: a.noFocus.filter(x => !known(x)) };
 };

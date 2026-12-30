@@ -5,9 +5,11 @@ import { rmSync } from 'node:fs';
 import { createServer, type IncomingMessage, type Server, type ServerResponse } from 'node:http';
 import type { AddressInfo } from 'node:net';
 import type { YuanTool } from '../types.ts';
+import { toolSpecs } from './cli.ts';
 
 /** unsent：确定没有投递出去，重做不会做成两次；没有这一项的失败都当不知道做没做成。 */
-export type ToolOutcome = { text: string; isError: boolean; images?: { data: string; mimeType: string }[]; unsent?: true };
+/** unsent：肯定没执行。unknown：发出去了，没拿到结果。ask：服务要主人确认这一步，这是它问的那句；批了带 approved 再调一次。 */
+export type ToolOutcome = { text: string; isError: boolean; images?: { data: string; mimeType: string }[]; unsent?: true; unknown?: true; ask?: string };
 export type ToolPortOptions = {
   tools(channel: string): Pick<YuanTool, 'name' | 'description' | 'parameters'>[];
   call(channel: string, name: string, args: unknown): Promise<ToolOutcome>;
@@ -46,7 +48,7 @@ export class ToolPort {
     if (msg.id === undefined) { res.writeHead(202).end(); return; }
     let result: unknown; let error: unknown;
     if (msg.method === 'initialize') result = { protocolVersion: msg.params?.protocolVersion, capabilities: { tools: {} }, serverInfo: { name: 'yuan', version: '1' } };
-    else if (msg.method === 'tools/list') result = { tools: this.o.tools(channel).map((t) => ({ name: t.name, description: t.description, inputSchema: t.parameters })) };
+    else if (msg.method === 'tools/list') result = { tools: toolSpecs(this.o.tools(channel)) };
     else if (msg.method === 'tools/call') {
       // 有的 agent 把服务器名前缀带进工具名。
       const outcome = await this.o.call(channel, (msg.params?.name ?? '').replace(/^mcp__yuan__/, ''), msg.params?.arguments);

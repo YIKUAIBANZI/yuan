@@ -2,14 +2,15 @@ import { closeSync, existsSync, fstatSync, fsyncSync, lstatSync, mkdirSync, open
 import { randomBytes } from 'node:crypto';
 import { dirname, isAbsolute, join } from 'node:path';
 import type { AssistantMessage, BotProposal, BrainId, Handoff, MessageAbout, MessageEntity, ReplySplit, RoutineProposal, SkillCard, UserMessage, ToolSummary, TaskEvent } from '@yuan/shared';
-import type { MemoryBatchEdit, MemoryBatchMeta, MemoryChange, MemoryEdit, MemoryEditMeta, MemoryOp, MemorySnapshot, RedactionHit } from '@yuan/shared/memory';
+import type { MemoryBatchEdit, MemoryBatchMeta, MemoryChange, MemoryEditMeta, MemoryOp, MemorySnapshot, RedactionHit } from '@yuan/shared/memory';
 import type { ForgetArchiveTombstone, ForgetTombstone } from '@yuan/shared/forget';
 import { readArchiveLines, zonedTimestamp } from './archive.ts';
 import { clearArchiveIndex } from './search-index.ts';
 import { redact } from './redact.ts';
 import { MemoryRepo } from './repo.ts';
-import { computeForgetScope, ForgetError, forgetCounts, forgetHash, forgetLines, forgetMandate, forgetReferences, forgetScrub, freshForgetProposal, getForgetProposal, type ForgetConfirmation, type ForgetProposal } from './forget.ts';
-import { deleteCodexThread, forgetWorkerSessions } from './worker-sessions.ts';
+import { computeForgetScope, ForgetError, forgetCounts, forgetHash, forgetLines, forgetMandate, forgetReferences, forgetScrub, freshForgetProposal, getForgetProposal, relinkConsolidations, type ForgetConfirmation, type ForgetProposal } from './forget.ts';
+import { deleteCodexThread, forgetWorkerSessions, syncDir } from './worker-sessions.ts';
+import type { Ledger } from '../ledger/db.ts';
 import { newId } from '../ledger/ids.ts';
 import { logMemory } from '../log.ts';
 import { takeBackupLock } from '../ops/backup-lock.ts';
@@ -40,7 +41,6 @@ export class MemoryWriter {
   ensureMemoryRepo(): void { this.repo.ensure(); }
   readMemory(file: string): MemorySnapshot { return this.repo.read(file); }
   commitHumanEdits(): boolean { return this.repo.commitHumanEdits(); }
-  applyMemoryEdit(edit: MemoryEdit) { return this.repo.apply(edit); }
   editMemory(file: string, build: (current: MemorySnapshot) => MemoryOp[], meta: MemoryEditMeta) { return this.repo.edit(file, build, meta); }
   replaceMemory(file: string, baseHash: string, text: string) { return this.repo.replace(file, baseHash, text); }
   memoryChange(change: Pick<MemoryChange, 'actor' | 'text' | 'file' | 'item_ids' | 'commit' | 'src_event_ids'>): MemoryChange {
@@ -49,6 +49,7 @@ export class MemoryWriter {
   applyMemoryBatch(edits: MemoryBatchEdit[], meta: MemoryBatchMeta) { return this.repo.applyBatch(edits, meta); }
   memoryFiles() { return this.repo.files(); }
   consolidationCommits() { return this.repo.consolidationCommits(); }
+  rewrittenCommits() { return this.repo.rewrittenCommits(); }
   revertConsolidation(commit: string) { return this.repo.revertConsolidation(commit); }
   writeRepoNotes(file: string, text: string, sources: string[]) { return this.repo.writeRepoNotes(file, text, sources); }
 
@@ -67,7 +68,6 @@ export class MemoryWriter {
     if (proposal.status !== 'pending' || !proposal.terms) throw new ForgetError('forget_preview_stale');
     let step = 'preflight'; let partial = false;
     let finalization: { head: string; memoryPath: string; memoryBytes: Buffer | null; archivePath: string; archiveBytes: Buffer | null; previous: string | null } | undefined;
-    const syncDir = (path: string) => { const fd = openSync(path, 'r'); try { fsyncSync(fd); } finally { closeSync(fd); } };
     const atomic = (path: string, bytes: string | Buffer) => {
       const temporary = `${path}.forget-${randomBytes(6).toString('hex')}`;
       try {
@@ -104,7 +104,8 @@ export class MemoryWriter {
       step = 'memory'; removeLines(scope.memory_items);
       for (const card of scope.thread_cards) { const path = join(dataDir, card.file); unlinkSync(path); syncDir(dirname(path)); }
       const tombstoneId = newId('tmb'); this.repo.forgetCommit(`forget ${tombstoneId}`);
-      step = 'history'; this.repo.forgetFilterHistory(proposal.terms, scope.event_ids);
+      step = 'history'; this.repo.forgetFilterHistory(proposal.terms, scope.event_ids, scope.memory_items.flatMap(i => i.item_id ?? []));
+      relinkConsolidations(ledger, this.repo.rewrittenCommits());
       step = 'backups';
       for (const backup of scope.backups) {
         const path = join(dataDir, backup.file);
@@ -140,6 +141,7 @@ export class MemoryWriter {
       clearArchiveIndex(db);
       db.transaction(() => {
         for (const row of scope.ledger_rows) {
+          if (row.table === 'taste_rules') this.forgetTasteCopies(db, row.rowid);
           // 浅记没有结构要保：擦成「[已忘掉]」只会在每轮背景里留个空壳。
           // 口味、推荐、先做过的也一样：一条带着忘掉的话，擦剩的半句只会误导。
           if (row.table === 'recents' || row.table === 'taste_rules' || row.table === 'suggestions' || row.table === 'pulse_runs' || row.table === 'intro_items') { db.prepare(`DELETE FROM "${row.table}" WHERE rowid=?`).run(row.rowid); continue; }
@@ -163,6 +165,8 @@ export class MemoryWriter {
         }
         // 话忘了、或文件删了，附件那行都不留。
         for (const id of scope.event_ids) db.prepare('DELETE FROM inbound_files WHERE inbound_id=?').run(id);
+        // 归纳口味时从这句话里摘的一截，不一定带着关键词。
+        for (const id of scope.event_ids) db.prepare("UPDATE feedback SET detail='[已忘掉]' WHERE target_kind='reply' AND target_id=? AND detail<>'button'").run(id);
         // 活动日志的标题和结果是转述，按关键词不一定擦得到：这句话起的那件事整行清空。
         for (const id of scope.event_ids) db.prepare(`UPDATE activities SET title=NULL,result=NULL
           WHERE root_id IN (SELECT a.root_id FROM inbound i JOIN activities a ON a.turn_id=i.turn_id WHERE i.id=?)`).run(id);
@@ -225,6 +229,14 @@ export class MemoryWriter {
         detail: partial ? '已有范围可能改写；未完成，需重新预览确认' : '预检失败，流水和记忆未改写' }, this.now());
       throw new ForgetError(code, step);
     } finally { releaseBackups?.(); }
+  }
+  /** 口味的规则是模型转述，常不含关键词：版本记录、「学到的」、夜里报告里的那几份按编号跟着没。 */
+  private forgetTasteCopies(db: Ledger['db'], rowid: number): void {
+    const artifact = `taste:${db.prepare('SELECT id FROM taste_rules WHERE rowid=?').pluck().get(rowid) as string}`;
+    const lines = db.prepare('SELECT line FROM learned WHERE artifact=?').pluck().all(artifact) as string[];
+    for (const run of db.prepare("SELECT id,report FROM dream_runs WHERE job='taste' AND report IS NOT NULL").all() as { id: number; report: string }[])
+      db.prepare('UPDATE dream_runs SET report=? WHERE id=?').run(forgetScrub(run.report, lines, []), run.id);
+    for (const table of ['versions', 'learned']) db.prepare(`DELETE FROM ${table} WHERE artifact=?`).run(artifact);
   }
   /** 来话落盘前叫一下：元要在它前面补一句时用。 */
   beforeUser?: (conv: string | undefined) => void;

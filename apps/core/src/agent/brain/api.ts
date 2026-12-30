@@ -1,14 +1,13 @@
 // 走 API key 的前台：配置文件那家（id 'deepseek'）和主人在模型页加的（id api-*），pi Agent 跑一轮。
 import { Agent } from '@earendil-works/pi-agent-core';
 import type { AgentMessage } from '@earendil-works/pi-agent-core';
-import { isRetryableAssistantError } from '@earendil-works/pi-ai';
+import { isRetryableAssistantError } from '@earendil-works/pi-ai/utils/retry';
 import type { AssistantMessage as LlmAssistant, Usage } from '@earendil-works/pi-ai';
 import type { BrainId, Via } from '@yuan/shared';
 import { modelFor } from '../model.ts';
 import type { ModelSpec } from '../model.ts';
 import type { BrainImage } from '../attachments.ts';
-import { askError } from '../../secrets.ts';
-import { noteFailure } from './failure.ts';
+import { errorStatus, noteFailure, vendorError } from './failure.ts';
 import { imageData, withBlindNote } from './cli.ts';
 import { zeroUsage } from './types.ts';
 import type { Availability, BrainMessage, BrainModel, BrainProvider, BrainTurn, BrainTurnInput, BrainTurnResult } from './types.ts';
@@ -18,18 +17,6 @@ const addUsage = (a: Usage, m: LlmAssistant): Usage => ({ input: a.input + m.usa
   output: a.output + m.usage.output, totalTokens: a.totalTokens + m.usage.totalTokens,
   cost: { input: a.cost.input + m.usage.cost.input, cacheRead: a.cost.cacheRead + m.usage.cost.cacheRead, cacheWrite: a.cost.cacheWrite + m.usage.cost.cacheWrite, output: a.cost.output + m.usage.cost.output, total: a.cost.total + m.usage.cost.total } });
 
-// OpenAI 那边报 "401: …"，Anthropic SDK 报 "401 {…}"。
-export function errorStatus(message?: string): number | null {
-  const match = /^\s*(\d{3})[:\s]/.exec(message ?? '');
-  return match ? Number(match[1]) : null;
-}
-// 平台报的是 `402: {"message":"Insufficient Balance …"}`：留状态码和那句话，别的字段可能回显请求。
-const ERROR_MAX = 200;
-export function vendorError(raw: string, apiKey: string): string {
-  const said = /"message"\s*:\s*"((?:[^"\\]|\\.)*)"/.exec(raw)?.[1];
-  const status = errorStatus(raw);
-  return askError(new Error(said ? `${status === null ? '' : `${status} `}${said}` : raw), [apiKey]).slice(0, ERROR_MAX);
-}
 export function retryable(message: LlmAssistant): boolean {
   const classified = isRetryableAssistantError(message);
   const status = errorStatus(message.errorMessage);

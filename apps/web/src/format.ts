@@ -1,4 +1,4 @@
-import type { ChannelView, ChatSysLine, SummaryPart } from '@yuan/shared';
+import type { ChatSysLine, SummaryPart } from '@yuan/shared';
 
 export function fileSize(bytes: number): string {
   if (bytes < 1024) return `${bytes} B`;
@@ -35,25 +35,6 @@ export function previewKind(name: string): 'image' | 'text' | 'web' | 'none' {
 }
 
 export const summaryText = (parts: readonly SummaryPart[]): string => parts.map(p => p.text).join('');
-
-const ASK: Record<'approval' | 'question' | 'alert' | 'wait', string> = { approval: '待批准', question: '待回答', alert: '待确认', wait: '待回复' };
-
-/** 浮窗「需要你」那句；没有事返回 null。一件说具体的，两件以上说件数；件数给了就用给的（右栏「等你」那个数）。 */
-export function needsYou(
-  inbox: readonly { kind: 'approval' | 'question' | 'alert' | 'wait'; status: 'open' | 'resolved'; ref_id?: string | null }[],
-  channels: readonly Pick<ChannelView, 'id' | 'label' | 'state'>[],
-  count?: number,
-): string | null {
-  // 渠道掉线 core 也记一条 alert（ref_id channel:…），下面按渠道说更具体，这里不重复算。
-  const lines = inbox.filter(i => i.status === 'open' && !i.ref_id?.startsWith('channel:')).map(i => ASK[i.kind]);
-  for (const c of channels) {
-    if (c.state === 'needs_scan') lines.push(`${c.label}待扫码`);
-    else if (c.state === 'needs_binding') lines.push(`${c.label}待绑定`);
-    else if (c.state === 'disconnected') lines.push(`${c.label}连接已断开`);
-  }
-  const total = count ?? lines.length;
-  return total > 1 ? `${total} 件事待处理` : lines[0] ?? (total === 1 ? '1 件事待处理' : null);
-}
 
 /** 灰字放哪：有 turn_id 的贴在那一轮回复前；没有的按时间插到第一条更晚的消息前；比所有消息都晚的放末尾。 */
 export function placeSys(

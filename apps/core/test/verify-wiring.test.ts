@@ -109,6 +109,35 @@ it('dispatch_task：不认识的验收种类直接拒，不派单；合法验收
   expect(JSON.parse(row.mandate)).toMatchObject({ allow_test_edits: true });
 });
 
+it.each([{ kind: 'screenshot', url: 'http://x', note: 'n' }, { kind: 'judge', rubric: 'r' }])('dispatch_task：验收 $kind 已经不收，不派单', async (check) => {
+  const f = fixture();
+  const writer = new MemoryWriter({ dataDir: f.d, deviceId: 'mac', timezone: 'Asia/Shanghai' });
+  const tool = present(taskTools({ status: { env: {}, apiModels: () => [] }, ledger: f.ledger, writer, workers: f.workers, dataDir: f.d, deviceId: 'mac', turnId: 'old', threadId: 'thr-main', wake: () => {}, updated: () => {} }).find((t) => t.name === 'dispatch_task'));
+  const count = () => (f.ledger.db.prepare('SELECT count(*) AS n FROM tickets').get() as { n: number }).n;
+  const before = count();
+  expect((await tool.execute('old', { title: 't', goal: 'g', repo: f.repo, worker: 'fake', acceptance: [check] })).details).toMatchObject({ ok: false, code: 'invalid_args' });
+  expect(count()).toBe(before);
+});
+
+it('老账本里带截图和 judge 验收的票：读得出，记成 skipped，不拖累完成', async () => {
+  const f = fixture({ acceptance: [{ kind: 'screenshot', url: 'http://x', note: 'n' }, { kind: 'judge', rubric: 'r' }] });
+  commit(await f.start()); await f.end();
+  expect(f.tickets.get(f.ticket.id)).toMatchObject({ status: 'ended', outcome: 'done' });
+  expect(present(f.reports()[0]).checks.filter((c) => c.status === 'skipped').map((c) => c.check.kind)).toEqual(['screenshot', 'judge']);
+  expect(resultCard(f.ledger, f.ticket.id)?.did.find((r) => r.id === 'verify')).toBeDefined();
+});
+
+it('有仓库的票交活：交付判官的请求里不带成品正文', async () => {
+  const f = fixture({ judge: { fits: true, reason: '' } });
+  const sent: string[] = [];
+  vi.spyOn(globalThis, 'fetch').mockImplementation(async (input, init) => { sent.push(await new Request(input, init).text()); throw new Error('只看请求'); });
+  const cwd = await f.start(); writeFileSync(join(cwd, 'note.md'), '正文在这里\n'); commit(cwd); await f.end();
+  await waitFor(() => sent.length > 0);
+  expect(sent[0]).toContain('note.md');
+  expect(sent[0]).not.toContain('deliverables');
+  expect(sent[0]).not.toContain('正文在这里');
+});
+
 it('dispatch_task：verify_level 只能填 1–4，落进 mandate 当判级下限；不带仓库的单不能给', async () => {
   const f = fixture();
   const writer = new MemoryWriter({ dataDir: f.d, deviceId: 'mac', timezone: 'Asia/Shanghai' });

@@ -48,9 +48,9 @@ export function buildCommandCatalog(src: CatalogSource): CommandsResponse {
   const actions = builtinCommands(src.brainOptions?.() ?? []);
   const seen = new Set(actions.map((c) => c.name.toLowerCase()));
 
-  // bot 对话只暴露该 bot 绑定的技能；其余对话列出全部生效技能。
-  const bot = conv !== undefined ? botOfConv(ledger.db, conv) : undefined;
-  const allSkills = listSkills(dataDir).filter((s) => !bot || bot.skills.includes(s.name));
+  // 技能一个库，在哪条对话里都全列；bot 常用的排前面。
+  const mine = (conv !== undefined && botOfConv(ledger.db, conv)?.skills) || [];
+  const allSkills = listSkills(dataDir).sort((a, b) => Number(mine.includes(b.name)) - Number(mine.includes(a.name)));
   const skills: CommandItem[] = [];
   for (const s of allSkills) {
     if (seen.has(s.name.toLowerCase())) continue;

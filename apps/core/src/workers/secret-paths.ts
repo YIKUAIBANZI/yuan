@@ -11,6 +11,13 @@ export function secretPath(path: string): boolean {
   return parts.some((p) => SECRET_DIRS.has(p) || SECRET_FILE.test(p))
     || SECRET_PAIRS.some(([a, b]) => parts.some((p, i) => p === a && parts[i + 1] === b));
 }
+const KEY_DIRS = new Set(['.ssh', '.gnupg', '.aws', '.azure', '.kube', '.password-store']);
+/** 往别的电脑搬时算密钥的路径，公钥不算；那头可能是 Windows，两种斜杠都认。 */
+export function keyFile(path: string): boolean {
+  const parts = path.split(/[\\/]/).filter(Boolean).map((p) => p.toLowerCase());
+  const name = parts.at(-1) ?? '';
+  return !name.endsWith('.pub') && (parts.some((p) => KEY_DIRS.has(p)) || SECRET_FILE.test(name));
+}
 /** 名字看不出来的私钥：看文件开头。 */
 export function holdsPrivateKey(file: string): boolean {
   const fd = openSync(file, 'r');

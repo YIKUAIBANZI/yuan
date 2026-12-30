@@ -1,5 +1,5 @@
 import { execFileSync } from 'node:child_process';
-import { appendFileSync, mkdtempSync, readdirSync, symlinkSync, writeFileSync } from 'node:fs';
+import { appendFileSync, chmodSync, mkdirSync, mkdtempSync, readdirSync, symlinkSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { beforeEach, expect, it, vi } from 'vitest';
@@ -49,7 +49,7 @@ it('F8：先提交手改、拒绝旧 hash；editMemory 重读重做，两方内�
   const src = writer.user('默认中文').event_id;
   const stale = writer.readMemory('preferences.md');
   appendFileSync(join(dataDir, 'memory/preferences.md'), '- Banz 手写无注释\n');
-  expect(() => writer.applyMemoryEdit({ file: 'preferences.md', baseHash: stale.hash, ops: [add('默认中文', [src])], ...meta })).toThrow(MemoryConflict);
+  expect(() => writer.applyMemoryBatch([{ file: 'preferences.md', baseHash: stale.hash, ops: [add('默认中文', [src])] }], { ...meta, srcEventIds: [src] })).toThrow(MemoryConflict);
   expect(git('log', '-1', '--format=%s').trim()).toBe('human edit');
   let builds = 0;
   const result = writer.editMemory('preferences.md', current => {
@@ -77,7 +77,7 @@ it('editMemory 连续冲突最多构建三次，始终保留手改', () => {
 it.each([['src_missing', []], ['src_unknown', ['evt-missing']]] as const)('指标7：%s 拒绝且文件、git、流水不变', (reason, src) => {
   const current = writer.readMemory('preferences.md'); const head = git('rev-parse', 'HEAD');
   const lines = readArchiveLines(dataDir, 'mac').length;
-  expect(() => writer.applyMemoryEdit({ file: 'preferences.md', baseHash: current.hash, ops: [add('默认中文', [...src])], ...meta })).toThrow(new MemoryRejected(reason));
+  expect(() => writer.editMemory('preferences.md', () => [add('默认中文', [...src])], meta)).toThrow(new MemoryRejected(reason));
   expect(writer.readMemory('preferences.md')).toEqual(current);
   expect(git('rev-parse', 'HEAD')).toBe(head);
   expect(git('status', '--porcelain')).toBe('');
@@ -92,9 +92,7 @@ it('指标7：Banz 手写无注释合法，提交无变化返回 false', () => {
 });
 it('F15：confirmed 只有 assistant 来源拒绝；user 来源通过；proposed 接受 assistant', () => {
   const u = writer.user('用中文'); const a = writer.assistant('建议用中文', 'turn-test', [u.event_id]);
-  const apply = (status: 'confirmed' | 'proposed', src: string) => writer.applyMemoryEdit({
-    file: 'preferences.md', baseHash: writer.readMemory('preferences.md').hash, ops: [add('用中文', [src], status)], ...meta,
-  });
+  const apply = (status: 'confirmed' | 'proposed', src: string) => writer.editMemory('preferences.md', () => [add('用中文', [src], status)], meta);
   expect(() => apply('confirmed', a.event_id)).toThrow(new MemoryRejected('needs_owner_source'));
   expect(apply('confirmed', u.event_id).itemIds).toHaveLength(1);
   expect(apply('proposed', a.event_id).itemIds).toHaveLength(1);
@@ -217,4 +215,12 @@ it('路径别名不得指向 .git 内部；悬空软链拒绝', () => {
   symlinkSync(join(dataDir, 'missing.md'), join(dataDir, 'memory/dangling.md'));
   expect(() => writer.readMemory('git-alias.md')).toThrow();
   expect(() => writer.readMemory('dangling.md')).toThrow();
+});
+
+// 真碰到过：git 在后台收拾 .git 时文件夹走到一半没了，写记忆报错。拿一个读不了的文件夹顶替，走进去就必错。
+it('写记忆和列记忆文件都不走进 .git', () => {
+  const src = writer.user('住在上海').event_id;
+  const inside = join(dataDir, 'memory/.git/yuan-probe'); mkdirSync(inside); chmodSync(inside, 0o000);
+  writer.editMemory('preferences.md', () => [add('住在上海', [src])], { ...meta, srcEventIds: [src] });
+  expect(writer.memoryFiles().find((f) => f.file === 'preferences.md')?.text).toContain('住在上海');
 });

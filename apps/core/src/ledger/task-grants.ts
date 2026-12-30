@@ -1,5 +1,5 @@
 import { homedir } from 'node:os';
-import { GRANT_SCOPES, grantVerb, type GrantScope, type GrantTarget, type TaskGrantDetail } from '@yuan/shared';
+import { GRANT_SCOPES, LOGIN_APPS, grantVerb, type GrantScope, type GrantTarget, type TaskGrantDetail } from '@yuan/shared';
 import type { Ledger } from './db.ts';
 
 export type TaskGrant = { id: string; ticket_id: string; target: GrantTarget; scope: GrantScope };
@@ -22,6 +22,6 @@ export function useOnceGrants(ledger: Ledger, ticketId: string, assignmentId: st
 const short = (path: string): string => { const home = homedir(); return path.startsWith(`${home}/`) ? `~${path.slice(home.length)}` : path; };
 export function grantDetail(assignmentId: string, ask: { grant: GrantTarget; scope: GrantScope; why: string }): TaskGrantDetail {
   const g = ask.grant;
-  const targets = g.can === 'read' ? [short(g.path)] : [g.site ?? g.tool, ...(g.files ?? []).map(short)];
+  const targets = g.can === 'read' ? [short(g.path)] : g.can === 'login' ? [LOGIN_APPS[g.app]] : [g.site ?? g.tool, ...(g.files ?? []).map(short)];
   return { action: 'task_grant', assignment_id: assignmentId, ...ask, targets, text: `${grantVerb(g)}：${targets.join('、')}（${GRANT_SCOPES[ask.scope]}）` };
 }

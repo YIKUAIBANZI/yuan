@@ -1,17 +1,18 @@
 // 清单里交给专岗的一步：派出去时带上直接上游的交接单，做完由它自己填一张交接单交回来。
 // 交接单是专岗自己说的，只有「文件在不在、每条填没填」由 core 查过。
-import { existsSync, statSync } from 'node:fs';
+import { existsSync, mkdirSync, realpathSync, statSync } from 'node:fs';
+import { join, sep } from 'node:path';
 import { z } from 'zod';
 import type { HandBack, PeerAsk, Ticket, Upstream } from '@yuan/shared';
 import type { YuanTool } from '../agent/types.ts';
 import type { Ledger } from '../ledger/db.ts';
 import { resultDigest } from '../ledger/worker-results.ts';
 import { selectDeliverables } from '../workers/deliverables.ts';
-import { workerName } from '../workers/task-dir.ts';
+import { projectDirs, workerName } from '../workers/task-dir.ts';
 import { botTicket } from './assign.ts';
 import { liveBots } from './store.ts';
 
-export type RelayMandate = { deliverable: string; acceptance: string[]; context?: string; avoid?: string; relay?: { plan: string; key: string }; upstream?: Upstream[]; hand?: HandBack; peer?: { ticket: string; name: string; open: boolean } };
+export type RelayMandate = { deliverable: string; acceptance: string[]; context?: string; avoid?: string; relay?: { plan: string; key: string }; upstream?: Upstream[]; /** 项目目录（清单的，或单独交的这件活的），和写在哪：项目目录本身，或它下面自己那一格。改版前的票没有。 */ project_dir?: string; task_dir?: string; /** 单独交的：接着做原来的项目。 */ project_joined?: boolean; hand?: HandBack; peer?: { ticket: string; name: string; open: boolean } };
 export const relayMandate = (t: Pick<Ticket, 'mandate'>) => JSON.parse(t.mandate) as RelayMandate;
 export const inRelay = (ledger: Ledger, ticketId: string) =>
   !!ledger.db.prepare("SELECT 1 FROM tickets WHERE id=? AND json_extract(mandate,'$.relay.plan') IS NOT NULL").get(ticketId);
@@ -35,7 +36,55 @@ export function upstreamOf(ledger: Ledger, step: { key: string; title: string },
   const outputs = selectDeliverables(facts.artifacts ?? [], facts.deliverables, facts.task_dir).map((a) => ({ path: a.path, what: '' }));
   return { key: step.key, title: step.title, by: workerName(ledger, row.worker), hand: { summary: resultDigest(row.body, ticket), outputs, checks: [], decisions: [], open: [] } };
 }
+/** 上一步交来的写成给人读的那段话。expect 是它当时要做的，给工人看时带上。 */
+export const upstreamText = (ups: (Upstream & { expect?: string })[]) => ups.map((u) => [`【${u.title}】${u.by} 交来：`, ...(u.expect ? [`它当时要做的：${u.expect}`, '它交来的话：'] : []), u.hand.summary,
+  ...u.hand.outputs.map((o) => `文件：${o.path}${o.what ? `（${o.what}）` : ''}`),
+  ...u.hand.checks.filter((c) => c.met !== 'yes').map((c) => `没说清做到：${c.item}${c.how ? `（${c.how}）` : ''}`),
+  ...u.hand.decisions.map((d) => `它定的或要你留意的：${d}`), ...u.hand.open.map((o) => `留着没解决：${o}`)].join('\n')).join('\n\n');
 export const goneFile = (ups: Upstream[]) => ups.flatMap((u) => u.hand.outputs).find((o) => !existsSync(o.path))?.path;
+
+/** 专岗这一步写在哪。last 是这一步上一张票：重做回原来那一格，稿子在那儿。 */
+export function stepDirs(ledger: Ledger, plan: { title: string; project_dir: string | null }, bot: string, last?: Ticket): { project_dir: string; task_dir: string } {
+  const taken = (field: 'project_dir' | 'task_dir', dir: string) => ledger.db.prepare("SELECT 1 FROM tickets WHERE status<>'ended' AND json_extract(mandate,?)=?").get(`$.${field}`, dir) !== undefined;
+  const from = plan.project_dir;
+  const own = last && relayMandate(last).task_dir;
+  if (from && own && !taken('task_dir', own)) return { project_dir: from, task_dir: own };
+  const d = projectDirs(join(realpathSync(ledger.dataDir), 'workspace', 'tasks'), { title: plan.title, ...(from && { from }), cell: bot, busy: (dir) => taken('project_dir', dir) });
+  return { project_dir: d.projectDir, task_dir: d.taskDir };
+}
+/** 单独交给专岗的活写在哪：叫这件活的标题；点名接着做的进原来那个目录，有别的票在做就开一格、叫岗名。 */
+export function soloDirs(ledger: Ledger, o: { title: string; project?: string | undefined; bot: string }): { project_dir: string; task_dir: string; project_joined?: true } {
+  const taken = ledger.db.prepare("SELECT 1 FROM tickets WHERE status<>'ended' AND json_extract(mandate,'$.project_dir')=?");
+  const d = projectDirs(join(realpathSync(ledger.dataDir), 'workspace', 'tasks'), { title: o.title, ...(o.project !== undefined && { project: o.project }), cell: o.bot, busy: (dir) => taken.get(dir) !== undefined });
+  return { project_dir: d.projectDir, task_dir: d.taskDir, ...(d.joined && { project_joined: true }) };
+}
+/** 规矩里「写在哪」那一条：说清了它就不用一处处试，下一步也一定读得到。协作的票在仓库里做，没有这条。 */
+export function whereRule(ledger: Ledger, t: Pick<Ticket, 'id' | 'mandate'>): string[] {
+  const m = relayMandate(t);
+  // 改版前派出的接力票没记目录，照旧按票号。
+  const dir = m.task_dir ?? (m.relay && join(realpathSync(ledger.dataDir), 'workspace', 'tasks', t.id));
+  if (!dir) return [];
+  mkdirSync(dir, { recursive: true });
+  const edit = m.project_dir !== m.task_dir ? `这是你在 ${m.project_dir} 里的那一格，格子外面只读：别的活可能正在写，要改外面的稿子先拷进来。`
+    : m.relay ? '上一步的稿子要改就在原件上改，不另存一份；同时在做的别的步骤那一格只读。'
+    : m.project_joined ? '这是接着做原来的项目：要改的稿子就在原件上改，不另存一份。' : '';
+  return [`- 文件都写到 ${dir}，临时下载、脚本也是，用这个绝对路径；写到别处别人找不到。临时文件用完自己清掉。${edit}`];
+}
+/** 这个文件落在别的步骤那一格里：是哪一步、谁的。它等的那几步（一路往上）不算，稿子本来就在原件上改。 */
+export function othersCell(ledger: Ledger, m: RelayMandate, path: string): { title: string; by: string } | undefined {
+  if (!m.relay || !m.task_dir) return undefined;
+  const steps = (ledger.db.prepare('SELECT s.key,s.title,s.after,s.ticket_id,t.mandate FROM plan_steps s JOIN tickets t ON t.id=s.ticket_id WHERE s.plan_id=?').all(m.relay.plan) as { key: string; title: string; after: string; ticket_id: string; mandate: string }[])
+    .map((s) => ({ ...s, after: JSON.parse(s.after) as string[], dir: relayMandate(s).task_dir }));
+  const above = new Set([m.relay.key]);
+  for (const key of above) for (const a of steps.find((s) => s.key === key)?.after ?? []) above.add(a);
+  // 格子套在清单目录里：最里面那一格才是它的主人。
+  const cell = steps.flatMap((s) => s.dir && path.startsWith(s.dir + sep) ? [s.dir] : []).sort((a, b) => b.length - a.length)[0];
+  if (cell === undefined || cell === m.task_dir) return undefined;
+  const owner = steps.find((s) => s.dir === cell && !above.has(s.key));
+  if (!owner) return undefined;
+  const worker = ledger.db.prepare('SELECT worker FROM assignments WHERE ticket_id=? ORDER BY rowid DESC LIMIT 1').get(owner.ticket_id) as { worker: string } | undefined;
+  return { title: owner.title, by: botTicket(ledger, owner.ticket_id)?.bot.name ?? workerName(ledger, worker?.worker ?? '') };
+}
 
 const line = z.string().trim().min(1);
 const handArgs = z.strictObject({ summary: line, outputs: z.array(z.strictObject({ path: line, what: line })).default([]),

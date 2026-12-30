@@ -3,6 +3,13 @@ import type { Ledger } from './db.ts';
 import { newId } from './ids.ts';
 
 export class PanelConflict extends Error {}
+const bump = (ledger: Ledger): void => { ledger.db.prepare('UPDATE task_panel_state SET rev=rev+1 WHERE id=1').run(); };
+/** 收起的票或清单又接着做：放回列表，还在 8 秒撤销期里的移除作废。看板那头由 core 的定时循环按 rev 推。 */
+export function showAgain(ledger: Ledger, { kind, id }: PanelRef): void {
+  const shown = ledger.db.prepare('UPDATE task_panel_items SET dismissed_at=NULL WHERE item_kind=? AND item_id=? AND dismissed_at IS NOT NULL').run(kind, id).changes;
+  const kept = ledger.db.prepare("UPDATE task_panel_drop_ops SET state='undone' WHERE item_kind=? AND item_id=? AND state='pending'").run(kind, id).changes;
+  if (shown || kept) bump(ledger);
+}
 /** 人工面板状态（置顶、收起）独立于工人 rev。 */
 export class TaskPanel {
   readonly ledger: Ledger;
@@ -10,8 +17,8 @@ export class TaskPanel {
   readonly catalog: () => PanelEntry[];
   readonly timezone: string;
   constructor(ledger: Ledger, catalog: () => PanelEntry[], timezone = 'UTC') { this.timezone=timezone; this.ledger=ledger; this.namespace=(ledger.db.prepare('SELECT namespace FROM task_panel_state WHERE id=1').get() as { namespace: string }).namespace; this.catalog=catalog; }
-  private rev(): number { return (this.ledger.db.prepare('SELECT rev FROM task_panel_state WHERE id=1').get() as { rev: number }).rev; }
-  private bump(): void { this.ledger.db.prepare('UPDATE task_panel_state SET rev=rev+1 WHERE id=1').run(); }
+  rev(): number { return (this.ledger.db.prepare('SELECT rev FROM task_panel_state WHERE id=1').get() as { rev: number }).rev; }
+  private bump(): void { bump(this.ledger); }
   snapshot(): PanelSnapshot {
     const db = this.ledger.db;
     const items = db.prepare('SELECT item_kind AS kind,item_id AS id,pinned,dismissed_at FROM task_panel_items').all() as (Omit<PanelItem, 'pinned'> & { pinned: number })[];

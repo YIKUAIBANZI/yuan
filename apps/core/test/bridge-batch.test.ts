@@ -43,7 +43,7 @@ test('同轮齐件再查证，发布失败后重开只重投，不重复验收',
   await reviewPair(dir,deps);
   expect(deps.read).toHaveBeenCalledTimes(3);
   expect(deps.model).toHaveBeenCalledTimes(1);
-  expect(deps.publish).toHaveBeenCalledExactlyOnceWith('a','one',expect.stringContaining('汇总'));
+  expect(deps.publish).toHaveBeenCalledExactlyOnceWith('a','one',expect.stringContaining('汇总'),[]);
 });
 test('隔离对话和轮次，缺失证据不得通过',async()=>{
   const {dir,box,send,answer,deps}=fixture();
@@ -53,7 +53,7 @@ test('隔离对话和轮次，缺失证据不得通过',async()=>{
   send('dots');answer('dots',true);
   await reviewPair(dir,{...deps,read:async()=>{throw Error('blocked');},model:async()=> JSON.stringify({
     muse:{verdict:'accepted',summary:'ok'},dots:{verdict:'accepted',summary:'ok'},brief:'ok'})});
-  expect(deps.publish).toHaveBeenCalledExactlyOnceWith('a','one',expect.stringContaining('无法独立确认'));
+  expect(deps.publish).toHaveBeenCalledExactlyOnceWith('a','one',expect.stringContaining('无法独立确认'),[]);
   expect(box.history('muse','a').at(-1)).toMatchObject({verdict:'uncertain'});
   box.close();
   expect(links('https://127.0.0.1/ https://u:p@example.org/ https://localhost/ https://a.org:8080/')).toEqual([]);

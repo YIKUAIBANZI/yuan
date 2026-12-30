@@ -7,7 +7,7 @@ import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import type { Page } from '@playwright/test';
 import { test, expect } from './fixture.ts';
-import { addPage, backToModels, brainNames, duty, openAdd, openModels, openOrder, orderNames, orderPage, toFront } from './shared.ts';
+import { addPage, back, backToModels, brainNames, dropHere, duty, openAdd, openModels, openOrder, orderNames, orderPage, toFront } from './shared.ts';
 
 const providers = (page: Page) => page.locator('#settings section[aria-label="提供方"]');
 const row = (page: Page, id: string) => providers(page).locator(`.brain-row[data-brain=${id}]`);
@@ -17,9 +17,14 @@ const reg = (page: Page, id: string) => addPage(page).locator(`[data-registry=${
 const modelList = (page: Page, id: string) => own(page, id).getByRole('radiogroup', { name: '模型' });
 const modelNames = (page: Page, id: string) => modelList(page, id).locator('.prov-model-name');
 /** 大脑页里排第一那家的「模型」一组。 */
-const headModels = (page: Page) => orderPage(page).locator('section.brain-own').getByRole('radiogroup', { name: '模型', exact: true });
+const headModels = (page: Page) => orderPage(page).getByRole('radiogroup', { name: '模型', exact: true });
 const brainDuty = (page: Page) => duty(page, '大脑').locator('.brain-duty');
-const registryVersion = (page: Page) => anyOwn(page).locator('.info-row', { hasText: '版本' }).locator('dd');
+/** 进了某一家的页以后，「运行信息」里的一项；平时收着，先点开。 */
+async function fact(page: Page, name: '版本' | '可执行文件') {
+  const fold = anyOwn(page).getByRole('button', { name: '运行信息', exact: true });
+  if (await fold.getAttribute('aria-expanded') !== 'true') await fold.click();
+  return anyOwn(page).locator('.set-facts > div').filter({ has: page.locator('dt', { hasText: new RegExp(`^${name}$`) }) }).locator('dd');
+}
 const fakeAcp = `${process.execPath} ${fileURLToPath(new URL('../../core/test/fakes/fake-acp-brain.mjs', import.meta.url))} --mode=bare`;
 const headModelRadios = async (page: Page) => {
   await openOrder(page);
@@ -145,35 +150,17 @@ test.describe('两家都登着', () => {
 });
 
 test.describe('添加页', () => {
-  test('本机扫到的：挑中后底下的主按钮写连接 X，点了落到它的页；什么都没挑就没有主按钮', async ({ page, yuan }) => {
+  test('预置点一下进表单，服务商已选好；自定义 API 是空表单', async ({ page, yuan }) => {
     await yuan.open(page);
     await openModels(page);
     await openAdd(page);
-    const primary = addPage(page).locator('.prov-bar .btn-primary');
-    await expect(primary).toHaveCount(0);
-    await addPage(page).locator('[data-found=hermes]').click();
-    await expect(primary).toHaveText('连接 Hermes');
-    await primary.click();
-    await expect(own(page, 'hermes')).toBeVisible();
-    await backToModels(page);
-    await expect(brainNames(page)).toContainText(['Hermes']);
-  });
-
-  test('预置挑中点下一步：表单里服务商已选；自定义 API 是空表单', async ({ page, yuan }) => {
-    await yuan.open(page);
-    await openModels(page);
-    await openAdd(page);
-    await addPage(page).getByRole('button', { name: '展开', exact: true }).click();
-    await addPage(page).getByRole('radio', { name: /MiniMax/ }).click();
-    await addPage(page).getByRole('button', { name: '下一步', exact: true }).click();
+    await addPage(page).getByRole('button', { name: '添加 MiniMax', exact: true }).click();
     const form = page.locator('#settings form').filter({ has: page.getByLabel('服务商') });
     await expect(form.getByLabel('服务商')).not.toHaveValue('');
     await expect(form.getByLabel('请求地址')).not.toHaveValue('');
-    await page.locator('#settings .settings-pushed').getByRole('button', { name: '返回', exact: true }).click();
+    await back(page, '添加提供方').click();
 
-    await addPage(page).getByRole('button', { name: '展开', exact: true }).click();
-    await addPage(page).locator('[data-tile=custom]').click();
-    await addPage(page).getByRole('button', { name: '下一步', exact: true }).click();
+    await addPage(page).getByRole('button', { name: '添加 自定义 API', exact: true }).click();
     await expect(form.getByLabel('服务商')).toHaveValue('');
     await expect(form.getByLabel('请求地址')).toHaveValue('');
     await expect(form.getByLabel('模型 ID')).toHaveValue('');
@@ -193,14 +180,14 @@ test.describe('添加页', () => {
       await expect(reg(page, 'fake-bin').getByRole('button', { name: /^添加/ })).toHaveCount(0);
       await expect(reg(page, 'hermes')).not.toHaveAttribute('data-state', 'missing');
 
-      const search = addPage(page).getByLabel('搜 agent');
+      const search = addPage(page).getByLabel('搜索 Agent');
       await search.fill('fake npx');
       await expect(addPage(page).locator('[data-registry]')).toHaveCount(1);
       await search.fill('二进制');
       await expect(addPage(page).locator('[data-registry]')).toHaveText(/Fake Binary/);
       await expect(addPage(page).locator('[data-registry]')).toHaveCount(1);
       await search.fill('zzzz不存在');
-      await expect(addPage(page).locator('.mcp-none')).toHaveText('没有');
+      await expect(addPage(page).locator('.set-none')).toHaveText('没有找到');
       await search.fill('');
 
       await page.context().route('https://example.test/**', r => r.fulfill({ body: 'ok', contentType: 'text/html' }));
@@ -217,28 +204,28 @@ test.describe('添加页', () => {
       await openAdd(page);
       await reg(page, 'fake-npx').getByRole('button', { name: '添加 Fake Npx', exact: true }).click();
       await expect(anyOwn(page)).toBeVisible();
-      await expect(anyOwn(page).locator('.thread-title')).toContainText('Fake Npx');
-      await expect(registryVersion(page)).toHaveText('1.0.0');
+      await expect(anyOwn(page).locator('.set-hero-name')).toContainText('Fake Npx');
+      await expect(await fact(page, '版本')).toHaveText('1.0.0');
       await expect(anyOwn(page).getByRole('button', { name: '移除', exact: true })).toBeVisible();
       await backToModels(page);
       await expect(brainNames(page)).toContainText(['Fake Npx']);
       await openAdd(page);
       await expect(reg(page, 'fake-npx')).toHaveAttribute('data-state', 'added');
       await expect(reg(page, 'fake-npx')).toContainText('已添加');
-      await page.locator('#settings .settings-pushed').getByRole('button', { name: '返回', exact: true }).click();
+      await backToModels(page);
 
       await providers(page).locator('.brain-row', { hasText: 'Fake Npx' }).locator('button.prov-main').click();
-      await anyOwn(page).getByRole('button', { name: '移除', exact: true }).click();
+      await dropHere(anyOwn(page), '移除');
       await expect(brainNames(page).first()).toBeVisible();
       await expect(brainNames(page)).not.toContainText(['Fake Npx']);
     });
 
-    test('登记处出了新版：页上写更新到 x，点了版本变、按钮没了', async ({ page, yuan }) => {
+    test('登记处出了新版：页上写新版本号，点了版本变、按钮没了', async ({ page, yuan }) => {
       await yuan.open(page);
       await openModels(page);
       await openAdd(page);
       await reg(page, 'fake-npx').getByRole('button', { name: '添加 Fake Npx', exact: true }).click();
-      await expect(registryVersion(page)).toHaveText('1.0.0');
+      await expect(await fact(page, '版本')).toHaveText('1.0.0');
       await expect(anyOwn(page).locator('.prov-update')).toHaveCount(0);
       await backToModels(page);
 
@@ -247,10 +234,10 @@ test.describe('添加页', () => {
       // 进这家的页会自己去问一次登记处。
       await providers(page).locator('.brain-row', { hasText: 'Fake Npx' }).locator('button.prov-main').click();
       const update = anyOwn(page).locator('.prov-update');
-      await expect(update).toHaveText('更新到 1.1.0');
+      await expect(anyOwn(page).locator('.set-fixbar')).toContainText('新版本 1.1.0');
       await update.click();
       await expect(update).toHaveCount(0);
-      await expect(registryVersion(page)).toHaveText('1.1.0');
+      await expect(await fact(page, '版本')).toHaveText('1.1.0');
     });
     test('只给安装包的：带校验值的行上写下载，点添加现装到数据目录；没校验值的写没装、没有添加钮', async ({ page, yuan }) => {
       const archive = 'https://example.test/pack-agent.bin';
@@ -268,9 +255,9 @@ test.describe('添加页', () => {
       await expect(reg(page, 'pack-bare')).toContainText('未安装');
       await expect(reg(page, 'pack-bare').getByRole('button', { name: /^添加/ })).toHaveCount(0);
       await reg(page, 'pack-ok').getByRole('button', { name: '添加 Pack Ok', exact: true }).click();
-      await expect(anyOwn(page).locator('.thread-title')).toContainText('Pack Ok');
-      await expect(registryVersion(page)).toHaveText('1.2.0');
-      await expect(anyOwn(page).locator('.info-row', { hasText: '可执行文件' }).locator('dd')).toContainText('agents/pack-ok/1.2.0/');
+      await expect(anyOwn(page).locator('.set-hero-name')).toContainText('Pack Ok');
+      await expect(await fact(page, '版本')).toHaveText('1.2.0');
+      await expect(await fact(page, '可执行文件')).toContainText('agents/pack-ok/1.2.0/');
     });
 
     test('登记处 Antigravity 登录后可在系统回复和整理记忆里选用', async ({ page, yuan }) => {
@@ -290,7 +277,7 @@ test.describe('添加页', () => {
       await reg(page, 'antigravity-acp').getByRole('button', { name: '添加 Google Antigravity', exact: true }).click();
       const detail = own(page, 'antigravity-acp');
       await expect(detail).toBeVisible();
-      await expect(detail.locator('.thread-sub')).toHaveText('未登录');
+      await expect(detail.locator('.set-fixbar > span').first()).toHaveText('未登录');
       // 不再把裸的 agy_acp_server.par 当登录命令吐出来；terminal 方式带完整绝对路径和 --login。
       const methods = detail.getByRole('list', { name: '登录方式' });
       await expect(methods).toBeVisible();
@@ -302,7 +289,7 @@ test.describe('添加页', () => {
 
       // 点 Google 登录（ACP authenticate）成功后自动变成已登录并列出模型。
       await methods.locator('[data-auth-method=oauth-personal]').getByRole('button', { name: '登录', exact: true }).click();
-      await expect(detail.locator('.thread-sub')).toContainText('已登录');
+      await expect(detail.locator('.set-hero-line')).toContainText('已登录');
       await expect(modelNames(page, 'antigravity-acp')).toHaveText(['Sonnet', 'Opus']);
 
       await openModels(page);
@@ -336,7 +323,7 @@ test.describe('添加页', () => {
 
     await form.getByLabel('命令').fill(fakeAcp);
     await form.getByRole('button', { name: '添加', exact: true }).click();
-    await expect(anyOwn(page).locator('.thread-title')).toContainText('我的 Agent');
+    await expect(anyOwn(page).locator('.set-hero-name')).toContainText('我的 Agent');
     const command = anyOwn(page).getByLabel('命令');
     await expect(command).toHaveValue(fakeAcp);
     await expect(anyOwn(page).getByRole('button', { name: '保存', exact: true })).toHaveCount(0);
@@ -348,8 +335,35 @@ test.describe('添加页', () => {
     await anyOwn(page).getByRole('button', { name: '保存', exact: true }).click();
     await expect(anyOwn(page).getByRole('alert')).toBeVisible();
 
-    await anyOwn(page).getByRole('button', { name: '移除', exact: true }).click();
+    await dropHere(anyOwn(page), '移除');
     await expect(brainNames(page).first()).toBeVisible();
     await expect(brainNames(page)).not.toContainText(['我的 Agent']);
+  });
+});
+
+test.describe('Codex 没登录时重新检测', () => {
+  test.use({ brainScene: { claude: 'normal', codex: 'auth' } });
+
+  test('点「登录」后再点「重新检测」，条上换成新给的原因，不再写「请在浏览器中完成登录」', async ({ page, yuan }) => {
+    // 登录停在「去浏览器里点」上；重新检测之后 core 给一句新原因。
+    let checked = false;
+    await page.route('**/api/brain/codex/login', route => route.fulfill({ json: { pending: true } }));
+    await page.route(/\/api\/brain(\/detect)?$/, async route => {
+      if (route.request().url().endsWith('/detect')) checked = true;
+      const response = await route.fetch();
+      const body = await response.json() as { brains: { id: string; unavailable?: { reason: string } }[] };
+      const codex = body.brains.find(b => b.id === 'codex');
+      if (checked && codex?.unavailable) codex.unavailable.reason = '登录已过期';
+      await route.fulfill({ response, json: body });
+    });
+    await yuan.open(page);
+    await openModels(page);
+    await row(page, 'codex').locator('button.prov-main').click();
+    const bar = own(page, 'codex').locator('.set-fixbar');
+    await own(page, 'codex').getByRole('button', { name: '登录', exact: true }).click();
+    await expect(bar).toContainText('请在浏览器中完成登录');
+    await own(page, 'codex').getByRole('button', { name: '重新检测', exact: true }).click();
+    await expect(bar).toContainText('登录已过期');
+    await expect(bar).not.toContainText('请在浏览器中完成登录');
   });
 });

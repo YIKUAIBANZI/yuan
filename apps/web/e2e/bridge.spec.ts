@@ -114,6 +114,36 @@ test('回信按 Markdown 排好；没回的说走到哪，回了就不再写状�
   } finally { db.close(); }
 });
 
+test('和外部 AI 的对话往上翻一小格，轮询回来不拽回底', async ({ page, yuan }) => {
+  const db = openMailbox(bridgePath(yuan.data));
+  const answer = (text: string) => {
+    const row = db.delivery.active('muse');
+    if (!row) throw new Error('没有待投递的');
+    db.delivery.phase(row.message_id, 'queued', 'sending');
+    db.delivery.finish('muse', row.token, text, false);
+  };
+  try {
+    db.delivery.start({ provider: 'muse', address: 'someone@muse.ai', automatic: true });
+    answer(db.delivery.active('muse')?.text ?? '');
+    db.bind('muse').propose('main', { text: '查今天的新闻', criteria: '每条都有链接', reason: '它能联网', key: 'k' });
+    answer(Array.from({ length: 30 }, (_, i) => `第 ${i + 1} 段，凑够一屏高度用的话。`).join('\n\n'));
+    await page.setViewportSize({ width: 1280, height: 600 });
+    await yuan.open(page);
+    await page.locator('[data-conv="bridge:muse"]').click();
+    const chat = page.locator('.bridge-log');
+    const fromBottom = () => chat.evaluate(el => el.scrollHeight - el.scrollTop - el.clientHeight);
+    await expect(chat.getByText('第 30 段，凑够一屏高度用的话。')).toBeVisible();
+    await expect.poll(fromBottom).toBeLessThan(2);
+    await chat.hover();
+    await page.mouse.wheel(0, -30);
+    await expect.poll(fromBottom).toBeGreaterThan(10);
+    const top = await chat.evaluate(el => el.scrollTop);
+    // 等两次：翻的那一刻可能已有一次在路上；第二次发出时，前一次的结果早排到页面上了。
+    for (let i = 0; i < 2; i++) await page.waitForResponse(r => r.url().endsWith('/api/bridge?provider=muse'));
+    expect(Math.abs(await chat.evaluate(el => el.scrollTop) - top)).toBeLessThanOrEqual(1);
+  } finally { db.close(); }
+});
+
 test('左栏直达、搜索、连接说明和联系人草稿独立', async ({ page, yuan }) => {
   await yuan.open(page);
   const side = page.locator('nav.side');

@@ -24,10 +24,11 @@ export function panelCatalog(ledger: Ledger, timezone: string, convs?: Conversat
   const scope = (at:string|null,settled:boolean) => `ended:${at ? panelDayKey(at,timezone) : 'unknown'}:${settled ? 'settled' : 'open'}`;
   for(const t of tasks) {
     const waits=inbox.filter(i=>i.status==='open' && (i.approval?.ticket_id ?? i.context?.ticket_id ?? i.recovery?.ticket_id)===t.id && (t.ticket_status!=='ended' || !i.recovery));
-    // 主人暂停的不算等他，还挂着审批卡也照进行中摆。
-    const group=t.waiting_on==='paused' ? 'running' : waits.length || (t.ticket_status!=='ended' && !t.bot && !['queued','starting','running','stop_requested'].includes(t.status)) ? 'waiting' : t.ticket_status==='ended' ? 'ended' : 'running';
+    // 主人暂停的不算等他，还挂着审批卡也照进行中摆；元在替他答工人的也不算。
+    const group=t.waiting_on==='paused' || (t.waiting_on==='delegating' && !waits.length) ? 'running' : waits.length || (t.ticket_status!=='ended' && !t.bot && !['queued','starting','running','stop_requested'].includes(t.status)) ? 'waiting' : t.ticket_status==='ended' ? 'ended' : 'running';
     groupOf.set(t.id,group);
-    if(t.plan && group!=='waiting' && plans.some(p=>p.id===t.plan?.id)) continue;
+    // 还在办的票只有清单也在办时才挂在清单下；清单已经结束的，看板把它单列。
+    if(t.plan && group!=='waiting' && plans.some(p=>p.id===t.plan?.id && (group==='ended' || p.status==='active'))) continue;
     if(group==='waiting') waiting.push({kind:'task',id:t.id,scope:group});
     else if(group==='running') running.push({kind:'task',id:t.id,scope:group});
     else {

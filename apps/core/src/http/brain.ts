@@ -13,6 +13,7 @@ import { labelOf, specOf } from '../agent/brain/custom.ts';
 import type { CustomModels, StoredModel } from '../agent/brain/custom.ts';
 import { permitVerb } from '../agent/brain/permits.ts';
 import type { BrainPermits } from '../agent/brain/permits.ts';
+import { iconAt, presetIcon } from '../agent/brain/preset-icons.ts';
 import { MODEL_PRESETS } from '../agent/brain/presets.ts';
 import { probeJev, probeModel } from '../agent/brain/probe.ts';
 import type { AgentInstaller } from '../agent/brain/install.ts';
@@ -117,7 +118,7 @@ export function mountBrain(app: Hono, o: {
 
   const deepseek = (): BrainView => {
     const m = config.models.router;
-    return { id: 'deepseek', kind: 'api', label: 'DeepSeek', ...(m ? { pick: { model: m.model, effort: null } } : { unavailable: { reason: '没配置模型' } }),
+    return { id: 'deepseek', kind: 'api', label: 'DeepSeek', icon: presetIcon('deepseek'), ...(m ? { pick: { model: m.model, effort: null } } : { unavailable: { reason: '没配置模型' } }),
       models: m ? [{ id: m.model, label: m.model, efforts: [] }] : [] };
   };
   // 这里只放要起进程问的（装没装、登没登、版本账号、型号）；名字、停用、型号偏好这些设置在 snapshot 现盖，改了不用重问。
@@ -204,7 +205,8 @@ export function mountBrain(app: Hono, o: {
   const customView = async (m: StoredModel): Promise<BrainView> => {
     const { id, ...custom } = m;
     const hasKey = (await models.keys.get(id)) !== undefined;
-    return { id, kind: 'api', label: labelOf(m), custom, models: [{ id: m.model, label: m.model, efforts: [] }],
+    const icon = iconAt(m.url);
+    return { id, kind: 'api', label: labelOf(m), ...(icon && { icon }), custom, models: [{ id: m.model, label: m.model, efforts: [] }],
       ...(hasKey ? { pick: { model: m.model, effort: null } } : { unavailable: { reason: '没存密钥' } }) };
   };
   // 订阅 CLI 在不在、列得出哪些型号，看模型页那份快照，不另起进程。
@@ -262,7 +264,7 @@ export function mountBrain(app: Hono, o: {
       return a ? [{ id, label: a.label, via: TRANSPORTS[a.transports[0] ?? 'acp'], ...(icon && { icon }) }] : [];
     });
     // 配置文件那家被断开后也在这里连回去；没配就没得连。
-    if (config.models.router && !chain.order().includes('deepseek')) found.push({ id: 'deepseek', label: 'DeepSeek', via: 'API' });
+    if (config.models.router && !chain.order().includes('deepseek')) found.push({ id: 'deepseek', label: 'DeepSeek', via: 'API', icon: presetIcon('deepseek') });
     return {
       brains: list,
       order: chain.order().filter((id) => list.some((v) => v.id === id)),
@@ -271,12 +273,12 @@ export function mountBrain(app: Hono, o: {
       switches: (ledger.db.prepare(`SELECT at, channel, from_brain AS "from", to_brain AS "to", reason FROM brain_switches
         WHERE (from_brain NOT LIKE 'api-%' OR from_brain IN (SELECT id FROM brain_models)) AND (to_brain NOT LIKE 'api-%' OR to_brain IN (SELECT id FROM brain_models))
         ORDER BY id DESC LIMIT 20`).all() as BrainResponse['switches']).map((s) => ({ ...s, reason: word(s.reason) })),
-      permits: permits.pending().map((p) => ({ ...(permits.always(p.id) && { always: permits.always(p.id) as string }), ...(permits.shot(p.id) && { shot: { x: permits.shot(p.id)?.x, y: permits.shot(p.id)?.y } }), id: p.id, short_code: p.short_code, brain: p.brain as BrainId, channel: p.channel, verb: permitVerb(p.tool), detail: p.detail, created_at: p.created_at })),
+      permits: permits.pending().map((p) => ({ ...(permits.task(p.id) && { task: permits.task(p.id) as { id: string; title: string } }), ...(permits.always(p.id) && { always: permits.always(p.id) as string }), ...(permits.shot(p.id) && { shot: { x: permits.shot(p.id)?.x, y: permits.shot(p.id)?.y } }), id: p.id, short_code: p.short_code, brain: p.brain as BrainId, channel: p.channel, verb: permitVerb(p.tool), detail: p.detail, created_at: p.created_at })),
       found,
       checked_at: new Date(checked).toISOString(),
       background: await background(),
       formats: FORMATS,
-      presets: MODEL_PRESETS,
+      presets: MODEL_PRESETS.map((p) => ({ ...p, icon: presetIcon(p.id) })),
       max_tokens: MAX_TOKENS,
     };
   };

@@ -1,6 +1,8 @@
-import { expect, it } from 'vitest';
+import { expect, it, vi } from 'vitest';
+import { createElement } from 'react';
+import { renderToStaticMarkup } from 'react-dom/server';
 import type { PlanStepView, PlanView } from '@yuan/shared';
-import { relayLines, isRelay } from '../src/relay.tsx';
+import { relayLines, isRelay, RelayLog } from '../src/relay.tsx';
 
 const step = (key: string, name: string, over: Partial<PlanStepView> = {}): PlanStepView => ({
   key, title: `${name}的活`, expect: '', worker: null, model: null, effort: null, after: [], status: 'pending', ticket_id: null, redo_of: null, note: null, bot: { name }, ...over,
@@ -24,4 +26,9 @@ it('问元的那句由元答；没有专岗的清单不画成群', () => {
   expect(lines.slice(1).map((l) => [l.who, l.to])).toEqual([['调研', '元'], [null, '调研']]);
   const worker = step('a', '调研', { worker: 'codex' }); delete worker.bot;
   expect(isRelay(plan([worker]))).toBe(false);
+});
+
+it('专岗交了活、等元给结论：群里那一行写「等待<元的名字>审核」', () => {
+  const shown = renderToStaticMarkup(createElement(RelayLog, { plan: plan([step('a', '调研', { status: 'judging', ticket_id: 't1', started_at: '2026-12-23T01:00:00Z' })]), name: '阿元', files: [], workerLabel: (id: string) => id, onFile: vi.fn(), onTask: vi.fn() }));
+  expect(shown).toContain('等待阿元审核');
 });

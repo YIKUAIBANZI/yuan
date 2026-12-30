@@ -1,7 +1,7 @@
 // bot 的第一步：左栏、新建卡、对话、资料、旁聊、归档，和元应主人的话建 bot（q563、q564、q566）。
 import { mkdirSync, mkdtempSync } from 'node:fs';
 import { homedir, tmpdir } from 'node:os';
-import { join } from 'node:path';
+import { basename, join } from 'node:path';
 import type { Locator, Page } from '@playwright/test';
 import { test, expect } from './fixture.ts';
 import type { Yuan } from './fixture.ts';
@@ -23,7 +23,7 @@ const box = (page: Page) => page.locator('form.composer textarea');
 const head = (page: Page) => page.locator('.chat-head');
 const whoMain = (page: Page) => page.locator('button.who-main[aria-controls="workspace"]');
 const profile = (page: Page, name: string) => page.getByLabel(`${name}的资料`, { exact: true });
-const rowOfPage = (page: Page, key: 'bot-role' | 'bot-skills' | 'bot-worker' | 'bot-schedules' | 'bot-pulse') => page.locator(`[data-page="${key}"]`);
+const rowOfPage = (page: Page, key: 'bot-role' | 'bot-skills' | 'bot-worker' | 'bot-folder' | 'bot-schedules' | 'bot-pulse') => page.locator(`[data-page="${key}"]`);
 const back = (page: Page) => page.getByRole('button', { name: '返回资料', exact: true });
 const lower = (page: Page) => side(page).locator('section.side-lower');
 
@@ -211,6 +211,26 @@ test('3 资料：改名、岗位说明、技能、默认工人；换到元的主
   await botRow(page, '分析员').click();
   await expect(profile(page, '分析员')).toBeVisible();
   await expect(page.getByLabel('元的资料', { exact: true })).toHaveCount(0);
+});
+
+test('3b 资料文件夹：更改后页上和卡上都是新名字，恢复默认后卡上回到「默认」', async ({ page, yuan }) => {
+  const dir = mkdtempSync(join(tmpdir(), 'yuan-e2e-资料-'));
+  yuan.mac.folders.pick = async () => dir;
+  await yuan.open(page);
+  await makeBot(page, yuan, '研究员', '查资料');
+  await whoMain(page).click();
+  await openConfig(page);
+  await expect(rowOfPage(page, 'bot-folder')).toContainText('默认');
+  await rowOfPage(page, 'bot-folder').click();
+  await page.getByRole('button', { name: '更改', exact: true }).click();
+  await expect(page.getByRole('region', { name: '资料文件夹', exact: true }).locator('.profile-card-label')).toHaveText(basename(dir));
+  await back(page).click();
+  await expect(rowOfPage(page, 'bot-folder')).toContainText(basename(dir));
+  await rowOfPage(page, 'bot-folder').click();
+  await page.getByRole('button', { name: '恢复默认', exact: true }).click();
+  await expect(page.getByRole('region', { name: '资料文件夹', exact: true }).locator('.profile-card-label')).toHaveText('研究员');
+  await back(page).click();
+  await expect(rowOfPage(page, 'bot-folder')).toContainText('默认');
 });
 
 test('4 左栏规则：行菜单只有改名和归档；上区里能换先后，Alt+↓ 到底就停，不掉到下区', async ({ page, yuan }) => {

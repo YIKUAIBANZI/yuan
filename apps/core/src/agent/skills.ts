@@ -5,7 +5,7 @@ import { fileURLToPath } from 'node:url';
 import { dump, load } from 'js-yaml';
 import { z } from 'zod';
 import type { PendingSkill, SkillCard, SkillCardState, SkillEventKind, SkillEventView, SkillProposal, SkillView, SkillsResponse } from '@yuan/shared';
-import { attachSkill, botOfConv, type Bot } from '../bots/store.ts';
+import { attachSkill, botOfConv, getBot, type Bot } from '../bots/store.ts';
 import type { Config } from '../config.ts';
 import type { Ledger } from '../ledger/db.ts';
 import type { RunSecurity } from '../secrets.ts';
@@ -13,6 +13,7 @@ import { learn, markTold } from '../dream/learned.ts';
 import { signal } from '../feedback/index.ts';
 import { MemoryModelError, type MemoryModelOptions } from '../memory/llm.ts';
 import { redact } from '../memory/redact.ts';
+import { localMidnight } from '../pulse/store.ts';
 import { activate, live as liveVersion, propose, syncRelease, type Author } from '../versions/index.ts';
 import { readSource, skillEvidence, type Evidence } from './skill-evidence.ts';
 import { trialState } from './skill-growth.ts';
@@ -67,9 +68,35 @@ export function listSkills(dataDir: string, builtinDir = BUILTIN_SKILLS): Found[
   return [...builtin, ...own].sort((a, b) => a.name.localeCompare(b.name));
 }
 
-export function skillsBlock(skills: SkillView[]): string {
+/** 系统提示里最多列几个：一次摆太多，模型容易挑错。 */
+const LISTED = 20;
+const RECENT_MS = 30 * 86_400_000;
+export type Shelf = { listed: Found[]; rest: Found[] };
+
+/** 每个技能近 30 天用过几次；只算 before 之前的。 */
+export function recentUses(ledger: Ledger, before: Date): Map<string, number> {
+  const rows = ledger.db.prepare("SELECT name, COUNT(*) AS n FROM skill_events WHERE kind='used' AND at>=? AND at<? GROUP BY name")
+    .all(new Date(before.getTime() - RECENT_MS).toISOString(), before.toISOString()) as { name: string; n: number }[];
+  return new Map(rows.map((r) => [r.name, r.n]));
+}
+
+/** 哪些列进系统提示：bot 名下的、随包的、用得多的、新的。用量算到今天零点为止：这份单子在不变段里，刚用过一个就换人会冲掉提示缓存。 */
+export function skillShelf(ledger: Ledger, dataDir: string, o: { mine: string[]; now: Date; timezone: string }): Shelf {
+  const uses = recentUses(ledger, localMidnight(o.now, o.timezone));
+  const born = new Map((ledger.db.prepare("SELECT artifact, MIN(created_at) AS at FROM versions WHERE artifact LIKE 'skill:%' GROUP BY artifact").all() as { artifact: string; at: string }[]).map((r) => [r.artifact.slice('skill:'.length), r.at]));
+  const tier = (s: Found) => o.mine.includes(s.name) ? 0 : s.builtin ? 1 : 2;
+  // 主人刚放进来的还没有版本，算最新的。
+  const age = (s: Found) => born.get(s.name) ?? '9';
+  const ranked = listSkills(dataDir).sort((a, b) => tier(a) - tier(b) || (uses.get(b.name) ?? 0) - (uses.get(a.name) ?? 0) || age(b).localeCompare(age(a)) || a.name.localeCompare(b.name));
+  const byName = (list: Found[]) => list.sort((a, b) => a.name.localeCompare(b.name));
+  return { listed: byName(ranked.slice(0, LISTED)), rest: byName(ranked.slice(LISTED)) };
+}
+
+const skillLine = (s: SkillView) => `- ${s.name}：${s.description}`;
+export function skillsBlock(skills: SkillView[], rest = 0): string {
   if (!skills.length) return '';
-  return ['你会的技能：', ...skills.map((s) => `- ${s.name}：${s.description}`), '请求对得上哪个技能，就先调 skill 读它的做法，照着做。'].join('\n');
+  return ['你会的技能：', ...skills.map(skillLine), '请求对得上哪个技能，就先调 skill 读它的做法，照着做。',
+    ...(rest ? [`还有 ${rest} 个没列，上面对不上时不带 name 调 skill 看全部。`] : [])].join('\n');
 }
 
 export function recordSkillEvent(ledger: Ledger, e: { name: string; kind: SkillEventKind; reasons?: string[]; turnId?: string }): string {
@@ -284,11 +311,15 @@ export async function retryUnreviewed(deps: SkillDeps & MemoryModelOptions, data
 // 技能算指令，不包 dataBlock：要么是 Banz 写的，要么是元写的、每一行都有来历或 Banz 点过。
 export const skillTools = (deps: SkillDeps): ToolFactory => (env) => [{
   name: 'skill', label: '技能',
-  description: '读一个技能的做法。参数 name 是技能名。返回全文，外加这个技能文件夹的路径，里面的脚本可以用 bash 跑。',
-  parameters: { type: 'object', properties: { name: { type: 'string' } }, required: ['name'], additionalProperties: false },
+  description: '读一个技能的做法。参数 name 是技能名。返回全文，外加这个技能文件夹的路径，里面的脚本可以用 bash 跑。不填 name 返回系统提示里没列出来的那些技能的名字和描述。',
+  parameters: { type: 'object', properties: { name: { type: 'string' } }, additionalProperties: false },
   execute: async (_id, raw) => {
-    const name = (raw as { name: string }).name;
-    const all = listSkills(env.dataDir).filter((s) => !env.skills || env.skills.includes(s.name));
+    const { name } = raw as { name?: string };
+    if (!name) {
+      const { rest } = skillShelf(deps.ledger, env.dataDir, { mine: (env.bot && getBot(deps.ledger.db, env.bot.id)?.skills) ?? [], now: new Date(), timezone: deps.config.timezone });
+      return say(rest.length ? `没列出来的技能，对得上的带 name 再调一次：\n${rest.map(skillLine).join('\n')}` : '技能都列在系统提示里了，没有别的。');
+    }
+    const all = listSkills(env.dataDir);
     const hit = all.find((s) => s.name === name);
     if (!hit) return say(`没有叫「${name}」的技能。现有：${all.map((s) => s.name).join('、') || '一个都没有'}。`);
     // 记这次用之前看：还在试用，这一次就是头三次之一。

@@ -7,7 +7,7 @@ import { priceParts, type PriceParts } from '../metrics/prices.ts';
 import { latestQuotas } from '../metrics/quota-latest.ts';
 import { brainOf } from '../workers/models.ts';
 import { providerWorkers, workerNameOf, type Worker } from '../workers/registry.ts';
-import { workerPick } from '../workers/status.ts';
+import { pickOn, workerPick } from '../workers/status.ts';
 import type { SettingsDeps } from './http.ts';
 import { getSetting } from './store.ts';
 
@@ -54,7 +54,7 @@ function ticketModel(deps: Deps, worker: string | null, first: string | null, ma
   const w = worker === null ? undefined : workerOf(deps, worker);
   if (!w || worker === null) return { family: 'other', model: null };
   const f = first === null ? undefined : workerOf(deps, first);
-  const named = f?.adapter === w.adapter && f.agent === w.agent && f.model === w.model ? JSON.parse(mandate) as { model?: string; effort?: string } : {};
+  const named = pickOn(mandate, worker, f?.adapter === w.adapter && f.agent === w.agent && f.model === w.model) ?? {};
   if (w.adapter === 'yuan-agent') {
     const m = deps.apiModels().find(x => x.id === (named.model ?? w.model));
     return m ? { family: m.spec.provider, model: m.spec.model } : { family: 'other', model: null };
@@ -130,16 +130,20 @@ function quotaLabel(window: string, mins: number | null): string {
   if (known) return known;
   if (mins === null) return window;
   const base = mins === 300 ? '5 小时' : mins === 10080 ? '每周' : mins % 1440 === 0 ? `${mins / 1440} 天` : mins % 60 === 0 ? `${mins / 60} 小时` : `${mins} 分钟`;
-  const group = quotaGroup(window).replace(/\s+models?$/i, '');
+  const group = groupLabel(window);
   return group ? `${base} · ${group}` : base;
 }
-const quotaGroup = (window: string) => window.includes('/') ? window.slice(0, window.lastIndexOf('/')) : '';
+export const quotaGroup = (window: string) => window.includes('/') ? window.slice(0, window.lastIndexOf('/')) : '';
+export const groupLabel = (window: string) => quotaGroup(window).replace(/\s+models?$/i, '');
+/** 每家每个窗口还在周期里的最新读数。 */
+export const quotaSamples = (deps: Deps, now: Date) => latestQuotas(deps.ledger, (name) => { const w = workerOf(deps, name); return w && brainOf(w); }, now);
+export const familyName = (family: string) => FAMILY_LABELS[family] ?? agentOf(family)?.label ?? family;
 
 const dayLabel = (day: string) => `${Number(day.slice(5, 7))}月${Number(day.slice(8, 10))}日`;
 
 export function usageView(deps: Deps, opts: { range: UsageRangeId; source: UsageSourceId }, now = new Date()): UsageResponse {
   const apiLabels = new Map<string, string>(deps.apiModels().filter(m => isCustom(m.id)).map(m => [m.id, m.label]));
-  const familyLabel = (family: string) => apiLabels.get(family) ?? FAMILY_LABELS[family] ?? agentOf(family)?.label ?? family;
+  const familyLabel = (family: string) => apiLabels.get(family) ?? familyName(family);
   const timezone = deps.live.config.timezone;
   const hour = hourOf(timezone);
   const hourly = opts.range === '24h';
@@ -154,7 +158,7 @@ export function usageView(deps: Deps, opts: { range: UsageRangeId; source: Usage
   const rows = all.filter((r) => inRange.has(bucketOf(r)) && (opts.source === 'all' || r.source === opts.source));
   const both = all.some((r) => r.source === 'yuan') && all.some((r) => r.source === 'workers');
 
-  const samples = latestQuotas(deps.ledger, (name) => { const w = workerOf(deps, name); return w && brainOf(w); }, now);
+  const samples = quotaSamples(deps, now);
   // Claude 固定暖色、Codex 固定蓝紫；别家按 90 天里出现过的（含只有额度读数的）排字母序接着取，筛选和时间段怎么换都不变。
   const rest = [...new Set([...all.map((r) => r.family), ...samples.map((s) => s.family)])].filter((f) => FIXED_TONES[f] === undefined).sort();
   const tone = (family: string) => FIXED_TONES[family] ?? rest.indexOf(family) + 2;

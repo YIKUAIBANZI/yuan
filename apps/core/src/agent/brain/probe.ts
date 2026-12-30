@@ -3,7 +3,7 @@ import { jevJudge } from '../ack.ts';
 import type { Jev } from '../intent.ts';
 import { modelFor } from '../model.ts';
 import type { ModelSpec } from '../model.ts';
-import { errorStatus } from './api.ts';
+import { errorStatus } from './failure.ts';
 
 const PROBE_TIMEOUT_MS = 20_000;
 

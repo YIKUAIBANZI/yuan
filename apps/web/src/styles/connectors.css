@@ -1,0 +1,106 @@
+/* 服务的图标块（渠道也用），和设置 → 连接器：搜索那一格、目录里的卡、工具权限、自己加。 */
+
+/* —— 图标：矢量的标垫白底（夜里也白，彩标才看得清）留一圈边；应用图标铺满 —— */
+.logo {
+  flex: none; width: var(--logo-m); height: var(--logo-m); display: grid; place-items: center; overflow: hidden;
+  border-radius: calc(var(--logo-m) * var(--logo-round)); background: var(--logo-paper);
+}
+.logo[data-size="xs"] { width: var(--logo-xs); height: var(--logo-xs); border-radius: calc(var(--logo-xs) * var(--logo-round)); }
+.logo[data-size="s"] { width: var(--logo-s); height: var(--logo-s); border-radius: calc(var(--logo-s) * var(--logo-round)); }
+.logo[data-size="l"] { width: var(--logo-l); height: var(--logo-l); border-radius: calc(var(--logo-l) * var(--logo-round)); }
+.logo img { display: block; width: var(--logo-mark); height: var(--logo-mark); object-fit: contain; }
+.logo[data-fill] img { width: 100%; height: 100%; object-fit: cover; }
+.logo-word { background: var(--logo-bg); color: var(--av-ink); font-family: var(--round); font-size: var(--f-l); font-weight: 600; }
+.logo-word[data-size="s"] { font-size: var(--f-m); }
+.logo-word[data-size="l"] { font-size: var(--f-2xl); }
+
+/* —— 转圈：在连、在等 —— */
+.spin-ring { flex: none; width: var(--spin); height: var(--spin); border-radius: 50%; background: conic-gradient(from 90deg, transparent 20%, currentColor); mask: radial-gradient(farthest-side, transparent calc(100% - 2px), #000 calc(100% - 1.5px)); animation: spin .8s linear infinite; }
+
+/* —— 顶上一条：搜索、自定义 —— */
+/* 加上一家时滚动自己补（connectors.tsx），浏览器不再补一次。 */
+.sheet-body:has(> .conn) { overflow-anchor: none; }
+.conn-top { display: flex; gap: var(--s2); }
+.conn-top > .set-search { flex: 1 1 auto; }
+.conn-top > .btn { height: var(--h-bar); border-radius: var(--r-side); background: var(--well); }
+.conn-top > .btn:hover { background: var(--well-hover); }
+
+/* —— 分类 —— */
+.conn-chips { display: flex; flex-wrap: wrap; gap: var(--s15); }
+.conn-chip { height: var(--h-s); padding: 0 var(--s3); border: none; border-radius: var(--r-full); background: transparent; color: var(--ink-2); font-size: var(--f-s); font-weight: 500; transition: background-color var(--t-1) ease, color var(--t-1) ease, transform var(--t-1) var(--ease); }
+.conn-chip:hover { background: var(--hover); color: var(--ink); }
+.conn-chip:active { transform: scale(.96); }
+.conn-chip[aria-pressed="true"] { background: var(--brand-tint); color: var(--brand-ink); }
+
+/* —— 目录：两列卡，整张能点 —— */
+.conn-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(var(--conn-card), 1fr)); gap: var(--s2); margin: 0; padding: 0; list-style: none; }
+.conn-grid[data-wide] { grid-template-columns: minmax(0, 1fr); }
+.conn-cell { min-width: 0; }
+.conn-card {
+  width: 100%; min-height: var(--conn-card-h); display: flex; align-items: center; gap: var(--s3); padding: var(--s2) var(--s3);
+  border: none; border-radius: var(--r-card); background: var(--set-card); color: var(--ink); text-align: left; text-decoration: none;
+  transition: background-color var(--t-1) ease, transform var(--t-1) var(--ease);
+}
+.conn-card:hover { background: var(--surface-hover); text-decoration: none; }
+.conn-card:active:not(:disabled) { transform: scale(.985); }
+.conn-card:disabled { opacity: 1; }
+.conn-text { flex: 1 1 auto; min-width: 0; display: flex; flex-direction: column; gap: var(--s05); line-height: var(--lh-tight); }
+.conn-act { flex: none; width: var(--h-xs); height: var(--h-xs); display: grid; place-items: center; border-radius: 50%; color: var(--ink-3); transition: background-color var(--t-1) ease, color var(--t-1) ease; }
+.conn-act .icon { width: 14px; height: 14px; }
+.conn-card:hover:not(:disabled) .conn-act { background: var(--brand-tint); color: var(--brand-ink); }
+.conn-cell[data-state="connected"] .conn-act, .conn-cell[data-state="connected"] .conn-card:hover .conn-act { background: none; color: var(--ok); }
+.conn-cell:is([data-state="pending"], [data-state="file"], [data-state="busy"]) .conn-act { color: var(--brand); }
+.conn-name, .conn-line { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.conn-name { font-size: var(--f-sm); font-weight: 500; }
+.conn-line { color: var(--ink-2); font-size: var(--f-s); }
+.conn-line[data-bad] { color: var(--bad); }
+.conn-note { display: flex; align-items: center; justify-content: center; gap: var(--s2); padding: var(--s4) 0; color: var(--ink-2); font-size: var(--f-s); }
+
+/* —— 工具权限 —— */
+.tools-head { display: flex; align-items: center; gap: var(--s3); min-height: var(--h-row-2); padding-right: var(--s2); }
+.tools-fold { flex: 1 1 auto; min-width: 0; align-self: stretch; display: flex; align-items: center; gap: var(--s2); padding: 0 var(--s25); border: none; border-radius: var(--r-row); background: transparent; color: var(--ink); font-size: var(--f-sm); font-weight: 500; text-align: left; transition: background-color var(--t-1) ease; }
+.tools-fold:hover { background: var(--hover); }
+.tools-count { color: var(--ink-3); font-family: var(--round); font-size: var(--f-s); font-weight: 500; font-variant-numeric: tabular-nums; }
+.tools .seg button { display: inline-flex; align-items: center; justify-content: center; gap: var(--s15); padding: 0 var(--s25); }
+.tools .seg .icon { width: 14px; height: 14px; }
+.seg.seg-icons button { width: var(--tool-seg); height: var(--h-xs); padding: 0; }
+.seg button[data-key="direct"][data-on] .icon { color: var(--ok); }
+.seg button[data-key="ask"][data-on] .icon { color: var(--warn-dot); }
+.seg button[data-key="off"][data-on] .icon { color: var(--bad); }
+/* 窄了放不下三个词：和下面每个工具一样只留图标，字还在，读屏念得到。 */
+@media (max-width: 560px) { .tools .seg button { width: var(--tool-seg); gap: 0; padding: 0; font-size: 0; } }
+.tools-list { margin: 0; padding: 0 0 var(--s1); list-style: none; animation: rise var(--t-2) var(--ease); }
+.tool { display: flex; align-items: center; gap: var(--s25); min-height: var(--h-row-l); padding: var(--s1) var(--s2) var(--s1) calc(var(--s25) + var(--s35) + var(--s2)); }
+.tool-text { flex: 1 1 auto; min-width: 0; display: flex; flex-direction: column; line-height: var(--lh-tight); }
+.tool-name { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: var(--f-s); }
+.tool-line { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--ink-2); font-size: var(--f-xs); }
+.tool[data-mode="off"] .tool-text { opacity: var(--prov-off); }
+.tool-lock { flex: none; color: var(--ink-3); }
+.tool-lock .icon { width: 13px; height: 13px; }
+.set-group[data-dim] > .tools { opacity: var(--prov-off); }
+
+/* —— 要先去对方那边拿东西的一家 —— */
+.conn-fetch { display: flex; flex-direction: column; align-items: flex-start; gap: var(--s2); }
+.conn-fetch > .conn-drop { margin-top: var(--s2); }
+.conn-fetch > .set-why { padding: 0; }
+.conn-pick { font-weight: 500; }
+.conn-hint { color: var(--ink-2); font-size: var(--f-s); }
+/* 和步骤号对齐：那个圆按一颗按钮的高度居中。 */
+.conn-next { display: flex; align-items: center; min-height: var(--h-pill); }
+.conn-others { display: flex; gap: var(--s1); margin-left: calc(var(--s2) * -1); }
+.conn-denied { flex: none; color: var(--ink-2); font-size: var(--f-s); }
+.conn-drop { width: 100%; min-height: var(--conn-drop); display: flex; flex-direction: column; align-items: center; justify-content: center; gap: var(--s2); border: none; border-radius: var(--r-card); background: var(--set-card); color: var(--ink-2); font-size: var(--f-sm); transition: background-color var(--t-1) ease, color var(--t-1) ease, box-shadow var(--t-1) ease; }
+.conn-drop:hover:not(:disabled) { background: var(--surface-hover); color: var(--ink); }
+.conn-drop .icon { width: 20px; height: 20px; color: var(--brand); }
+.conn-drop[data-over] { background: var(--brand-tint); color: var(--brand-ink); box-shadow: var(--glow); }
+.conn-callback { display: flex; flex-direction: column; gap: var(--s15); }
+.conn-callback-label { color: var(--ink-2); font-size: var(--f-s); }
+
+/* —— 自己加 —— */
+.conn-custom { display: flex; flex-direction: column; gap: var(--s25); }
+.conn-custom > .set-title { margin-bottom: var(--s1); }
+.conn-custom .field { flex: none; font-size: var(--f-sm); }
+.conn-custom .conn-spec { min-height: var(--conn-spec); max-height: 40vh; padding: var(--s25) var(--s3); font-size: var(--f-code); line-height: var(--lh); resize: none; field-sizing: content; }
+.conn-spec::placeholder { font-family: var(--sans); font-size: var(--f-sm); }
+.conn-custom .set-why { padding: 0; }
+.conn-custom-foot { display: flex; justify-content: flex-end; margin-top: var(--s1); }

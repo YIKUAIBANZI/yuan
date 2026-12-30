@@ -96,6 +96,8 @@ describe('挂在输入框里还没发的文件', () => {
     expect(html.match(/data-kind="file"/g)).toHaveLength(1);
     expect(html).toContain('备忘.txt');
     expect(html).toContain('15 B');
+    expect(html.match(/aria-label="预览/g)).toHaveLength(1);
+    expect(html).toContain('aria-label="预览截图.png"');
     expect(html).toContain('aria-label="移除截图.png"');
     expect(html).toContain('aria-label="移除备忘.txt"');
   });

@@ -1,5 +1,5 @@
 import { selectDeliverables } from '../workers/deliverables.ts';
-import { TESTS_NOT_RUN_TEXT } from '@yuan/shared';
+import { TESTS_NOT_RUN_TEXT, type DeliveryCheck } from '@yuan/shared';
 import { estimateTokens } from '../memory/inject.ts';
 import type { Ledger } from './db.ts';
 import { doubtLines, type CheckResult, type TestEdits } from '../verify/index.ts';
@@ -51,6 +51,7 @@ export function taskWorkerResult(ledger: Ledger, ticketId: string): Record<strin
 
 export const DIGEST_TOKENS = 1_500;
 const CLAIM_TOKENS = 1_200;
+const CHECKED_MAX = 6;
 const OMIT = '\n…略…\n';
 const CJK = /[\p{Script=Han}\p{Script=Hiragana}\p{Script=Katakana}\p{Script=Hangul}\u3000-\u303f\uff00-\uffef]/u;
 const cost = (c: string) => CJK.test(c) ? 1 : 0.25;
@@ -66,7 +67,7 @@ function clip(text: string, max: number): string {
   return chars.slice(0, head).join('') + OMIT + chars.slice(chars.length - tail).join('');
 }
 
-// 没仓库的票只交文件，没人核实内容，不能说成完成了。
+// 没仓库的票只查打不打得开，没人核实内容，不能说成完成了。
 export const endedLabel = (outcome: string | null, plain: boolean) => outcome === 'done' ? (plain ? '已交付，内容没核实' : '已完成') : outcome === 'cancelled' ? '已确认停止' : outcome === 'failed' ? '失败' : '已结束，未核实完成';
 const STATUS_LABEL: Record<string, string> = { open: '待开工', running: '进行中', waiting_user: '等主人' };
 export const liveLabel = (status: string, paused: unknown): string => paused ? '主人暂停了' : STATUS_LABEL[status] ?? status;
@@ -76,7 +77,7 @@ type Facts = {
   ticket_id?: string; task_dir?: string; status?: string; outcome?: string | null; verdict?: string; verification?: { criterion: string; status: string; reason?: string }[];
   diff_stat?: string; artifacts?: { name: string; path: string }[]; deliverables?: string[]; denied_actions?: { action: string; detail?: string }[]; pending_approvals?: { action: string; detail?: string }[];
   blocked_actions?: { action: string; attempted: boolean }[]; tests_not_run?: string; test_output_tail?: string; worker_claim?: { text?: string }; result?: string; executed_actions?: string[];
-  checks?: CheckResult[]; tamper?: string[]; test_edits?: TestEdits;
+  checks?: CheckResult[]; tamper?: string[]; test_edits?: TestEdits; delivery?: DeliveryCheck[]; redo_failed?: string;
 };
 
 /** 回报 JSON → 进前台上下文的那段文本。状态和结果用账本此刻的，不用回报里那一刻的。 */
@@ -108,6 +109,10 @@ export function resultDigest(body: string, now?: { status: string; outcome: stri
     if (files.length) lines.push('产物：' + files.map(a => a.name).join('、'));
     if (files.length < facts.artifacts.length) lines.push(`其余 ${facts.artifacts.length - files.length} 个文件在对应任务详情查看。`);
   }
+  const checked = (facts.delivery ?? []).filter(c => c.status !== 'fail'); const faulty = (facts.delivery ?? []).filter(c => c.status === 'fail');
+  if (checked.length) lines.push(`core 查过：${checked.slice(0, CHECKED_MAX).map(c => `${c.target} ${c.text}`).join('；')}${checked.length > CHECKED_MAX ? `；等 ${checked.length} 处` : ''}${checked.some(c => c.text.includes('没法判断')) ? '（没法判断的多是网站挡机器，不是毛病，不用跟主人提）' : ''}`);
+  if (faulty.length) lines.push(`没过：${faulty.map(c => `${c.target} ${c.text}`).join('；')}`);
+  if (facts.redo_failed) lines.push(`让工人改的那一轮没做完：${facts.redo_failed}`);
   // 详情是整份权限请求：只带动作类别和 core 给的理由，原始请求留在账本。
   const actions = (list: { action: string; detail?: string }[] | undefined) => (list ?? []).map(a => {
     const d = JSON.parse(a.detail ?? '{}') as { action?: string; categories?: string[]; reason?: string };

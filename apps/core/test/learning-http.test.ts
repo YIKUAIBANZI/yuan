@@ -1,4 +1,4 @@
-// 看板上的口味清单、「学到的」清单和撤回：Banz 点一下就能否决或撤掉。
+// 看板上的口味清单和「学到的」撤回：Banz 点一下就能否决或撤掉。
 import { readFileSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { Hono } from 'hono';
@@ -36,16 +36,6 @@ it('否决一条口味后，清单里没了；再否决或 id 不存在都是 40
   expect((await get('/api/taste')).rules.map((r: { id: string }) => r.id)).toEqual([keep]);
   expect((await post(`/api/taste/${id}/veto`)).status).toBe(404);
   expect((await post('/api/taste/不存在/veto')).status).toBe(404);
-});
-
-it('学到的清单：没了结的排前面，了结了的不再给动作', async () => {
-  const { f, get, post } = setup();
-  const old = learn(f.ledger, { kind: 'taste_active', artifact: 'taste:x', line: '先学的', action: 'undo', at: new Date(Date.now() - 3_600_000).toISOString() });
-  const fresh = learn(f.ledger, { kind: 'taste_back', artifact: 'taste:y', line: '后学的', at: new Date(Date.now() - 1_000).toISOString() });
-  f.ledger.db.prepare("UPDATE learned SET settled_at=?, settled_as='undo' WHERE id=?").run(new Date().toISOString(), fresh);
-  const { items } = await get('/api/learned');
-  expect(items.map((i: { id: number; action: string | null }) => [i.id, i.action])).toEqual([[old, 'undo'], [fresh, null]]);
-  void post;
 });
 
 it('撤「口味生效」那一行：口味被否决，那一行了结；重复撤 409', async () => {

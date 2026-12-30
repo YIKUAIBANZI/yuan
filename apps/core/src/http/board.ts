@@ -8,7 +8,7 @@ import { recoveryCard } from '../ledger/inbox-actions.ts';
 import type { Ledger } from '../ledger/db.ts';
 import { newId } from '../ledger/ids.ts';
 import type { WorkersRegistry } from '../workers/registry.ts';
-import { chooseWorkerQuota } from '../ledger/worker-quota.ts';
+import { chooseWorkerQuota, type ModelFor } from '../ledger/worker-quota.ts';
 import { requestSteer, SteerError } from '../ledger/steers.ts';
 import { decideApproval, undecidable } from '../ledger/approval-decide.ts';
 import { parseUploads, type Upload } from '../agent/attachments.ts';
@@ -55,7 +55,7 @@ function spoken(input: Record<string, unknown> | undefined): { text: string; upl
   return { text, uploads: uploads.files };
 }
 declare module 'hono' { interface ContextVariableMap { boardSession: string } }
-export function mountBoard(app: Hono, { dataDir, ledger, hub, port, wakeEffects = () => {}, workers = () => undefined, revoked = () => {} }: { dataDir: string; ledger: Ledger; hub: StreamHub; port: () => number; wakeEffects?: () => void; revoked?: (id: string) => void; workers?: () => WorkersRegistry | undefined}): { sessionLive: (c: Context) => () => boolean } {
+export function mountBoard(app: Hono, { dataDir, ledger, hub, port, wakeEffects = () => {}, workers = () => undefined, revoked = () => {}, modelFor }: { dataDir: string; ledger: Ledger; hub: StreamHub; port: () => number; wakeEffects?: () => void; revoked?: (id: string) => void; workers?: () => WorkersRegistry | undefined; modelFor?: ModelFor }): { sessionLive: (c: Context) => () => boolean } {
   const db = ledger.db; const tickets = new Tickets(ledger);
   let failures = { hash: '', count: 0 };
   const strict = (c: Context): Response | undefined => {
@@ -66,9 +66,10 @@ export function mountBoard(app: Hono, { dataDir, ledger, hub, port, wakeEffects 
   app.use('/api/*', async (c, next) => {
     // 默认拒：所有方法都要会话，白名单只有配对入口的 GET、POST。尾斜杠、子路径不算白名单。
     const pairing = (c.req.method === 'GET' || c.req.method === 'POST') && c.req.path === '/api/pair';
-    const found = pairing ? undefined : session(c);
+    // 首屏合并请求自己认过会话了，拆出去的每一份不再各认一遍、各写一次 last_seen；env 只有 core 给得了，请求带不进来。
+    const found = pairing ? undefined : (c.env as { boardSession?: string } | undefined)?.boardSession ?? session(c)?.id;
     if (!pairing && !found) return c.json({ error: '需要看板配对' }, 401);
-    if (found) c.set('boardSession', found.id);
+    if (found) c.set('boardSession', found);
     await next();
   });
   const sessionLive = (c: Context): (() => boolean) => {
@@ -106,11 +107,6 @@ export function mountBoard(app: Hono, { dataDir, ledger, hub, port, wakeEffects 
   app.get('/api/session', (c) => {
     const found = privileged(c); if (found instanceof Response) return found;
     return c.json({ paired: true, session_id: found.id });
-  });
-  app.get('/api/privileged/sessions', (c) => {
-    const current = privileged(c); if (current instanceof Response) return current;
-    const sessions = db.prepare('SELECT id,created_at,expires_at,last_seen,revoked_at FROM board_sessions ORDER BY rowid').all() as BoardSession[];
-    return c.json({ sessions: sessions.map((s) => ({ ...s, current: s.id === current.id })) });
   });
   app.post('/api/privileged/sessions/:id/revoke', (c) => {
     const current = privileged(c); if (current instanceof Response) return current;
@@ -161,7 +157,8 @@ export function mountBoard(app: Hono, { dataDir, ledger, hub, port, wakeEffects 
     if (!input) return c.json({error:'汇报模式无效'},400);
     const id = c.req.param('id'); const ticket = tickets.get(id);
     if (!ticket) return c.json({error:'任务不存在'},404);
-    if (ticket.report_mode !== input.report_mode) db.prepare('UPDATE tickets SET report_mode=?,updated_at=? WHERE id=?').run(input.report_mode,new Date().toISOString(),id);
+    // 不动 updated_at：结束了的票拿它当结束时刻。
+    if (ticket.report_mode !== input.report_mode) db.prepare('UPDATE tickets SET report_mode=? WHERE id=?').run(input.report_mode,id);
     updated(id);
     return c.json({task:tickets.view(id)});
   });
@@ -174,7 +171,7 @@ export function mountBoard(app: Hono, { dataDir, ledger, hub, port, wakeEffects 
     const input = quotaBody.safeParse(await c.req.json().catch(() => null)).data;
     if (!input) return c.json({ error: '额度选择无效' }, 400);
     try {
-      const id = chooseWorkerQuota(ledger, c.req.param('id'), input.choice, typeof input.worker === 'string' ? input.worker : undefined, workers());
+      const id = chooseWorkerQuota(ledger, c.req.param('id'), input.choice, typeof input.worker === 'string' ? input.worker : undefined, workers(), modelFor);
       updated(id); if (input.choice === 'switch') wakeEffects();
       return c.json({ task: tickets.view(id) });
     } catch (e) { if (e instanceof SteerError) return c.json({ error: e.message }, e.status); throw e; }

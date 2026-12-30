@@ -1,4 +1,4 @@
-import type { Assignment, ArchiveEvent, ReportCategory, ReportFact, ReportTask, Ticket, WorkerEvent } from '@yuan/shared';
+import type { Assignment, ArchiveEvent, DeliveryCheck, ReportCategory, ReportFact, ReportTask, Ticket, WorkerEvent } from '@yuan/shared';
 import { actionLabel, parseReport, testsNotRunText } from '@yuan/shared';
 import type { Config } from '../config.ts';
 import type { Ledger } from './db.ts';
@@ -9,7 +9,7 @@ import { assignmentQuota } from './worker-quota.ts';
 import { deniedActions } from './approval-actions.ts';
 import { approvalHint } from './approval-executors.ts';
 import { labelWorkerResult, normalizeTestsNotRunText } from './worker-results.ts';
-import { doubtLines, type VerifyReport } from '../verify/index.ts';
+import { deliveryFaults, doubtLines, type VerifyReport } from '../verify/index.ts';
 import { PAUSED_SQL } from './assignments.ts';
 import { SELF_REPO } from '../ops/self.ts';
 
@@ -60,7 +60,7 @@ export function classifyReport(f: { source: string; kind?: string; status?: stri
   return null;
 }
 /** 主人按的暂停：不是受阻，也不是停止。 */
-type StatusTask = ReportTask & { paused?: boolean; pausing?: boolean };
+type StatusTask = ReportTask & { paused?: boolean; pausing?: boolean; /** 补话打断了工人，补充却没转到，票交给了主人。 */ steer_lost?: boolean; /** 没仓库的票交的东西里 core 查出的毛病。 */ faults?: string };
 export function statusText(t: StatusTask): string {
   const status = statusWithoutDecisions(t);
   return t.user_denied_actions?.length ? `${status}；${t.user_denied_actions.map(action => `${actionLabel(action)} 被你拒了`).join('、')}` : status;
@@ -71,14 +71,14 @@ function statusWithoutDecisions(t: StatusTask): string {
   if (t.status === 'waiting_user' && t.worker_quota) return t.worker_quota.message;
   if (t.status === 'waiting_user' && t.delegation_pending) return '工人提了问题，元在看';
   if (t.stopping) return '停止请求已记录，尚未确认';
-  if (t.approval === 'credentials') return '请你自己去授权，不能批准工人操作凭据';
-  if (t.status === 'waiting_user' && t.blocked_actions?.length) return `卡在 ${t.blocked_actions.map(b => `${actionLabel(b.action)}（${b.attempted ? '工人已尝试，被拒' : '工人未尝试'}）`).join('、')}，等你处理`;
-  if (t.approval) return `等你处理 ${t.approval.split('、').map(actionLabel).join('、')}（${t.approval_hint ?? '现在只能拒绝，批准还没开放'}）`;
+  if (t.status === 'waiting_user' && !t.steer_lost && t.blocked_actions?.length) return `卡在 ${t.blocked_actions.map(b => `${actionLabel(b.action)}（${b.attempted ? '工人已尝试，被拒' : '工人未尝试'}）`).join('、')}，等你处理`;
+  if (t.approval) return `等你处理 ${t.approval.split('、').map(actionLabel).join('、')}（${t.approval_hint ?? '现在只能拒绝，批准还没开放'}）${t.steer_lost ? '；补充没转到' : ''}`;
   if (t.status === 'waiting_user' && t.question_open) return '工人在问你问题，等你回答';
+  if (t.steer_lost) return '没等到工人停下，补充没转到；把补充再说一遍就接着做，也可以停止';
   if (t.status === 'waiting_user') return t.stuck?.length ? `停在核实：${t.stuck.join('；')}，等你处理` : '卡住了：核实或运行受阻，等你处理';
   if (t.status === 'ended') {
-    // 没仓库的票只交文件，没人核实内容，只能说交付了。
-    if (t.outcome === 'done' && t.plain) return '交付了';
+    // 没仓库的票只查打不打得开，没人核实内容，只能说交付了。
+    if (t.outcome === 'done' && t.plain) return t.faults ? `交付了；${t.faults}` : '交付了';
     if (t.outcome === 'done') return `完成了${t.test_edits?.length ? `；改了旧测试 ${t.test_edits.join('、')}` : ''}${t.tests_not_run ? `；${normalizeTestsNotRunText(t.tests_not_run)}` : ''}`;
     if (t.outcome === 'failed') return '失败了';
     if (t.outcome === 'cancelled') return '已确认停止';
@@ -90,11 +90,13 @@ function deniedAction(payload: string): ReturnType<typeof classifyDenied> {
   try { return classifyDenied((JSON.parse(payload) as { request: unknown }).request); }
   catch { return null; }
 }
-export function planReport(tasks: readonly StatusTask[], facts: readonly ReportFact[], lastProgressAt: number, now: number, context: readonly StatusTask[] = tasks, intervalMs = REPORT_INTERVAL_MS): { ids: number[]; text: string; progress: boolean; news: ReportFact[] } | null {
+export function planReport(tasks: readonly StatusTask[], facts: readonly ReportFact[], lastProgressAt: number, now: number, context: readonly StatusTask[] = tasks, intervalMs = REPORT_INTERVAL_MS, wave = false): { ids: number[]; text: string; progress: boolean; news: ReportFact[] } | null {
   if (!facts.length) return null;
   const allEnded = tasks.length > 0 && tasks.every(t => t.status === 'ended');
   const eligible = facts.filter(f => {
     const t = tasks.find(t => t.id === f.ticket_id); if (!t) return false;
+    // 专岗派的一波全结束才叫它看一次结果，先做完的不单独叫。
+    if (wave && ['done','failed','milestone'].includes(f.category)) return allEnded;
     if (['blocked','needs_approval','failed'].includes(f.category)) return true;
     // 主人自己按的暂停，之前攒的开工和进展也不再单独开口。
     if (t.paused || t.pausing) return false;
@@ -137,6 +139,8 @@ export function seedLegacyReports(ledger: Ledger, events: readonly ArchiveEvent[
     for (const e of events) {
       if (e.type !== 'assistant_message') continue;
       for (const id of e.inbound_ids) {
+        // 只认工人交回的那种来话，别的不用查账本：每次启动都过一遍全部流水。
+        if (!id.startsWith('worker:') || !id.endsWith(':final')) continue;
         const inbound = db.prepare("SELECT ticket_id,body FROM inbound WHERE id=? AND source='worker'").get(id) as { ticket_id: string; body: string } | undefined;
         if (!inbound) continue;
         let facts: { assignment_id?: string; outcome?: string | null; report_managed?: boolean };
@@ -170,7 +174,8 @@ export function stageReports(ledger: Ledger, now: number, report?: Pick<Config['
     // 静音/全跑完模式和已结束票的普通进展不再开口，也不留给之后的模式切换。
     db.prepare("UPDATE report_facts SET reported_at=? WHERE category='progress' AND reported_at IS NULL AND ticket_id IN (SELECT id FROM tickets WHERE report_mode!='phase' OR status='ended')").run(now);
     // 清单里的票做完、没做成都叫醒元去判，由元开口；取消、要批的、工人问的照常报。
-    db.prepare("UPDATE report_facts SET reported_at=? WHERE reported_at IS NULL AND (category IN ('done','failed') OR (category='milestone' AND op_id NOT LIKE '%:ended:cancelled')) AND ticket_id IN (SELECT ticket_id FROM plan_steps WHERE ticket_id IS NOT NULL UNION SELECT redo_of FROM plan_steps WHERE redo_of IS NOT NULL UNION SELECT o.value FROM plan_steps, json_each(plan_steps.old_tickets) o)").run(now);
+    // 判过关之后主人又让改的，清单不会再叫元判，这一次照常报。
+    db.prepare("UPDATE report_facts SET reported_at=? WHERE reported_at IS NULL AND (category IN ('done','failed') OR (category='milestone' AND op_id NOT LIKE '%:ended:cancelled')) AND ticket_id IN (SELECT ticket_id FROM plan_steps WHERE ticket_id IS NOT NULL UNION SELECT redo_of FROM plan_steps WHERE redo_of IS NOT NULL UNION SELECT o.value FROM plan_steps, json_each(plan_steps.old_tickets) o) AND NOT EXISTS (SELECT 1 FROM plan_steps s WHERE s.ticket_id=report_facts.ticket_id AND s.status='passed' AND report_facts.at>unixepoch(s.updated_at,'subsec')*1000)").run(now);
     // 初识的票交付了由初识自己落地、起「说给主人」那一轮，不走普通汇报；没做成、被停的照常报。
     db.prepare("UPDATE report_facts SET reported_at=? WHERE reported_at IS NULL AND (category IN ('done','progress') OR (category='milestone' AND op_id NOT LIKE '%:ended:cancelled')) AND ticket_id IN (SELECT ticket_id FROM intro_runs WHERE ticket_id IS NOT NULL)").run(now);
     const threads = db.prepare("SELECT DISTINCT t.origin_thread_id AS id, json_extract(t.mandate,'$.for_ticket') AS owner FROM report_facts f JOIN tickets t ON t.id=f.ticket_id WHERE f.reported_at IS NULL").all() as { id: string; owner: string | null }[];
@@ -190,13 +195,13 @@ export function stageReports(ledger: Ledger, now: number, report?: Pick<Config['
         let action: string | undefined;
         let approval_hint: string | undefined;
         if (approval) { try { const d = JSON.parse(approval.detail) as { action?: string; categories?: string[] }; action = d.action ?? d.categories?.join('、') ?? '权限请求'; approval_hint = ['steer_action', 'task_grant'].includes(approval.action) ? '可以批准或拒绝' : approvalHint(d.action ? [d.action] : []); } catch { action = '权限请求'; } }
-        if (db.prepare("SELECT 1 FROM inbox_items WHERE ref_id=? AND id LIKE 'credentials:%' AND status='open'").get(t.id)) action = 'credentials';
         // 停住时说清卡在哪条核实、做完时带上元放行过的旧测试改动，都取最新一份工人回报。
         const worker = t.status === 'waiting_user' || t.outcome === 'done' ? db.prepare("SELECT body FROM inbound WHERE source='worker' AND ticket_id=? ORDER BY rowid DESC LIMIT 1").get(t.id) as { body: string } | undefined : undefined;
-        const report = worker && JSON.parse(worker.body) as Partial<Pick<VerifyReport, 'checks' | 'tamper' | 'test_edits'>>;
+        const report = worker && JSON.parse(worker.body) as Partial<Pick<VerifyReport, 'checks' | 'tamper' | 'test_edits'>> & { delivery?: DeliveryCheck[] };
         const stuck = t.status === 'waiting_user' && report ? doubtLines(report) : [];
         const test_edits = t.outcome === 'done' && report?.test_edits?.fits ? report.test_edits.files : [];
-        return { ...t, ...(m.repo === null && { plain: true }), ...(m.repo === SELF_REPO && t.outcome === 'done' && { landable: true }), user_denied_actions: deniedActions(ledger,t.id,true), ...(a && { worker_quota: assignmentQuota(ledger, a.id) }), delegation_pending: delegationPending(ledger,t.id), question_open: questionOpen(ledger,t.id), delegation_resuming: delegationResuming(ledger,t.id), delegation_count: delegationCount(ledger,t.id), approval: action, ...(approval_hint && { approval_hint }), stopping: a?.status === 'stop_requested', paused: isPaused(t, a), pausing: isPausing(a), unknown: a?.status === 'unknown', blocked_actions: (m.needs_approval ?? []).filter(action => !deniedActions(ledger,t.id,true).includes(action)).map(action => ({ action, attempted: attempted.has(action as ReturnType<typeof classifyDenied>) })), denied_actions, tests_not_run: testsNotRunText(m), ...(stuck.length ? { stuck } : {}), ...(test_edits.length ? { test_edits } : {}) };
+        const faults = t.outcome === 'done' && report?.delivery ? deliveryFaults(report.delivery) : '';
+        return { ...t, ...(m.repo === null && { plain: true }), ...(m.repo === SELF_REPO && t.outcome === 'done' && { landable: true }), user_denied_actions: deniedActions(ledger,t.id,true), ...(a && { worker_quota: assignmentQuota(ledger, a.id) }), delegation_pending: delegationPending(ledger,t.id), question_open: questionOpen(ledger,t.id), delegation_resuming: delegationResuming(ledger,t.id), delegation_count: delegationCount(ledger,t.id), approval: action, ...(approval_hint && { approval_hint }), stopping: a?.status === 'stop_requested', paused: isPaused(t, a), pausing: isPausing(a), unknown: a?.status === 'unknown', steer_lost: t.status === 'waiting_user' && (a?.cancel_kind === 'steer' || a?.status === 'unknown'), blocked_actions: (m.needs_approval ?? []).filter(action => !deniedActions(ledger,t.id,true).includes(action)).map(action => ({ action, attempted: attempted.has(action as ReturnType<typeof classifyDenied>) })), denied_actions, tests_not_run: testsNotRunText(m), ...(stuck.length ? { stuck } : {}), ...(test_edits.length ? { test_edits } : {}), ...(faults && { faults }) };
       });
       // all_done 的全部结束以该 Thread 的全部票判断；文案包含本轮相关票与仍在跑的票。
       const clock = db.prepare('SELECT last_progress_at FROM report_clocks WHERE thread_id=?').get(thread.id) as { last_progress_at: number } | undefined;
@@ -204,7 +209,7 @@ export function stageReports(ledger: Ledger, now: number, report?: Pick<Config['
       const firstAt = progress.length ? Math.min(...progress.map(f => f.at)) : now;
       const relevant = tasks.filter(t => t.status !== 'ended' || ids.has(t.id));
       const intervalMs = report ? report.digest_every_min * 60_000 : REPORT_INTERVAL_MS;
-      const plan = planReport(tasks,facts,clock?.last_progress_at ?? firstAt,now,relevant,intervalMs);
+      const plan = planReport(tasks,facts,clock?.last_progress_at ?? firstAt,now,relevant,intervalMs,thread.owner !== null);
       if (!plan) continue;
       const lastRow = db.prepare("SELECT body,created_at FROM inbound WHERE source='report' AND thread_id=? ORDER BY rowid DESC LIMIT 1").get(thread.id) as { body: string; created_at: string } | undefined;
       // 去重只比汇报那句话，「工人说」段落不参与。

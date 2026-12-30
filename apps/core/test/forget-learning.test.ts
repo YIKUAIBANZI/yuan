@@ -1,6 +1,6 @@
 // 忘掉：口味、学到的、夜里消化的报告里带着要忘的词，也要一起清掉。
 import { expect, it, vi } from 'vitest';
-import { learn, recentLearned } from '../src/dream/learned.ts';
+import { learn } from '../src/dream/learned.ts';
 import { saveRun } from '../src/dream/runs.ts';
 import { signal } from '../src/feedback/index.ts';
 import { listTaste, proposeTaste } from '../src/taste/store.ts';
@@ -45,6 +45,6 @@ it('学到的那一行、夜里报告里有要忘的词，表里搜不到原文�
   run(f, ['学到一条口味：谈外贸先报价']); run(f, ['别的任务做了点事']);
   await forget(f);
   expect(dump(f)).not.toContain('外贸');
-  expect(recentLearned(f.ledger, new Date()).map(l => l.id)).toContain(keep);
+  expect(f.ledger.db.prepare('SELECT id FROM learned').pluck().all()).toContain(keep);
   expect(f.ledger.db.prepare('SELECT report FROM dream_runs').all()).toContainEqual({ report: '["别的任务做了点事"]' });
 }, 30000);

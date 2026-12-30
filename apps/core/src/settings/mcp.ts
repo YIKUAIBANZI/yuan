@@ -1,116 +1,87 @@
-// 设置页「外部工具」：一个服务一行，当场连、断、移除；贴链接或 JSON 加服务；每个工具在「直接用」「先问我」之间拖。
+// 设置页「连接器」：目录里点一下就去网页登录，自己加的贴链接、命令或 JSON；每个工具在「允许」「每次询问」「禁止」之间选。
 import { basename } from 'node:path';
 import type { Hono } from 'hono';
-import { html } from 'hono/html';
 import { z } from 'zod';
-import type { McpAuthorizeResponse, McpCatalogField, McpCatalogItem, McpResponse, McpToolMode } from '@yuan/shared';
-import { remoteSpec, stdioSpec, type McpHub, type PastedSpec } from '../agent/mcp.ts';
-import { groupIcon, type CatalogClient, type CatalogEntry } from '../agent/mcp-catalog.ts';
-import { gateOf } from '../agent/mcp-gate.ts';
+import type { McpAddError, McpAddResponse, McpCatalogItem, McpConnectResponse, McpForm, McpResponse, McpSearchResponse, McpServerView, McpToolView } from '@yuan/shared';
+import type { CatalogRow, McpHub, McpServerInfo, PastedSpec } from '../agent/mcp.ts';
+import { entryIn, hostOf, seatOf, type CatalogEntry } from '../agent/mcp-catalog.ts';
+import { gateOf, readsAfter } from '../agent/mcp-gate.ts';
 import { OAUTH_CALLBACK_PATH } from '../http/board.ts';
+import { logMemory } from '../log.ts';
 import type { SettingsDeps } from './http.ts';
+import { callbackPage } from './mcp-callback.ts';
+import { inlineLogo, logoOf, readLogo } from './mcp-logos.ts';
+import { parsePaste, pasted } from './mcp-paste.ts';
+import { searchRegistry } from './mcp-registry.ts';
 
-type Deps = Pick<SettingsDeps, 'mcp' | 'emit'>;
+type Deps = Pick<SettingsDeps, 'mcp' | 'emit' | 'dataDir' | 'live' | 'front' | 'mcpRegistry'>;
 
-const addBody = z.strictObject({ text: z.string().trim().min(1) });
-const joinBody = z.strictObject({ values: z.record(z.string(), z.string().trim()) });
-const modeBody = z.strictObject({ mode: z.enum(['direct', 'ask']) });
-const MODES: McpResponse['modes'] = [{ id: 'direct', label: '允许' }, { id: 'ask', label: '每次询问' }];
-// 工具在元这边叫 mcp__<服务名>__<工具名>：服务名里不能有连着的两个下划线，不然拆不回来。
-const NAME = /^[A-Za-z0-9-]+(?:_[A-Za-z0-9-]+)*$/;
-// 网页授权只从目录走：贴进来的就算写了 oauth 也去掉。
-const pasted = z.union([stdioSpec, remoteSpec.omit({ oauth: true })]);
-const callbackQuery = z.object({ state: z.string().min(1), code: z.string().min(1).optional(), error: z.string().optional() })
+const app1 = z.literal(true).optional();
+const addBody = z.strictObject({ text: z.string().trim().min(1), name: z.string().trim().optional(), token: z.string().trim().optional(), app: app1 });
+const connectBody = z.strictObject({ values: z.record(z.string(), z.string().trim()).optional(), app: app1 });
+const fileBody = z.strictObject({ text: z.string().max(100_000).optional(), app: app1 });
+const modeBody = z.strictObject({ tools: z.array(z.string()).min(1), mode: z.enum(['direct', 'ask', 'off']) });
+const MODES: McpResponse['modes'] = [{ id: 'direct', label: '允许' }, { id: 'ask', label: '每次询问' }, { id: 'off', label: '禁止' }];
+const callbackQuery = z.object({ state: z.string().min(1), code: z.string().min(1).optional(), error: z.string().optional(), error_description: z.string().optional() })
   .refine((q) => q.code !== undefined || q.error !== undefined);
-
-// 链接里有辨识度的那段：去掉顶级域名和 www、mcp、api 这类通用词，取最后剩下的。
-const GENERIC = new Set(['www', 'mcp', 'api', 'server', 'servers', 'app', 'remote', 'sse', 'gateway', 'com', 'co', 'net', 'org', 'io']);
-// 这些命令只是启动器，名字取它跑的那个包。
-const RUNNERS = new Set(['npx', 'bunx', 'uvx', 'pnpm', 'npm', 'yarn', 'node', 'bun', 'deno', 'python', 'python3', 'uv', 'pipx', 'docker']);
-const SUBCOMMANDS = new Set(['run', 'exec', 'dlx', 'x', 'tool']);
-
-function nameOf(spec: PastedSpec): string {
-  let raw: string;
-  if ('url' in spec) {
-    const labels = new URL(spec.url).hostname.split('.');
-    if (labels.length > 1) labels.pop();
-    raw = labels.filter((l) => !GENERIC.has(l)).at(-1) ?? labels.at(-1) ?? '';
-  } else {
-    const cmd = basename(spec.command);
-    const pkg = RUNNERS.has(cmd) ? spec.args.find((a) => !a.startsWith('-') && !SUBCOMMANDS.has(a)) : undefined;
-    raw = (pkg ?? cmd).split('/').at(-1)?.replace(/(.)@.*$/, '$1').replace(/^(mcp-server-|server-|mcp-)/, '').replace(/(-mcp-server|-mcp|-server)$/, '') ?? '';
-  }
-  return raw.replace(/[^A-Za-z0-9-]+/g, '-').replace(/^-+|-+$/g, '') || 'mcp';
-}
-
-/** 贴进来的一个链接或一段 JSON → [名字, 规格]；不认得回一句原因。 */
-export function parsePaste(text: string, taken: Set<string>): [string, PastedSpec][] | string {
-  let entries: [string | undefined, unknown][];
-  if (/^https?:\/\/\S+$/.test(text)) entries = [[undefined, { url: text }]];
-  else {
-    let raw: unknown;
-    try { raw = JSON.parse(text); } catch { return '无法识别，请粘贴链接或 JSON 配置'; }
-    if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return '无法识别，请粘贴链接或 JSON 配置';
-    const o = raw as Record<string, unknown>;
-    // VS Code 的 mcp.json 用 servers，别家多用 mcpServers。
-    const group = o.mcpServers ?? o.servers;
-    entries = 'command' in o || 'url' in o ? [[undefined, o]] : Object.entries((group ?? o) as Record<string, unknown>);
-  }
-  if (!entries.length) return '配置中没有服务';
-  const out: [string, PastedSpec][] = [];
-  for (const [given, value] of entries) {
-    const spec = pasted.safeParse(value);
-    if (!spec.success) return `${given ?? '这一段'} 的格式无法识别，需要包含 command 或 url`;
-    if (given !== undefined && !NAME.test(given)) return `服务名 ${given} 只能用字母、数字、下划线和短横线`;
-    const base = given ?? nameOf(spec.data);
-    let name = base;
-    for (let i = 2; taken.has(name); i++) name = `${base}${i}`;
-    taken.add(name);
-    out.push([name, spec.data]);
-  }
-  return out;
-}
 
 const via = (spec: PastedSpec) => ('command' in spec ? basename(spec.command) : new URL(spec.url).host);
 
 // 只给名字、命令名或主机、状态和工具：参数、环境变量、请求头里可能有令牌，一律不回。
+function serverView(s: McpServerInfo, entry: CatalogEntry | undefined): McpServerView {
+  // 图标按目录里的 id 存：名字碰巧一样的不能顶着人家的图标。
+  const logo = entry && logoOf(seatOf(s.name).base);
+  return {
+    name: s.name, label: entry?.name ?? s.spec.title ?? s.name, ...(logo && { logo }), ...(entry && { blurb: entry.blurb }),
+    via: via(s.spec as PastedSpec), state: s.state, ...(s.pending && { pending: s.pending }), ...(s.why && { why: s.why }), ...(s.denied && { denied: s.denied }),
+    ...(s.spec.account && { account: s.spec.account }), ...(s.another && { another: s.another }),
+    tools: s.tools.map(({ info, readOnly, title, off }): McpToolView => {
+      const locked = gateOf({ name: info.name, readOnly, forced: false }) !== null;
+      return {
+        name: info.name, title, description: info.description, mode: off ? 'off' : info.gate ? 'ask' : 'direct',
+        ...(locked ? { locked: true as const } : (readOnly || readsAfter(s.name, info.name)) && { readOnly: true as const }),
+      };
+    }),
+  };
+}
+
+function formOf(entry: CatalogEntry, ready: boolean, callback: string): McpForm | undefined {
+  if ('fields' in entry) return entry.fields.length ? { fields: entry.fields, ...(entry.link && { link: entry.link }) } : undefined;
+  if (!entry.client) return undefined;
+  const { fields, link, file, register } = entry.client;
+  return { fields, link, ...(file && { file }), ...(register && { callback }), ...(ready && { ready: true as const }) };
+}
+
+// 目录里的地址不回前端，只给主机名：点连接时 core 自己去连。
+function rowView({ id, name, entries, pending, connecting, file, ready, quick, why, accountOf }: CatalogRow, servers: McpServerInfo[], callback: string): McpCatalogItem {
+  const entry = entries[0] as CatalogEntry;
+  const on = entries.map((e) => servers.find((s) => s.name === e.id));
+  const left = entries.filter((_, i) => !on[i]);
+  // 组的一行：说明列还没连上的那几家，名字去掉组名那段（Google 日历 → 日历）。
+  const blurb = id === entry.id ? entry.blurb
+    : (left.length ? left : entries).map((e) => (e.name.startsWith(`${name} `) ? e.name.slice(name.length + 1) : e.name)).join('、');
+  const logo = logoOf(accountOf ?? id), host = hostOf(entry);
+  const state = file ? 'file' : pending ? 'pending' : connecting ? 'connecting' : on.some((s) => s?.state === 'auth') ? 'auth' : left.length ? 'available' : 'connected';
+  // 要去网页登录的，都连上了就没什么可填的；填令牌的随时能换一份。
+  const form = state === 'connected' && 'url' in entry ? undefined : formOf(entry, ready, callback);
+  const keywords = [...new Set(entries.flatMap((e) => e.keywords ?? []))].join(' ');
+  return {
+    id, name, blurb, category: entry.category, ...(logo && { logo }), ...(host && { host }), ...(keywords && { keywords }),
+    ...(entries.some((e) => e.popular) && { popular: true as const }), ...(form && { form }), ...(quick && { quick: true as const }),
+    state, ...(why && { why }), ...(accountOf && { accountOf }),
+  };
+}
+
 // 自带的那台有自己的设置页，权限按网站定，不在这里按工具列。
 function view(hub: McpHub): McpResponse {
   const directory = hub.directory();
   const servers = hub.servers();
+  const entries = directory.flatMap((d) => d.entries);
   return {
-    servers: servers.filter((s) => !('builtin' in s.spec)).map((s) => {
-      const entry = directory.flatMap((d) => d.entries).find((e) => e.id === s.name);
-      return {
-        name: s.name, ...(entry && { label: entry.name, ...(entry.icon && { icon: entry.icon }) }),
-        via: via(s.spec as PastedSpec), state: s.state, ...(s.why && { why: s.why }),
-        tools: s.tools.map(({ info, readOnly }) => ({
-          name: info.name, description: info.description, mode: (info.gate ? 'ask' : 'direct') as McpToolMode,
-          ...(gateOf({ name: info.name, readOnly, forced: false }) && { locked: true as const }),
-        })),
-      };
-    }),
-    // 目录里的地址不回前端：点连接时 core 自己去连。
-    catalog: directory.map(({ id, name, entries, pending, ready, why }): McpCatalogItem => {
-      const fields = (list: McpCatalogField[]) => list.map(({ id, label, secret }) => ({ id, label, ...(secret && { secret }) }));
-      const entry = entries[0] as CatalogEntry;
-      const form = 'fields' in entry ? { fields: fields(entry.fields), ...(entry.keyUrl && { keyUrl: entry.keyUrl }) }
-        : entry.client ? { fields: ready ? [] : fields(entry.client.fields), keyUrl: entry.client.keyUrl, callback: hub.callbackUrl() } : {};
-      const on = entries.map((e) => servers.find((x) => x.name === e.id));
-      if (id === entry.id) {
-        const s = on[0];
-        const state = s ? (s.state === 'auth' ? 'auth' : 'connected') : pending ? 'pending' : 'available';
-        return { id, name, blurb: entry.blurb, category: entry.category, ...(entry.icon && { icon: entry.icon }), ...form, state, ...(why && { why }) };
-      }
-      // 组的一行：说明列还没连上的那几家，名字去掉组名那段（Google 日历 → 日历）。
-      const left = entries.filter((_, i) => !on[i]);
-      const blurb = (left.length ? left : entries).map((e) => (e.name.startsWith(`${name} `) ? e.name.slice(name.length + 1) : e.name)).join('、');
-      const state = on.some((s) => s?.state === 'auth') ? 'auth' : pending ? 'pending' : left.length ? 'available' : 'connected';
-      const icon = groupIcon(id);
-      return { id, name, blurb, category: entry.category, ...(icon && { icon }), ...form, state, ...(why && { why }) };
-    }),
+    servers: servers.filter((s) => !('builtin' in s.spec)).map((s) => serverView(s, entries.find((e) => e.id === s.name))),
+    catalog: directory.filter((row) => !row.used).map((row) => rowView(row, servers, hub.callbackUrl())),
     modes: MODES,
-    hint: '粘贴链接或 JSON 配置',
+    hint: '链接、命令或 JSON 配置',
   };
 }
 
@@ -120,44 +91,91 @@ export function mountMcp(app: Hono, deps: Deps): void {
   const known = (server: string) => mcp.servers().find((s) => s.name === server);
 
   app.get('/api/settings/mcp', (c) => c.json(view(mcp)));
+  app.get('/api/settings/mcp/logo/:file', (c) => {
+    const logo = readLogo(c.req.param('file'));
+    if (!logo) return c.notFound();
+    return c.body(logo.data, 200, { 'content-type': logo.type, 'cache-control': 'private, max-age=86400' });
+  });
+  app.get('/api/settings/mcp/search', async (c) => {
+    const q = (c.req.query('q') ?? '').trim();
+    if ([...q].length < 2) return c.json({ results: [] } satisfies McpSearchResponse);
+    const hosts = [...mcp.directory().flatMap((d) => d.entries.map(hostOf)), ...mcp.servers().map((s) => hostOf(s.spec))];
+    try {
+      return c.json({ results: await searchRegistry(q, new Set(hosts.filter((h) => h !== undefined)), deps.mcpRegistry) } satisfies McpSearchResponse);
+    } catch (error) {
+      logMemory(deps.dataDir, deps.live.config.timezone, { type: 'mcp_registry_failed', text: String(error).slice(0, 300), cause: String((error as Error).cause ?? '') });
+      return c.json({ error: '无法连接 MCP 登记处' }, 502);
+    }
+  });
   app.post('/api/settings/mcp', async (c) => {
     const body = addBody.safeParse(await c.req.json().catch(() => null));
     if (!body.success) return c.json({ error: '参数无效' }, 400);
-    const specs = parsePaste(body.data.text, new Set(mcp.servers().map((s) => s.name)));
-    if (typeof specs === 'string') return c.json({ error: specs }, 400);
-    const failed = await mcp.add(specs);
-    if (failed) return c.json({ error: `${failed.name} 连接失败：${failed.why}` }, 400);
-    return c.json(changed());
-  });
-  // 目录里要填几格（或一格不填）的两种：拼规格直接连；或者存下主人自备的客户端，回授权页地址（形状同 /authorize）。
-  app.post('/api/settings/mcp/:id/join', async (c) => {
-    const id = c.req.param('id');
-    const found = mcp.directory().find((d) => d.id === id);
-    const entry = found?.entries[0];
-    const client = entry && 'url' in entry ? entry.client : undefined;
-    if (!entry || (!('fields' in entry) && !client)) return c.json({ error: '没有这个服务' }, 404);
-    // 组的一行：id 是组名，不是服务名。
-    if (entry.id === id && known(id)) return c.json({ error: '已经有一台同名的连接器' }, 400);
-    const body = joinBody.safeParse(await c.req.json().catch(() => null));
-    const need = 'fields' in entry ? entry.fields : found?.ready ? [] : (client as CatalogClient).fields;
-    if (!body.success || need.some((f) => !body.data.values[f.id])) return c.json({ error: '参数无效' }, 400);
-    if (!('fields' in entry)) {
-      const { client_id, client_secret } = body.data.values;
-      const { url, why } = await mcp.authorize(id, found?.ready ? undefined : { client_id: client_id as string, ...(client_secret && { client_secret }) });
-      if (why) return c.json({ error: why }, 400);
-      return c.json({ ...changed(), ...(url && { url }) } satisfies McpAuthorizeResponse);
+    const { text, name, token, app: fromApp } = body.data;
+    const directory = mcp.directory();
+    // 目录里的名字（连同再登录一个账号用的 -n）只有贴的真是那一家才能用；组的名字谁都不能用。
+    const entries = directory.filter((d) => !d.accountOf).flatMap((d) => d.entries);
+    const taken = (name: string, spec: PastedSpec) => {
+      if (known(name)) return true;
+      const entry = entryIn(entries, name);
+      return (directory.some((d) => d.id === seatOf(name).base && d.entries[0]?.id !== d.id) || (entry !== undefined && hostOf(entry) !== hostOf(spec))) && 'catalog';
+    };
+    const servers = parsePaste(text, taken, { ...(name && { name }), ...(token && { token }) });
+    if (typeof servers === 'string') return c.json({ error: servers }, 400);
+    const joined = await mcp.add(servers, fromApp);
+    const failed = servers.flatMap((s, i) => { const why = joined[i]?.why; return why ? [{ name: s.title ?? s.name, why }] : []; });
+    if (failed.length === servers.length) {
+      const error = failed.length === 1 ? failed[0]?.why as string : failed.map((f) => `${f.name}：${f.why}`).join('；');
+      return c.json({ error, ...(joined.length === 1 && joined[0]?.token && { token: true as const }) } satisfies McpAddError, 400);
     }
-    // 拼出来的再过一遍贴规格的校验：主人填的地址可能不是 http(s)。
-    let spec: PastedSpec;
-    try { spec = pasted.parse(entry.spec(body.data.values)); } catch { return c.json({ error: '地址不对' }, 400); }
-    const failed = await mcp.add([[id, spec]]);
-    if (failed) return c.json({ error: failed.why }, 400);
+    const url = joined[0]?.url;
+    return c.json({ ...changed(), ...(url && { url }), added: servers.filter((_, i) => !joined[i]?.why).map((s) => s.name), failed } satisfies McpAddResponse);
+  });
+  app.post('/api/settings/mcp/:id/connect', async (c) => {
+    const id = c.req.param('id');
+    const have = known(id);
+    const row = mcp.directory().find((d) => d.id === id);
+    const entry = row?.entries[0];
+    if (!have && !entry) return c.json({ error: '没有这个服务' }, 404);
+    const body = connectBody.safeParse(await c.req.json().catch(() => null));
+    if (!body.success) return c.json({ error: '参数无效' }, 400);
+    const { values, app: fromApp } = body.data;
+    const by = { ...(fromApp && { app: fromApp }) };
+    const lacks = (fields: { id: string }[]) => fields.some((f) => !values?.[f.id]);
+    const join = () => {
+      if (have && !values) return mcp.connect(id, by);
+      if (!entry) return '参数无效';
+      if ('fields' in entry) {
+        if (!values && entry.login) return mcp.use(id, { ...entry.spec({}), login: entry.login } as PastedSpec);
+        if (lacks(entry.fields)) return '参数无效';
+        // 拼出来的再过一遍贴规格的校验：主人填的地址可能不是 http(s)。
+        let spec: PastedSpec;
+        try { spec = pasted.parse(entry.spec(values ?? {})); } catch { mcp.miss(id, '地址无效'); return '地址无效'; }
+        return mcp.use(id, spec);
+      }
+      if (!entry.client || ((row?.ready || row?.pending) && !values)) return mcp.connect(id, by);
+      if (lacks(entry.client.fields)) return '参数无效';
+      const { client_id, client_secret } = values as Record<string, string>;
+      return mcp.connect(id, { ...by, client: { client_id: client_id as string, ...(client_secret && { client_secret }) } });
+    };
+    const joined = await join();
+    const next = changed();
+    if (typeof joined === 'string') return c.json({ error: joined }, 400);
+    if (joined.why) return c.json({ error: joined.why }, 400);
+    return c.json({ ...next, ...(joined.url && { url: joined.url }) } satisfies McpConnectResponse);
+  });
+  app.delete('/api/settings/mcp/:id/connect', async (c) => {
+    const id = c.req.param('id');
+    if (!known(id) && !mcp.directory().some((d) => d.id === id)) return c.json({ error: '没有这个服务' }, 404);
+    await mcp.cancel(id);
     return c.json(changed());
   });
-  app.post('/api/settings/mcp/:server/connect', async (c) => {
-    const server = c.req.param('server');
-    if (!known(server)) return c.json({ error: '没有这个服务' }, 404);
-    const why = await mcp.connect(server);
+  app.post('/api/settings/mcp/:id/file', async (c) => {
+    const id = c.req.param('id');
+    const entry = mcp.directory().find((d) => d.id === id)?.entries[0];
+    if (!entry || !('url' in entry) || !entry.client?.file) return c.json({ error: '没有这个服务' }, 404);
+    const body = fileBody.safeParse(await c.req.json().catch(() => null));
+    if (!body.success) return c.json({ error: '参数无效' }, 400);
+    const why = await mcp.file(id, body.data);
     const next = changed();
     return why ? c.json({ error: why }, 400) : c.json(next);
   });
@@ -175,35 +193,24 @@ export function mountMcp(app: Hono, deps: Deps): void {
     await mcp.remove(server);
     return c.json(changed());
   });
-  app.post('/api/settings/mcp/:id/authorize', async (c) => {
-    const id = c.req.param('id');
-    const s = known(id);
-    // 目录里只认单独一家、不用自备客户端的；组的行走 /join。
-    const e = mcp.directory().find((d) => d.id === id)?.entries[0];
-    if (s ? !('url' in s.spec && s.spec.oauth) : !(e?.id === id && 'url' in e && !e.client)) return c.json({ error: '没有这个服务' }, 404);
-    const { url, why } = await mcp.authorize(id);
-    if (why) return c.json({ error: why }, 400);
-    return c.json({ ...changed(), ...(url && { url }) } satisfies McpAuthorizeResponse);
+  app.put('/api/settings/mcp/:server/tools', async (c) => {
+    const body = modeBody.safeParse(await c.req.json().catch(() => null));
+    if (!body.success) return c.json({ error: '参数无效' }, 400);
+    const server = c.req.param('server');
+    const s = known(server);
+    if (!s || body.data.tools.some((name) => !s.tools.some((t) => t.info.name === name))) return c.json({ error: '没有这个工具' }, 404);
+    mcp.setMode(server, body.data.tools, body.data.mode);
+    return c.json(changed());
   });
   // 授权服务器把主人的浏览器跳回这里：不在 /api 下，不要看板会话；防伪全靠 state。
   app.get(OAUTH_CALLBACK_PATH, async (c) => {
     const query = callbackQuery.safeParse(c.req.query());
-    const done = query.success ? await mcp.finish(query.data.state, query.data) : { name: '', why: '授权已过期，请回到元重新连接' };
-    if (query.success) changed();
-    // html 模板会转义插进去的文字：error 是外部给的。
-    return c.html(html`<!doctype html>
-<html lang="zh"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><meta name="color-scheme" content="light dark"><title>元</title>
-<style>body{margin:0;min-height:100vh;display:grid;place-content:center;text-align:center;font-family:-apple-system,BlinkMacSystemFont,system-ui,sans-serif}h1{font-size:20px;font-weight:600;margin:0 0 8px}p{margin:0;opacity:.6}</style></head>
-<body><main>${done.why ? html`<h1>连接失败</h1><p>${done.why}</p>` : html`<h1>${done.name} 已连接</h1><p>可以关掉这一页了</p>`}</main><script>window.close()</script></body></html>`);
-  });
-  app.put('/api/settings/mcp/:server/tools/:tool', async (c) => {
-    const body = modeBody.safeParse(await c.req.json().catch(() => null));
-    if (!body.success) return c.json({ error: '参数无效' }, 400);
-    const { server, tool } = c.req.param();
-    const hit = known(server)?.tools.find((t) => t.info.name === tool);
-    if (!hit) return c.json({ error: '没有这个工具' }, 404);
-    if (gateOf({ name: tool, readOnly: hit.readOnly, forced: false })) return c.json({ error: '对外发送和付款的工具必须每次询问' }, 400);
-    mcp.setAsk(server, tool, body.data.mode === 'ask');
-    return c.json(changed());
+    if (!query.success) return c.html(callbackPage({ name: '', why: '授权已过期，请回到元重新连接' }));
+    const { name, id, why, app: fromApp } = await mcp.finish(query.data.state, query.data);
+    changed();
+    if (fromApp && !why) deps.front?.();
+    const row = mcp.directory().find((d) => d.id === id);
+    const logo = row && inlineLogo(row.accountOf ?? id);
+    return c.html(callbackPage({ name, ...(logo && { logo }), ...(why && { why }) }));
   });
 }

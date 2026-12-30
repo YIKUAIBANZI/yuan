@@ -1,6 +1,8 @@
 import { describe, expect, it } from 'vitest';
 import type { BotView, ChannelView, NotificationView, ScheduleRun, ScheduleView } from '@yuan/shared';
-import { channelWord, groupCode, offline, orderChannels } from '../src/channel-text.ts';
+import { channelWord, groupCode, orderChannels } from '../src/channel-text.ts';
+import { groupTasks } from '../src/ui-state.ts';
+import { waitingOf } from '../src/waiting.ts';
 import { cronText, dailyLine, groupByOwner, nextText, runTitle, subLine, timeLine } from '../src/schedule-text.ts';
 
 // 上海时间 2026-11-10 20:00（周二）
@@ -95,17 +97,22 @@ describe('最近 7 次圆点悬停文字', () => {
 describe('渠道', () => {
   const ch = (id: ChannelView['id'], state: ChannelView['state']): ChannelView => ({ id, label: id, state, owner: null });
   it('状态词、颜色、动作词', () => {
-    expect(channelWord('connected')).toEqual({ status: '已连接', tone: 'ink', action: '断开' });
+    expect(channelWord('connected')).toEqual({ status: '已连接', tone: 'ink', action: null });
     expect(channelWord('disconnected')).toEqual({ status: '连接已断开', tone: 'warn', action: '重新连接' });
     expect(channelWord('needs_scan').action).toBe('扫码');
     expect(channelWord('needs_binding').action).toBe('绑定');
     expect(channelWord('off')).toEqual({ status: '未配置', tone: 'no', action: '配置' });
+    // 主人自己断开的：密钥还在，是「连接」不是「配置」。
+    expect(channelWord('off', true)).toEqual({ status: '未连接', tone: 'no', action: '连接' });
   });
   it('按固定顺序排，core 没给的渠道不凭空补出来', () => {
     const rows = orderChannels([ch('weixin', 'connected'), ch('feishu', 'off')]);
     expect(rows.map(r => r.id)).toEqual(['feishu', 'weixin']);
   });
-  it('只有断开的进任务页', () => expect(offline([ch('feishu', 'connected'), ch('telegram', 'disconnected'), ch('weixin', 'needs_scan')]).map(c => c.id)).toEqual(['telegram']));
+  it('要主人动手的渠道进任务页：断开、待扫码；连着的不进', () => {
+    const { list } = waitingOf({ grouped: groupTasks([], []), taskConvs: [], skills: 0, channels: [ch('feishu', 'connected'), ch('telegram', 'disconnected'), ch('weixin', 'needs_scan')] }, []);
+    expect(list.flatMap(e => e.kind === 'channel' ? [e.channel.id] : [])).toEqual(['telegram', 'weixin']);
+  });
   it('绑定码 3+3', () => expect(groupCode('123456')).toEqual(['123', '456']));
 });
 

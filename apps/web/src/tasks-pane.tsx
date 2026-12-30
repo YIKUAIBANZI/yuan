@@ -1,23 +1,26 @@
 import { useEffect, useRef, useState } from 'react';
-import type { CSSProperties } from 'react';
 import { PanelList, PanelRow, rowRef, type PanelRowElement } from './task-panel-list.tsx';
 import { TodoGroup, useTodos } from './notebook.tsx';
 import { PendingDrop, usePanelFolds, useTaskPanel } from './task-panel.tsx';
-import { panelKey, panelDayKey, type PanelRef } from '@yuan/shared';
+import { panelKey, type PanelRef } from '@yuan/shared';
 import type { ReactNode } from 'react';
 import { MAX_TEXT_LENGTH } from '@yuan/shared';
-import type { ChannelId, ChannelView, ConversationView, InboxItem, PlanView, SuggestionView, TaskView, WaitView, WorkerEvent } from '@yuan/shared';
+import type { ChannelId, ConversationView, InboxItem, PlanView, SuggestionView, TaskView, WaitView, WorkerEvent } from '@yuan/shared';
 import { Avatar } from './avatar.tsx';
+import { channelWord } from './channel-text.ts';
 import { Icon } from './icon.tsx';
 import { planCount } from './plan-page.tsx';
+import { StatusMark } from './status-mark.tsx';
+import { dayKey } from './schedule-text.ts';
 import { useNow } from './schedules-pane.tsx';
 import { inboxSentence } from '@yuan/shared';
 import { taskText, waitWord } from './task-thread.tsx';
 import { clockTime } from './thread-state.ts';
-import { canAcceptPending, awaitingDone, progressOf, projectTaskLists, statusOf, workLine, type EndedEntry, type Grouped, type PlanLiveStep } from './ui-state.ts';
-import { countWaiting } from './waiting.ts';
+import { canAcceptPending, awaitingDone, judgingWord, markOf, progressOf, projectTaskLists, statusOf, workLine, type EndedEntry, type Grouped, type Mark, type PlanLiveStep } from './ui-state.ts';
+import { refOf, type Waiting, type WaitingEntry } from './waiting.ts';
 import { chainLabel, workerIdLabel, type WorkerLabel } from './workers.ts';
-import { flowAction, planActions, taskActions, type PanelAction, type TaskOps } from './task-panel-actions.ts';
+import { flowAction, planActions, restartOf, taskActions, type PanelAction, type TaskOps } from './task-panel-actions.ts';
+import { TaskPanelMenu, type MenuAnchor } from './task-panel-menu.tsx';
 
 export type TaskTab = 'today' | 'all' | 'cron';
 
@@ -34,35 +37,12 @@ const monthDay = (at: string) => { const d = new Date(at); return `${String(d.ge
 type Day = 'today' | 'yesterday' | 'earlier';
 const DAYS: readonly (readonly [Day, string])[] = [['today', '今天'], ['yesterday', '昨天'], ['earlier', '更早']];
 
-type Mark = 'wait' | 'paused' | 'run' | 'stuck' | 'ok' | 'bad' | 'off';
-/** 行首的状态记号：等你是暖色的钟，在办是进度圈（卡住了圈停下变暖色），收下了绿勾，失败红叉。 */
+/** 行首的状态图标。 */
 function RowMark({ mark, ratio = null }: { mark: Mark; ratio?: number | null }) {
-  return <span className="row-mark" data-mark={mark}>
-    {mark === 'wait' && <Icon name="clock" />}
-    {(mark === 'run' || mark === 'stuck') && <ProgressRing ratio={ratio} stuck={mark === 'stuck'} />}
-    {mark === 'paused' && <span className="paused-ring"><ProgressRing ratio={ratio ?? 0} /><Icon name="pause" /></span>}
-    {(mark === 'ok' || mark === 'off') && <Icon name="checksq" />}
-    {mark === 'bad' && <Icon name="cross" />}
-  </span>;
+  return <span className="row-mark" data-mark={mark}><StatusMark mark={mark} ratio={ratio} /></span>;
 }
 
-const RING_R = 6;
-const RING_C = 2 * Math.PI * RING_R;
-// 刚开工也露一截弧，不像空圈；不知道做到哪时转的也是这么一截。
-const RING_MIN = 0.16;
-/** 进度圈：弧随进度变长、颜色从灰渐到绿，满了就是绿圈。ratio 为 null 是不知道做到哪，转一小段弧。 */
-export function ProgressRing({ ratio, stuck = false }: { ratio: number | null; stuck?: boolean }) {
-  const shown = ratio === null ? RING_MIN : Math.min(Math.max(ratio, RING_MIN), 1);
-  const arc = (className: string) => <circle className={className} cx="8" cy="8" r={RING_R} strokeWidth="2" strokeLinecap="round"
-    strokeDasharray={RING_C} strokeDashoffset={RING_C * (1 - shown)} transform="rotate(-90 8 8)" />;
-  return <svg className="progress-ring" viewBox="0 0 16 16" fill="none" aria-hidden="true" data-spin={ratio === null && !stuck || undefined} data-stuck={stuck || undefined}
-    style={{ '--p': ratio ?? 0 } as CSSProperties}>
-    <circle className="progress-ring-track" cx="8" cy="8" r={RING_R} strokeWidth="2" />
-    {arc('progress-ring-arc')}{arc('progress-ring-arc progress-ring-ok')}
-  </svg>;
-}
-
-/** 一行两层：记号、标题（后面可带新进展的点）、底下一行淡字、右边时间。能标完成时行首是可点的空勾，和行并排，不套在行里。交给 bot 的活，记号换成它的头像；onClick 为 null 时只是一行字。没办成的（bad）在淡字前挂红叉。
+/** 一行两层：记号、标题（后面可带新进展的点）、底下一行淡字、右边时间。能标完成时行首是可点的空勾，停着的、没做成的行首点了接着做；这两种和行并排，不套在行里。交给 bot 的活，记号换成它的头像；onClick 为 null 时只是一行字。没办成的（bad）淡字变红，行首不是红叉的再挂一个。
  *  flow：行尾那颗暂停或继续，指上来盖住时间；停着的一直露着。 */
 function Row({ mark, ratio = null, bot, title, sub, time, dot, bad, attrs, onClick, onCheck, actions = [], flow = null, removable = false }: {
   mark: Mark; ratio?: number | null; bot?: string | undefined; title: string; sub?: string | null; time?: string | null; dot?: boolean; bad?: boolean;
@@ -72,43 +52,67 @@ function Row({ mark, ratio = null, bot, title, sub, time, dot, bad, attrs, onCli
   const body = <>
     <span className="ws-row-lines">
       <span className="task-row-line"><span className="ws-row-title">{title}</span>{dot && <span className="ws-row-new" aria-label="有新进展" />}</span>
-      {sub && <span className="ws-row-sub" data-tone={bad ? 'bad' : mark === 'stuck' ? 'warn' : undefined}>{bad && <Icon name="cross" />}{sub}</span>}
+      {sub && <span className="ws-row-sub" data-tone={bad ? 'bad' : mark === 'stuck' ? 'warn' : undefined}>{bad && mark !== 'bad' && <Icon name="cross" />}{sub}</span>}
     </span>
     {time && <span className="task-row-time">{time}</span>}
   </>;
   const Tag = onClick ? 'button' : 'div';
   const ref = rowRef({ props: { attrs } } as PanelRowElement);
-  const lead = onCheck ? null : bot ? <span className="row-mark" role="img" aria-label={bot}><Avatar name={bot} size="m" /></span> : <RowMark mark={mark} ratio={ratio} />;
+  const restart = !onCheck && !bot && (mark === 'paused' || mark === 'bad') ? restartOf(actions) : null;
+  const lead = onCheck || restart ? null : bot ? <span className="row-mark" role="img" aria-label={bot}><Avatar name={bot} size="m" /></span> : <RowMark mark={mark} ratio={ratio} />;
   const line = <Tag {...(onClick && { type: 'button' as const, onClick })} className="ws-row task-row" {...attrs}>{lead}{body}</Tag>;
-  const row = onCheck ? <div className="task-pair"><RowCheck accept={onCheck} done={mark === 'ok'} />{line}</div>
-    : flow ? <div className="task-pair task-flow" data-held={mark === 'paused' ? '' : undefined}>{line}<FlowButton key={flow.id} action={flow} /></div> : line;
+  const row = onCheck ? <div className="task-pair"><RowCheck accept={onCheck} done={mark === 'review'} />{line}</div>
+    : restart || flow ? <div className={flow ? 'task-pair task-flow' : 'task-pair'} data-held={flow && mark === 'paused' ? '' : undefined}>
+      {restart && <RowRestart mark={mark} action={restart} twin={restart.id === flow?.id} />}{line}{flow && <FlowButton key={flow.id} action={flow} />}
+    </div> : line;
   return ref ? <PanelRow item={ref} actions={actions} removable={removable}>{row}</PanelRow> : <li>{row}</li>;
 }
 
-function FlowButton({ action }: { action: PanelAction }) {
+/** 行里点一下就发出去的钮：没收到确认前是忙着的，没成的原因留在行下。 */
+function useSend(send: () => unknown) {
   const [busy, setBusy] = useState(false); const [error, setError] = useState('');
   const run = async () => {
     setBusy(true); setError('');
-    try { await action.run?.(); } catch (e) { setError(e instanceof Error ? e.message : '没有收到确认，请重试'); } finally { setBusy(false); }
+    try { await send(); } catch (e) { setError(e instanceof Error ? e.message : '没有收到确认，请重试'); } finally { setBusy(false); }
   };
+  return { run, state: { disabled: busy, 'aria-busy': busy || undefined }, failed: error && <p className="form-error row-check-error" role="alert">{error}</p> };
+}
+
+function FlowButton({ action }: { action: PanelAction }) {
+  const { run, state, failed } = useSend(() => action.run?.());
   return <>
-    <button type="button" className="flow-btn" data-flow={action.id} aria-label={action.label} title={action.label} disabled={busy} aria-busy={busy || undefined} onClick={() => void run()}><Icon name={action.icon} /></button>
-    {error && <p className="form-error row-check-error" role="alert">{error}</p>}
+    <button type="button" className="flow-btn" data-flow={action.id} aria-label={action.label} title={action.label} {...state} onClick={() => void run()}><Icon name={action.icon} /></button>
+    {failed}
   </>;
 }
 
-/** 行首的勾：做完待你看的是满绿圈，悬停变成方框，点了就标记完成；别的能勾掉的行一直是方框。没收到确认前不打勾，失败把原因留在行下。 */
+/** 行首的勾：交付了的是空心勾，指上去填实；别的能勾掉的是空框，指上去描出勾。点了就标记完成。没收到确认前不填实，失败把原因留在行下。 */
 function RowCheck({ accept, done }: { accept: () => unknown; done: boolean }) {
-  const [busy, setBusy] = useState(false); const [error, setError] = useState('');
-  const run = async () => {
-    setBusy(true); setError('');
-    try { await accept(); } catch (e) { setError(e instanceof Error ? e.message : '没有收到确认，请重试'); } finally { setBusy(false); }
+  const { run, state, failed } = useSend(accept);
+  return <>
+    <button type="button" className="row-mark row-check" aria-label="标记为已完成" title="标记为已完成" {...state} onClick={() => void run()}>
+      <StatusMark mark={done ? 'review' : 'todo'} />
+    </button>
+    {failed}
+  </>;
+}
+
+/** 停着的、没做成的行首：指上去换成点完会发生的事。接着做的点了就发；重新执行要挑工人，点了直接列名单。twin：行尾已有同一颗钮，读屏和 Tab 只走那颗。 */
+function RowRestart({ mark, action, twin }: { mark: Mark; action: PanelAction; twin: boolean }) {
+  const { run, state, failed } = useSend(() => action.run?.());
+  const [anchor, setAnchor] = useState<MenuAnchor | null>(null);
+  const press = (button: HTMLElement) => {
+    if (!action.more) { void run(); return; }
+    const box = button.getBoundingClientRect();
+    setAnchor({ x: box.left, y: box.bottom, trigger: button });
   };
   return <>
-    <button type="button" className="row-mark row-check" data-done={done || undefined} aria-label="标记为已完成" title="标记为已完成" disabled={busy} aria-busy={busy || undefined} onClick={() => void run()}>
-      {done && <ProgressRing ratio={1} />}<Icon name="square" />
+    <button type="button" className="row-mark row-check row-restart" data-mark={mark} aria-label={action.label} title={action.label} {...twin && { tabIndex: -1, 'aria-hidden': true }}
+      {...action.more && { 'aria-haspopup': 'menu' as const, 'aria-expanded': anchor !== null }} {...state} onClick={e => press(e.currentTarget)}>
+      <StatusMark mark={mark} next={action.more ? 'redo' : 'resume'} />
     </button>
-    {error && <p className="form-error row-check-error" role="alert">{error}</p>}
+    {failed}
+    {anchor && <TaskPanelMenu anchor={anchor} actions={[]} pick={action} close={() => setAnchor(null)} />}
   </>;
 }
 
@@ -131,15 +135,16 @@ const WAIT_UNDO_MS = 8000;
 type SettledWait = { id: string; verb: 'later' | 'drop'; at: number };
 
 /** 任务页：等你（回话卡在最上）、进行中（计划挂着当前活步，顶层不重复计数）；「今天」只列今天结束的、收了尾的默认折进「已完成」、最底下是推荐，「全部」按天分三组、能折。 */
-export function TasksPane({ tab, grouped, plans, down, eventsOf, fresh, incomplete, onTask, onPlan, onItem, onChannel, skills, onSkills, taskConvs, onConv, onConvDone, onAnswer, onWait, onDone, ops, onStopPlan, suggestions, onTake, onDrop, workerLabel = workerIdLabel, older = null }: {
-  tab: Exclude<TaskTab, 'cron'>; grouped: Grouped; plans: PlanView[]; down: ChannelView[]; eventsOf: (task: TaskView) => WorkerEvent[];
+export function TasksPane({ tab, grouped, waiting, plans, eventsOf, fresh, incomplete, onTask, onPlan, onItem, onChannel, onSkills, taskConvs, onConv, onConvDone, onAnswer, onWait, onDone, ops, onStopPlan, suggestions, onTake, onDrop, name = '元', workerLabel = workerIdLabel, older = null }: {
+  tab: Exclude<TaskTab, 'cron'>; grouped: Grouped; /** 等主人处理的那份清单，和角标、标题是同一份。 */ waiting: Waiting; plans: PlanView[]; eventsOf: (task: TaskView) => WorkerEvent[];
   fresh: (task: TaskView) => boolean; incomplete: boolean;
   /** 还有更早结束的任务没取来时给；滚到底就取下一页。 */
   older?: (() => void) | null;
+  /** 元现在叫什么。 */
+  name?: string;
   workerLabel?: WorkerLabel;
   onTask: (id: string) => void; onPlan: (id: string) => void; onItem: (id: string) => void; onChannel: (id: ChannelId) => void;
-  /** 元提了、还没定的技能有几个；有就在等你里占一行。 */
-  skills: number; onSkills: () => void;
+  onSkills: () => void;
   /** 主人添加的任务（带任务标记的旁聊）：在跑的在进行中，别的在等你；点开是那条对话，收下是归档。 */
   taskConvs: ConversationView[]; onConv: (id: string) => void; onConvDone: (id: string) => void;
   /** 等你回话的事：去回话回到当时那句话、框上挂着回它；先放着、不做了交给 core。 */
@@ -160,9 +165,7 @@ export function TasksPane({ tab, grouped, plans, down, eventsOf, fresh, incomple
   const normal = (ref: PanelRef) => { const m = metadata.get(panelKey(ref)); return !m?.pinned && !m?.dismissed_at; };
   const planById = new Map(plans.map(p => [p.id, p]));
   const convsRunning = taskConvs.filter(c => c.status === 'running');
-  const convsWaiting = taskConvs.filter(c => c.status !== 'running');
-  const waiting = down.length + (skills > 0 ? 1 : 0) + grouped.loose.length + grouped.pending.length + convsWaiting.length;
-  const waits = grouped.loose.flatMap(item => item.wait ? [item.wait] : []);
+  const waits = waiting.list.flatMap(e => e.kind === 'inbox' && e.item.wait ? [e.item.wait] : []);
   // 刚点了「先放着」「不做了」的：卡收走以后，原来那个位置留一行撤销。
   const [settled, setSettled] = useState<SettledWait[]>([]);
   const [waitError, setWaitError] = useState<{ id: string; text: string } | null>(null);
@@ -173,7 +176,6 @@ export function TasksPane({ tab, grouped, plans, down, eventsOf, fresh, incomple
     try { await onWait(wait.id, verb); setTimeout(gone, WAIT_UNDO_MS); }
     catch (e) { gone(); setWaitError({ id: wait.id, text: e instanceof Error ? e.message : '没有收到确认，请重试' }); }
   };
-  const loose = grouped.loose.filter(item => !item.wait);
   const title = (item: InboxItem) => taskText(item.context?.task_title ?? inboxSentence(item), item.context?.task_title ?? '任务', item.context?.worktree);
   const { runningPlans, standaloneRunning, ended } = projectTaskLists(grouped, plans, eventsOf);
   const running = runningPlans.length + convsRunning.length + standaloneRunning.length;
@@ -204,7 +206,7 @@ export function TasksPane({ tab, grouped, plans, down, eventsOf, fresh, incomple
     if (collapsed && steps.length > 0) {
       if (steps.length === 1) {
         const s = steps[0] as (typeof steps)[number];
-        return `${head} · ${s.status === 'judging' ? '核实中' : '正在'}：${s.title}`;
+        return `${head} · ${s.status === 'judging' ? judgingWord(name) : '正在'}：${s.title}`;
       }
       return `${head} · ${steps.length} 步并行中`;
     }
@@ -219,9 +221,9 @@ export function TasksPane({ tab, grouped, plans, down, eventsOf, fresh, incomple
     return <PanelRow key={plan.id} item={{ kind: 'plan',id: plan.id }} className="plan-group" actions={planRowActions(plan)}>
       <div className="plan-head">
         <button type="button" className="ws-row task-row" data-row-plan={plan.id} onClick={() => onPlan(plan.id)}>
-          <span className="row-mark" data-mark="plan"><ProgressRing ratio={count.total > 0 ? count.done / count.total : 0} /></span>
+          <RowMark mark="run" ratio={count.total > 0 ? count.done / count.total : 0} />
           <span className="ws-row-lines">
-            <span className="task-row-line"><span className="ws-row-title">{plan.title}</span></span>
+            <span className="task-row-line"><span className="ws-row-title">{plan.title}</span>{collapsed && steps.some(s => s.task && fresh(s.task)) && <span className="ws-row-new" aria-label="有新进展" />}</span>
             <span className="ws-row-sub">{planSub(plan, steps, collapsed)}</span>
           </span>
         </button>
@@ -239,7 +241,7 @@ export function TasksPane({ tab, grouped, plans, down, eventsOf, fresh, incomple
           const work = task && step.status === 'running' ? workLine(task, eventsOf(task), now) : null;
           const stuck = work?.stuck ?? false;
           const worker = step.bot ?? (step.worker && workerLabel(step.worker));
-          const sub = [worker, step.status === 'judging' ? '核实中' : work?.text].filter(Boolean).join(' · ') || null;
+          const sub = [worker, step.status === 'judging' ? judgingWord(name) : work?.text].filter(Boolean).join(' · ') || null;
           const time = task && step.status === 'running' ? minutes(task, now) : null;
           const attrs: Record<`data-${string}`, string> = task
             ? { 'data-row-task': task.id, 'data-plan-step': step.key }
@@ -265,7 +267,7 @@ export function TasksPane({ tab, grouped, plans, down, eventsOf, fresh, incomple
       const count = planCount(entry.plan);
       if (entry.terminal !== null) {
         const terminal = entry.terminal;
-        return <Row key={entry.plan.id} mark="ok" title={entry.plan.title} sub={`已交付 · ${count.done}/${count.total} 步`} time={time} dot={fresh(terminal)}
+        return <Row key={entry.plan.id} mark="review" title={entry.plan.title} sub={`已交付 · ${count.done}/${count.total} 步`} time={time} dot={fresh(terminal)}
           attrs={{ 'data-row-plan': entry.plan.id }} onClick={() => onPlan(entry.plan.id)} onCheck={() => onDone(terminal.id)} removable />;
       }
       if (entry.plan.status === 'done') {
@@ -273,21 +275,21 @@ export function TasksPane({ tab, grouped, plans, down, eventsOf, fresh, incomple
           attrs={{ 'data-row-plan': entry.plan.id }} onClick={() => onPlan(entry.plan.id)} removable />;
       }
       const cancelled = entry.plan.stop_reason === 'cancelled';
-      return <Row key={entry.plan.id} mark={cancelled ? 'off' : 'bad'} bad={!cancelled} title={entry.plan.title}
+      return <Row key={entry.plan.id} mark={cancelled ? 'paused' : 'bad'} bad={!cancelled} title={entry.plan.title}
         sub={`${cancelled ? '已取消' : '已停下'} · ${count.done}/${count.total} 步`} time={time}
         attrs={{ 'data-row-plan': entry.plan.id }} onClick={() => onPlan(entry.plan.id)} actions={planRowActions(entry.plan)} removable />;
     }
     const { task } = entry;
-    const status = statusOf(task, []);
-    return taskRow(task, status.tone === 'done' ? 'ok' : status.tone === 'bad' ? 'bad' : 'off', status.text, time);
+    return taskRow(task, markOf(task, []), statusOf(task, []).text, time);
   };
 
   // 结束的按本地日子分三组，新的在上。
   const timezone=panel?.snapshot?.timezone ?? Intl.DateTimeFormat().resolvedOptions().timeZone;
-  const today=panelDayKey(now,timezone);const yesterdayDate=new Date(`${today}T00:00:00Z`);yesterdayDate.setUTCDate(yesterdayDate.getUTCDate()-1);
+  const today=dayKey(now,timezone);const yesterdayDate=new Date(`${today}T00:00:00Z`);yesterdayDate.setUTCDate(yesterdayDate.getUTCDate()-1);
   const yesterday=yesterdayDate.toISOString().slice(0,10);
-  const dayOf=(at:string|null):Day => at===null ? 'earlier' : panelDayKey(at,timezone)>=today ? 'today' : panelDayKey(at,timezone)>=yesterday ? 'yesterday' : 'earlier';
-  const byDay = (day: Day) => ended.filter(e => dayOf(e.at) === day);
+  const dateOf = new Map(ended.map(e => [e, e.at === null ? null : dayKey(e.at, timezone)]));
+  const dayOf = (entry: EndedEntry): Day => { const date = dateOf.get(entry) ?? null; return date === null ? 'earlier' : date >= today ? 'today' : date >= yesterday ? 'yesterday' : 'earlier'; };
+  const byDay = (day: Day) => ended.filter(e => dayOf(e) === day);
   const days = (tab === 'today' ? DAYS.slice(0, 1) : DAYS).map(([day, label]) => [day, label, byDay(day)] as const).filter(([, , list]) => list.length > 0);
 
   const card = (wait: WaitView) => <div key={wait.id} className="task-card" data-wait={wait.id}>
@@ -304,33 +306,40 @@ export function TasksPane({ tab, grouped, plans, down, eventsOf, fresh, incomple
   const undoable = settled.filter(e => !waits.some(w => w.id === e.id));
   const waitCards = waits.map(card);
   for (const e of undoable) waitCards.splice(e.at, 0, <PendingDrop key={`undo-${e.id}`} op={e.id} undo={id => onWait(id, 'restore')} label={e.verb === 'drop' ? '已取消' : '已移至稍后'} />);
-  const waitingRows: ReactNode[] = [
-    ...convsWaiting.map(c => <Row key={c.id} mark="wait" title={c.title} sub={c.last?.text} bad={c.status === 'failed'} attrs={{ 'data-row-conv': c.id }} onClick={() => onConv(c.id)} onCheck={() => onConvDone(c.id)} removable />),
-    ...down.map(c => <Row key={c.id} mark="wait" title={c.label} sub="连接已断开" attrs={{ 'data-row-channel': c.id }} onClick={() => onChannel(c.id)} />),
-    ...(skills > 0 ? [<Row key="skills" mark="wait" title="技能提议" sub={`${skills} 个`} attrs={{ 'data-row-skills': '' }} onClick={onSkills} />] : []),
-    ...loose.map(item => <Row key={item.id} mark="wait" title={title(item)} sub={waitWord(item) ?? (item.kind === 'alert' ? '提醒' : null)} attrs={{ 'data-inbox-kind': item.kind, 'data-row-inbox': item.id }} onClick={() => onItem(item.id)} />),
-    ...grouped.pending.map(task => {
-      const first = grouped.itemsOf(task.id)[0]; const plan = task.plan && planById.get(task.plan.id);
-      const base = waitWord(first) ?? statusOf(task,grouped.itemsOf(task.id)).text;
-      const sub = plan && !task.bot ? `${plan.title} · ${base}` : base;
-      return taskRow(task,'wait',sub,null,task.bot && first?.id);
-    }),
-  ];
+  const waitingRow = (entry: WaitingEntry): ReactNode => {
+    switch (entry.kind) {
+      case 'conversation': { const c = entry.conv; return <Row key={c.id} mark="wait" title={c.title} sub={c.last?.text} bad={c.status === 'failed'} attrs={{ 'data-row-conv': c.id }} onClick={() => onConv(c.id)} onCheck={() => onConvDone(c.id)} removable />; }
+      case 'channel': { const c = entry.channel; return <Row key={c.id} mark="wait" title={c.label} sub={channelWord(c.state).status} attrs={{ 'data-row-channel': c.id }} onClick={() => onChannel(c.id)} />; }
+      case 'skills': return <Row key="skills" mark="wait" title="技能提议" sub={`${entry.count} 个`} attrs={{ 'data-row-skills': '' }} onClick={onSkills} />;
+      // 等回话的画成上面的卡，不再占一行。
+      case 'inbox': { const { item } = entry; return item.wait ? null : <Row key={item.id} mark="wait" title={title(item)} sub={waitWord(item) ?? (item.kind === 'alert' ? '提醒' : null)} attrs={{ 'data-inbox-kind': item.kind, 'data-row-inbox': item.id }} onClick={() => onItem(item.id)} />; }
+      case 'task': {
+        const { task, items } = entry; const plan = task.plan && planById.get(task.plan.id);
+        const base = waitWord(items[0]) ?? statusOf(task, items).text;
+        const sub = plan && !task.bot ? `${plan.title} · ${base}` : base;
+        return taskRow(task, 'wait', sub, null, task.bot && items[0]?.id);
+      }
+    }
+  };
+  // 置顶的留在最上面那组，行首照样是等你的图标；它也算在角标的件数里。
+  const isPinned = (entry: WaitingEntry) => { const ref = refOf(entry); return ref !== null && !!metadata.get(panelKey(ref))?.pinned; };
+  const waitingHere = waiting.list.filter(e => !isPinned(e));
   const runningRows: ReactNode[] = [
     ...runningPlans.map(({ plan,steps }) => planRunningRow(plan,steps)),
     ...convsRunning.map(c => <Row key={c.id} mark="run" title={c.title} sub={c.doing} attrs={{ 'data-row-conv': c.id }} onClick={() => onConv(c.id)} />),
-    ...standaloneRunning.map(task => { const paused = task.waiting_on === 'paused'; return taskRow(task, paused ? 'paused' : workLine(task,[],now).stuck ? 'stuck' : 'run', runningSub(task), paused ? null : minutes(task,now)); }),
+    ...standaloneRunning.map(task => { const paused = task.waiting_on === 'paused'; return taskRow(task, markOf(task,[],workLine(task,[],now).stuck), runningSub(task), paused ? null : minutes(task,now)); }),
   ];
-  const allRows = [...waitingRows,...runningRows,...ended.map(e => endedRow(e,dayOf(e.at)))];
-  const pinnedRows = allRows.filter(row => { const ref = rowRef(row as PanelRowElement); return ref && metadata.get(panelKey(ref))?.pinned && !metadata.get(panelKey(ref))?.dismissed_at; });
+  const restRows = [...runningRows,...ended.map(e => endedRow(e,dayOf(e)))];
+  const allRows = [...waiting.hidden.map(waitingRow),...restRows];
+  const pinnedRows = [...waiting.list.filter(isPinned).map(waitingRow),...restRows.filter(row => { const ref = rowRef(row as PanelRowElement); return ref && metadata.get(panelKey(ref))?.pinned && !metadata.get(panelKey(ref))?.dismissed_at; })];
   const countNormal = (rows: ReactNode[]) => rows.filter(row => { const ref = rowRef(row as PanelRowElement); return !ref || normal(ref); }).length;
-  const waitingCount = countWaiting({ grouped,taskConvs,down,skills },panel?.snapshot?.items ?? []); const runningCount = countNormal(runningRows);
-  const listRows = (scope: string,rows: ReactNode[],pinned = false) => <PanelList key={scope} rows={rows} pinned={pinned} />;
+  const waitingCount = waitingHere.length; const runningCount = countNormal(runningRows);
+  const listRows = (scope: string,rows: ReactNode[]) => <PanelList key={scope} rows={rows} />;
   const foldGroup = (key: string,label: string,count: number | string,body: ReactNode,defaultOpen = true) => <section className="ws-group" aria-label={label} data-group={key}>
     <h3 className="ws-group-title"><button type="button" className="task-fold" aria-expanded={folds[`groups.${key}`] ?? defaultOpen} onClick={() => toggle(`groups.${key}`,defaultOpen)}>{label}<span className="ws-count">{count}</span><Icon name="chevron" /></button></h3>
     {(folds[`groups.${key}`] ?? defaultOpen) && body}
   </section>;
-  const dateScope = (entry: EndedEntry) => entry.at ? panelDayKey(entry.at,timezone) : 'unknown';
+  const dateScope = (entry: EndedEntry) => dateOf.get(entry) ?? 'unknown';
 
   // 只有列表底下就是更早的那些时才取：收着的「更早」不该自己把全部历史拉下来。
   // 最底下那组的「已完成」收着也一样，取来的全进了收起的那一叠，记号一直露着。
@@ -341,8 +350,8 @@ export function TasksPane({ tab, grouped, plans, down, eventsOf, fresh, incomple
 
   return <div className="ws-groups task-groups">
     {incomplete && <p className="card-note" role="status">事件不全，正在重新拉取</p>}
-    {pinnedRows.length > 0 && foldGroup('pinned','置顶',pinnedRows.length,listRows('pinned',allRows,true))}
-    {(waitingCount > 0 || undoable.length > 0) && foldGroup('waiting','待处理',waitingCount || '',<>{waitCards}{listRows('waiting',waitingRows)}</>)}
+    {pinnedRows.length > 0 && foldGroup('pinned','置顶',pinnedRows.length,<ul className="ws-rows">{pinnedRows}</ul>)}
+    {(waitingCount > 0 || undoable.length > 0) && foldGroup('waiting','待处理',waitingCount || '',<>{waitCards}<ul className="ws-rows">{waitingHere.map(waitingRow)}</ul></>)}
     {runningCount > 0 && foldGroup('running','进行中',runningCount,listRows('running',runningRows))}
     {tab === 'today' && <TodoGroup />}
     {days.map(([day,label,entries]) => {
@@ -366,7 +375,7 @@ export function TasksPane({ tab, grouped, plans, down, eventsOf, fresh, incomple
         return <li key={panelKey(ref)}><RestorePanelItem item={ref} title={title ?? ref.id} /></li>;
       })}</ul>,false)}
     {suggest.length > 0 && foldGroup('suggest','推荐',suggest.length,<ul className="ws-rows">{suggest.map(s => <SuggestRow key={s.id} suggestion={s} onTake={() => onTake(s)} onDrop={() => onDrop(s.id)} />)}</ul>)}
-    {waiting === 0 && undoable.length === 0 && running === 0 && days.length === 0 && suggest.length === 0 && (tab !== 'today' || todos.length === 0) && <p className="ws-empty" role="status">暂无任务</p>}
+    {waiting.list.length === 0 && undoable.length === 0 && running === 0 && days.length === 0 && suggest.length === 0 && (tab !== 'today' || todos.length === 0) && <p className="ws-empty" role="status">暂无任务</p>}
     {older && atBottom && <OlderMark key={ended.length} onSeen={older} />}
   </div>;
 }

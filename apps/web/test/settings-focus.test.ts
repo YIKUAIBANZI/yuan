@@ -16,10 +16,15 @@ import { Sheet } from '../src/sheet.tsx';
 import { SECTIONS, SettingsSheet, type SettingsAt, type SettingsContext } from '../src/settings/sheet.tsx';
 
 type DialogProps = React.ComponentProps<'dialog'>;
+/** 假页面：<html> 上的记号，和现在开着的那张卡。 */
+const root: { dataset: Record<string, string> } = { dataset: {} };
+let shownDialog: { open: boolean } | null = null;
 
 beforeEach(() => {
   vi.useFakeTimers();
   vi.stubGlobal('window', { setTimeout, clearTimeout });
+  vi.stubGlobal('document', { documentElement: root, querySelector: () => shownDialog?.open ? shownDialog : null });
+  root.dataset = {}; shownDialog = null;
   hookState.effects = [];
 });
 afterEach(() => { vi.useRealTimers(); vi.unstubAllGlobals(); });
@@ -41,6 +46,7 @@ function mount(settings: boolean, at: SettingsAt = null) {
     setAttribute: vi.fn(), removeAttribute: vi.fn(),
     addEventListener: vi.fn(), removeEventListener: vi.fn(),
   };
+  shownDialog = dialog;
   const onClose = vi.fn(() => { open = false; draw(); });
   function draw() {
     const props = settings
@@ -63,11 +69,11 @@ function mount(settings: boolean, at: SettingsAt = null) {
   };
 }
 
-it.each([null, { section: 'models' }])('设置打开时焦点落在无焦点框的容器，不落到「用量」：%j', at => {
+it.each([null, { section: 'models' }])('设置打开时焦点落在无焦点框的容器，不落到第一个分区按钮：%j', at => {
   const view = mount(true, at);
   expect(view.dialog.showModal).not.toHaveBeenCalled();
   view.open();
-  expect(view.first.name).toBe('用量');
+  expect(view.first.name).toBe('通用');
   expect(view.active).toBe(view.dialog);
   expect(view.props.tabIndex).toBe(-1);
   expect(view.dialog.focus).toHaveBeenCalledWith({ preventScroll: true });
@@ -103,6 +109,17 @@ it('设置容器聚焦时仍通过原生 Esc cancel 关闭，并保留关闭动�
   expect(view.active).toBe(view.opener);
 });
 
+it('卡开着时 <html> 上有记号，淡出那一段还在，真关了才拿掉', () => {
+  const view = mount(false);
+  expect(root.dataset).toEqual({});
+  view.open();
+  expect(root.dataset).toEqual({ sheet: '' });
+  view.onClose();
+  expect(root.dataset).toEqual({ sheet: '' });
+  vi.advanceTimersByTime(260);
+  expect(root.dataset).toEqual({});
+});
+
 it('其他 Sheet 默认保留原生内容聚焦，让表单继续自行聚焦输入框', () => {
   const view = mount(false);
   view.open();
@@ -114,11 +131,15 @@ it('其他 Sheet 默认保留原生内容聚焦，让表单继续自行聚焦输
 it('设置导航仍在 Tab 顺序中，沿用全局 focus-visible 焦点框', () => {
   const body = SettingsSheet({ open: true, at: { section: 'models' }, onClose: vi.fn(), ctx: {} as SettingsContext }).props.children as ReactElement;
   const renderBody = body.type as (props: unknown) => ReactNode;
-  hookState.current = { slot: { hooks: [], cleanups: new Map() }, i: 0 };
-  let tree: ReactNode;
-  try { tree = renderBody(body.props); } finally { hookState.current = null; }
+  const render = (run: (props: unknown) => ReactNode, props: unknown) => {
+    hookState.current = { slot: { hooks: [], cleanups: new Map() }, i: 0 };
+    try { return run(props); } finally { hookState.current = null; }
+  };
+  // 左栏是单独一个组件，得再渲一层才看得到按钮。
+  const menu = nodes(render(renderBody, body.props)).find(el => typeof el.type === 'function' && el.type.name === 'SettingsMenu') as ReactElement;
+  const tree = render(menu.type as (props: unknown) => ReactNode, menu.props);
   const tabs = nodes(tree).filter(el => el.props.className === 'settings-tab');
-  expect(text(tabs[0])).toBe('用量');
+  expect(text(tabs[0])).toBe('通用');
   expect(text(tabs.find(tab => tab.props['aria-current'] === 'page'))).toBe('模型');
   for (const tab of tabs) {
     expect(tab.type).toBe('button');

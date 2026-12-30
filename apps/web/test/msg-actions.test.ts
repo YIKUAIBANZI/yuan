@@ -11,6 +11,7 @@ const { QuotedText } = await import('../src/quoted-text.tsx');
 const { TasksPane } = await import('../src/tasks-pane.tsx');
 const { groupTasks } = await import('../src/ui-state.ts');
 const { fakeOps } = await import('./fake-ops.ts');
+const { waitingFor } = await import('./pane-waiting.ts');
 
 type Props = Record<string, unknown> & { children?: ReactNode };
 const nodes = (n: ReactNode, out: ReactElement<Props>[] = []): ReactElement<Props>[] => {
@@ -62,7 +63,7 @@ const wait = (): InboxItem => ({ id: 'w1', kind: 'wait', ref_id: null, body: {},
 
 function render(taskConvs: ConversationView[], inbox: InboxItem[] = []) {
   const spies = { onTask: vi.fn(), onPlan: vi.fn(), onItem: vi.fn(), onChannel: vi.fn(), onAnswer: vi.fn(), onConv: vi.fn(), onConvDone: vi.fn(), onWait: vi.fn(), onSkills: vi.fn(), onDone: vi.fn() };
-  const tree = TasksPane({ tab: 'today', grouped: groupTasks([], inbox), plans: [], down: [], eventsOf: () => [], fresh: () => false, incomplete: false, skills: 0, taskConvs, suggestions: [], onTake: vi.fn(), onDrop: vi.fn(), ops: fakeOps(), onStopPlan: vi.fn(), ...spies }) as ReactElement<Props>;
+  const tree = TasksPane({ tab: 'today', grouped: groupTasks([], inbox), waiting: waitingFor(groupTasks([], inbox), taskConvs), plans: [], eventsOf: () => [], fresh: () => false, incomplete: false, taskConvs, suggestions: [], onTake: vi.fn(), onDrop: vi.fn(), ops: fakeOps(), onStopPlan: vi.fn(), ...spies }) as ReactElement<Props>;
   const all = nodes(tree);
   // Row 是函数组件没展开：它的参数在元素属性里，按 data-row-conv 找。
   const rowOf = (id: string) => all.find(e => (e.props.attrs as Record<string, string> | undefined)?.['data-row-conv'] === id);

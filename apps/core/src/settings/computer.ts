@@ -34,13 +34,13 @@ export function mountComputer(app: Hono, deps: Pick<SettingsDeps, 'dataDir' | 'm
   const helper = helperOf(deps.dataDir);
   const view = async (): Promise<ComputerResponse> => {
     const s = server();
-    const state = s?.state === 'on' ? 'on' : s?.state === 'off' ? 'off' : 'failed';
+    const state = s?.state === 'on' ? 'on' : s?.state === 'failed' ? 'failed' : 'off';
     // 开着才有编好的助手可问；关着的不为查权限去编它。
     const granted = state === 'on' ? JSON.parse(await runHelper(helper, ['status'])) as Record<ComputerPermission['id'], boolean> : undefined;
     return {
       state, ...(s?.why && { why: s.why }),
       ...(granted && { permissions: PERMISSIONS.map((p) => (granted[p.id] ? { ...p, granted: true, state: '已授予' } : { ...p, granted: false, state: '未授予', action: '前往授权' })) }),
-      apps: appsOf(deps.ledger), titles: { permissions: '系统权限', apps: '操作前需要确认的应用' },
+      line: '查看屏幕，操作这台 Mac 上的应用', apps: appsOf(deps.ledger), titles: { apps: '操作前需要确认的应用' },
     };
   };
   // 看板一次铺开整张列表，同一个图标几处同时要也只画一次；画过的留在盘上。

@@ -44,62 +44,112 @@ export type RuleRow = { id: string; text: string };
 /** floor 是地板三条，只读；rules 是主人写的。 */
 export type RulesResponse = { floor: RuleRow[]; rules: RuleRow[]; /** 新规则输入框里的那句示例。 */ hint: string };
 
-// —— 外部工具 ——
-export type McpToolMode = 'direct' | 'ask';
-export type McpToolChip = {
+// —— 连接器 ——
+/** direct 直接用；ask 每次先问；off 不给元用。 */
+export type McpToolMode = 'direct' | 'ask' | 'off';
+export type McpToolView = {
   name: string;
+  /** 给人看的名字：服务自己写的标题，没有就是工具名。 */
+  title: string;
   description: string;
   mode: McpToolMode;
-  /** 往外发或花钱的工具：只能「先问我」，拖不走。 */
+  /** 只看不改；界面把它和会改动的分成两组。 */
+  readOnly?: true;
+  /** 往外发或花钱的：没有「允许」这一档。 */
   locked?: true;
 };
 export type McpServerView = {
+  /** mcp.yaml 里的服务名，接口拿它当键。 */
   name: string;
-  /** 目录里的那一家：显示用的名字和图标（24×24 单色标的 path d）。贴进来的没有。 */
-  label?: string;
-  icon?: string;
+  /** 给人看的名字。 */
+  label: string;
+  /** 图标地址；没有就画名字头一个字。 */
+  logo?: string;
+  /** 目录里那一家的说明；自己加的没有。 */
+  blurb?: string;
   /** 怎么连的：命令名，或链接的主机。不带参数、环境变量和请求头。 */
   via: string;
-  /** auth：网页授权没了或续不上，要主人重新连接。 */
-  /** connecting：刚启动，还在后台连。 */
+  /** 登录的是哪个账号（邮箱）；对方没告诉我们的没有。同一家连了几个账号时，每个账号各是一台。 */
+  account?: string;
+  /** 还能再登录一个账号：catalog 里这个 id 的那一项，对它 connect 就是登录下一个账号，DELETE 是不登了。 */
+  another?: string;
+  /** auth：要主人登录（头一次，或登录失效了）。connecting：正在连：刚启动，或主人点了连接、重试、打开开关；开始和结束都广播。 */
   state: 'on' | 'off' | 'failed' | 'auth' | 'connecting';
-  /** failed 时的那句原因。 */
+  /** 登录页开着，在等主人。 */
+  pending?: true;
+  /** 上一次没连成的原因，报错只认这一处；再动手、连上、取消、断开就清掉。 */
   why?: string;
-  tools: McpToolChip[];
+  /** 连着，但主人登录时少勾了几项：这么多个工具用不了。再 connect 一次就是重新授权。 */
+  denied?: number;
+  tools: McpToolView[];
 };
-/** 目录里一家要主人填的一格；secret 的是令牌、key 这类。 */
-export type McpCatalogField = { id: string; label: string; secret?: true };
-/** 目录里的一家。available 还没连；pending 授权页开着在等主人；connected 已经在「已连接」里；auth 要重新连接。 */
+/** 要主人填的一格；secret 的是令牌、key 这类。 */
+export type McpField = { id: string; label: string; secret?: true };
+/** 先填几格才能连的那几家。 */
+export type McpForm = {
+  fields: McpField[];
+  /** 去哪拿这几格的内容。 */
+  link?: { label: string; url: string };
+  /** 不用填，去 link 那一页下载一个文件就行。hint：在那一页照着点哪几下；label：那个文件叫什么。
+   *  POST /api/settings/mcp/:id/file 开始等，文件一到「下载」文件夹，core 读出要的几格，接着打开登录页。 */
+  file?: { hint: string; label: string };
+  /** 填完还要去网页登录；这个地址要先登记到主人建的那个客户端上。 */
+  callback?: string;
+  /** 手上已经有客户端（主人刚给过，或同组别家存着）：不带 values 再 connect 就直接去登录；带了新的 values 或新文件就换掉旧的，旧登录页作废。 */
+  ready?: true;
+};
+/** 目录里的一家。available 还没连；file 在等主人把文件下载下来；pending 登录页开着在等主人；connecting 主人点了、正在连；
+ *  auth 要重新登录；connected 已经连着。同时有几样时取排在前面的：file、pending、connecting、auth。登录页十分钟过期，到点广播，回到 available 或 auth。 */
 export type McpCatalogItem = {
   id: string;
   name: string;
   blurb: string;
+  /** 分类；界面按它分组，先后就是第一次出现的先后。 */
   category: string;
-  /** 24×24 单色标的 path d；没有就画名字头一个字。 */
-  icon?: string;
-  /** 有就是填了再连（POST /api/settings/mcp/:id/join），空数组是点了就连；没有是网页授权。 */
-  fields?: McpCatalogField[];
-  /** 钥匙去哪拿的网页。 */
-  keyUrl?: string;
-  /** 有就是填完还要去网页授权；这个地址要登记到主人建的那个客户端上。 */
-  callback?: string;
-  state: 'available' | 'pending' | 'connected' | 'auth';
-  /** 上一次没连上的那句原因；再点连接就清掉。 */
+  logo?: string;
+  /** 连到哪台主机。贴进来的链接和它对上了，就当是这一家。 */
+  host?: string;
+  /** 名字和说明以外还能搜到它的词。 */
+  keywords?: string;
+  /** 常用的，单独排在最前面。 */
+  popular?: true;
+  /** 没有就是点了就连（多半会打开登录页）。有的一直给，直到连上。 */
+  form?: McpForm;
+  /** 有 form 也能先点一下试：这台电脑的命令行里登录过这一家。 */
+  quick?: true;
+  state: 'available' | 'file' | 'pending' | 'connecting' | 'connected' | 'auth';
+  /** 上一次没连成的原因（文件选错、gh 用不了、登录回来失败都算，登录页过期不算），报错只认这一处；再动手、连上、取消、断开就清掉。 */
   why?: string;
+  /** 不是单独一家，是给这一行（id）再登录一个账号的位置：目录和搜索里不列，只给已经连着的那几家的页用。 */
+  accountOf?: string;
 };
 export type McpResponse = {
   servers: McpServerView[];
-  /** 目录，按分类第一次出现的顺序分组。 */
   catalog: McpCatalogItem[];
   modes: { id: McpToolMode; label: string }[];
-  /** 加服务那个输入框里的提示。 */
+  /** 自己加的那个输入框里的提示。 */
   hint: string;
 };
-/** POST /api/settings/mcp/:id/authorize：目录里的一家，或一台要重新连接的。有 url 就打开它等主人授权；没有就是已经连上了。 */
-export type McpAuthorizeResponse = McpResponse & { url?: string };
+/** POST /api/settings/mcp/:id/connect：目录里的一家，或一台已经加上的（暂停了、连不上、要重新登录）。登录页还开着时回的是同一页。
+ *  values：form 里填的。app：从元.app 里点的，登录完把它叫回前台。DELETE 同一个地址是不等了：登录页作废，填过的也忘掉，回 McpResponse。 */
+export type McpConnectRequest = { values?: Record<string, string>; app?: true };
+/** POST /api/settings/mcp/:id/file，回 McpResponse。不带 text 是开始等那个文件；text 是主人自己选的那个文件的内容。读得出来，登录页就由 core 打开。 */
+export type McpFileRequest = { text?: string; app?: true };
+/** 有 url 就打开它等主人登录；没有就是已经连上了。 */
+export type McpConnectResponse = McpResponse & { url?: string };
+/** POST /api/settings/mcp：自己加。text 是链接、命令、JSON 配置，或文档里给 Claude Code、Codex 的那句 mcp add。
+ *  token：这台不支持网页登录、又要访问令牌时再补。 */
+export type McpAddRequest = { text: string; name?: string; token?: string; app?: true };
+/** added：加上的服务名；failed：一次贴了几台、其中没加上的。 */
+export type McpAddResponse = McpConnectResponse & { added: string[]; failed: { name: string; why: string }[] };
+/** 一台都没加上。token：缺的是访问令牌，界面露出那一格再交一次。 */
+export type McpAddError = { error: string; token?: true };
+/** GET /api/settings/mcp/search?q=：目录以外的，从 MCP 官方登记处搜。url 原样交给 McpAddRequest.text。 */
+export type McpFound = { name: string; blurb: string; host: string; url: string };
+export type McpSearchResponse = { results: McpFound[] };
 
 // —— 搜索 ——
-/** GET /api/settings/search：样子和连接器目录里的一家一样，排在「可用」最上面。PUT /:id { key } 验过才存，DELETE /:id 移除，都回整份。 */
+/** GET /api/settings/search：样子和连接器目录里的一家一样，一起排。PUT /:id { key } 验过才存，DELETE /:id 移除，都回整份。 */
 export type SearchResponse = { providers: SearchProvider[] };
 /** fixed：key 写在配置文件指的环境变量里，看板上不给改。 */
 export type SearchProvider = McpCatalogItem & { fixed?: true };
@@ -121,8 +171,8 @@ export type BrowserResponse = {
   /** 加网站那个输入框里的提示。 */
   hint: string;
   /** 登录窗口：有窗口的 Chrome，和元的浏览器同一个资料夹，主人在里面登录；开着时元用不了浏览器。core 没带时没有。
-   *  title 是分组标题，state 是「开着 / 关着」，action 是按钮上的字。 */
-  window?: { title: string; label: string; open: boolean; state: string; action: string };
+   *  title 是那一行的名字，state 是开着时名字下面那句，action 是按钮上的字。 */
+  window?: { title: string; open: boolean; state?: string; action: string };
   /** 主人自己的 Chrome：元认他开着的标签页，自己开的收进一个标签组。core 没带时没有。
    *  link 是扩展那一行，开着才有；没连上时带去安装的按钮和照着做的那一句。 */
   chrome?: { title: string; label: string; on: boolean; why?: string; link?: { label: string; ok: boolean; state: string; action?: string; hint?: string } };
@@ -144,9 +194,11 @@ export type ComputerResponse = {
   /** failed 时的那句原因（编不了助手、连不上）。 */
   why?: string;
   permissions?: ComputerPermission[];
+  /** 开关下面那句。 */
+  line: string;
   /** 先问我的应用：进这个应用时问一次，别的直接用。 */
   apps: ComputerApp[];
-  titles: { permissions: string; apps: string };
+  titles: { apps: string };
 };
 /** PUT /api/settings/computer：开关、或整份先问我的应用。 */
 export type ComputerRequest = { on: boolean } | { apps: ComputerApp[] };
@@ -255,6 +307,28 @@ export type UsageResponse = {
 };
 /** PUT /api/settings/usage/limits：给哪个改哪个，null 是不设上限。ticket、day 是词元，month 是美元。 */
 export type UsageLimitsRequest = { ticket?: number | null; day?: number | null; month?: number | null };
+
+// —— 左栏底下的额度小窗 ——
+export type QuotaWindow = {
+  /** 还剩百分之几，0–100。 */
+  left_pct: number;
+  resets_at: string | null;
+  read_at: string;
+};
+/** 小窗里的一行。订阅的有 short（5 小时）、week（每周），至少一样；按量付费的只有 balance。 */
+export type QuotaRow = {
+  id: string;
+  label: string;
+  /** 一家有几组额度时是哪一组（Antigravity 的 Gemini）。 */
+  group?: string;
+  icon?: string;
+  short?: QuotaWindow;
+  week?: QuotaWindow;
+  /** 账户余额；null 是还没读到。empty：余额不够调用了。 */
+  balance?: { text: string; empty: boolean } | null;
+};
+/** GET /api/settings/quota 是记着的；POST /api/settings/quota/refresh 向各家现读一次再回。topups：列出来的几家去哪加额度。 */
+export type QuotaResponse = { rows: QuotaRow[]; topups: { label: string; url: string }[] };
 
 // —— 设备和登录 ——
 export type DeviceView = { id: string; label: string; current: boolean; online: boolean; last_seen: string | null; created_at: string };

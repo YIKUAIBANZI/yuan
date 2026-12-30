@@ -1,4 +1,4 @@
-// 设置 → 权限 → 执行权限（统一 PDP 策略管理点 PAP）：三套预设（极速/均衡/严格）+ 按动作类别三态开关（放行/询问/禁止）+ /tmp 删除豁免。
+// 设置 → 权限 → 执行权限（统一 PDP 策略管理点 PAP）：三套预设（极速/均衡/严格）+ 按动作类别三态开关（允许/每次询问/禁止）+ /tmp 删除豁免。
 import type { Context, Hono } from 'hono';
 import { z } from 'zod';
 import {
@@ -25,8 +25,8 @@ const PRESETS: PolicyPresetItem[] = [
 ];
 
 const EFFECTS: { id: PolicyEffect; label: string }[] = [
-  { id: 'allow', label: '放行' },
-  { id: 'ask', label: '询问' },
+  { id: 'allow', label: '允许' },
+  { id: 'ask', label: '每次询问' },
   { id: 'deny', label: '禁止' },
 ];
 

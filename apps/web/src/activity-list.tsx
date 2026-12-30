@@ -1,18 +1,18 @@
 import { ACTIVITY_SOURCES, ACTIVITY_WORDS, REVIEW_MIN } from '@yuan/shared';
 import type { ActivityItem, ActivityState } from '@yuan/shared';
 import type { Activities } from './activities.ts';
-import { Icon, type IconName } from './icon.tsx';
+import { Icon } from './icon.tsx';
 import { clockText, dayText } from './schedule-text.ts';
 import { useNow } from './schedules-pane.tsx';
-import { OlderMark, ProgressRing } from './tasks-pane.tsx';
+import { StatusMark } from './status-mark.tsx';
+import { OlderMark } from './tasks-pane.tsx';
+import type { Mark } from './ui-state.ts';
 
-// 绿勾只给有东西作证的那种；没东西作证的是灰勾。
-const MARKS: Record<Exclude<ActivityState, 'running'>, readonly [IconName, ('ok' | 'bad' | 'wait')?]> = {
-  done: ['checksq', 'ok'], replied: ['check'], wait: ['clock', 'wait'], failed: ['cross', 'bad'], stopped: ['stop'], silent: ['bellOff'],
-};
+// 绿勾只给有东西作证的那种；没东西作证的是灰勾。没出声的不是一种进展，画铃。
+const MARKS: Record<Exclude<ActivityState, 'silent'>, Mark> = { running: 'run', done: 'ok', replied: 'seen', wait: 'wait', failed: 'bad', stopped: 'paused' };
 function ActivityMark({ state }: { state: ActivityState }) {
-  const [icon, mark] = state === 'running' ? [null] : MARKS[state];
-  return <span className="row-mark" data-mark={mark} role="img" aria-label={ACTIVITY_WORDS[state]}>{icon ? <Icon name={icon} /> : <ProgressRing ratio={null} />}</span>;
+  const mark = state === 'silent' ? null : MARKS[state];
+  return <span className="row-mark" data-mark={mark ?? undefined} role="img" aria-label={ACTIVITY_WORDS[state]}>{mark ? <StatusMark mark={mark} /> : <Icon name="bellOff" />}</span>;
 }
 
 /** 第二行：「定时 · 没做成 · 磁盘满了」。做完、做过的只写结果；别的先说状态，免得结果句读着像成了。 */

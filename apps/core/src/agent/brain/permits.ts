@@ -25,8 +25,8 @@ export const permitVerb = (tool: string) => {
   return m?.[1] === 'computer' ? '操作电脑' : m ? `用 ${m[1]}.${m[2]}` : SHELL.test(tool) ? '跑命令' : EDIT.test(tool) ? '改文件' : tool;
 };
 
-export const permitText = (p: Pick<Permit, 'short_code' | 'tool' | 'detail'>) =>
-  [`前台要你批：${permitVerb(p.tool)}`, `动作：${p.detail}`, `回「批 ${p.short_code}」放行，回「拒 ${p.short_code}」不放。五分钟不回就不放。`].join('\n');
+export const permitText = (p: Pick<Permit, 'short_code' | 'tool' | 'detail'>, task?: string) =>
+  [...(task ? [`要你批：${permitVerb(p.tool)}`, `任务：${task}`] : [`前台要你批：${permitVerb(p.tool)}`]), `动作：${p.detail}`, `回「批 ${p.short_code}」放行，回「拒 ${p.short_code}」不放。五分钟不回就不放。`].join('\n');
 
 export class BrainPermits {
   private readonly ledger: Ledger;
@@ -36,15 +36,20 @@ export class BrainPermits {
   // 截图里可能有别的东西，只在等批的这几分钟留在内存里，不落盘。
   private readonly shots = new Map<string, PermitShot>();
   private readonly offers = new Map<string, string>();
+  // 重启后等着的卡一律作废，所以是哪张票也只记在内存里。
+  private readonly tickets = new Map<string, string>();
   constructor(ledger: Ledger, o: { timeoutMs?: number; onChange?: () => void } = {}) {
     this.ledger = ledger; this.timeoutMs = o.timeoutMs ?? PERMIT_TIMEOUT_MS; this.onChange = o.onChange ?? (() => {});
   }
 
   readonly approve: Approver = (ask, signal) => {
+    // 停下的途中工人还可能再要一次：已经响过的信号不会再响，出了卡就没人收。
+    if (signal.aborted) return Promise.resolve({ allow: false, reason: '这一轮已停止' });
     const id = newId('prm');
     const code = shortCode(this.ledger);
     const at = new Date().toISOString();
     const detail = shown(ask.detail);
+    if (ask.ticketId) this.tickets.set(id, ask.ticketId);
     const db = this.ledger.db;
     db.transaction(() => {
       db.prepare("INSERT INTO brain_permissions(id,short_code,brain,channel,turn_id,tool,detail,status,created_at) VALUES (?,?,?,?,?,?,?,'pending',?)")
@@ -52,7 +57,7 @@ export class BrainPermits {
       // 网页那边看输入框上方的卡，不经渠道发。
       // 旁聊的会话键（conv-…）不是渠道：和看板一样只在看板里问。
       if (isVia(ask.channel) && ask.channel !== 'web') this.ledger.enqueue([{ op: `brain-permit:${id}`, kind: 'channel_send',
-        payload: { via: ask.channel, text: permitText({ short_code: code, tool: ask.tool, detail }), files: [], proactive: true, turn_id: ask.turnId } }]);
+        payload: { via: ask.channel, text: permitText({ short_code: code, tool: ask.tool, detail }, this.task(id)?.title), files: [], proactive: true, turn_id: ask.turnId } }]);
     })();
     if (ask.shot) this.shots.set(id, ask.shot);
     if (ask.always) this.offers.set(id, ask.always);
@@ -75,6 +80,10 @@ export class BrainPermits {
 
   shot(id: string): PermitShot | undefined { return this.shots.get(id); }
   always(id: string): string | undefined { return this.offers.get(id); }
+  /** 工人要的那张卡是哪个任务的；前台自己要的没有。 */
+  task(id: string): { id: string; title: string } | undefined {
+    return this.ledger.db.prepare('SELECT id,title FROM tickets WHERE id=?').get(this.tickets.get(id) ?? null) as { id: string; title: string } | undefined;
+  }
 
   /** 看板和聊天共用。返回 undefined：这张卡已经不在等了。 */
   decide(id: string, decision: 'approve' | 'always' | 'reject', actor: string): Permit | undefined {
@@ -103,6 +112,7 @@ export class BrainPermits {
     this.ledger.db.prepare("UPDATE brain_permissions SET status=?,reason=?,decided_at=? WHERE id=? AND status='pending'").run(status, reason, new Date().toISOString(), id);
     this.shots.delete(id);
     this.offers.delete(id);
+    this.tickets.delete(id);
     this.onChange();
   }
 }

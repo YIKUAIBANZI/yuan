@@ -1,6 +1,7 @@
 import { isVia, MAIN_CONV } from '@yuan/shared';
 import type { Inbound } from '../../ledger/db.ts';
-import { settleAssign, workersPending, type TicketEnd } from '../../bots/assign.ts';
+import { settleRun, type TicketEnd } from '../../bots/assign.ts';
+import { reportWork } from '../../bots/work.ts';
 import { inRelay } from '../../bots/relay.ts';
 import { replayStates } from '../replay-tools.ts';
 import { endTurn, failRunningSteps, interruptedText } from '../turns.ts';
@@ -35,7 +36,8 @@ export class Recovery {
     // 大脑说汇报、专岗到岗那一轮被打断，还没说出口：放回去，pump 再说一次，不能丢。
     const rereport = ledger.db.prepare("UPDATE inbound SET processed=0,turn_id=NULL WHERE turn_id=? AND source IN ('report','opener')");
     // 清单里专岗在做的那一步、在答的那句问话、主人刚说的话、到点的定时和元交给专岗的活：放回去接着做，做过的工具照回执跳过。
-    const redo = ledger.db.prepare('UPDATE inbound SET processed=0,turn_id=NULL WHERE turn_id=?');
+    // 主人的话留着轮号：重开时靠它认出不是新来的，回执才接着算数。
+    const redo = ledger.db.prepare("UPDATE inbound SET processed=0,turn_id=CASE WHEN source='chat' THEN turn_id END WHERE turn_id=?");
     for (const row of rows) {
       if (this.recovering.has(row.id)) continue;
       this.recovering.add(row.id);
@@ -47,12 +49,13 @@ export class Recovery {
         const schedule = inbound.find((b) => b.source === 'schedule');
         // bot 做交来的活那一轮：说完了的照常交回；没说完、又断得太久的告诉元断了。
         const assign = inbound.find((b) => b.source === 'assign');
-        const ticketId = assign?.ticket_id;
+        const report = inbound.find((b) => b.source === 'report');
+        const ticketId = assign?.ticket_id ?? (report && reportWork(ledger, report)?.id);
         const past = replayStates<ReplayState>(ledger.db, row.id);
         const asked = ticketId ? past.findLast((s) => s.asked !== undefined) : undefined;
         const question: TicketEnd | undefined = asked?.asked === undefined ? undefined : { kind: 'question', text: asked.asked, peer: asked.peer };
         const hand = past.findLast((s) => s.hand)?.hand;
-        const settle = (end: TicketEnd) => { if (assign) settleAssign(ledger, assign, question ?? end); };
+        const settle = (end: TicketEnd) => { if (ticketId) settleRun(ledger, ticketId, assign, question ?? end); };
         const files = (ledger.db.prepare('SELECT path FROM agent_files WHERE turn_id=? ORDER BY rowid').all(row.id) as { path: string }[]).map((f) => f.path);
         // 定时运行、主动一拍的记录只靠轮结束的通知收尾：遗留轮在这里补一次。
         const ended = (outcome: TurnOutcome, text: string | null) => {
@@ -64,7 +67,7 @@ export class Recovery {
         // 回复已入账（启动重放 reconcile 补的，或别的恢复先一步）：没走 publishReply 的交回在这里补上。
         const replied = () => {
           ledger.db.transaction(() => {
-            if (ticketId && saved && (question || !workersPending(ledger, ticketId))) settle({ kind: 'result', text: saved.text, files, hand });
+            if (saved) settle({ kind: 'result', text: saved.text, files, hand });
             endTurn(ledger, row.id, 'replied', at);
           })();
           closed('replied', saved?.text ?? null);
@@ -72,7 +75,7 @@ export class Recovery {
         if (ledger.hasReply(row.id)) { replied(); continue; }
         if (!saved && ledger.db.prepare('SELECT 1 FROM brain_waits WHERE conv=?').get(row.conv ?? MAIN_CONV)) {
           ledger.db.transaction(() => {
-            ledger.db.prepare('UPDATE inbound SET turn_id=NULL WHERE turn_id=? AND processed=0').run(row.id);
+            ledger.db.prepare("UPDATE inbound SET turn_id=NULL WHERE turn_id=? AND processed=0 AND source<>'chat'").run(row.id);
             endTurn(ledger, row.id, 'failed', at);
           })();
           closed('failed', null);
@@ -94,8 +97,9 @@ export class Recovery {
           ledger.db.transaction(() => {
             ledger.db.prepare('UPDATE inbound SET processed=1 WHERE turn_id=?').run(row.id);
             rewake.run(row.id);
-            rereport.run(row.id);
-            settle({ kind: 'failed', text: 'core 重启，这件活断了' });
+            // 看工人结果那一轮没说完就重来；已经问了元的不重来，照问的收。
+            if (assign || question) settle({ kind: 'failed', text: 'core 重启，这件活断了' });
+            else rereport.run(row.id);
             endTurn(ledger, row.id, 'interrupted', at);
           })();
           closed('interrupted', null);
@@ -104,9 +108,8 @@ export class Recovery {
         const text = saved ? saved.text : interrupt ? await this.state.voice({ prompt: interruptedPrompt(interrupt), fallback: interruptedText(interrupt), turnId: row.id }) : '';
         if (ledger.hasReply(row.id)) { replied(); continue; }
         const conv = row.conv ?? undefined;
-        this.publisher.publishReply({ turnId: row.id, text, inboundIds: inbound.map((b) => b.id), threadId: inbound[0]?.thread_id ?? 'thr-main', via: this.state.proactiveVia(conv), proactive: true, files: [], hand, status: saved ? 'replied' : 'interrupted', conv,
-          // 话说完了、名下工人还在跑的，照常等汇报出来再交回。
-          ...(ticketId && { also: () => { if (!saved || question || !workersPending(ledger, ticketId)) settle(saved ? { kind: 'result', text, files, hand } : { kind: 'failed', text: 'core 重启，这件活断了' }); } }) });
+        this.publisher.publishReply({ turnId: row.id, text, inboundIds: inbound.map((b) => b.id), threadId: inbound[0]?.thread_id ?? 'thr-main', via: this.state.proactiveVia(conv), proactive: true, files: [], status: saved ? 'replied' : 'interrupted', conv,
+          also: () => { settle(saved ? { kind: 'result', text, files, hand } : { kind: 'failed', text: 'core 重启，这件活断了' }); } });
         ledger.db.transaction(() => { ledger.db.prepare('UPDATE inbound SET processed=1 WHERE turn_id=?').run(row.id); rewake.run(row.id); })();
         ended(saved ? 'replied' : 'interrupted', text);
       } finally { this.recovering.delete(row.id); }

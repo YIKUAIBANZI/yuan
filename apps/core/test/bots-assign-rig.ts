@@ -46,4 +46,3 @@ export const status = async (r: Rig, conv: string) => (await r.json(`/api/agent/
 export const sends = (r: Rig) => r.sql<{ payload: string }>("SELECT payload FROM effects WHERE kind='channel_send' ORDER BY rowid").map((e) => JSON.parse(e.payload) as { via: string; text: string; files?: string[]; proactive?: boolean });
 export const viaTelegram = async (r: Rig) => expect((await r.json('/api/settings/notify/channels', 'PUT', { order: ['telegram'] })).status).toBe(200);
 export const replied = (r: Rig, say: string, conv?: string) => waitFor(async () => (await r.replies(conv)).some((m) => m.text === say), 15000);
-export const told = (r: Rig, ...parts: string[]) => waitFor(() => mainReqs(r).some((b) => parts.every((p) => b.includes(p))), 15000);

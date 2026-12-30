@@ -14,7 +14,8 @@ import { baseWorkerEnv, buildWorkerEnv } from './env.ts';
 import { openLlmPort, type LlmPort } from './llm-port.ts';
 import { srtSettings } from './sandbox.ts';
 import { FinalWorkerMessage } from './question.ts';
-import { claudeQuota, parseCodexQuota, parseWorkerQuota, WorkerQuotaError, type ClaudeRateLimit } from './quota.ts';
+import { modelMatches } from './models.ts';
+import { claudeQuota, parseApiQuota, parseCodexQuota, parseThirdQuota, parseWorkerQuota, WorkerQuotaError, type ClaudeRateLimit } from './quota.ts';
 import { buildCodexEnv, CODEX_ACP_NAME, CODEX_ACP_VERSION, CODEX_MODE, CODEX_OPEN_MODE, codexCommand, codexGitWritePaths, codexInstall, codexSrtSettings, ensureCodexHome, normalizeCodexPermission, ownCodexHome, rejectOption, writeCodexSettings, type CodexMcpCall } from './codex.ts';
 import type { buildSandboxConfig } from './sandbox.ts';
 import { agentSessionDir } from './agent-sessions.ts';
@@ -61,14 +62,12 @@ function yuanAgentSrtSettings(config: ReturnType<typeof buildSandboxConfig>, cwd
 export function workerMcpServers(tools: WorkerStart['tools']) {
   return tools ? [{ name: 'yuan', command: process.execPath, args: [WORKER_MCP_BRIDGE], env: [{ name: 'YUAN_MCP_SOCKET', value: tools.socket }, { name: 'YUAN_MCP_TOKEN', value: tools.token }] }] : [];
 }
-const modelMatches = (got: unknown, want?: string | null): boolean => !want || got === want || (typeof got === 'string' && got.includes(want.replace(/\[[^\]]*\]$/, '')));
 /** 直连对话的工具和 MCP 是主人自己配的，不核；权限模式要核，变了就没有权限回调。 */
 export function validDirectInit(value: unknown, model?: string | null): boolean {
   const m = value as { permissionMode?: unknown; model?: unknown };
   return m.permissionMode === 'default' && modelMatches(m.model, model);
 }
 // mcp：这张票开了工具口。开了只认 yuan 这一台、工具只多 mcp__yuan__ 开头的；没开一台都不许有。桥连不上时 yuan 的工具可能不在，不强求。
-// model：设置页挑的是命令行的别名（opus、sonnet[1m]），init 回的是全名，含着别名就算对上。
 // native：原生档。2.1.330 真机实录：开了 Task 后主会话不再带 WebFetch，所以少它也认。
 export function validInit(value: unknown, model?: string | null, mcp = false, native = false, mode = 'default'): boolean {
   if (!value || typeof value !== 'object') return false;
@@ -390,7 +389,7 @@ export class AcpAdapter implements WorkerAdapter {
             if (typeof tokens === 'number' && Number.isFinite(tokens) && tokens >= 0) input.onEvent('usage', { tokens, ...split });
           }
           // 子 agent 的模型额度走 API 报错，不从回复文字里猜。
-          const quota = own || third ? null : codex ? parseCodexQuota(lastMessage.text()) : parseWorkerQuota(lastMessage.text());
+          const quota = own ? null : third ? parseThirdQuota(lastMessage.text()) : codex ? parseCodexQuota(lastMessage.text()) : parseWorkerQuota(lastMessage.text());
           if (quota) throw new WorkerQuotaError(quota);
           if (response.stopReason !== 'cancelled' && watch?.gaveUp()) throw new WorkerUpstreamError('工人一直连不上模型，放弃了');
           return { stopReason: response.stopReason, lastMessage: lastMessage.text(), rawLastMessage: lastMessage.rawText(), hasUnmarkedQuestion: lastMessage.hasUnmarkedQuestion() };
@@ -399,7 +398,8 @@ export class AcpAdapter implements WorkerAdapter {
           if (invalid) throw invalid;
           // 提示已到达但 ACP 随后断开/报错，也不能当作瞬时连接故障重试。
           const ok = initialized && !(error instanceof WorkerSafetyError);
-          const quota = !ok || own || third ? null : codex ? codexQuotaFromError(error) ?? parseCodexQuota(lastMessage.text()) : parseWorkerQuota(lastMessage.text());
+          const rpcSaid = error instanceof RequestError ? rpcErrorText(error) : '';
+          const quota = !ok ? null : own ? parseApiQuota(rpcSaid) : third ? parseThirdQuota(rpcSaid) ?? parseThirdQuota(lastMessage.text()) : codex ? codexQuotaFromError(error) ?? parseCodexQuota(lastMessage.text()) : parseWorkerQuota(lastMessage.text());
           if (quota) throw new WorkerQuotaError(quota);
           await explain(error);
           const said = lastMessage.text().trim();

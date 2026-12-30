@@ -1,8 +1,11 @@
-import { Fragment, useLayoutEffect, useRef } from 'react';
+import { Fragment, useEffect, useLayoutEffect, useRef } from 'react';
 import type { OutputFile, PeerAsk, PlanStepView, PlanView } from '@yuan/shared';
 import { Avatar } from './avatar.tsx';
+import { useHoldPlace } from './hold-place.ts';
 import { Icon } from './icon.tsx';
 import { Markdown } from './markdown.tsx';
+import { nextPinned } from './stick.ts';
+import { judgingWord } from './ui-state.ts';
 import type { WorkerLabel } from './workers.ts';
 import { YuanAvatar } from './yuan-avatar.tsx';
 
@@ -14,7 +17,7 @@ const openAsk = (s: PlanStepView) => s.status === 'running' ? s.asks?.find(a => 
 /** 这一步此刻在干什么。 */
 const doing = (s: PlanStepView, name: string) => {
   const ask = openAsk(s);
-  return s.status === 'judging' ? `${name}在看` : ask ? `在问${ask.to ?? name}` : `正在${s.title}`;
+  return s.status === 'judging' ? judgingWord(name) : ask ? `在问${ask.to ?? name}` : `正在${s.title}`;
 };
 
 /** 建清单那句回话下面的一行，原地更新：谁做完了、谁在做什么、走到第几步。 */
@@ -66,13 +69,28 @@ export function RelayLog({ plan, name, files, workerLabel, onFile, onTask }: {
   const face = (who: string | null) => who === null ? <YuanAvatar state="idle" size="row" animated={false} /> : <Avatar name={who} size="row" />;
   const lines = relayLines(plan, name, workerLabel);
   // 打开就停在最新一句；人在底下时来了新的跟着走，翻上去看旧的时不拽回来。
-  const box = useRef<HTMLElement>(null); const seen = useRef(false);
-  const count = lines.length + live.length;
+  const box = useRef<HTMLElement>(null);
+  const bodyRef = useRef<HTMLElement>(null);
+  const atEnd = useRef(true);
+  const lastTop = useRef(0);
   useLayoutEffect(() => {
-    const body = box.current?.closest('.thread-body');
-    if (!body || (seen.current && body.scrollHeight - body.scrollTop - body.clientHeight > 300)) return;
-    seen.current = true; body.scrollTop = body.scrollHeight;
-  }, [count]);
+    const body = bodyRef.current = box.current?.closest<HTMLElement>('.thread-body') as HTMLElement;
+    if (!atEnd.current) return;
+    body.scrollTop = body.scrollHeight;
+    lastTop.current = body.scrollTop;
+  });
+  // 滚动的那一框是清单页的，不归这里画。
+  useEffect(() => {
+    const body = bodyRef.current as HTMLElement;
+    const onScroll = () => {
+      if (body.scrollTop === lastTop.current) return;
+      atEnd.current = nextPinned(atEnd.current, body.scrollTop < lastTop.current, body.scrollHeight - body.scrollTop - body.clientHeight, 2);
+      lastTop.current = body.scrollTop;
+    };
+    body.addEventListener('scroll', onScroll);
+    return () => body.removeEventListener('scroll', onScroll);
+  }, []);
+  useHoldPlace(bodyRef, () => atEnd.current, lastTop);
   return <section ref={box} className="relay-log" aria-label="群">
     {lines.map(line => {
       const hand = line.step?.hand;
@@ -98,7 +116,7 @@ export function RelayLog({ plan, name, files, workerLabel, onFile, onTask }: {
       </article>;
     })}
     {live.map(s => <article key={s.key} className="relay-msg" data-relay-live={s.key}>
-      {face(s.status === 'judging' ? null : label(s))}
+      {face(label(s))}
       {s.ticket_id !== null && s.status === 'running'
         ? <button type="button" className="relay-now" data-row-task={s.ticket_id} onClick={() => onTask(s.ticket_id as string)}>{doing(s, name)}</button>
         : <span className="relay-now">{doing(s, name)}</span>}

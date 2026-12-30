@@ -1,4 +1,4 @@
-// 设置 → 运行 的「版本」：这份元是哪一版，GitHub 上有没有更新的。只在主人打开那页时问，不在后台问。
+// 设置 → 通用 的「版本」：这份元是哪一版，GitHub 上有没有更新的。只在主人打开那页时问，不在后台问。
 import { readFileSync } from 'node:fs';
 import type { Hono } from 'hono';
 import { z } from 'zod';

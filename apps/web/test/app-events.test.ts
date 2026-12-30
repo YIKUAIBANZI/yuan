@@ -9,7 +9,7 @@ vi.mock('react', async (original) => {
 import { renderToStaticMarkup } from 'react-dom/server';
 import type { ReactNode } from 'react';
 import { App, Board } from '../src/App.tsx';
-import { Cmd } from '../src/channel-detail.tsx';
+import { Cmd } from '../src/cmd.tsx';
 import { YuanAvatar } from '../src/yuan-avatar.tsx';
 import { FakeSource, mountBoard, source, stubBoard } from './board-harness.ts';
 import { mount as render, nodes } from './intro-harness.ts';

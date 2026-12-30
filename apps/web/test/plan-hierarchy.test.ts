@@ -20,6 +20,7 @@ vi.mock('../src/schedules-pane.tsx', () => ({ useNow: () => Date.parse('2026-12-
 const { TasksPane } = await import('../src/tasks-pane.tsx');
 const { awaitingDone, groupTasks, projectTaskLists } = await import('../src/ui-state.ts');
 const { fakeOps } = await import('./fake-ops.ts');
+const { waitingFor } = await import('./pane-waiting.ts');
 
 type Props = Record<string, unknown> & { children?: ReactNode };
 const nodes = (n: ReactNode, out: ReactElement<Props>[] = []): ReactElement<Props>[] => {
@@ -54,15 +55,15 @@ const task = (over: Partial<TaskView> = {}): TaskView => ({
   ...over,
 }) as TaskView;
 
-function renderPane(opts: { tasks?: TaskView[]; plans?: PlanView[]; inbox?: InboxItem[]; collapsed?: Record<string, boolean> }) {
+function renderPane(opts: { tasks?: TaskView[]; plans?: PlanView[]; inbox?: InboxItem[]; collapsed?: Record<string, boolean>; name?: string }) {
   for (const k of Object.keys(stateSlots)) Reflect.deleteProperty(stateSlots, k);
   if (opts.collapsed) stateSlots['0'] = { namespace:'unpaired',folds:Object.fromEntries(Object.entries(opts.collapsed).map(([id,v]) => [`plans.${id}`,v])) };
   stateIdx = 0;
   const spies = { onTask: vi.fn(), onPlan: vi.fn(), onItem: vi.fn(), onChannel: vi.fn(), onAnswer: vi.fn(), onConv: vi.fn(), onConvDone: vi.fn(), onWait: vi.fn(), onSkills: vi.fn(), onDone: vi.fn() };
   const grouped = groupTasks(opts.tasks ?? [], opts.inbox ?? []);
   const tree = TasksPane({
-    tab: 'today', grouped, plans: opts.plans ?? [], down: [], eventsOf: t => t.events, fresh: () => false,
-    incomplete: false, skills: 0, taskConvs: [], suggestions: [], onTake: vi.fn(), onDrop: vi.fn(), ops: fakeOps(), onStopPlan: vi.fn(), ...spies,
+    tab: 'today', grouped, waiting: waitingFor(grouped), plans: opts.plans ?? [], eventsOf: t => t.events, fresh: () => false,
+    incomplete: false, taskConvs: [], ...opts.name && { name: opts.name }, suggestions: [], onTake: vi.fn(), onDrop: vi.fn(), ops: fakeOps(), onStopPlan: vi.fn(), ...spies,
   }) as ReactElement<Props>;
   return { spies, all: nodes(tree) };
 }
@@ -116,7 +117,8 @@ describe('多步计划与子票层级投影', () => {
 
     const liveSteps = all.filter(e => e.props.className === 'plan-live-step');
     expect(liveSteps).toHaveLength(2);
-    expect(text(liveSteps[1])).toContain('核实中');
+    expect(text(liveSteps[1])).toContain('等待元审核');
+    expect(text(liveSteps[1])).not.toContain('核实中');
   });
 
   it('折叠父计划时隐藏子行，并把当前活步聚合进父行副标题', () => {
@@ -142,6 +144,29 @@ describe('多步计划与子票层级投影', () => {
     expect(text(all.find(e => e.props['data-group'] === 'waiting')).startsWith('待处理1')).toBe(true);
     const waitRow = all.find(e => e.props.attrs && (e.props.attrs as Record<string, string>)['data-row-task'] === 'tk-2');
     expect(waitRow?.props.sub).toBe('协作设计图标 · 待批准');
+    expect(all.some(e => e.props.className === 'plan-live-steps')).toBe(false);
+  });
+
+  it('等审核的那一步按元现在的名字说：展开的子行和折叠的父行都是', () => {
+    const p = plan({ steps: [step({ key: 's1', title: '初稿', status: 'judging', ticket_id: 'tk-1' })] });
+    const t1 = task({ id: 'tk-1', title: '初稿', status: 'completed', ticket_status: 'ended', outcome: 'done', plan: { id: p.id, key: 's1', held: true } });
+    const open = renderPane({ tasks: [t1], plans: [p], name: '阿元' });
+    expect(text(open.all.find(e => e.props.className === 'plan-live-step'))).toContain('等待阿元审核');
+    const folded = renderPane({ tasks: [t1], plans: [p], name: '阿元', collapsed: { [p.id]: true } });
+    expect(text(folded.all.find(e => e.type === 'button' && e.props['data-row-plan'] === p.id))).toContain('0/1 步完成 · 等待阿元审核：初稿');
+  });
+
+  it('审核没得出结论的卡进「待处理」，这一步不在「进行中」重复挂出', () => {
+    const p = plan();
+    const t2 = task({ id: 'tk-2', title: '评审并补充方向', status: 'completed', ticket_status: 'ended', outcome: 'done', plan: { id: p.id, key: 's2', held: true } });
+    const judging = { ...p, steps: p.steps.map(s => s.key === 's2' ? { ...s, status: 'judging' as const } : s) };
+    const card: InboxItem = { id: `plan:${p.id}:unjudged:w2`, kind: 'alert', ref_id: 'tk-2', status: 'open', created_at: '2026-12-09T09:59:00Z',
+      body: { type: 'plan_unjudged', plan_id: p.id, key: 's2', title: '评审并补充方向', note: '已尝试两次' },
+      context: { ticket_id: 'tk-2', task_title: '评审并补充方向', worker: 'claude-code', worktree: null, branch: null } };
+    const { all } = renderPane({ tasks: [t2], plans: [judging], inbox: [card] });
+    expect(text(all.find(e => e.props['data-group'] === 'waiting')).startsWith('待处理1')).toBe(true);
+    const waitRow = all.find(e => e.props.attrs && (e.props.attrs as Record<string, string>)['data-row-task'] === 'tk-2');
+    expect(waitRow?.props.sub).toBe('协作设计图标 · 审核未得出结论，待处理');
     expect(all.some(e => e.props.className === 'plan-live-steps')).toBe(false);
   });
 

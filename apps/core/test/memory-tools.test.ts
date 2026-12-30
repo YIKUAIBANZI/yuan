@@ -100,11 +100,11 @@ it('记忆块进系统提示；超过上限从目录末尾裁，状态里报裁�
   f.fake.plan.push({ text: '正常答复' }); await f.say('新原话');
   expect(f.fake.requests[0]?.body).toContain('kind=\\"memory\\"'); expect(f.fake.requests[0]?.body).toContain('档案标记');
   expect(f.router.memoryStatus().truncated).toEqual([]);
-  writeFileSync(join(f.dataDir, 'memory/MEMORY.md'), '目录\n'.repeat(6000));
+  writeFileSync(join(f.dataDir, 'memory/MEMORY.md'), `${'目录'.repeat(20)}\n`.repeat(500));
   f.fake.plan.push({ text: '裁剪答复' }); await f.say('再次提问');
   expect(f.fake.requests[1]?.body).toContain('档案标记');
-  expect(f.router.memoryStatus()).toMatchObject({ injection_budget: 8000, truncated: ['index'] });
-  expect(f.router.memoryStatus().injection_tokens).toBeLessThanOrEqual(8000);
+  expect(f.router.memoryStatus()).toMatchObject({ injection_budget: 16000, truncated: ['index'] });
+  expect(f.router.memoryStatus().injection_tokens).toBeLessThanOrEqual(16000);
 });
 it('FakeLLM看到的超长工人历史仍是单层数据块，伪造的闭合标签被转义', async () => {
   const f = memoryFixture();

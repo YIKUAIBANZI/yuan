@@ -19,7 +19,7 @@ button:disabled { cursor: default; opacity: .45; }
 p, pre, h1, h2, h3, h4, ul, ol, dl, dd, figure { margin: 0; }
 ul, ol { padding: 0; list-style: none; }
 a { color: var(--brand-ink); text-decoration: none; text-underline-offset: 3px; }
-a:hover { text-decoration: underline; }
+a:hover:where(:not(.btn, .link-btn, .conn-card)) { text-decoration: underline; }
 :focus-visible { outline: 2px solid var(--ring); outline-offset: 2px; }
 input:focus-visible, textarea:focus-visible { outline: none; }
 ::selection { background: var(--hl); }
@@ -55,11 +55,11 @@ mark { color: inherit; background: var(--hl); border-radius: var(--r-chip); padd
 .icon-btn:hover:not(:disabled) { background: var(--hover); color: var(--ink); }
 .icon-btn:active:not(:disabled) { background: var(--pressed); }
 .icon-btn[aria-expanded="true"], .icon-btn[aria-pressed="true"] { background: var(--pressed); color: var(--ink); }
-.icon-btn-danger:hover:not(:disabled) { color: var(--bad); }
 /* 看着比 --h-s 小的钮：样子不变，点的范围以钮为中心补到 --h-s；本来够宽的那一边不缩。
-   用 max() 定尺寸而不是 inset 往外推：钮高带小数时 inset 两边各舍一点，补出来会差零点几。 */
-:is(.msg-bar-btn, .rate-btn, .emoji-tab, .composer-file-x, .chip-x, .side-more, .side-fold, .suggest-drop, .add-task-go, .week-nav .icon-btn, .steps-line, .task-fold, .msg-action)::after {
-  content: ''; position: absolute; top: 50%; left: 50%; translate: -50% -50%;
+   用 max() 定尺寸而不是 inset 往外推：钮高带小数时 inset 两边各舍一点，补出来会差零点几。
+   居中不用 translate：它给每个钮多一个变换节点，每条消息三个，头像每动一帧浏览器都要把它们全过一遍。 */
+:is(.msg-bar-btn, .rate-btn, .emoji-tab, .composer-file-x, .chip-x, .side-more, .side-fold, .suggest-drop, .add-task-go, .week-nav .icon-btn, .steps-line, .task-fold, .msg-action, button.quota-chip)::after {
+  content: ''; position: absolute; top: calc(50% - max(100%, var(--h-s)) / 2); left: calc(50% - max(100%, var(--h-s)) / 2);
   width: max(100%, var(--h-s)); height: max(100%, var(--h-s));
 }
 

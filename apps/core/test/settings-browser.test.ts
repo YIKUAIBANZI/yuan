@@ -122,10 +122,10 @@ async function windowSetup(withWindow = true, fail = false) {
 
 it('登录窗口：默认关着；打开时先叫浏览器放出资料夹再起窗口，开着时元的浏览器被拦，页面收到刷新', async () => {
   const s = await windowSetup();
-  expect((await s.get()).window).toEqual({ title: '元的浏览器', label: '浏览器窗口', open: false, state: '未打开', action: '打开' });
+  expect((await s.get()).window).toEqual({ title: '元的浏览器', open: false, action: '登录网站' });
   const r = await s.post({ open: true });
   expect(r.status).toBe(200);
-  expect(r.body.window).toMatchObject({ open: true, state: '已打开', action: '关闭' });
+  expect(r.body.window).toMatchObject({ open: true, state: '窗口打开期间，元不能使用', action: '关闭窗口' });
   expect(s.order).toEqual(['browser.browser_close', 'launch']);
   expect(s.events).toContainEqual({ type: 'settings.changed', data: { key: 'browser' } });
   expect(s.gate()).toMatchObject({ block: expect.stringContaining('登录') });
@@ -206,7 +206,7 @@ it('你的 Chrome：core 没带时页面里没有这一项，开它、去安装�
 it('你的 Chrome：默认关着、不提扩展；打开后没连上给「去安装」和怎么装，连上只剩状态', async () => {
   const s = await chromeSetup();
   const off = (await s.req('GET')).body.chrome;
-  expect(off).toMatchObject({ title: 'Chrome', on: false });
+  expect(off).toMatchObject({ title: '你的 Chrome', on: false });
   expect(off).not.toHaveProperty('link');
 
   const on = await s.req('PUT', { chrome: true });

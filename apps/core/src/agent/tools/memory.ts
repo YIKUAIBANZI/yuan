@@ -11,23 +11,25 @@ import type { MemoryWriter } from '../../memory/writer.ts';
 import type { ConsolidationRequest } from '../../memory/lane.ts';
 import { computeForgetScope, forgetCounts, forgetDigest, forgetTerms, normalizeTerms } from '../../memory/forget.ts';
 import { newId } from '../../ledger/ids.ts';
-import { dataBlock } from '../data.ts';
+import { result } from '../data.ts';
 import { callOps } from '../replay-tools.ts';
 
 type Match = { event_id: string; occurred_at: string; type: string; actor: string; owner_said: boolean; text: string };
 const nonempty = z.string().trim().min(1);
-const result = (details: unknown) => ({ content: [{ type: 'text' as const, text: dataBlock('tool_result', JSON.stringify(details)) }], details });
 const invalid = (code: string, reason: string) => result({ ok: false, code, reason });
 // 仓库经验只进工人任务书；APFS 不分大小写，Repos/ 也算。
 const repoNotes = (rel: string) => rel.split('/')[0]?.toLowerCase() === 'repos';
 
-function recall(ledger: Ledger, query: string, limit: number): { matches: Match[] } {
+function recall(dataDir: string, ledger: Ledger, query: string, limit: number): { matches: Match[] } {
   const term = redact(query).text;
-  return { matches: searchArchive(ledger, query, limit).map(e => ({ event_id: e.event_id, occurred_at: e.at, type: e.type, actor: e.actor, owner_said: isBanzSaid(e), text: around(redact(e.text).text, term, 60, 200) })) };
+  const found = searchArchive(ledger, query, limit); const ids = new Set(found.map(e => e.event_id));
+  // 索引里没存渠道，是不是主人亲口说的回流水认。
+  const said = new Set(readArchiveLines(dataDir).filter(e => ids.has(e.event_id) && isBanzSaid(e)).map(e => e.event_id));
+  return { matches: found.map(e => ({ event_id: e.event_id, occurred_at: e.at, type: e.type, actor: e.actor, owner_said: said.has(e.event_id), text: around(redact(e.text).text, term, 60, 200) })) };
 }
 
 export function memoryTools(options: { dataDir: string; ledger: Ledger; writer: MemoryWriter; turnId: string; batch: Inbound[]; consolidateNow?: () => Promise<ConsolidationRequest>; proposed?: () => void }): AgentTool<object, unknown>[] {
-  const { dataDir, ledger, writer, turnId, batch } = options; const opOf = callOps(turnId);
+  const { dataDir, ledger, writer, turnId, batch } = options; const opOf = callOps(turnId, ledger.db);
   return [
     { name: 'consolidate_now', label: '整理记忆', description: '主人说“整理一下”时请求运行中 core 的睡眠车道整理长期记忆。只跳过闲置门槛；仍可能因 daily_limit/no_new/offline 被挡。立即返回已开始或正在整理不代表完成，不能说整理好了/已整理。',
       parameters: { type: 'object', properties: {}, additionalProperties: false },
@@ -102,7 +104,7 @@ export function memoryTools(options: { dataDir: string; ledger: Ledger; writer: 
       execute: async (_id, args) => {
         const p = z.strictObject({ query: nonempty.refine(s => !/[\r\n\0]/.test(s)), limit: z.number().int().min(1).max(30).default(10) }).safeParse(args);
         if (!p.success) return invalid('invalid_args', 'query 不能为空且必须单行，limit 为1到30');
-        return result(recall(ledger, p.data.query, p.data.limit));
+        return result(recall(dataDir, ledger, p.data.query, p.data.limit));
       } },
   ];
 }

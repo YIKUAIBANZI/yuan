@@ -10,7 +10,7 @@ const item = (n: number, id: string, state: ActivityState, title: string, result
 const HEAD = [
   item(1, 'r-run', 'running', '比机票价格', null),
   item(2, 'r-done', 'done', '整理发票', '39 张都归好了'),
-  item(3, 'r-wait', 'wait', '韩国行程', '几号走还没定'),
+  item(3, 'r-wait', 'wait', '云南行程', '几号走还没定'),
   item(4, 'r-failed', 'failed', '竞品周报', '磁盘满了', 'schedule'),
   item(5, 'r-replied', 'replied', '问作息', '七点起'),
   item(6, 'r-silent', 'silent', '每小时检查', null, 'self'),
@@ -117,7 +117,7 @@ test('列表：只有做完的是绿勾，处理过的是灰勾，失败的写�
   await expect(row(page, 'r-failed')).toContainText('定时 · 未完成 · 磁盘满了');
   const replied = row(page, 'r-replied').locator('.row-mark');
   await expect(replied).toHaveAccessibleName('已处理');
-  expect(await replied.getAttribute('data-mark')).toBeNull();
+  await expect(replied).toHaveAttribute('data-mark', 'seen');
 });
 
 test('滚到底取下一页', async ({ page, yuan }) => {

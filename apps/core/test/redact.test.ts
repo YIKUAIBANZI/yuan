@@ -24,8 +24,8 @@ it('路径里夹着的高熵段只遮那一段，路径其余部分保留', () =
   expect(redact(`see /tmp/x/${secret}/file`).text).toBe('see /tmp/x/[已脱敏：疑似密钥 ****C4gL]/file');
 });
 
-it('正常样本恰好 50 条；相邻密钥分别审计，重复过滤幂等', () => {
-  expect(normalSamples).toHaveLength(50);
+it('正常样本恰好 51 条；相邻密钥分别审计，重复过滤幂等', () => {
+  expect(normalSamples).toHaveLength(51);
   const result = redact(`${secretSamples[0]?.value} ${secretSamples[1]?.value}`);
   expect(result.hits).toHaveLength(2);
   expect(redact(result.text)).toEqual({ text: result.text, hits: [] });

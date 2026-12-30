@@ -68,6 +68,8 @@ export function createGateway(d: GatewayDeps): (msg: Incoming) => Promise<void> 
     const files = msg.files.length ? { files: msg.files } : {};
     db.prepare('UPDATE channel_bindings SET chat_id=?,context_token=?,last_at=? WHERE channel=?')
       .run(msg.chatId, msg.contextToken ?? binding.context_token, new Date().toISOString(), via);
+    // 微信要主人先开口：开过口了，看板上那句提示收掉。
+    manager.refresh(via);
     const tag = (eventId: string) => db.prepare('UPDATE inbound SET platform_msg_id=? WHERE id=?').run(msg.platformMsgId, eventId);
 
     const decide = DECIDE.exec(msg.text);
@@ -124,8 +126,9 @@ function decideByCode(ledger: Ledger, permits: BrainPermits | undefined, via: st
   // 码会复用：前台那张已经结束、同码有工人的卡在等，批的是工人那张。
   if (permit && permits && (permit.status === 'pending' || !pending.some(a => a.short_code === code))) {
     if (permit.status !== 'pending') return { reply: permit.status === 'expired' ? `${permit.short_code} 过期了，那一轮已经不在等了。` : alreadyText(permit.short_code, permit.status), ticketId: null, keep: [permit.short_code] };
+    const ticketId = permits.task(permit.id)?.id ?? null;
     const done = permits.decide(permit.id, decision, `chat:${via}`);
-    return { reply: done ? decidedText(permit.short_code, decision, '') : `${permit.short_code} 过期了，那一轮已经不在等了。`, ticketId: null, keep: [permit.short_code] };
+    return { reply: done ? decidedText(permit.short_code, decision, '') : `${permit.short_code} 过期了，那一轮已经不在等了。`, ticketId, keep: [permit.short_code] };
   }
   let target: Coded | undefined;
   if (code === undefined) {
@@ -133,7 +136,7 @@ function decideByCode(ledger: Ledger, permits: BrainPermits | undefined, via: st
     if (!only && !permitsPending.length) return { reply: NOTHING_PENDING, ticketId: null };
     if (!only || more.length || permitsPending.length) {
       const items = [
-        ...permitsPending.map(p => ({ code: p.short_code, verb: permitVerb(p.tool), title: '前台' })),
+        ...permitsPending.map(p => ({ code: p.short_code, verb: permitVerb(p.tool), title: permits?.task(p.id)?.title ?? '前台' })),
         ...pending.map(a => ({ code: a.short_code, verb: approvalVerb(a), title: a.title })),
       ];
       return { reply: severalText(items), ticketId: null, keep: items.map(i => i.code) };

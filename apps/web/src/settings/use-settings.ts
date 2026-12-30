@@ -8,22 +8,23 @@ export const UNCONFIRMED = '没有收到确认，可能未保存';
 /** 改一处：成了把回来的整页换上、回 null；没成回 core 那句话。 */
 export type Send = (path: string, method: 'POST' | 'PUT' | 'DELETE', body?: unknown) => Promise<string | null>;
 
-// 读失败记在同一个 state 里：分区还没有数据时据此说「读不出来」，有了就留着上一份。
+// 读失败记在同一个 state 里：分区还没有数据时据此说「读不出来」，有了就留着上一份。MISSING：core 没带这个功能（404）。
 const FAILED = Symbol('failed');
+const MISSING = Symbol('missing');
 
 /** path 的数据；stamp 变了重拉（元在聊天里替你改了设置）。 */
-export function useSettings<T>(read: Read, path: string, stamp: number): { data: T | null; failed: boolean; set: (next: T) => void; send: Send; reload: () => void } {
-  const [got, setData] = useState<T | null | typeof FAILED>(null);
+export function useSettings<T>(read: Read, path: string, stamp: number): { data: T | null; failed: boolean; missing: boolean; set: (next: T) => void; send: Send; reload: () => Promise<void> } {
+  const [got, setData] = useState<T | null | typeof FAILED | typeof MISSING>(null);
   // on：组件还在；seq：只认最后一次发出的读，path 变了旧的晚到不盖新的。
   const live = useRef({ on: true, seq: 0 });
   useEffect(() => { live.current.on = true; return () => { live.current.on = false; }; }, []);
   const reload = useCallback(() => {
     const seq = ++live.current.seq;
-    void read(path).then(async (r): Promise<T | typeof FAILED> => r.ok ? await r.json() as T : FAILED).catch((): typeof FAILED => FAILED).then(next => {
+    return read(path).then(async (r): Promise<T | typeof FAILED | typeof MISSING> => r.ok ? await r.json() as T : r.status === 404 ? MISSING : FAILED).catch((): typeof FAILED => FAILED).then(next => {
       if (live.current.on && seq === live.current.seq) setData(prior => next === FAILED && prior !== null && prior !== FAILED ? prior : next);
     });
   }, [read, path]);
-  useEffect(reload, [reload, stamp]);
+  useEffect(() => { void reload(); }, [reload, stamp]);
   const send = useCallback<Send>(async (to, method, body) => {
     const r = await read(to, { method, body: JSON.stringify(body ?? {}) }).catch(() => null);
     if (r === null) return UNCONFIRMED;
@@ -33,7 +34,7 @@ export function useSettings<T>(read: Read, path: string, stamp: number): { data:
     if (live.current.on) setData(json as T);
     return null;
   }, [read]);
-  return { data: got === FAILED ? null : got, failed: got === FAILED, set: setData, send, reload };
+  return { data: got === FAILED || got === MISSING ? null : got, failed: got === FAILED, missing: got === MISSING, set: setData, send, reload };
 }
 
 /** 一句会自己消失的报错。 */

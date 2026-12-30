@@ -27,7 +27,7 @@ export function createSender(d: SenderDeps): (effect: Effect) => Promise<unknown
     const candidates = p.proactive ? proactiveCandidates(ledger, manager, first) : [first];
     let failed: ChannelId | null = null;
     for (const via of candidates) {
-      if (!manager.connected(via)) continue;
+      if (!manager.sendable(via)) continue;
       try { await sendAll(d, via, p); }
       catch (error) {
         // 半截发出去的不撤回：换下一个渠道从头发整条。
@@ -51,13 +51,13 @@ export function createSender(d: SenderDeps): (effect: Effect) => Promise<unknown
 
 /** 主动消息的候选渠道：主人排过次序，连着的按他排的在前；其余按来话渠道优先、最近用过的在先。 */
 export function proactiveCandidates(ledger: Ledger, manager: ChannelManager, first: Via): ChannelId[] {
-  const mine = (getSetting(ledger, 'channels.order') ?? []).filter(c => isVia(c) && c !== 'web' && manager.connected(c as ChannelId)) as ChannelId[];
+  const mine = (getSetting(ledger, 'channels.order') ?? []).filter(c => isVia(c) && c !== 'web' && manager.sendable(c as ChannelId)) as ChannelId[];
   return [...new Set([...mine, ...(first === 'web' ? [] : [first]), ...others(ledger, manager, first)])];
 }
 
 function others(ledger: Ledger, manager: ChannelManager, first: Via): ChannelId[] {
   const rows = ledger.db.prepare('SELECT channel FROM channel_bindings WHERE channel!=? ORDER BY last_at DESC').all(first) as { channel: string }[];
-  return rows.map(r => r.channel).filter((c): c is ChannelId => isVia(c) && c !== 'web' && manager.connected(c as ChannelId));
+  return rows.map(r => r.channel).filter((c): c is ChannelId => isVia(c) && c !== 'web' && manager.sendable(c as ChannelId));
 }
 
 async function sendAll(d: Omit<SenderDeps, 'emit'>, via: ChannelId, p: ChannelSendPayload): Promise<void> {

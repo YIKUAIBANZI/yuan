@@ -170,14 +170,14 @@ export function useMissingTickets(read: BoardRead, data: Pick<CoreData, 'tasks' 
 }
 
 /** 打开的线程算「看过」：记下最新事件 id，主流的「有新进展」随之消失。回「每张票看到哪了」。 */
-export function useSeenTasks(viewingId: string | null, viewingLatest: number) {
+export function useSeenTasks(viewing: readonly (readonly [id: string, latest: number])[]) {
   const [seen, setSeen] = useState<Record<string, number>>(readLocal(SEEN_KEY, {}, isSeen));
   useEffect(() => {
-    if (viewingId === null) return;
     setSeen(current => {
-      if (viewingLatest <= (current[viewingId] ?? 0)) return current;
-      const next = { ...current, [viewingId]: viewingLatest }; writeLocal(SEEN_KEY, next); return next;
+      const ahead = viewing.filter(([id, latest]) => latest > (current[id] ?? 0));
+      if (ahead.length === 0) return current;
+      const next = { ...current, ...Object.fromEntries(ahead) }; writeLocal(SEEN_KEY, next); return next;
     });
-  }, [viewingId, viewingLatest]);
+  }, [viewing.flat().join()]);
   return seen;
 }

@@ -50,6 +50,9 @@ export function taskActions(task: TaskView, ops: TaskOps, accept?: () => unknown
   ];
 }
 
+/** 行首图标点下去做的事：停着的接着做，停掉和没做成的挑个工人重新执行。 */
+export const restartOf = (actions: PanelAction[]) => actions.find(a => a.id === 'resume') ?? actions.find(a => a.id === 'switch') ?? null;
+
 export function planActions(plan: PlanView, ops: Pick<TaskOps, 'post'>, cancel: () => unknown): PanelAction[] {
   return [
     ...plan.status === 'stopped' ? [{ id: 'resume', label: '继续', icon: 'play' as const, group: 'do' as const, run: () => ops.post(`/api/plans/${encodeURIComponent(plan.id)}/resume`) }] : [],

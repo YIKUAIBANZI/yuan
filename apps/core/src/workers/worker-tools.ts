@@ -87,12 +87,14 @@ export class WorkerTools {
     if (!own && !grants.length) { note('not_granted'); return { text: '这个工具的临时权限已经收回了', isError: true }; }
     // 按网站给的：只认这次动的就是那个网站。说不出在哪个网站的（回上一页、列标签页）不算。
     const host = hub?.where(tool.server, tool.name, args);
-    const sites = grants.filter((g) => g.site !== undefined && sameSite(g.site, host));
+    const paths = tool.name === 'browser_file_upload' ? (args as { paths?: unknown }).paths : undefined;
+    // 关文件选择框说不出在哪页（上一步失败了就认不得），也得让它关；关完落在放开的网站以外，照样不给内容。
+    const closing = tool.name === 'browser_file_upload' && !(Array.isArray(paths) && paths.length);
+    const sites = grants.filter((g) => g.site !== undefined && (closing || sameSite(g.site, host)));
     if (!own && grants.some((g) => g.site) && !sites.length) {
       note('outside_grant');
       return { text: `${head}主人只给这一单放开了 ${grants.map((g) => g.site).join('、')}，这一步${host ? `在 ${host}` : '说不准在哪个网站'}，没有执行`, isError: true };
     }
-    const paths = tool.name === 'browser_file_upload' ? (args as { paths?: unknown }).paths : undefined;
     const files = grantedFiles(paths, sites.flatMap((g) => g.files ?? []));
     const enter = sites.length ? undefined : gate?.enter;
     // 授权只免两张卡：进这个网站，和传点了名的那几个文件。页面上点发送、提交、付款照旧一次一问。
@@ -112,12 +114,18 @@ export class WorkerTools {
     // 外部服务断线或协议出错会抛；要回给工人一句话，不然它干等到超时。
     const db = this.o.ledger.db;
     const stopped = db.prepare("SELECT 1 FROM assignments WHERE id=? AND (status IN ('stop_requested','stopped') OR cancel_kind IS NOT NULL)");
-    const bound = redo ? { files: redo.copies }
+    const bound = redo ? { approved: true, files: redo.copies }
       : sites.length && (!own || gate?.enter || files.length) ? { files: files.length ? hub.stage(tool.server, files, round.ticketId) : [], within: (h: string | undefined) => sites.some((g) => sameSite(g.site as string, h)) } : undefined;
     const r = await hub.call(tool.server, tool.name, args, {
       get aborted() { return signal.aborted || !!stopped.get(round.assignmentId); },
     }, undefined, bound).catch((e: unknown): ToolOutcome => ({ text: `调用失败：${e instanceof Error ? e.message : String(e)}`, isError: true }));
     redo?.settle(r);
+    // 元这边不用批的，服务自己要主人确认：照样出卡，批了从头做一次。
+    if (r.ask !== undefined) {
+      const approvalId = this.ask(round, tool, 'external_send', args, undefined, host, undefined, r.ask);
+      note('needs_approval', { approval_id: approvalId });
+      return { text: head + NEEDS_APPROVAL, isError: false };
+    }
     note(r.isError ? 'error' : 'ok', redo && { approval_id: redo.id });
     return { ...r, text: head + r.text };
   }
@@ -154,11 +162,11 @@ export class WorkerTools {
 
   // 同一张票同一工具同样参数，已有没处理完的卡（待批，或批了还没执行）就沿用那张：批了一张叫醒工人时，别的卡可能还挂着。
   // 上传看网站和文件：页面动过、参数里的绑定换了，也还是同一件事。
-  private ask(round: Round, tool: McpToolInfo, category: string, args: unknown, enter: string | undefined, site: string | undefined, upload: Omit<UploadFile, 'copy'>[] | undefined): string {
+  private ask(round: Round, tool: McpToolInfo, category: string, args: unknown, enter: string | undefined, site: string | undefined, upload: Omit<UploadFile, 'copy'>[] | undefined, question?: string): string {
     const { ledger } = this.o; const same = JSON.stringify(args ?? {});
     // 页面绑定是给 core 对的，主人看不懂，不上卡面。
     const plain = { ...(args as object), _yuanBinding: undefined };
-    const what = upload ? `往 ${site ?? '当前网页'} 上传 ${upload.map((f) => f.path).join('、')}` : `${label(tool)} ${JSON.stringify(plain).slice(0, 300)}`;
+    const what = question !== undefined ? `${label(tool)}：${question}` : upload ? `往 ${site ?? '当前网页'} 上传 ${upload.map((f) => f.path).join('、')}` : `${label(tool)} ${tool.account ? `${tool.account}：` : ''}${JSON.stringify(plain).slice(0, 300)}`;
     const id = ledger.db.transaction(() => {
       const open = (ledger.db.prepare("SELECT id,status,detail FROM approvals WHERE ticket_id=? AND action='worker_permission' AND json_extract(detail,'$.action')=? AND json_extract(detail,'$.tool')=? AND (status='pending' OR (status='approved' AND executed_at IS NULL AND exec_result IS NULL))")
         .all(round.ticketId, EXTERNAL_TOOL_ACTION, label(tool)) as { id: string; status: string; detail: string }[]).map((row) => ({ ...row, card: JSON.parse(row.detail) as CardDetail }));
@@ -170,7 +178,7 @@ export class WorkerTools {
       return { id: addApproval(ledger, round.ticketId, 'worker_permission', {
         assignment_id: round.assignmentId, action: EXTERNAL_TOOL_ACTION, category, tool: label(tool), server: tool.server, name: tool.name,
         args: args ?? {}, ...(site && { site }), ...(upload && copies && { files: upload.map((f, i) => ({ ...f, copy: copies[i] })) }),
-        text: `${enter ? `${enter}：` : ''}${what}`, reason: enter ?? '外部工具往外发或花钱，要你点头',
+        text: `${enter ? `${enter}：` : ''}${what}`, reason: enter ?? (question !== undefined ? `${tool.server} 要你确认` : '外部工具往外发或花钱，要你点头'),
       }), fresh: true };
     })();
     if (id.fresh) this.o.update(round.ticketId);
@@ -207,7 +215,7 @@ export function externalToolExecutor(hub: () => McpHub | undefined): ApprovalExe
     const { busy } = h.hold(server, holderOf(ticket));
     if (busy) throw new ApprovalNotSent(busy);
     // 工人可能早收工了，这一步做完就放。
-    const r = await h.call(server, name, args, signal, undefined, files && { files: files.map((f) => f.copy) }).finally(() => h.release(ticket.id));
+    const r = await h.call(server, name, args, signal, undefined, { approved: true, ...(files && { files: files.map((f) => f.copy) }) }).finally(() => h.release(ticket.id));
     if (r.unsent) throw new ApprovalNotSent(r.text);
     if (r.isError) throw new Error(r.text.slice(0, 300));
     return `已执行 ${server}.${name}：${r.text.slice(0, 4000)}`;

@@ -38,13 +38,16 @@ server.registerTool('browser_click', { description: '点页面元素', inputSche
 server.registerTool('browser_type', { description: '往元素里打字', inputSchema: { element: z.string().optional(), target: z.string(), text: z.string(), submit: z.boolean().optional() } }, (a) => withLink('browser_type', a));
 server.registerTool('browser_press_key', { description: '按一个键', inputSchema: { key: z.string() } }, (a) => withLink('browser_press_key', a));
 server.registerTool('browser_file_upload', { description: '上传文件', inputSchema: { paths: z.array(z.string()).optional() } }, (a) => {
-  // DIR/no-chooser：没点开选择框，退回一次；DIR/allowed-root：只读得到这个目录里的文件；DIR/upload-dies：传到一半断了。前两句报错抄自真的 Playwright 1.64.1。
+  // DIR/no-chooser：没点开选择框，退回一次；DIR/allowed-root：只读得到这个目录里的文件；DIR/upload-dies：带文件传到一半断了（不带 paths 关框照常）。
+  // 做成一次就没有框了（DIR/chooser-open 去掉）；DIR/moved：这一下页面自己跳到里面写的网址。前两句报错抄自真的 Playwright 1.64.1。
   const refuse = (t: string) => { log('browser_file_upload:refused', a); return { ...text(`### Error\n${t}`), isError: true }; };
   if (existsSync(join(DIR, 'no-chooser'))) { rmSync(join(DIR, 'no-chooser')); return refuse('Error: The tool "browser_file_upload" can only be used when there is related modal state present.'); }
   const root = existsSync(join(DIR, 'allowed-root')) && readFileSync(join(DIR, 'allowed-root'), 'utf8');
   const out = root && a.paths?.find((p) => !p.startsWith(root));
   if (out) return refuse(`Error: File access denied: ${out} is outside allowed roots. Allowed roots: ${root}`);
-  if (existsSync(join(DIR, 'upload-dies'))) return refuse('Error: Target page, context or browser has been closed');
+  if (a.paths?.length && existsSync(join(DIR, 'upload-dies'))) return refuse('Error: Target page, context or browser has been closed');
+  rmSync(join(DIR, 'chooser-open'), { force: true });
+  if (existsSync(join(DIR, 'moved'))) history.push(readFileSync(join(DIR, 'moved'), 'utf8'));
   return withLink('browser_file_upload', a);
 });
 server.registerTool('browser_snapshot', { description: '页面快照', inputSchema: {} }, (a) => {

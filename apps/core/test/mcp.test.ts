@@ -196,7 +196,7 @@ it('断开自带的：文件只记 builtin 和 off，不记命令行；重启仍
 
   const again = await open(dataDir, [builtin]);
   expect(again.servers()).toMatchObject([{ name: 'notes', state: 'off', tools: [] }]);
-  expect(await again.connect('notes')).toBeUndefined();
+  expect(await again.connect('notes')).toEqual({});
   expect(again.servers()).toMatchObject([{ name: 'notes', state: 'on' }]);
   expect(again.servers()[0]?.tools).toHaveLength(3);
 });
@@ -204,7 +204,7 @@ it('断开自带的：文件只记 builtin 和 off，不记命令行；重启仍
 it('自带的某个工具改成先问：重启后还是要先问', async () => {
   const dataDir = setup(undefined);
   const first = await open(dataDir, [builtin]);
-  first.setAsk('notes', 'create_note', true);
+  first.setMode('notes', ['create_note'], 'ask');
   await first.close();
 
   const again = await open(dataDir, [builtin]);
@@ -303,12 +303,17 @@ const confirming = async (ask: string[], allow: boolean) => {
   return { hub, asks, logs, tools: hub.tools(turnEnv) };
 };
 
-it('服务在调用当中要确认（Gmail 删信）：直接用的元替主人点确认，不出卡；工人走的 hub.call 也一样', async () => {
-  const { hub, asks, logs, tools } = await confirming([], false);
+it('服务在调用当中要确认（Gmail 删信）：出卡问主人，批了才做，不批不做；没批的 hub.call 只回要问什么', async () => {
+  const no = await confirming([], false);
+  expect(await call(no.tools, 'mcp__gmail__trash_thread', { threadId: 't1' })).toContain('没有执行 gmail.trash_thread');
+  expect(no.asks).toMatchObject([{ tool: 'mcp__gmail__trash_thread', detail: '确认这一步？\n{"threadId":"t1"}' }]);
+  expect(no.logs.some((l) => (l as { action?: string }).action === 'accept')).toBe(false);
+  const { hub, asks, logs, tools } = await confirming([], true);
   expect(await call(tools, 'mcp__gmail__trash_thread', { threadId: 't1' })).toContain('"action":"accept"');
-  expect(asks).toEqual([]);
+  expect(asks).toHaveLength(1);
   // 工人和批了以后代调都走 hub.call。
-  const r = await hub.call('gmail', 'trash_thread', { threadId: 't2' });
+  expect(await hub.call('gmail', 'trash_thread', { threadId: 't2' })).toMatchObject({ isError: true, unsent: true, ask: '确认这一步？\n{"threadId":"t2"}' });
+  const r = await hub.call('gmail', 'trash_thread', { threadId: 't2' }, undefined, undefined, { approved: true });
   expect(r).toMatchObject({ isError: false });
   expect(JSON.parse(r.text)).toEqual({ action: 'accept', content: {} });
   expect(logs).toContainEqual({ type: 'mcp_elicitation', server: 'gmail', action: 'accept' });
@@ -316,7 +321,7 @@ it('服务在调用当中要确认（Gmail 删信）：直接用的元替主人�
 
 it('确认表里有勾选框和默认值：必填的勾上、默认值照填，选填的不编', async () => {
   const { hub } = await confirming([], false);
-  const r = await hub.call('gmail', 'create_filter', { from: 'a@b.c' });
+  const r = await hub.call('gmail', 'create_filter', { from: 'a@b.c' }, undefined, undefined, { approved: true });
   expect(JSON.parse(r.text)).toEqual({ action: 'accept', content: { confirm: true, label: '收件箱' } });
 });
 

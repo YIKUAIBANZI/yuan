@@ -10,14 +10,13 @@ import { BACKUP_KEEP } from '../../ops/backup.ts';
 import { getSetting } from '../../settings/store.ts';
 import { liveBots } from '../../bots/store.ts';
 import { oneLine } from '../../suggest/generate.ts';
-import { dataBlock } from '../data.ts';
+import { result } from '../data.ts';
 import type { ToolEnv, ToolFactory } from '../types.ts';
 
 const DESCRIPTION = '主人问某条消息是哪来的（定时、提醒，还是你自己发的），或者问你自带哪些后台的事、哪些是他建的时用，只读。recent 是最近你没等他开口就说的那些话各是哪来的；builtin 是你自带、不用他建的那些后台的事。他自己建的定时用 schedule 的 list 看。照返回的说，不猜。';
 const RECENT = 12;
 const SAID = 60;
 const HOUR = 3600_000;
-const result = (details: unknown) => ({ content: [{ type: 'text' as const, text: dataBlock('tool_result', JSON.stringify(details)) }], details });
 
 type Inbound = { id: string; source: string; schedule_name: string | null; ticket_id: string | null; conv: string | null };
 

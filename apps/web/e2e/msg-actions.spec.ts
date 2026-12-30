@@ -195,3 +195,99 @@ test('选中元那句里的几个字再右键「回复」：回复块里只有�
   await expect(reply(page)).toBeVisible();
   await expect(reply(page).locator('.composer-reply-quote')).toHaveText('丙丁戊');
 });
+
+/** 那句旁边的钮和时间全亮（1）或全灭（0）；toHaveCSS 会等过渡走完。 */
+async function expectBar(article: Locator, opacity: '0' | '1') {
+  const buttons = article.locator('.msg-bar-btn');
+  await expect(buttons).toHaveCount((await article.getAttribute('class'))?.includes('msg-banz') ? 2 : 3);
+  for (const button of await buttons.all()) await expect(button).toHaveCSS('opacity', opacity);
+  const when = article.locator('time.msg-when');
+  await expect(when).toBeVisible();
+  await expect(when).toHaveCSS('opacity', opacity);
+}
+/** 鼠标挪到对话外面。 */
+const leave = (page: Page) => page.getByRole('combobox', { name: '写给元的消息', exact: true }).hover();
+
+test('悬停一句话钮和时间都亮，鼠标挪开或挪到另一句上就灭：元的和你的都一样', async ({ page, yuan }) => {
+  await yuan.open(page);
+  const theirs = await exchange(page, yuan, '悬停看一下', '这句用来悬停。');
+  const mine = msgOf(page, '悬停看一下');
+  for (const [article, other] of [[theirs, mine], [mine, theirs]] as const) {
+    await article.locator('[data-message-text]').hover();
+    await expectBar(article, '1');
+    await leave(page);
+    await expectBar(article, '0');
+    await article.locator('[data-message-text]').hover();
+    await expectBar(article, '1');
+    await other.locator('[data-message-text]').hover();
+    await expectBar(article, '0');
+  }
+});
+
+test('鼠标点过气泡里的字再挪开：焦点还在那句上，钮和时间也都灭', async ({ page, yuan }) => {
+  await yuan.open(page);
+  const theirs = await exchange(page, yuan, '点一下气泡', '这句用来点。');
+  for (const article of [theirs, msgOf(page, '点一下气泡')]) {
+    await article.locator('[data-message-text]').click();
+    await expect(article).toBeFocused();
+    await expectBar(article, '1');
+    await leave(page);
+    await expectBar(article, '0');
+  }
+});
+
+test('鼠标点开「更多」时条亮着，Esc 关掉、挪开后钮和时间都灭', async ({ page, yuan }) => {
+  await yuan.open(page);
+  const bubble = await exchange(page, yuan, '开菜单再关', '这句开一下菜单。');
+  await bubble.hover();
+  await bubble.getByRole('button', { name: '更多', exact: true }).click();
+  await expect(moreMenu(page)).toBeVisible();
+  await leave(page);
+  await expectBar(bubble, '1');
+  await page.keyboard.press('Escape');
+  await expect(moreMenu(page)).toBeHidden();
+  await leave(page);
+  await expectBar(bubble, '0');
+});
+
+test('「更多 → 复制」菜单收起后挪开：钮和时间都灭', async ({ page, yuan, context }) => {
+  await context.grantPermissions(['clipboard-read', 'clipboard-write']);
+  await yuan.open(page);
+  const bubble = await exchange(page, yuan, '复制完就走', '这句复制一下。');
+  await bubble.hover();
+  await bubble.getByRole('button', { name: '更多', exact: true }).click();
+  await moreMenu(page).getByRole('menuitem', { name: '复制', exact: true }).click();
+  await expect(moreMenu(page)).toBeHidden();
+  await bubble.locator('[data-message-text]').hover();
+  await expectBar(bubble, '1');
+  await leave(page);
+  await expectBar(bubble, '0');
+});
+
+test('键盘：Tab 到「更多」条亮，回车开菜单、Esc 关掉焦点回到钮上条仍亮，Tab 走开才灭', async ({ page, yuan }) => {
+  await yuan.open(page);
+  const bubble = await exchange(page, yuan, '只用键盘', '这句用键盘走到。');
+  const more = bubble.getByRole('button', { name: '更多', exact: true });
+  await page.getByRole('combobox', { name: '写给元的消息', exact: true }).click();
+  await expectBar(bubble, '0');
+  for (let i = 0; i < 20 && !await more.evaluate(el => el === document.activeElement); i++) await page.keyboard.press('Shift+Tab');
+  await expect(more).toBeFocused();
+  await expectBar(bubble, '1');
+  await page.keyboard.press('Enter');
+  await expect(moreMenu(page)).toBeVisible();
+  await expectBar(bubble, '1');
+  await page.keyboard.press('Escape');
+  await expect(moreMenu(page)).toBeHidden();
+  await expect(more).toBeFocused();
+  await expectBar(bubble, '1');
+  await page.keyboard.press('Tab');
+  await expect.poll(() => bubble.evaluate(el => el.contains(document.activeElement))).toBe(false);
+  await expectBar(bubble, '0');
+});
+
+// 只在系统 WebKit 里看得见的毛病：没定位的字淡出后残影留在屏上（透明度已是 0）。这里跑的是 Chromium，只能守住「有定位」这一条。
+test('时间是定位过的元素（WebKit 残影的守卫）', async ({ page, yuan }) => {
+  await yuan.open(page);
+  const bubble = await exchange(page, yuan, '看看时间', '这句看时间。');
+  await expect(bubble.locator('time.msg-when')).not.toHaveCSS('position', 'static');
+});

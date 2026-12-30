@@ -1,4 +1,4 @@
-// 设置 → 连接器 → 可用 最上面的「搜索」：Brave、Tavily 的 key。真搜一次通了才进钥匙串；只进不出，接口从不把它读回去。
+// 设置 → 连接器 目录里「搜索」那一类的 Brave、Tavily：填 key。真搜一次通了才进钥匙串；只进不出，接口从不把它读回去。
 import type { Hono } from 'hono';
 import { z } from 'zod';
 import type { SearchResponse } from '@yuan/shared';
@@ -6,11 +6,12 @@ import { providerKey, searchOne } from '../agent/hands/search.ts';
 import { logMemory } from '../log.ts';
 import { askError, KEY_ERROR, keychainEntry, MODEL_KEY_PATTERN } from '../secrets.ts';
 import type { SettingsDeps } from './http.ts';
+import { logoOf } from './mcp-logos.ts';
 
 // DeepSeek 也能搜，用的是模型那把 key，不在这里填。
 const PROVIDERS = [
-  { id: 'brave', name: 'Brave', blurb: '搜网页', keyUrl: 'https://api-dashboard.search.brave.com/app/keys' },
-  { id: 'tavily', name: 'Tavily', blurb: '搜网页，直接读不了的页面也靠它读', keyUrl: 'https://app.tavily.com/home' },
+  { id: 'brave', name: 'Brave', blurb: '网页搜索', url: 'https://api-dashboard.search.brave.com/app/keys' },
+  { id: 'tavily', name: 'Tavily', blurb: '网页搜索和正文提取', url: 'https://app.tavily.com/home' },
 ] as const;
 const keyBody = z.strictObject({ key: z.string().trim() });
 const TRY_MS = 15_000;
@@ -31,11 +32,12 @@ export function mountSearch(app: Hono, deps: Pick<SettingsDeps, 'dataDir' | 'liv
   const keychain = keychainEntry({ env: deps.env, runSecurity: deps.runSecurity });
   const view = async (): Promise<SearchResponse> => ({
     // 读一次钥匙串几十毫秒，两条一起读。
-    providers: await Promise.all(PROVIDERS.map(async (p) => {
+    providers: await Promise.all(PROVIDERS.map(async ({ url, ...p }) => {
       const at = config.search[p.id].key;
       const has = await providerKey(p.id, web) !== undefined;
+      const logo = logoOf(p.id);
       return {
-        ...p, category: '搜索', fields: [{ id: 'key', label: 'API key', secret: true as const }], state: has ? 'connected' as const : 'available' as const,
+        ...p, category: '搜索', ...(logo && { logo }), form: { fields: [{ id: 'key', label: 'API key', secret: true as const }], link: { label: '获取 API key', url } }, state: has ? 'connected' as const : 'available' as const,
         ...(at.source === 'env' && { fixed: true as const, ...(!has && { why: `配置里写的环境变量 ${at.name} 没有值` }) }),
       };
     })),

@@ -2,7 +2,7 @@
 // 主人按网站定档：这次调用动的网站 = 要去的地址（navigate），或当前页。
 // 主人要登录时开一扇有窗口的 Chrome，用同一个资料夹；它开着时元用不了浏览器（同一个资料夹两边不能同时开）。
 import { randomUUID } from 'node:crypto';
-import { constants, copyFileSync, mkdirSync, writeFileSync } from 'node:fs';
+import { constants, copyFileSync, mkdirSync, rmSync, writeFileSync } from 'node:fs';
 import { createRequire } from 'node:module';
 import { basename, dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -108,7 +108,9 @@ export function browserGuard(sites: () => BrowserSites, window?: Pick<BrowserWin
     const deny = { key: '', block: '无法确认目标网址或协议，停止操作' };
     if (!browserTools.has(tool)) return deny;
     if (tool === 'browser_navigate_back' || tool === 'browser_close') return null;
-    const a = (args ?? {}) as { action?: string; index?: number; url?: string };
+    const a = (args ?? {}) as { action?: string; index?: number; url?: string; paths?: string[] };
+    // 关掉文件选择框，什么都不发出去。上一步失败、不知道在哪页时也得关得掉，不然它一直挡着。
+    if (tool === 'browser_file_upload' && !a.paths?.length) return null;
     let url = tool === 'browser_navigate' ? a.url : page;
     if (tool === 'browser_tabs') {
       if (a.action === 'new') url = a.url ?? 'about:blank';
@@ -124,19 +126,23 @@ export function browserGuard(sites: () => BrowserSites, window?: Pick<BrowserWin
 }
 
 // Playwright 只读得到 core 的工作目录和 output-dir，工人目录里的文件会报 outside allowed roots。网页可能到提交那一刻才读文件，所以留到票结束。
-export function stageUploads(dataDir: string, paths: string[], ticketId: string): string[] {
+export const stageUploads = (dataDir: string, paths: string[], ticketId: string): string[] => copyUploads(uploadsDir(dataDir, ticketId), paths);
+export function copyUploads(root: string, paths: string[]): string[] {
   return paths.map((path) => {
-    const dir = join(uploadsDir(dataDir, ticketId), randomUUID());
+    const dir = join(root, randomUUID());
     mkdirSync(dir, { recursive: true });
     copyFileSync(path, join(dir, basename(path)), constants.COPYFILE_FICLONE);
     return join(dir, basename(path));
   });
 }
+/** 元自己传的没有票，用这个当票号；没有票结束那次清理，下次启动时清。 */
+export const FRONT_UPLOADS = 'front';
 export function browserBuiltin(dataDir: string, sites: () => BrowserSites, window: BrowserWindow): Builtin {
   // cli.js 不在 playwright 的 exports 里，只能从包目录拼。
   const cli = join(dirname(createRequire(import.meta.url).resolve('playwright/package.json')), 'cli.js');
   const outputDir = join(dataDir, 'run', 'browser');
   const config = join(outputDir, 'mcp-config.json');
+  rmSync(uploadsDir(dataDir, FRONT_UPLOADS), { recursive: true, force: true });
   // Playwright MCP 的 CLI 没有 ignoreDefaultArgs 开关，要通过配置文件传给 launchPersistentContext。
   mkdirSync(outputDir, { recursive: true });
   // 由助手代起 Chrome，它自己蹦到最前时切回主人原来那个应用。真要起浏览器才编助手，不拖慢 core 启动；编不了就直接起，只是会蹦一下。

@@ -364,13 +364,16 @@ export function BrainLine({ view: b, index, pick = b.pick }: { view: BrainView; 
   </>;
 }
 
-/** 前台 CLI 要跑命令、改文件时的卡；批了才放，不理五分钟按不放。 */
-export function PermitCards({ brain }: { brain: Brain }) {
+/** 前台或工人要跑命令、改文件时的卡；批了才放，不理五分钟按不放。工人的写明是哪个任务，点了去那个任务。 */
+export function PermitCards({ brain, onTask }: { brain: Brain; onTask: (id: string) => void }) {
   const permits = brain.data?.permits ?? [];
   if (!permits.length) return null;
   return <div className="permit-cards">
-    {permits.map(p => <div key={p.id} className="permit" role="alert" aria-label={`${brain.label(p.brain) ?? p.brain}要${p.verb}`}>
-      <p className="permit-head"><span>{brain.label(p.brain) ?? p.brain} 要{p.verb}</span>{p.channel !== 'web' && <span className="permit-via">{VIA_LABELS[p.channel]}</span>}</p>
+    {permits.map(p => <div key={p.id} className="permit" role="alert" aria-label={`${p.task ? `「${p.task.title}」：` : ''}${brain.label(p.brain) ?? p.brain}要${p.verb}`}>
+      <p className="permit-head" data-task={p.task ? '' : undefined}>
+        {p.task && <button type="button" className="link-btn permit-task" onClick={() => onTask(p.task?.id ?? '')}>{p.task.title}</button>}
+        <span>{brain.label(p.brain) ?? p.brain} 要{p.verb}</span>{p.channel !== 'web' && <span className="permit-via">{VIA_LABELS[p.channel]}</span>}
+      </p>
       <code className="permit-detail">{p.detail}</code>
       {p.shot && <div className="permit-shot" style={{ '--x': `${p.shot.x}%`, '--y': `${p.shot.y}%` } as CSSProperties}>
         <img src={`/api/brain/permits/${p.id}/shot`} alt="要操作的窗口" />

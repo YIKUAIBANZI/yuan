@@ -3,9 +3,11 @@
 /* —— 图标块：单色 SVG 用字的颜色刷，没有图的写头一个字 —— */
 .prov-icon {
   flex: none; width: var(--h-m); height: var(--h-m); display: grid; place-items: center;
-  border-radius: var(--r-control); background: var(--surface-on); box-shadow: inset 0 0 0 1px var(--line);
+  border-radius: var(--r-control); background: var(--tint);
   color: var(--ink); font-family: var(--round); font-size: var(--f-sm); font-weight: 600;
 }
+/* 设置里和服务的图标排在一起，一样大，也垫白底。 */
+.settings-main .prov-icon { width: var(--logo-s); height: var(--logo-s); border-radius: calc(var(--logo-s) * var(--logo-round)); background: var(--surface-on); }
 .prov-glyph { width: var(--s45); height: var(--s45); background: currentColor; mask: var(--prov-glyph) center / contain no-repeat; }
 .prov-version { margin-left: var(--s15); color: var(--ink-2); font-family: var(--mono); font-size: var(--f-xs); font-weight: 400; }
 
@@ -21,7 +23,7 @@
 .prov-card > .prov-row { display: block; padding: 0; cursor: auto; user-select: auto; }
 .prov-line { display: flex; align-items: center; gap: var(--s2); padding-right: var(--s3); }
 .prov-main {
-  flex: 1 1 auto; min-width: 0; min-height: var(--h-row-2); padding: 0 var(--s3);
+  flex: 1 1 auto; min-width: 0; min-height: var(--h-entry); padding: 0 var(--s3);
   display: flex; align-items: center; gap: var(--s3);
   border: none; border-radius: var(--r-row); background: transparent; color: var(--ink); text-align: left;
   transition: background-color var(--t-1) ease;
@@ -36,30 +38,22 @@
 .prov-status .brain-via { margin: 0; }
 .prov-row .prov-main > :not(.prov-text), .prov-row .prov-name { transition: opacity var(--t-2) ease; }
 .prov-row[data-off] .prov-main > :not(.prov-text), .prov-row[data-off] .prov-name { opacity: var(--prov-off); }
-.prov-row > .set-why { padding: 0 var(--s3) var(--s2) calc(var(--s3) * 2 + var(--h-m)); }
+.prov-row > .set-why { padding: 0 var(--s3) var(--s2) calc(var(--s3) * 2 + var(--logo-s)); }
 .prov-add { width: 100%; }
 .prov-more { margin-left: auto; color: var(--ink-2); font-size: var(--f-s); }
 
 /* —— 某一家的页 —— */
-.thread-head > .prov-icon { margin-left: var(--s1); }
-.thread-title > .prov-version { margin-left: 0; }
-.prov-rows .info-row { align-items: center; }
-.prov-mono { color: var(--ink-2); font-size: var(--f-xs); word-break: break-all; }
+/* 页头那格和服务的大图标一样大；页面是白的，垫一层底才有边。 */
+.set-hero > .prov-icon { width: var(--logo-l); height: var(--logo-l); border-radius: calc(var(--logo-l) * var(--logo-round)); background: var(--set-card); font-size: var(--f-2xl); }
+.set-hero > .prov-icon > .prov-glyph { width: 50%; height: 50%; }
+.conn-card > .prov-icon { width: var(--logo-m); height: var(--logo-m); border-radius: calc(var(--logo-m) * var(--logo-round)); font-size: var(--f-l); }
 .field-box > .prov-save { flex: none; height: var(--h-s); margin-right: var(--s1); padding: 0 var(--s3); border-radius: var(--r-full); }
-.form > .prov-update { align-self: flex-start; border-radius: var(--r-full); }
-.prov-count { color: var(--ink-2); font-size: var(--f-xs); font-variant-numeric: tabular-nums; }
-
-/* ACP 握手报出的登录方式列表：一行一种方式，右端按钮或底下终端命令条。 */
-.prov-auth-list { gap: var(--s05); }
-.prov-auth-row { display: flex; flex-direction: column; gap: var(--s2); padding: var(--s25) var(--s3); border-radius: var(--r-row); }
-.prov-auth-main { display: flex; align-items: center; gap: var(--s3); }
-.prov-auth-text { flex: 1 1 auto; min-width: 0; display: flex; flex-direction: column; gap: var(--s05); line-height: var(--lh-tight); }
-.prov-auth-name { color: var(--ink); font-size: var(--f-sm); font-weight: 500; }
-.prov-auth-desc { color: var(--ink-2); font-size: var(--f-xs); }
-.prov-auth-note { margin: 0; color: var(--ink-2); font-size: var(--f-s); line-height: var(--lh-tight); }
+.prov-said { color: var(--ink-2); font-size: var(--f-xs); }
+.prov-said[data-bad] { color: var(--bad); }
+.prov-auth-cmd { padding: 0 var(--s3) var(--s2); }
 
 /* 型号一行：把手、星、名字和 id（点它设成默认）、开关。 */
-.prov-models { display: flex; flex-direction: column; margin: 0; padding: var(--s1); list-style: none; }
+.prov-models { display: flex; flex-direction: column; margin: 0; padding: 0; list-style: none; }
 .prov-model { position: relative; display: flex; align-items: center; gap: var(--s1); padding: 0 var(--s3) 0 var(--s1); border-radius: var(--r-control); }
 .prov-models[data-many] .prov-model { cursor: grab; user-select: none; }
 .prov-models[data-dragging] .prov-model { transition: transform var(--t-2) var(--ease); }
@@ -79,48 +73,18 @@
 .prov-models[data-dragging] .prov-model-main { background: transparent; }
 .prov-model-name { flex: none; max-width: 60%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .prov-model-id { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--ink-2); font-family: var(--mono); font-size: var(--f-xs); }
-.prov-model-main > .menu-check { flex: none; align-self: center; margin-left: auto; }
-.prov-model-main[aria-checked="true"] .menu-check { visibility: visible; }
+.prov-default { flex: none; margin-left: auto; color: var(--brand-ink); font-size: var(--f-s); font-weight: 500; }
 .prov-model[data-off] .prov-model-main { color: var(--ink-3); }
 .prov-model[data-off] .prov-star { opacity: var(--prov-off); }
-.prov-models-fold { align-self: flex-start; padding: var(--s05) var(--s1); font-size: var(--f-xs); }
-.prov-note { margin: 0; padding: 0 var(--s1); color: var(--ink-2); font-size: var(--f-xs); line-height: var(--lh-tight); }
 .prov-state { display: flex; flex-direction: column; align-items: center; gap: var(--s3); }
 .prov-state > p { margin: 0; }
 
-/* —— 添加提供方：大块单选、登记处、底下固定的一条 —— */
-.prov-tiles-head { justify-content: space-between; }
-.prov-tiles { display: grid; grid-template-columns: repeat(auto-fill, minmax(var(--prov-tile-min), 1fr)); gap: var(--s2); }
-.prov-tile {
-  position: relative; min-height: var(--prov-tile); padding: 0 var(--s3);
-  display: flex; align-items: center; gap: var(--s3);
-  border: none; border-radius: var(--r-card); background: var(--set-card); color: var(--ink); text-align: left;
-  transition: background-color var(--t-1) ease, box-shadow var(--t-1) ease, transform var(--t-1) var(--ease);
-}
-.prov-tile:hover { background: var(--surface-hover); }
-.prov-tile:active { transform: scale(.98); }
-.prov-tile[aria-checked="true"] { background: var(--brand-tint); }
-.prov-tile-name { flex: 1 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: var(--f-sm); font-weight: 500; }
-.prov-badge { flex: none; padding: var(--s05) var(--s15); border-radius: var(--r-chip); background: var(--soft); color: var(--ink-2); font-size: var(--f-2xs); }
-.prov-tile-check { flex: none; display: none; color: var(--brand-ink); }
-.prov-tile[aria-checked="true"] .prov-tile-check { display: grid; }
-.prov-tile[aria-checked="true"] .prov-badge { display: none; }
-.form > .prov-fold { align-self: center; }
-
-.prov-divider { display: flex; align-items: center; gap: var(--s3); margin-top: var(--s2); color: var(--ink-2); font-size: var(--f-xs); }
-.prov-divider::before, .prov-divider::after { content: ""; flex: 1 1 auto; height: 1px; background: var(--line-2); }
-.prov-reg-head { display: flex; align-items: center; gap: var(--s2); }
-.prov-reg-head > .mcp-search { flex: 1 1 auto; }
-.prov-reg-head > .btn { flex: none; height: var(--h-m); }
+/* —— 添加提供方：登记处和本机命令 —— */
+.prov-registry > .conn-top > .btn { font-size: var(--f-sm); }
 .prov-reg .cat-name { display: flex; align-items: baseline; }
 .prov-reg .cat-row > .icon-btn { flex: none; color: var(--ink-3); }
 .prov-via { flex: none; color: var(--ink-2); font-size: var(--f-xs); }
 .prov-missing { flex: none; padding: 0 var(--s35); color: var(--ink-2); font-size: var(--f-s); }
 .prov-local { padding: var(--s4); gap: var(--s3); animation: rise var(--t-2) var(--ease); }
-
-.prov-add-page > .thread-body { padding-bottom: var(--s6); }
-.prov-bar {
-  flex: none; display: flex; align-items: center; justify-content: flex-end; gap: var(--s2);
-  padding: var(--s3) var(--s4); border-top: 1px solid var(--line);
-}
-.prov-bar-error { margin-right: auto; min-width: 0; }
+/* 卡上再垫一样的底就看不出是格子了。 */
+.prov-local .field-box { background: var(--field); }

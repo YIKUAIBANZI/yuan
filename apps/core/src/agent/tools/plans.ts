@@ -6,9 +6,9 @@ import { readArchive } from '../../memory/archive.ts';
 import { ownerAsked } from '../../policy/asked.ts';
 import { acceptanceSchema, type AcceptanceCheck } from '../../verify/index.ts';
 import { cancelPlan, finalFiles, judgeStep, writePlan, type PlanDeps, type PlanTurn, type Prepare } from '../plans.ts';
-import { dataBlock } from '../data.ts';
+import { result } from '../data.ts';
 import { callOps } from '../replay-tools.ts';
-import type { DispatchArgs, PrepExtra, Prepared } from './tasks.ts';
+import { SKILLS_HINT, SKILLS_MAX, type DispatchArgs, type PrepExtra, type Prepared } from './tasks.ts';
 import type { Catalogs } from '../../workers/models.ts';
 
 const nonempty = z.string().trim().min(1);
@@ -23,15 +23,14 @@ export function stepPrepare(prepare: (args: DispatchArgs, extra: PrepExtra) => P
 
 const stepSchema = z.strictObject({ key: nonempty, title: nonempty, expect: nonempty, bot: nonempty.optional(), checks: z.array(nonempty).max(8).optional(), avoid: nonempty.optional(), product_bot: nonempty.optional(), review_bot: nonempty.optional(), worker: nonempty.optional(), model: nonempty.optional(), effort: nonempty.optional(),
   after: z.array(nonempty).optional(), repo: nonempty.optional(), paths: z.array(nonempty).optional(), actions: z.array(nonempty).optional(), context: z.string().optional(),
-  skills: z.array(nonempty).optional(), acceptance: acceptanceSchema.optional() });
+  skills: z.array(nonempty).max(SKILLS_MAX).optional(), acceptance: acceptanceSchema.optional() });
 
 export function planTools(options: { ledger: Ledger; writer: MemoryWriter; dataDir: string; deviceId: string; turn: PlanTurn; deps: PlanDeps; catalogs?: Catalogs;
   // 清单变了：推给看板、收件箱，叫派工器去起新票或停票。
   changed: (planId: string) => void;
   /** 清单做完，最后一步是专岗做的：它交的文件挂到这一轮的回话上。 */
   deliver?: (paths: string[]) => void }): AgentTool<object, unknown>[] {
-  const { ledger, turn, deps } = options; const opOf = callOps(turn.id);
-  const result = (value: unknown) => ({ content: [{ type: 'text' as const, text: dataBlock('tool_result', JSON.stringify(value)) }], details: value });
+  const { ledger, turn, deps } = options; const opOf = callOps(turn.id, ledger.db);
   const prior = (op: string) => {
     const e = readArchive(options.dataDir, options.deviceId).find((e) => e.type === 'tool_summary' && e.op_id === op);
     return e && 'text' in e ? JSON.parse(e.text) as unknown : undefined;
@@ -43,22 +42,23 @@ export function planTools(options: { ledger: Ledger; writer: MemoryWriter; dataD
   const str = { type: 'string', minLength: 1 };
   const strs = { type: 'array', items: str };
   return [
-    { name: 'plan', label: '清单', description: '主人一次交代几步接力的活时，写一张清单，core 照着派工。工人做完一步叫醒你判；专岗（填 bot）做完自己填交接单，每条都做到就直接接下一步，有没做到、没说清的和最后一步才叫醒你。整件事只要一个专岗的用 assign_bot，一两步的你自己做，都不用列清单；用到不同专业、不同外部服务才分给不同专岗，最多 3 个；同一份稿子、同一份代码只归一个人写。主人中途改要求：带 plan_id 重写，只改受影响的步骤，专岗做过的改到哪步重做哪步、等它的跟着重做，别的不动。整张重写：不传 plan_id 是新建；改的时候工人已经开工的步骤原样留着，reason 写为什么改。恰好一个终点（没有别的步骤等它）。产品与验收协作用单个带 repo 步骤，同时填 product_bot 和 review_bot。用户明确修改时保留原 plan_id、key、repo、两岗，填新要求和 reason。',
+    { name: 'plan', label: '清单', description: '主人一次交代几步接力的活时，写一张清单，core 照着派工。工人做完一步叫醒你判；专岗（填 bot）做完自己填交接单，每条都做到就直接接下一步，有没做到、没说清的和最后一步才叫醒你。不列清单的两种：一两步的你自己做；只用得上一个专岗的，用 assign_bot 整件交给它——主人连分几步、派几个工人、找谁核对都说了也一样，那是它带工人的事，照他的话写进 context。用到不同专业、不同外部服务才分给不同专岗，最多 3 个；同一份稿子、同一份代码只归一个人写。主人中途改要求：带 plan_id 重写，只改受影响的步骤，专岗做过的改到哪步重做哪步、等它的跟着重做，别的不动。整张重写：不传 plan_id 是新建；改的时候工人已经开工的步骤原样留着，reason 写为什么改。恰好一个终点（没有别的步骤等它）。产品与验收协作用单个带 repo 步骤，同时填 product_bot 和 review_bot。用户明确修改时保留原 plan_id、key、repo、两岗，填新要求和 reason。',
       parameters: { type: 'object', properties: { plan_id: str, title: str, reason: str,
+        project: { ...str, description: '不带仓库的活属于哪个项目，短名。同一件事接着做（补、改、核对、续写之前做过的成品）填原来的项目名，名字在每轮背景的「最近动过的项目」里，这份清单就在那个目录里就地接着改；新的事不填，别把不相干的事硬塞进同一个项目。带 plan_id 改清单时不填，目录不换。' },
         steps: { type: 'array', minItems: 1, items: { type: 'object', properties: { key: { ...str, description: '短英文名，after 用它指这一步' }, title: str, expect: { ...str, description: '这一步要交什么，照主人的话写；就是工人的目标' },
           bot: { ...str, description: '交给哪个专岗；填了就不填 worker、repo 这些' }, checks: { ...strs, description: '专岗的步骤必填：怎么算好，一条一句，能照着查' }, avoid: { ...str, description: '专岗的步骤：不做什么、归哪一步' },
           worker: str, model: { ...str, description: '要同时传 worker' }, effort: { ...str, description: '要同时传 worker' }, after: { ...strs, description: '等哪几步的 key；能同时做的不要互相等' },
-          product_bot: str, review_bot: str, repo: { ...str, description: '改代码的步骤带' }, paths: strs, actions: strs, context: { type: 'string', description: '主人原话里没有、你替他定的口径' }, skills: strs,
+          product_bot: str, review_bot: str, repo: { ...str, description: '改代码的步骤带' }, paths: strs, actions: strs, context: { type: 'string', description: '主人原话里没有、你替他定的口径' }, skills: { ...strs, maxItems: SKILLS_MAX, description: SKILLS_HINT },
           acceptance: { type: 'array', items: { type: 'object' }, description: '同 dispatch_task 的 acceptance' } }, required: ['key', 'title', 'expect'], additionalProperties: false } } },
         required: ['title', 'steps'], additionalProperties: false },
       execute: async (_id, args) => {
         const op = opOf('planwrite', 'plan', args);
-        const p = z.strictObject({ plan_id: nonempty.optional(), title: nonempty, reason: nonempty.optional(), steps: z.array(stepSchema).min(1) }).safeParse(args);
+        const p = z.strictObject({ plan_id: nonempty.optional(), title: nonempty, project: nonempty.optional(), reason: nonempty.optional(), steps: z.array(stepSchema).min(1) }).safeParse(args);
         if (!p.success) return done(op, 'plan', { ok: false, code: 'invalid_args', text: p.error.message });
         // 点名了模型档位的步骤，校验前等这几家的模型表。
         const named = new Set(p.data.steps.flatMap((s) => s.worker !== undefined && (s.model !== undefined || s.effort !== undefined) ? [s.worker] : []));
         await Promise.all([...named].map((w) => options.catalogs?.load(w)));
-        const r = writePlan(ledger, op, turn, { ...(p.data.plan_id !== undefined && { planId: p.data.plan_id }), title: p.data.title, ...(p.data.reason !== undefined && { reason: p.data.reason }), steps: p.data.steps }, deps);
+        const r = writePlan(ledger, op, turn, { ...(p.data.plan_id !== undefined && { planId: p.data.plan_id }), title: p.data.title, ...(p.data.project !== undefined && { project: p.data.project }), ...(p.data.reason !== undefined && { reason: p.data.reason }), steps: p.data.steps }, deps);
         if (!r.ok) return done(op, 'plan', r);
         options.changed(r.plan.id);
         const running = r.plan.steps.filter((s) => s.status === 'running').map((s) => `${s.key}（${s.bot?.name ?? s.worker ?? '工人未定'}，票 ${s.ticket_id}）`);

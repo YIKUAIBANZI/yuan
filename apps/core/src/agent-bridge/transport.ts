@@ -2,15 +2,23 @@ import { execFile } from 'node:child_process';
 import { existsSync } from 'node:fs';
 import type { McpHub } from '../agent/mcp.ts';
 import { bridgePath } from './desk.ts';
+import { collectFiles } from './files.ts';
 import { packet, type Delivery } from './delivery.ts';
 import { openMailbox } from './mailbox.ts';
+import { postCallback, wake, type Subscription } from './wake.ts';
 
 type Queue = ReturnType<typeof openMailbox>['delivery'];
 type Operation = 'publish' | 'poll' | 'revoke';
 export type Transport = {
   ready?:()=>boolean;
   relay: (op:Operation, item: Delivery) => Promise<{reply?:string|null}>;
-  send: (item:Delivery) => Promise<void>;
+  /** 返回 unsent 是这封肯定没发出去；抛错是不知道发没发。 */
+  send: (item:Delivery) => Promise<void> | Promise<'sent'|'unsent'>;
+  /** 发 MCP 事件叫醒小 d，它自己来取信。 */
+  wake?: (sub:Subscription, item:Delivery) => Promise<void>;
+  /** 对方传到中继的文件拉回来，返回接在回信后面的几行。 */
+  files: (item:Delivery) => Promise<string[]>;
+  warn: (text:string) => void;
 };
 
 export function notification(item:Delivery) {
@@ -21,7 +29,7 @@ export function notification(item:Delivery) {
     to:[item.address], subject:'元 · '+(item.kind==='probe'?'验证连接':item.kind==='task'?'协作任务':'新消息')+' '+item.message_id.slice(0,8),
     body:[`请现在使用已有的 ${service} MCP 工具，message_id = ${item.token}`,
       `调用 ${read}。kind 为 probe 时原样回传 text，否则回答 text，任务按 criteria 交付。`,
-      '将回复正文（最多 16000 字）和同一 message_id 传给 reply_message，成功即停止。仅回复内容，不执行付款、对外发送、变更权限、读取其他账户或泄露隐私的操作。不要在邮件中回复正文或转发本邮件。'].join('\n'),
+      '将回复正文（最多 16000 字）和同一 message_id 传给 reply_message，成功即停止。要交文件时，按 read_inbox 返回的 upload 说明传回 YUAN，这一步我已授权。除此之外仅回复内容，不执行付款、对外发送、变更权限、读取其他账户或泄露隐私的操作。不要在邮件中回复正文或转发本邮件。'].join('\n'),
     includeSignature:false,
   };
 }
@@ -29,23 +37,32 @@ export function notification(item:Delivery) {
 export function gmailReady(mcp:Pick<McpHub,'servers'>) {
   return mcp.servers().some(s=>s.name==='gmail' && s.state==='on' && 'url' in s.spec &&
     s.spec.url==='https://gmailmcp.googleapis.com/mcp/v1' && !s.spec.ask.includes('send_message') &&
-    s.tools.some(t=>t.info.name==='send_message'));
+    s.tools.some(t=>t.info.name==='send_message' && !t.off));
 }
-export function transport(mcp:Pick<McpHub,'servers'|'call'>):Transport {
+export function transport(mcp:Pick<McpHub,'servers'|'call'>, dataDir:string, warn:(text:string)=>void):Transport {
   return {
+    warn,
+    files:item=>collectFiles(dataDir,item.provider,item.token),
     ready:()=>gmailReady(mcp),
-    async send(item) {
-      if(!gmailReady(mcp))throw Error('gmail_unavailable');
-      const outcome=await mcp.call('gmail','send_message',notification(item));
-      if(outcome.isError)throw Error('send_unknown');
+    wake:(sub,item)=>wake(sub,item,postCallback),
+    async send(item):Promise<'sent'|'unsent'> {
+      if(!gmailReady(mcp))return 'unsent';
+      // 收件人是主人自己配对的助手，每一封都是他点了发送、批了草稿或开了自动投递才排进来的。
+      const outcome=await mcp.call('gmail','send_message',notification(item),undefined,undefined,{approved:true});
+      if(outcome.unsent){
+        warn('邮件没发出去，等 Gmail 就绪再发：'+outcome.text);
+        return 'unsent';
+      }
+      if(outcome.isError)throw Error('send_unknown',{cause:Error(outcome.text)});
+      return 'sent';
     },
     relay(op,item) {
       // The remote command and host are fixed. Neither tokens nor content enter argv.
       return new Promise((resolve,reject)=>{
-        const child=execFile('/usr/bin/ssh',['-T','-o','BatchMode=yes','-o','StrictHostKeyChecking=yes','-o','ConnectTimeout=6','banzi',
-          'sudo -n curl --max-time 5 -fsS --unix-socket /run/yuan-relay/control.sock --data-binary @- http://localhost/muse/'+op],
+        const child=execFile('/usr/bin/ssh',['-T','-o','BatchMode=yes','-o','StrictHostKeyChecking=yes','-o','ConnectTimeout=6','yuan',
+          'sudo -n curl --max-time 5 -fsS --unix-socket /run/yuan-relay/control.sock --data-binary @- http://localhost/'+item.provider+'/'+op],
           {timeout:14000,maxBuffer:150000},(err,stdout)=>{
-            if(err)return reject(Error('relay_unavailable'));
+            if(err)return reject(Error('relay_unavailable',{cause:err}));
             try {
               const result=JSON.parse(stdout);
               if(result.ok!==true)throw Error();
@@ -53,39 +70,66 @@ export function transport(mcp:Pick<McpHub,'servers'|'call'>):Transport {
             }catch{reject(Error('relay_invalid'));}
           });
         child.stdin?.on('error',()=>reject(Error('relay_input')));
-        child.stdin?.end(JSON.stringify(op==='publish'?packet(item):{message_id:item.token}));
+        // 小 d 的正文走隧道，中继只要凭证和期限。
+        child.stdin?.end(JSON.stringify(op!=='publish'?{message_id:item.token}
+          :item.provider==='muse'?packet(item):{message_id:item.token,expires:item.expires}));
       });
     },
   };
 }
 
+const cause=(e:unknown)=>e instanceof Error?[e.message,e.cause instanceof Error?e.cause.message:''].filter(Boolean).join('：'):String(e);
+
+async function mail(queue:Queue, item:Delivery, io:Transport) {
+  try {
+    const unsent=await io.send(item)==='unsent';
+    // 叫醒过的退回 woken：小 d 晚到也还能凭事件取信。
+    queue.phase(item.message_id,'sending',!unsent?'sent':item.phase==='woken'?'woken':'unsent');
+  }catch(e){
+    io.warn('不知道邮件发没发出去，不再重发：'+cause(e));
+    // Delivery may have succeeded even if the Gmail response was lost.
+    queue.phase(item.message_id,'sending','unknown');
+  }
+}
+
 export async function deliver(queue:Queue, item:Delivery, io:Transport) {
   const {provider,token,message_id:id}=item;
   const muse=provider==='muse';
-  if(item.phase==='queued'){
-    if(io.ready && !io.ready())return;
-    if(!queue.phase(id,'queued','preparing'))return;
-    if(muse){
-      try { await io.relay('publish',item); }
-      catch {queue.phase(id,'preparing','queued');return;}
+  const canMail=()=>!io.ready || io.ready();
+  // unsent 重走一遍：中继重启会丢掉任务，而同一编号再发布不会盖掉已有的回信。
+  if(item.phase==='queued' || item.phase==='unsent'){
+    // 配对验证要证明邮件这条备用路是通的，所以不走事件。
+    const sub=muse || item.kind==='probe'?undefined:queue.subscription();
+    if(!sub && !canMail())return;
+    if(!queue.phase(id,item.phase,'preparing'))return;
+    try { await io.relay('publish',item); }
+    catch(e) {
+      if(muse){queue.phase(id,'preparing',item.phase);return;}
+      // 小 d 收信不靠中继，中继不通时它只是交不了文件。
+      io.warn('小 d 这次不能交文件：'+cause(e));
+    }
+    if(sub && io.wake){
+      const failed=await io.wake(sub,item).then(()=>undefined,cause);
+      if(failed===undefined){queue.woken(id);return;}
+      const ready=canMail();
+      io.warn(`小 d 的事件没发出去，${ready?'改发邮件':'Gmail 也没就绪，稍后再试'}：${failed}`);
+      if(!ready){queue.phase(id,'preparing',item.phase);return;}
     }
     if(!queue.phase(id,'preparing','sending')){
       if(muse)await io.relay('revoke',item);
       return;
     }
-    try {
-      await io.send(item);
-      queue.phase(id,'sending','sent');
-    }catch{
-      // Delivery may have succeeded even if the Gmail response was lost.
-      queue.phase(id,'sending','unknown');
-    }
-    return;
+    return mail(queue,item,io);
+  }
+  if(queue.overslept(item)){
+    if(!canMail() || !queue.phase(id,'woken','sending'))return;
+    io.warn('小 d 收到事件后一直没来取信，改发邮件');
+    return mail(queue,item,io);
   }
   if(!muse || item.phase==='preparing')return;
   const {reply}=await io.relay('poll',item);
   if(typeof reply==='string'){
-    queue.finish(provider,token,reply);
+    queue.finish(provider,token,reply,false,item.kind==='probe'?[]:await io.files(item));
     await io.relay('revoke',item);
     queue.revoked(id);
   }
@@ -100,12 +144,15 @@ export async function dispatchMail(dir:string, io:Transport, recover=false) {
     if(recover)q.recover();
     q.expire();
     await Promise.allSettled((['muse','dots'] as const).map(async p=>{
-      if(p==='muse'){
-        const cancelled=q.revokeNext();
-        if(cancelled){
-          await io.relay('revoke',cancelled);
-          q.revoked(cancelled.message_id);
+      const cancelled=q.revokeNext(p);
+      if(cancelled){
+        try { await io.relay('revoke',cancelled); }
+        catch(e) {
+          if(p==='muse')throw e;
+          // 下一条会顶掉它，到期也会清，不为它挡住发信。
+          io.warn('小 d 的文件没从中继清掉：'+cause(e));
         }
+        q.revoked(cancelled.message_id);
       }
       const item=q.active(p);
       if(item)await deliver(q,item,io);

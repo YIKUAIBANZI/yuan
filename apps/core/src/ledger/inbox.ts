@@ -55,7 +55,6 @@ function parseItem(ledger: Ledger, row: InboxRow): InboxItem {
       detail = approval.detail;
     }
   }
-  const credential = !!(detail && typeof detail === 'object' && 'action' in detail && detail.action === 'credentials') || !!(body && typeof body === 'object' && 'type' in body && body.type === 'credentials');
   const recoveryBody = !!body && typeof body === 'object' && 'type' in body && body.type === 'completion_failed';
   // 只从账本关联任务名；question 的 ref_id 是 delegation，其他告警直接指向 Ticket。
   const ticketId = approval?.ticket_id ?? (row.kind === 'question'
@@ -75,7 +74,6 @@ function parseItem(ledger: Ledger, row: InboxRow): InboxItem {
     ...(body !== null && typeof body === 'object' && 'type' in body && body.type === 'worker_quota' && 'workers' in body && Array.isArray(body.workers) && { quota: { workers: body.workers.filter((worker): worker is string => typeof worker === 'string') } }),
     ...(row.kind === 'wait' && { wait: waitView(ledger, row.ref_id) }),
     ...(row.kind === 'question' && { instruction: '回答只是补充，仍在原任务授权范围内，不能批准工人操作' }),
-    ...(credential && { instruction: '请你自己去授权，不能批准工人操作凭据' }),
     // 核实没过只留收下、放弃：再改一次由元看证据去续，看改动在任务详情里。
     ...(recoveryBody && row.ref_id && { recovery: { ticket_id: row.ref_id, actions: [{ id: 'accept' as const, label: '收下' }, { id: 'abandon' as const, label: '放弃' }] } }), ...(context && { context }), ...(approval && {
       approval: {
@@ -145,7 +143,6 @@ export function cancelApprovals(ledger: Ledger, ticketId: string, only: string |
 // 由收尾/补充的事务调用；只收口本票的问题，不碰审批与其他票。
 export function resolveQuestionCards(ledger: Ledger, ticketId: string): void {
   ledger.db.prepare("UPDATE inbox_items SET status='resolved' WHERE kind='question' AND status='open' AND ref_id IN (SELECT id FROM delegations WHERE ticket_id=?)").run(ticketId);
-  ledger.db.prepare("UPDATE inbox_items SET status='resolved' WHERE id LIKE 'worker-quota:%' AND status='open' AND ref_id=?").run(ticketId);
 }
 
 // 票结束了，看门狗那几张「可能卡住」「超预算」就过时了，留下结束那张交代。
@@ -153,9 +150,9 @@ export function resolveWatchdogCards(ledger: Ledger, ticketId: string): void {
   ledger.db.prepare("UPDATE inbox_items SET status='resolved' WHERE kind='alert' AND ref_id=? AND status='open' AND json_extract(body,'$.type')='watchdog'").run(ticketId);
 }
 
-// 票被补充恢复、切离 waiting_user 或进入终态时，旧的核实失败卡已失效，随事务一并收口。
+// 票被补充恢复、切离 waiting_user 或进入终态时，旧的核实失败卡、额度卡已失效，随事务一并收口。
 export function resolveRecoveryCards(ledger: Ledger, ticketId: string): void {
-  ledger.db.prepare("UPDATE inbox_items SET status='resolved' WHERE id LIKE 'completion:%' AND status='open' AND ref_id=?").run(ticketId);
+  ledger.db.prepare("UPDATE inbox_items SET status='resolved' WHERE (id LIKE 'completion:%' OR id LIKE 'worker-quota:%') AND status='open' AND ref_id=?").run(ticketId);
 }
 
 // 读前/广播前自愈：任何已脱离 waiting_user 或落后的旧代际 completion:* 恢复卡自动标成 resolved，防止僵尸毒丸卡堵死队列。

@@ -27,7 +27,7 @@ import { reportTickets } from '../ledger/accept.ts';
 import type { Ledger } from '../ledger/db.ts';
 import { archiveView } from '../memory/archive.ts';
 import { excerpt, searchArchive } from '../memory/search-index.ts';
-import { choices } from '@yuan/shared/choices';
+import { plainReply } from '@yuan/shared/choices';
 import { logFailure } from '../log.ts';
 import type { MemoryWriter } from '../memory/writer.ts';
 import type { Yuan } from '../agent/yuan.ts';
@@ -48,6 +48,7 @@ import { rating } from '../feedback/index.ts';
 import { reactionsOf } from '../feedback/reactions.ts';
 import type { Conversations } from '../conversations/service.ts';
 import { getSetting } from '../settings/store.ts';
+import { switchModel } from '../workers/peers.ts';
 
 const stopBody = z.object({ conv: z.string() });
 
@@ -111,12 +112,13 @@ export function createHttpApp({ dataDir, config, ledger, writer, yuan, hub, port
     }
     await next();
   });
-  const { sessionLive } = mountBoard(app, { dataDir, ledger, hub, port, wakeEffects, ...(revoked && { revoked }), workers: () => yuan.workers });
+  const { sessionLive } = mountBoard(app, { dataDir, ledger, hub, port, wakeEffects, ...(revoked && { revoked }), workers: () => yuan.workers,
+    modelFor: (ticket, was, to) => yuan.workers && switchModel(yuan.workerContext(), yuan.workers, ticket, was, to) });
   mountTaskPanel(app, { ledger, timezone: config.timezone, hub, ...(convs && { convs }) });
   mountWelcome(app, ledger, config);
   mountEpisodes(app, ledger, { timezone: config.timezone, emit: (event) => hub.publish(event) });
   mountFeedback(app, ledger, (turnId) => activityChanged(ledger, (event) => hub.publish(event), turnId));
-  mountUi(app, { ledger, config, workers: () => yuan.workers, workerContext: () => yuan.workerContext(), brains: () => yuan.chain.brains });
+  mountUi(app, { ledger, workers: () => yuan.workers, workerContext: () => yuan.workerContext(), brains: () => yuan.chain.brains });
   if (health) mountHealth(app, health);
   const cmdDeps: CommandDispatchDeps = {
     dataDir, config, ledger, writer, yuan, emit: (event) => hub.publish(event),
@@ -189,7 +191,7 @@ export function createHttpApp({ dataDir, config, ledger, writer, yuan, hub, port
     const hits = q === '' ? [] : searchArchive(ledger, q, limit, { shown: true }).map((e) => ({ event_id: e.event_id, conv: e.conv,
       conv_title: e.conv === MAIN_CONV ? config.agent.name : (title.get(e.conv) as string | undefined) ?? '', actor: e.actor, at: e.at,
       // 「关于…：」是给元看的开头，气泡里没有。
-      snippet: excerpt((e.type === 'assistant_message' ? choices(e.text).text : e.text.slice(e.about.length)).replace(/\s+/g, ' '), q) }));
+      snippet: excerpt((e.type === 'assistant_message' ? plainReply(e.text) : e.text.slice(e.about.length)).replace(/\s+/g, ' '), q) }));
     return c.json({ hits } satisfies MessageSearchResponse);
   });
   app.get('/api/messages', (c) => {
@@ -396,13 +398,15 @@ export function createHttpApp({ dataDir, config, ledger, writer, yuan, hub, port
     const lean = c.req.query('lean') !== undefined;
     const paths = Object.entries({ ...bootstrapPaths(c.req.query('conv') ?? MAIN_CONV), ...(lean && { tasks: `/api/tasks?lean=1&limit=${LEAN_ENDED}` }) })
       .filter(([key]) => !lean || (LEAN_PARTS as readonly string[]).includes(key));
+    const env = { ...(c.env as object), boardSession: c.get('boardSession') };
+    const part = async (path: string) => { const r = await app.request(path, { headers: c.req.raw.headers }, env); return r.ok ? r.text() : undefined; };
     const parts = await Promise.all(paths.map(async ([key, path]) => {
       const local = memory[key as keyof BootstrapResponse];
-      if (local) return [[key, local()]];
-      const r = await app.request(path, { headers: c.req.raw.headers }, c.env);
-      return r.ok ? [[key, await r.json()]] : [];
+      const text = local ? JSON.stringify(local()) : await part(path);
+      return text === undefined ? [] : [`${JSON.stringify(key)}:${text}`];
     }));
-    return c.json(Object.fromEntries(parts.flat()) as BootstrapResponse);
+    // 各份已经是 JSON 文本，直接拼：几百 KB 不用解析一遍再写一遍。
+    return c.body(`{${parts.flat().join(',')}}`, 200, { 'Content-Type': 'application/json' });
   });
   const dist = distDir ?? fileURLToPath(new URL('../../../web/dist/', import.meta.url));
   const mime: Record<string, string> = { '.html': 'text/html; charset=utf-8', '.js': 'text/javascript; charset=utf-8', '.css': 'text/css; charset=utf-8',

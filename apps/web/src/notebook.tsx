@@ -4,8 +4,10 @@ import { fileUrl } from './file-url.ts';
 import { NotebookForm, type FormMode } from './notebook-form.tsx';
 import { dayShort, wallNow } from './when.ts';
 import { Icon } from './icon.tsx';
+import { StatusMark } from './status-mark.tsx';
 import { PendingDrop } from './task-panel.tsx';
 import { command, type BoardRead } from './task-thread.tsx';
+import { ThreadBody } from './thread-body.tsx';
 import './styles/notebook.css';
 
 type Book = {
@@ -106,7 +108,7 @@ export function TodoGroup() {
     <NotebookLink/>
     {done && <PendingDrop op={done} label="已办完" undo={id=>book.save({op:'restore',id,undo:true},()=>setDone(null))} />}
     <ul className="ws-rows">{todos.slice(0,TOP).map(r=><li key={r.id}><div className="task-pair">
-      <button type="button" className="row-mark row-check" aria-label={`办完 ${title(r)}`} title="办完" disabled={book.busy} onClick={()=>book.save({op:'close',id:r.id,how:'done'},setDone)}><Icon name="square"/></button>
+      <button type="button" className="row-mark row-check" aria-label={`办完 ${title(r)}`} title="办完" disabled={book.busy} onClick={()=>book.save({op:'close',id:r.id,how:'done'},setDone)}><StatusMark mark="todo"/></button>
       <button type="button" className="ws-row task-row" data-row-note={r.id} onClick={()=>book.open(r.id)}>
         <span className="ws-row-lines"><span className="ws-row-title">{title(r)}</span></span>
         {due(r) && <span className="task-row-time" data-tone={r.due_on && r.due_on <= today ? 'warn' : undefined}>{due(r)}</span>}
@@ -162,7 +164,7 @@ export function NotebookPage({id,back,jump,alarms}: {id:string; back:()=>void; j
     const dueText = r.due_on && data ? (r.due_on<data.today?'逾期 · '+r.due_on:r.due_on===data.today?'今天':r.due_on) : '无期限';
     const alarm = data?.notifications.find(n=>n.recent_id===r.id && n.state==='待触发');
     return <div className="nb-row" key={r.id}>
-      {todo && active && <button className="icon-btn" aria-label={'完成 '+title(r)} onClick={()=>finish(r)}><Icon name="ring"/></button>}
+      {todo && active && <button className="icon-btn" aria-label={'完成 '+title(r)} onClick={()=>finish(r)}><StatusMark mark="todo"/></button>}
       {r.image && <img className="nb-image" src={fileUrl(r.image,'/raw')} alt=""/>}
       <button className="nb-main" data-row-note={r.id} onClick={()=>open(r.id)}>{title(r)}
         <small>{[(!active || id==='search') && label(r),todo ? dueText : time(r.created_at,data.timezone).slice(5,10),r.topic,
@@ -197,7 +199,7 @@ export function NotebookPage({id,back,jump,alarms}: {id:string; back:()=>void; j
       {id==='home' && <><button className="icon-btn" aria-label="搜索全部" onClick={()=>open('search')}><Icon name="search"/></button>
         <button className="icon-btn" aria-label="查看提醒" onClick={alarms}><Icon name="bell"/></button></>}
     </header>
-    <div className="thread-body"><div className="nb">
+    <ThreadBody><div className="nb">
       {error && <p role="alert">{error}</p>}
       {undo && <div className="nb-actions" role="status">已完成 <button className="link-btn" onClick={()=>save({op:'restore',id:undo,undo:true},()=>setUndo(''))}>撤销</button></div>}
       {mode ? form(mode) : id==='home' ? <>
@@ -233,6 +235,6 @@ export function NotebookPage({id,back,jump,alarms}: {id:string; back:()=>void; j
       </>:notification?<><h3>{notification.name}</h3><small>{time(notification.at,data.timezone)} · {notification.state}</small>
         {notification.source_id && <button className="link-btn" onClick={()=>jump(notification.source_id as string)}>回到对话</button>}
         {notification.state==='待触发' && <div className="nb-actions"><button className="pill" onClick={()=>edit('reschedule')}>改期</button><button className="pill" onClick={()=>save({op:'cancel',id})}>取消提醒</button></div>}</>:'记录已不可用'}
-    </div></div>
+    </div></ThreadBody>
   </section>;
 }

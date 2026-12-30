@@ -7,7 +7,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import type { SessionResponse, TaskView, Ticket } from '@yuan/shared';
+import type { TaskView, Ticket } from '@yuan/shared';
 import { createHttpApp, StreamHub } from '../src/http/server.ts';
 import { CONFIRM_METHOD, cookieName, MAX_PAIR_FAILURES, SESSION_TTL_MS } from '../src/http/board.ts';
 import { Yuan } from '../src/agent/yuan.ts';
@@ -146,7 +146,7 @@ function accept(cookie: string, id: string, value: string, confirmMethod = CONFI
 }
 function invalidNonce(response: Result) { expect(response.status).toBe(409); expect(response.json()).toEqual({ code: 'nonce_invalid' }); }
 
-const readPaths = ['/api/messages', '/api/tasks', '/api/worker-events?after=0', '/api/meta', '/api/stream', '/api/session', '/api/privileged/sessions', '/api/unknown', '/api', '/%61pi/tasks'];
+const readPaths = ['/api/messages', '/api/tasks', '/api/worker-events?after=0', '/api/meta', '/api/stream', '/api/session', '/api/privileged/nonces', '/api/unknown', '/api', '/%61pi/tasks'];
 async function unreadable(send: (path: string, method: string, cookie?: string) => Promise<{ status: number; text: () => Promise<string> }>, paired: () => Promise<{ id: string; cookie: string }>) {
   ticket('不能泄漏的标题'); const title = currentTicket('不能泄漏的标题').title;
   const revoked = await paired(); const expired = await paired(); const db = present(ledger).db;
@@ -197,7 +197,7 @@ describe('真 createCore、port:0 与 node:http 安全路由', () => {
       expect(response.text).not.toContain('任务 双Host秘密');
     }
   });
-  it('配对换 cookie、属性和哈希；同码不可重用；session 与会话列表不泄漏哈希', async () => {
+  it('配对换 cookie、属性和哈希；同码不可重用；session 不泄漏哈希', async () => {
     expect((await request('/api/session')).status).toBe(401);
     expect((await request('/api/session', { cookie: `${COOKIE()}=invalid` })).status).toBe(401);
     const { cookie, id, response, code, token } = await pair(); const header = present(response.headers['set-cookie']?.[0]);
@@ -205,11 +205,9 @@ describe('真 createCore、port:0 与 node:http 安全路由', () => {
     expect(header).toContain(`Max-Age=${SESSION_TTL_MS / 1000}`); expect(header).not.toMatch(/Domain=|Secure/i);
     expect(id).toMatch(/^bss-/); expect(existsSync(pairFile())).toBe(false);
     expect((await request('/api/pair', { method: 'POST', body: { code } })).status).toBe(401);
-    expect((await request('/api/session', { cookie })).json<SessionResponse>()).toEqual({ paired: true, session_id: id });
-    const list = await request('/api/privileged/sessions', { cookie }); expect(list.status).toBe(200);
-    expect(list.json<{ sessions: unknown[] }>().sessions).toEqual([expect.objectContaining({ id, current: true, last_seen: expect.any(String) })]);
-    expect(list.text).not.toContain('token_hash');
-    const row = present(ledger).db.prepare('SELECT token_hash,created_at,expires_at FROM board_sessions WHERE id=?').get(id) as { token_hash: string; created_at: string; expires_at: string };
+    expect((await request('/api/session', { cookie })).json()).toEqual({ paired: true, session_id: id });
+    const rows = present(ledger).db.prepare('SELECT id,token_hash,created_at,expires_at,last_seen FROM board_sessions').all() as { id: string; token_hash: string; created_at: string; expires_at: string; last_seen: string }[];
+    expect(rows).toEqual([expect.objectContaining({ id, last_seen: expect.any(String) })]); const row = present(rows[0]);
     expect(row.token_hash).toBe(sha(token)); expect(Date.parse(row.expires_at) - Date.parse(row.created_at)).toBe(SESSION_TTL_MS);
   });
   it('规范化的配对码也能换会话', async () => {
@@ -273,9 +271,9 @@ describe('真 createCore、port:0 与 node:http 安全路由', () => {
     expect((await request(path, { method: 'POST', cookie: first.cookie, headers: { Origin: undefined }, body })).status).toBe(403);
     expect((await request(path, { method: 'POST', cookie: first.cookie, headers: { 'Content-Type': 'text/plain' }, body: '{}' })).status).toBe(415);
     const second = await pair(); const revoke = (id: string) => request(`/api/privileged/sessions/${id}/revoke`, { method: 'POST', cookie: second.cookie, body: {} });
-    expect((await revoke(first.id)).status).toBe(200); const at = (await request('/api/privileged/sessions', { cookie: second.cookie })).text;
+    expect((await revoke(first.id)).status).toBe(200); const revokedAt = () => present(ledger).db.prepare('SELECT revoked_at FROM board_sessions WHERE id=?').pluck().get(first.id); const at = revokedAt();
     expect((await revoke(first.id)).status).toBe(200); expect((await revoke('missing')).status).toBe(404);
-    expect(at).toContain(first.id); expect((await request(path, { method: 'POST', cookie: first.cookie, body })).status).toBe(401);
+    expect(at).toEqual(expect.any(String)); expect(revokedAt()).toBe(at); expect((await request(path, { method: 'POST', cookie: first.cookie, body })).status).toBe(401);
     expect((await request('/api/session', { cookie: first.cookie })).status).toBe(401);
     present(ledger).db.prepare('UPDATE board_sessions SET expires_at=? WHERE id=?').run(new Date(0).toISOString(), second.id);
     expect((await request(path, { method: 'POST', cookie: second.cookie, body })).status).toBe(401);
@@ -427,7 +425,6 @@ describe('真 createCore、port:0 与 node:http 安全路由', () => {
   });
 });
 
-
 it('重启 core 清除旧配对码，POST /api/pair 401 且文件不存在', async () => {
   const { code } = newCode(); core = await createCore({ dataDir, env: {}, port: 0, output: (text) => output.push(text) });
   expect(existsSync(pairFile())).toBe(false);
@@ -471,7 +468,7 @@ describe('进程内看板安全', () => {
     const routes = app.routes.filter((r) => r.method !== 'ALL');
     const apiRoutes = routes.filter((r) => r.path.startsWith('/api'));
     // 枚举为空或少了已知路由都算失败，不能让这条测试空转通过。
-    for (const known of ['POST /api/pair', 'GET /api/pair', 'POST /api/messages', 'GET /api/messages', 'GET /api/tasks', 'GET /api/worker-events', 'GET /api/meta', 'GET /api/stream', 'GET /api/session', 'GET /api/privileged/sessions', 'POST /api/privileged/sessions/:id/revoke', 'POST /api/privileged/nonces', 'POST /api/privileged/tasks/:id/accepted']) {
+    for (const known of ['POST /api/pair', 'GET /api/pair', 'POST /api/messages', 'GET /api/messages', 'GET /api/tasks', 'GET /api/worker-events', 'GET /api/meta', 'GET /api/stream', 'GET /api/session', 'POST /api/privileged/sessions/:id/revoke', 'POST /api/privileged/nonces', 'POST /api/privileged/tasks/:id/accepted']) {
       expect(apiRoutes.map((r) => `${r.method} ${r.path}`), known).toContain(known);
     }
     // /api 之外只允许静态页壳，它在 /api 上回 404，不碰账本。
@@ -554,7 +551,7 @@ describe('进程内看板安全', () => {
   it('strict 拒绝 localhost Host/Origin；大写 yuan Host 可用，cookie 无 Domain', async () => {
     const { code } = newCode();
     for (const headers of [{ Host: `localhost:${port}` }, { Origin: `http://localhost:${port}` }, { Origin: undefined }]) expect((await api('/api/pair', { method: 'POST', body: { code }, headers })).status).toBe(403);
-    expect((await api('/api/privileged/sessions', { headers: { Host: `localhost:${port}` } })).status).toBe(403);
+    expect((await api('/api/session', { headers: { Host: `localhost:${port}` } })).status).toBe(403);
     const session = await paired(); expect(session.response.headers.get('set-cookie')).not.toMatch(/Domain=/i);
     expect((await api('/api/session', { cookie: session.cookie, headers: { Host: `YUAN.LOCALHOST:${port}` } })).status).toBe(200);
   });

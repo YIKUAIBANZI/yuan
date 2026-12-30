@@ -151,3 +151,13 @@ it('同名的是主人写的技能：什么都不写，原文件不动', async (
   expect(readFileSync(file('短视频调研'), 'utf8')).toBe(original);
   expect(f.fake.requests).toHaveLength(2);
 });
+
+it('改已有的技能时，审查请求带着改之前的正文；第一次存的技能没有这一块', async () => {
+  const { f, turn } = setup();
+  const review = () => JSON.stringify(f.body(f.fake.requests.length - 2).messages);
+  await turn('调研', propose(clean), marks('owner', 'owner', 'owner'), { text: '好' });
+  expect(review()).not.toContain('yuan_data kind=\\"before\\"');
+  await turn('标题别带话题标签', propose({ ...clean, body: '1. 打开账号主页\n2. 记下最新三条的标题（去掉话题标签）和数据\n3. 把结果回给 Banz' }), marks('owner', 'owner', 'owner'), { text: '改好了' });
+  const before = /yuan_data kind=\\"before\\">(.*?)<\/yuan_data>/.exec(review())?.[1];
+  expect(before).toContain('2. 记下最新三条的标题和数据');
+});

@@ -3,6 +3,7 @@
 import { basename, join, relative, resolve, sep } from 'node:path';
 import type { PermissionPolicy, PolicyAction, PolicyEffect, SteerAction } from '@yuan/shared';
 import { DEFAULT_PERMISSION_POLICY, POLICY_EFFECT_RANK, normalizePermissionPolicy } from '@yuan/shared';
+import { copiesKeys, eatsNext, innerCommand, normalizeRemote } from './remote-command.ts';
 
 export type PolicyDecision = {
   effect: PolicyEffect;
@@ -17,10 +18,21 @@ export type PolicyDecision = {
 export type CommandContext = {
   cwd?: string;
   home?: string;
+  /** 命令在别的电脑上跑，或是 PowerShell、cmd 的写法。 */
+  remote?: true;
 };
 
-const WRAPPERS = new Set(['sudo', 'env', 'command', 'exec', 'nohup', 'time', 'builtin']);
-const ENV_VALUED = new Set(['-u', '--unset', '-C', '--chdir', '-S', '--split-string', '-P']);
+// 后面跟着真正要跑的命令的词。short 是会吃掉下一个词的短选项，skip 是命令前面还有几个位置参数。
+const WRAPPERS = new Map<string, { short?: string; skip?: number }>([
+  ...['if', 'then', 'elif', 'else', 'while', 'until', 'do', '!', '{', 'command', 'nohup', 'builtin', 'setsid'].map((w): [string, object] => [w, {}]),
+  ['function', { skip: 1 }], ['timeout', { short: 'ks', skip: 1 }], ['gtimeout', { short: 'ks', skip: 1 }],
+  ['sudo', { short: 'CDghpRrTtUu' }], ['env', { short: 'uCP' }], ['exec', { short: 'a' }], ['time', { short: 'of' }], ['nice', { short: 'n' }],
+  ['caffeinate', { short: 'tw' }], ['stdbuf', { short: 'ioe' }], ['sshpass', { short: 'fdpP' }], ['xargs', { short: 'adEIJLnPRSs' }],
+]);
+const WRAPPER_LONG_VALUED = new Set([
+  '--unset', '--chdir', '--signal', '--kill-after', '--adjustment', '--user', '--group', '--prompt', '--host', '--role', '--type', '--other-user', '--chroot',
+  '--close-from', '--command-timeout', '--max-args', '--max-procs', '--max-chars', '--delimiter', '--arg-file', '--input', '--output', '--error',
+]);
 const GIT_VALUED = new Set(['-C', '-c', '--git-dir', '--work-tree', '--namespace']);
 const SHELLS = ['bash', 'sh', 'zsh', 'dash'];
 
@@ -43,6 +55,8 @@ const GH_VALUED = new Set(['-R', '--repo']);
 const RUNNER_VALUED = new Set(['-p', '--package', '-c', '--call', '-w', '--workspace', '--prefix', '--cache', '--registry', '--userconfig', '--loglevel']);
 
 const DELETE_BINS = new Set(['rm', 'rmdir', 'unlink', 'shred', 'srm']);
+// 只在 remote 时算：本机的 ri 是 Ruby 的文档命令。
+const WINDOWS_DELETE_BINS = new Set(['remove-item', 'ri', 'del', 'erase', 'rd']);
 const SCRIPT_BINS = new Set(['python', 'python3', 'node', 'ruby', 'perl']);
 const SCRIPT_DELETE_RE = /\b(os\.unlink|os\.remove|shutil\.rmtree|Path\([^)]*\)\.unlink|fs\.rmSync|fs\.unlinkSync|fs\.rmdirSync|fs\.rm|fs\.unlink|rmSync|unlinkSync|rmdirSync|File\.delete|FileUtils\.rm_rf|unlink)\b/;
 
@@ -61,154 +75,229 @@ const ACTION_REASON: Record<PolicyAction, string> = {
 
 const FLOOR_ACTION_SET = new Set<string>(['credentials', 'push', 'merge', 'publish', 'deploy', 'external_send']);
 
-/** 按 shell 复合分隔符切段（; && || | & 换行 ( ) `）；尊重单/双引号与引号外反斜杠转义。 */
-export function splitShellSegments(command: string): string[] {
+/** 从 i 起外层不会切开的那一块（转义的字符、一对引号、${ }）到哪里为止；不是这类开头就返回 i。块里的 $( ) 自成一层，里面的引号不和外面配对。 */
+function spanEnd(s: string, i: number): number {
+  const c = s[i];
+  if (c === '\\') return Math.min(i + 2, s.length);
+  if (c === "'") return (s.indexOf("'", i + 1) + 1) || s.length;
+  const open = c === '"' ? c : c === '$' && (s[i + 1] === "'" || s[i + 1] === '{') ? s[i + 1] : undefined;
+  if (!open) return i;
+  for (let j = i + (open === c ? 1 : 2); j < s.length;) {
+    if (s[j] === (open === '{' ? '}' : open)) return j + 1;
+    if (s[j] === '\\') j += 2;
+    else if (open !== "'" && s.startsWith('$(', j)) j = walkShell(s, j + 2, true).end + 1;
+    else j = open === '{' ? Math.max(spanEnd(s, j), j + 1) : j + 1;
+  }
+  return s.length;
+}
+
+const HEREDOC = /<<(-?)[ \t]*(?:'([^'\n]*)'|"([^"\n]*)"|\\?([^\s;&|<>()'"`]+))/y;
+// 重定向里的 & 和 | 不是分隔符。
+const REDIRECT_JOINED = /&>|[<>]&|>\|/y;
+
+/** 从 start 起切段；nested 时停在和 $( 配对的那个右括号，end 是它的位置。 */
+function walkShell(s: string, start: number, nested: boolean): { parts: string[]; end: number } {
   const parts: string[] = [];
   let cur = '';
-  let quote: "'" | '"' | null = null;
-  for (let i = 0; i < command.length; i++) {
-    const c = command[i] as string;
-    if (quote === "'") {
-      cur += c;
-      if (c === "'") quote = null;
+  let depth = 0;
+  let inTick = false;
+  // 正写在一个词中间：这时的 # 只是字，$(…)# 也是；续行不算断开也不算开头。
+  let inWord = false;
+  let heredocs: { tabs: boolean; expands: boolean; word: string }[] = [];
+  let i = start;
+  while (i < s.length) {
+    const span = spanEnd(s, i);
+    if (span > i) { inWord ||= !s.startsWith('\\\n', i); cur += s.slice(i, span); i = span; continue; }
+    const c = s[i] as string;
+    // 注释里的撇号不是引号，不跳过会把后面几行都当成引号里的字。
+    if (c === '#' && !inWord) {
+      while (i < s.length && s[i] !== '\n' && !(inTick && s[i] === '`')) i++;
       continue;
     }
-    if (quote === '"') {
-      if (c === '\\' && i + 1 < command.length) {
-        cur += c + (command[++i] as string);
-        continue;
+    inWord = !/[\s;&|(<>]/.test(c) && (c !== '`' || inTick);
+    if (s.startsWith('<<<', i)) { cur += '<<<'; i += 3; continue; }
+    HEREDOC.lastIndex = i;
+    const doc = HEREDOC.exec(s);
+    if (doc) {
+      heredocs.push({ tabs: doc[1] === '-', expands: doc[4] !== undefined && !doc[0].includes('\\'), word: doc[2] ?? doc[3] ?? doc[4] ?? '' });
+      cur += doc[0]; i += doc[0].length; continue;
+    }
+    REDIRECT_JOINED.lastIndex = i;
+    if (REDIRECT_JOINED.test(s)) { cur += s.slice(i, i + 2); i += 2; continue; }
+    i++;
+    if (!';&|\n()`'.includes(c)) { cur += c; continue; }
+    parts.push(cur);
+    cur = '';
+    if (c === '`') inTick = !inTick;
+    if (nested && c === '(') depth++;
+    if (nested && c === ')' && depth-- === 0) return { parts, end: i - 1 };
+    if (c !== '\n') continue;
+    // heredoc 的正文单独切：里面的撇号不和后面的命令配对。正文可能是送给 shell 跑的，所以照样判。
+    for (const { tabs, expands, word } of heredocs) {
+      const from = i;
+      let to = s.length;
+      for (let at = i; ;) {
+        const nl = s.indexOf('\n', at);
+        const line = s.slice(at, nl < 0 ? s.length : nl);
+        const text = tabs ? line.replace(/^\t+/, '') : line;
+        if (text === word || (nested && text.startsWith(`${word})`))) { to = at; i = at + line.length - text.length + word.length; break; }
+        if (nl < 0) { i = s.length; break; }
+        at = nl + 1;
       }
-      cur += c;
-      if (c === '"') quote = null;
-      continue;
+      const body = s.slice(from, to);
+      // 结束词没加引号时，正文里的 # 和撇号只是字，后面的 $( ) 照样会跑；下面按命令切的看不见，另外摘出来。
+      if (expands) parts.push(...extractEmbeddedSubshells(body, true).map((sub) => `true "$(${sub})"`));
+      parts.push(...walkShell(body, 0, false).parts);
     }
-    if (c === '\\' && i + 1 < command.length) {
-      cur += c + (command[++i] as string);
-      continue;
-    }
-    if (c === "'" || c === '"') {
-      quote = c;
-      cur += c;
-      continue;
-    }
-    if (';&|\n()`'.includes(c)) {
-      parts.push(cur);
-      cur = '';
-      continue;
-    }
-    cur += c;
+    heredocs = [];
   }
   parts.push(cur);
-  return parts;
+  return { parts, end: s.length };
+}
+
+/** 按 shell 复合分隔符切段（; && || | & 换行 ( ) `）；引号、转义里的不切，注释不要，heredoc 正文单独切。 */
+export function splitShellSegments(command: string): string[] {
+  return walkShell(command, 0, false).parts;
+}
+
+/** spanEnd 圈出来的一块去掉引号和转义后是什么字；${ } 原样留着。 */
+function unquote(block: string): string {
+  if (block[0] === '\\') return block.slice(1) || block;
+  if (block[0] === "'") return block.replace(/^'|'$/g, '');
+  if (block.startsWith("$'")) return block.replace(/^\$'|'$/g, '').replace(/\\([^])/g, (_, c: string) => ({ n: '\n', t: '\t', r: '\r' })[c] ?? c);
+  if (block[0] !== '"') return block;
+  let out = '';
+  for (let i = 1; i < block.length && block[i] !== '"';) {
+    let to = i + 1;
+    if (block[i] === '\\') {
+      to++;
+      if (block[i + 1] === '\n') i += 2;
+      else if ('"\\$`'.includes(block[i + 1] ?? ' ')) i++;
+    } else if (block.startsWith('$(', i)) to = walkShell(block, i + 2, true).end + 1;
+    out += block.slice(i, to);
+    i = to;
+  }
+  return out;
 }
 
 /** 拆单段命令为词元；去掉外层引号和引号外前导反斜杠（如 `\rm` -> `rm`）。 */
 export function tokenizeSegment(segment: string): string[] {
   const out: string[] = [];
-  let cur = '';
-  let active = false;
-  let quote: "'" | '"' | null = null;
-  for (let i = 0; i < segment.length; i++) {
-    const c = segment[i] as string;
-    if (quote === "'") {
-      if (c === "'") quote = null;
-      else cur += c;
-      active = true;
-      continue;
-    }
-    if (quote === '"') {
-      if (c === '\\' && i + 1 < segment.length && '"\\$`'.includes(segment[i + 1] as string)) {
-        cur += segment[++i] as string;
-        active = true;
-        continue;
-      }
-      if (c === '"') quote = null;
-      else cur += c;
-      active = true;
-      continue;
-    }
-    if (/\s/.test(c)) {
-      if (active) out.push(cur);
-      cur = '';
-      active = false;
-      continue;
-    }
-    if (c === '\\' && i + 1 < segment.length) {
-      cur += segment[++i] as string;
-      active = true;
-      continue;
-    }
-    if (c === "'" || c === '"') {
-      quote = c;
-      active = true;
-      continue;
-    }
-    cur += c;
-    active = true;
+  let cur: string | undefined;
+  for (let i = 0; i < segment.length;) {
+    // 行尾的反斜杠是续行，连同换行一起不算字；$"…" 就是 "…"。
+    if (segment.startsWith('\\\n', i)) { i += 2; continue; }
+    if (segment.startsWith('$"', i)) { i++; continue; }
+    const to = Math.max(spanEnd(segment, i), i + 1);
+    const block = segment.slice(i, to);
+    i = to;
+    if (!/^\s$/.test(block)) { cur = (cur ?? '') + unquote(block); continue; }
+    if (cur !== undefined) out.push(cur);
+    cur = undefined;
   }
-  if (active) out.push(cur);
+  if (cur !== undefined) out.push(cur);
   return out;
 }
 
-/** 提取双引号内嵌套的 $(...) 与 `...` 子命令，避免 `echo "$(rm -rf foo)"` 绕过。 */
-function extractEmbeddedSubshells(command: string): string[] {
+/** 提取双引号和 ${ } 里嵌套的 $(...) 与 `...` 子命令，避免 `echo "$(rm -rf foo)"` 绕过；引号外的切段时已经切开了。heredoc 的正文整段都像在双引号里，引号本身只是字。 */
+function extractEmbeddedSubshells(segment: string, heredoc = false): string[] {
   const out: string[] = [];
-  let quote: "'" | '"' | null = null;
-  for (let i = 0; i < command.length; i++) {
-    const c = command[i] as string;
-    if (quote === "'") { if (c === "'") quote = null; continue; }
-    if (c === '\\' && i + 1 < command.length) { i++; continue; }
-    if (c === "'") { if (!quote) quote = "'"; continue; }
-    if (c === '"') { quote = quote === '"' ? null : '"'; continue; }
-    if (quote === '"') {
-      if (c === '$' && command[i + 1] === '(') {
-        let depth = 1; let j = i + 2;
-        while (j < command.length && depth > 0) {
-          if (command[j] === '\\') { j += 2; continue; }
-          if (command[j] === '(') depth++;
-          else if (command[j] === ')') depth--;
-          j++;
-        }
-        if (depth === 0) out.push(command.slice(i + 2, j - 1));
-        i = j - 1;
-      } else if (c === '`') {
-        let j = i + 1;
-        while (j < command.length && command[j] !== '`') {
-          if (command[j] === '\\') j += 2; else j++;
-        }
-        if (j < command.length) out.push(command.slice(i + 1, j));
-        i = j;
-      }
-    }
+  let quoted = heredoc;
+  for (let i = 0; i < segment.length;) {
+    if (segment.startsWith('$(', i)) {
+      const { end } = walkShell(segment, i + 2, true);
+      out.push(segment.slice(i + 2, end));
+      i = end + 1;
+    } else if (segment[i] === '`') {
+      let j = i + 1;
+      while (j < segment.length && segment[j] !== '`') j += segment[j] === '\\' ? 2 : 1;
+      out.push(segment.slice(i + 1, j));
+      i = j + 1;
+    } else if (segment[i] === '"' && !heredoc) {
+      quoted = !quoted;
+      i++;
+    } else if (segment[i] === '\\') i += 2;
+    else i = quoted || segment.startsWith('${', i) ? i + 1 : Math.max(spanEnd(segment, i), i + 1);
   }
   return out;
 }
 
-/** 剥掉环境变量赋值与 sudo/env/command/nohup/exec/time 等包装器，并记录是否经过 sudo。 */
-export function unwrapCommand(rawWords: string[]): { tool: string | undefined; rest: string[]; sawSudo: boolean } {
+// 前面单独成词的数字是文件描述符，一起摘掉。
+const REDIRECT = /(?:(?<!\S)\d+)?(?:&>>?|<<<|<<-?|<>|<&|<|>>|>&|>\||>)\s*/y;
+
+/** 摘掉引号外的重定向和它的目标，不管贴没贴着别的词；writes 是有没有往文件里写（/dev/null 和 2>&1 不算），fed 是 <<< 送进去的字。 */
+function stripRedirects(segment: string): { text: string; writes: boolean; fed: string } {
+  let text = '';
+  let writes = false;
+  let fed = '';
+  for (let i = 0; i < segment.length;) {
+    const span = spanEnd(segment, i);
+    if (span > i) { text += segment.slice(i, span); i = span; continue; }
+    REDIRECT.lastIndex = i;
+    const op = REDIRECT.exec(segment)?.[0];
+    if (!op) { text += segment[i++]; continue; }
+    const from = i + op.length;
+    let to = from;
+    while (to < segment.length && !/[\s<>]/.test(segment[to] as string)) to = Math.max(spanEnd(segment, to), to + 1);
+    const [target] = tokenizeSegment(segment.slice(from, to));
+    if (op.includes('<<<')) fed = target ?? '';
+    if (op.includes('>') && target && target !== '/dev/null' && !(op.includes('>&') && /^\d*-?$/.test(target))) writes = true;
+    text += ' ';
+    i = to;
+  }
+  return { text, writes, fed };
+}
+
+/** 去掉路径和 Windows 的可执行后缀：`C:/Git/cmd/git.exe` -> `git`。 */
+function toolName(word: string, remote?: true): string {
+  const name = basename(word).replace(/\.(?:exe|cmd|bat|ps1)$/i, '');
+  return remote ? name.toLowerCase() : name;
+}
+
+type Unwrapped = {
+  tool: string | undefined;
+  rest: string[];
+  sawSudo: boolean;
+  /** 经 xargs 跑：还有一截参数从标准输入来，这里看不到。 */
+  viaXargs: boolean;
+  /** 包装器自己就不只是读：xargs 接进来的看不到，time -o 写文件。 */
+  writes: boolean;
+};
+
+/** 剥掉环境变量赋值、shell 关键字和 sudo/env/timeout/xargs 等包装器，露出真正要跑的命令。 */
+function unwrapCommand(rawWords: string[], remote?: true): Unwrapped {
+  let words = rawWords;
   let i = 0;
   let sawSudo = false;
-  while (i < rawWords.length) {
-    const w = rawWords[i] as string;
+  let viaXargs = false;
+  let writes = false;
+  while (i < words.length) {
+    const w = words[i] as string;
     if (/^[A-Za-z_][A-Za-z0-9_]*=/.test(w)) { i++; continue; }
-    const base = basename(w);
-    if (!WRAPPERS.has(base)) break;
+    const base = toolName(w, remote);
+    const wrapper = WRAPPERS.get(base);
+    if (!wrapper) break;
     if (base === 'sudo') sawSudo = true;
+    if (base === 'xargs') viaXargs = writes = true;
     i++;
     // 跳过包装器自身选项（例如 env -u PATH、command -p、sudo -u root）
-    while (i < rawWords.length) {
-      const opt = rawWords[i] as string;
-      if (opt === '--') { i++; break; }
-      if (!opt.startsWith('-')) break;
-      i++;
-      if ((base === 'env' && ENV_VALUED.has(opt)) || (base === 'sudo' && ['-u', '-g', '-C', '-p', '-h'].includes(opt))) {
-        i++;
-      }
+    while (words[i]?.startsWith('-')) {
+      const opt = words[i++] as string;
+      if (opt === '--') break;
+      if (base === 'time' && /^(?:-[a-zA-Z]*o|--output)/.test(opt)) writes = true;
+      // command -v 只查在不在，后面那个词不会跑。
+      if (base === 'command' && /^-p*[vV]/.test(opt)) return { tool: 'type', rest: words.slice(i), sawSudo, viaXargs, writes };
+      const split = base === 'env' ? /^(?:-[iv0]*S|--split-string(?:=|$))(.*)$/s.exec(opt) : null;
+      if (split) {
+        const text = split[1] || (words[i++] ?? '');
+        words = [...tokenizeSegment(text), ...words.slice(i)];
+        i = 0;
+      } else if (WRAPPER_LONG_VALUED.has(opt) || eatsNext(opt, wrapper.short ?? '')) i++;
     }
+    i += wrapper.skip ?? 0;
   }
-  const head = rawWords[i];
-  if (!head) return { tool: undefined, rest: [], sawSudo };
-  return { tool: basename(head), rest: rawWords.slice(i + 1), sawSudo };
+  const head = words[i];
+  return { tool: head && toolName(head, remote), rest: words.slice(i + 1), sawSudo, viaXargs, writes };
 }
 
 function insideDir(root: string, target: string): boolean {
@@ -238,18 +327,6 @@ function allDeleteTargetsInTmp(args: string[], ctx: CommandContext): boolean {
   return true;
 }
 
-/** 检测是否有写文件重定向（`> file` / `1> file` / `>> file`），忽略 `/dev/null` 和 `>&2`。 */
-function hasFileRedirect(rawTokens: string[]): boolean {
-  for (let i = 0; i < rawTokens.length; i++) {
-    const t = rawTokens[i] as string;
-    if (/^(?:1?>>?)(?!&)/.test(t)) {
-      const target = t.replace(/^1?>>?/, '') || rawTokens[i + 1] || '';
-      if (target && target !== '/dev/null' && !target.startsWith('&')) return true;
-    }
-  }
-  return false;
-}
-
 /** 跳过选项取前两个词（子命令和它的参数）；after 是子命令之后的原样参数。 */
 function subcommand(args: string[], valued: ReadonlySet<string>): { first?: string; second?: string; after: string[] } {
   const at: number[] = [];
@@ -268,55 +345,173 @@ function runsDeploy(args: string[]): boolean {
   return /^(vercel|wrangler)(@.*)?$/.test(first ?? '') && after[0] === 'deploy';
 }
 
-function classifySegment(segment: string, ctx: CommandContext, allowTmpDelete: boolean): PolicyAction[] {
-  const rawTokens = tokenizeSegment(segment);
-  if (rawTokens.length === 0) return [];
-  const hits: PolicyAction[] = [];
-  const redirectWrite = hasFileRedirect(rawTokens);
+/** bash -c '…'、eval … 里的那条命令。 */
+function shellInner(tool: string, rest: string[]): string | undefined {
+  if (tool === 'eval') return rest.join(' ');
+  if (!SHELLS.includes(tool)) return undefined;
+  let i = rest.findIndex((a) => /^-[a-z]*c[a-z]*$/.test(a));
+  if (i < 0) return undefined;
+  // -c 后面还能接着写选项，再往后才是命令。
+  while (/^[-+]/.test(rest[i] ?? '') && rest[i - 1] !== '--') i += eatsNext(rest[i] as string, 'oO') ? 2 : 1;
+  return rest[i];
+}
 
-  // 去掉重定向 token 以便正确识别命令与参数
-  const cleanTokens: string[] = [];
-  for (let i = 0; i < rawTokens.length; i++) {
-    const t = rawTokens[i] as string;
-    if (/^(?:\d?>>?|&>>?|<<?)$/.test(t)) { i++; continue; }
-    if (/^(?:\d?>>?|&>>?)/.test(t)) continue;
-    cleanTokens.push(t);
+/** echo、printf 印出来的字；别的命令印什么看不出来。 */
+function printedBy(words: string[]): string {
+  const { tool, rest } = unwrapCommand(words);
+  let out = '';
+  if (tool === 'echo') out = rest.slice(rest.findIndex((a) => !/^-[neE]+$/.test(a))).join(' ');
+  if (tool === 'printf') {
+    const [format = '', ...args] = rest[0] === '--' ? rest.slice(1) : rest;
+    // 参数比 %s 多时，格式会从头再用一遍。
+    do out += format.replace(/%[sb]/g, () => args.shift() ?? ''); while (args.length && /%[sb]/.test(format));
   }
-  if (cleanTokens.length === 0) return redirectWrite ? ['write_cmd'] : [];
+  // printf、echo -e 里写的 \n 到了 shell 那头是换行。
+  return out.replaceAll('\\n', '\n');
+}
 
-  const { tool, rest, sawSudo } = unwrapCommand(cleanTokens);
+/** 从标准输入读命令的 shell（… | sh、sh <<< …）在第几段，和前面几段印给它的字切成的段。好几个只看最后一个，前面的字都算上。 */
+function stdinScript(segments: string[]): { at: number; script: string[] } | undefined {
+  const parsed = segments.map((s) => { const { text, fed } = stripRedirects(s); return { words: tokenizeSegment(text), fed }; });
+  const at = parsed.findLastIndex(({ words }) => {
+    const { tool, rest } = unwrapCommand(words);
+    return tool !== undefined && SHELLS.includes(tool) && !shellInner(tool, rest)
+      && (rest.includes('-s') || rest.every((a, i) => a.startsWith('-') || a === '/dev/stdin' || eatsNext(rest[i - 1] ?? '', 'oO')));
+  });
+  if (at < 0) return undefined;
+  // 各段分开切：不相干的那句话里有撇号，不能把后面的命令吞掉。
+  return { at, script: parsed.slice(0, at + 1).flatMap(({ words, fed }) => [printedBy(words), fed].flatMap(splitShellSegments)) };
+}
+
+const GIT_READ_SUBS = new Set(['status', 'diff', 'log', 'show', 'grep', 'ls-files', 'rev-parse', 'describe', 'blame', 'shortlog']);
+const GIT_LIST_FLAG = /^(?:-l|-n\d*|--list|--(?:no-)?contains|--(?:no-)?merged|--points-at|-v|--verify)(?:=|$)/;
+const GIT_LIST_VALUED = new Set(['--sort', '--format']);
+
+/** git 的这条子命令是不是只看不改。 */
+function gitReads(sub: string, args: string[]): boolean {
+  // --output 写文件；grep -O 把结果交给指定的程序跑。
+  if (args.some((a) => /^--output(?:=|$)/.test(a)) || (sub === 'grep' && args.some((a) => /^(?:-[^ef-]*O|--open)/.test(a)))) return false;
+  if (GIT_READ_SUBS.has(sub)) return true;
+  const { first } = subcommand(args, GIT_LIST_VALUED);
+  if (sub === 'remote') return first === undefined || first === 'show' || first === 'get-url';
+  if (sub === 'config') return !args.some((a) => a === '-e' || a === '--edit') && (first === undefined || args.some((a) => a === '--get' || a === '--list' || a === '-l'));
+  // 带了名字又没说是列出来，就是新建；-v 对 tag 是验签，对 branch 只是多显示一列。
+  if (sub === 'tag') return first === undefined || args.some((a) => GIT_LIST_FLAG.test(a));
+  if (sub !== 'branch' || args.some((a) => /^(?:-[a-zA-Z]*[dDmMcCfu]|--(?:delete|move|copy|force|set-upstream-to|unset-upstream|edit-description))/.test(a))) return false;
+  return first === undefined || args.some((a) => a !== '-v' && GIT_LIST_FLAG.test(a));
+}
+
+// 正则里的 […]，里头的 / 不是结尾；两种开头互斥，免得回溯爆掉。
+const BRACKET = String.raw`\[(?:\^?\][^\]]*|(?!\^?\])[^\]]+)\]`;
+// sed 只看不改的命令和地址；去掉这些还剩下字，就是有 w、e 或者看不懂的写法。$ 开头的几种是 shell 填进来的行号。
+const sedRegex = (delim: string) => String.raw`(?:\\[^]|${BRACKET}|(?!${delim})[^\\[])*`;
+const SED_READS = new RegExp([
+  String.raw`\$\{(?![wW])\w+\}|\$(?![wW])[A-Za-z_]\w+|\$\(+[^()]*\)+`,
+  String.raw`[\s;{}\d$,!~+=pPdDnNgGhHxlqQ]`,
+  String.raw`(?:\/${sedRegex('/')}\/|\\([^\\\n])${sedRegex(String.raw`\1`)}\1)[IM]*`,
+  String.raw`[sy]([^\w\s\\])${sedRegex(String.raw`\2`)}\2(?:\\[^]|(?!\2)[^\\])*\2[gpIiMm\d]*`,
+  String.raw`[aic](?:\\[^]|[^\\\n])*|[r#][^\n]*|[btT:][^\n;}]*|w\s*\/dev\/std(?:out|err)(?=\n|$)`,
+].join('|'), 'g');
+
+function sedWrites(rest: string[]): boolean {
+  if (rest.some((a) => /^-(?:[a-zA-Z]*[iIf]|-in-place|-file)/.test(a))) return true;
+  const given = rest.flatMap((a, i) => {
+    const script = /^(?:-[a-zA-Z]*?e|--expression=?)([^]*)$/.exec(a)?.[1];
+    return script === undefined ? [] : [script || (rest[i + 1] ?? '')];
+  });
+  const scripts = given.length ? given : [rest.find((a) => !a.startsWith('-')) ?? ''];
+  return scripts.some((s) => s.replace(SED_READS, '') !== '');
+}
+
+// 字符串、正则和注释；除号前面是数、变量或括号，不会当成正则的开头。
+const AWK_LITERAL = new RegExp(String.raw`"((?:\\[^]|[^"\\])*)"|(?<=(?:^|[^\w\s)\]"$.+-]|\bprintf?)\s*)\/(?:\\.|${BRACKET}|[^/\\\n[])+\/|#.*`, 'g');
+
+function awkWrites(program: string): boolean {
+  // 字面的 > 和 | 只是字；往标准输出、标准错误写和接给 sort 不改东西。
+  const code = program.replace(AWK_LITERAL, (_, text: string | undefined) => (text === undefined ? ' '
+    : /^\/dev\/(?:stdout|stderr|null)$/.test(text) ? '"dev"' : /^(?:sort(?:\s+-?[\da-np-zA-Z,.]+)*|cat 1?>&2)$/.test(text) ? '"cmd"' : '""'))
+    .replace(/\|\||&&/g, ',').replace(/[,\\]\s*\n/g, ',');
+  if (/\bsystem\s*\(|\|&?\s*getline/.test(code)) return true;
+  // 括号里的 > 是比较，括号外的才是写到哪里。
+  let depth = 0;
+  let bare = '';
+  for (const c of code) {
+    if (c === '(') depth++;
+    else if (c === ')') depth--;
+    else if (depth === 0) bare += c;
+  }
+  return /\bprintf?\b[^;}\n>|]*(?:>(?!>?\s*"dev"\s*(?:[;}\n]|$))|\|(?!\s*"cmd"\s*(?:[;}\n]|$)))/.test(bare);
+}
+
+/** 名单里的只读命令带上这些参数就会写文件或跑别的命令。 */
+function writesByArgs(tool: string, rest: string[]): boolean {
+  if (tool === 'sed') return sedWrites(rest);
+  if (tool === 'awk') return rest.some((a) => a.startsWith('-f') || awkWrites(a));
+  if (tool === 'sort') return rest.some((a) => /^(?:-[a-zA-Z]*o|--output)/.test(a));
+  if (tool === 'uniq') return subcommand(rest.map((a) => (a === '-' ? '/dev/stdin' : a)), new Set(['-f', '-s', '-w'])).second !== undefined;
+  if (tool === 'find') return rest.some((a) => FIND_EXEC.has(a));
+  if (tool === 'launchctl') return ['load', 'unload', 'bootstrap', 'bootout', 'kickstart', 'kill', 'remove', 'enable', 'disable'].includes(rest[0] ?? '');
+  if (tool === 'sqlite3') {
+    return (!rest.includes('-readonly') && /\b(DELETE|DROP|UPDATE|INSERT|ALTER|CREATE|REPLACE|VACUUM)\b/i.test(rest.join(' ')))
+      || rest.some((a) => /^\s*\.(?:output|once|backup|save|clone|import|log|shell|system)\b|\bwritefile\s*\(|\bpragma\s+(?:journal_mode|user_version)\s*=/im.test(a));
+  }
+  return false;
+}
+
+const FIND_EXEC = new Set(['-exec', '-execdir', '-ok', '-okdir']);
+
+/** find -exec 后面的那几条命令，各到 ; 或 + 为止。 */
+function findCommands(rest: string[]): string[][] {
+  return rest.flatMap((a, i) => {
+    if (!FIND_EXEC.has(a)) return [];
+    const words = rest.slice(i + 1);
+    const end = words.findIndex((w) => w === ';' || w === '+');
+    return [end < 0 ? words : words.slice(0, end)];
+  });
+}
+
+function classifySegment(segment: string, ctx: CommandContext, allowTmpDelete: boolean): PolicyAction[] {
+  const { text, writes, fed } = stripRedirects(segment);
+  // <<< 送进去的字也可能是要跑的（sqlite3、python），和参数一起看。
+  const hits = classifyWords([...tokenizeSegment(text), ...(fed ? [fed] : [])], ctx, allowTmpDelete);
+  // 写文件的重定向让只读命令变成写命令；别的类别本来就更重。
+  return writes && hits.every((a) => a === 'read_cmd') ? ['write_cmd'] : hits;
+}
+
+function classifyWords(words: string[], ctx: CommandContext, allowTmp: boolean): PolicyAction[] {
+  const hits: PolicyAction[] = [];
+  const { tool, rest, sawSudo, viaXargs, writes } = unwrapCommand(words, ctx.remote);
   if (sawSudo) hits.push('privilege');
-  if (!tool) return hits.length ? hits : redirectWrite ? ['write_cmd'] : [];
+  if (!tool) return hits.length || !writes ? hits : ['write_cmd'];
+  // xargs 接进来的目标看不到，不能按临时目录放过。
+  const allowTmpDelete = allowTmp && !viaXargs;
 
   // 嵌套 shell：bash/sh/zsh -c '...'
-  if (SHELLS.includes(tool)) {
-    const idx = rest.findIndex((a) => a === '-c' || /^-[a-z]*c[a-z]*$/.test(a));
-    if (idx >= 0 && rest[idx + 1]) {
-      hits.push(...classifyCommandActions(rest[idx + 1] as string, ctx, allowTmpDelete));
-      return hits;
-    }
+  const script = shellInner(tool, rest);
+  if (script) {
+    const inner = classifyCommandActions(script, ctx, allowTmpDelete);
+    return [...hits, ...(writes ? inner.map((a) => (a === 'read_cmd' ? 'write_cmd' : a)) : inner)];
+  }
+
+  // ssh、PowerShell、cmd 带着的命令：里面只读也算 write_cmd，只收紧不放宽。本机的 cwd、home 对 ssh 那头没意义。
+  const inner = innerCommand(tool, rest);
+  if (inner) {
+    const innerCtx: CommandContext = inner.via === 'ssh' ? { cwd: '/', remote: true } : { ...ctx, remote: true };
+    hits.push(...classifyCommandActions(inner.command, innerCtx, allowTmpDelete).filter((a) => a !== 'read_cmd'));
+    return hits.length ? hits : ['write_cmd'];
   }
 
   // 1. 凭据
-  if (tool === 'security') hits.push('credentials');
+  if (tool === 'security' || copiesKeys(tool, rest)) hits.push('credentials');
 
   // 2. 删除与不可逆破坏
-  if (DELETE_BINS.has(tool)) {
+  const deletes = (word: string) => { const name = toolName(word, ctx.remote); return DELETE_BINS.has(name) || (ctx.remote === true && WINDOWS_DELETE_BINS.has(name)); };
+  if (deletes(tool)) {
     if (!allowTmpDelete || !allDeleteTargetsInTmp(rest, ctx)) hits.push('delete');
     else hits.push('write_cmd');
   } else if (tool === 'find') {
-    const hasDelete = rest.includes('-delete');
-    const execIdx = rest.findIndex((a) => a === '-exec' || a === '-execdir');
-    const execBin = execIdx >= 0 ? basename(rest[execIdx + 1] ?? '') : '';
-    if (hasDelete || DELETE_BINS.has(execBin)) hits.push('delete');
-  } else if (tool === 'xargs') {
-    let j = 0;
-    while (j < rest.length && (rest[j] as string).startsWith('-')) {
-      const f = rest[j] as string;
-      j += ['-I', '-L', '-n', '-P', '-d', '-E', '-s'].includes(f) ? 2 : 1;
-    }
-    const sub = rest[j];
-    if (sub && DELETE_BINS.has(basename(sub))) hits.push('delete');
+    if (rest.includes('-delete')) hits.push('delete');
+    for (const inner of findCommands(rest)) hits.push(...classifyWords(inner, ctx, false).filter((a) => a !== 'read_cmd'));
   } else if (tool === 'rsync' && rest.some((a) => a === '--delete' || a.startsWith('--delete-'))) {
     hits.push('delete');
   } else if (SCRIPT_BINS.has(tool)) {
@@ -337,13 +532,7 @@ function classifySegment(segment: string, ctx: CommandContext, allowTmpDelete: b
     else if (sub === 'reset' && subRest.includes('--hard')) hits.push('delete');
     else if (sub === 'branch' && subRest.includes('-D')) hits.push('delete');
     else if (sub === 'checkout' && (subRest.includes('--') || subRest.includes('.'))) hits.push('delete');
-    else if (sub && ['status', 'diff', 'log', 'show', 'grep', 'ls-files', 'rev-parse', 'remote', 'tag', 'describe', 'blame', 'shortlog', 'config'].includes(sub)) {
-      if (!(sub === 'config' && subRest.some((a) => !a.startsWith('-')) && !subRest.includes('--get') && !subRest.includes('--list') && !subRest.includes('-l'))) {
-        gitReadOnly = true;
-      }
-    } else if (sub === 'branch' && !subRest.some((a) => a === '-d' || a === '-D' || a === '-m' || a === '-M')) {
-      gitReadOnly = true;
-    }
+    else if (sub) gitReadOnly = gitReads(sub, subRest);
   }
 
   // 4. 发布 / 部署 / 对外发帖
@@ -369,27 +558,21 @@ function classifySegment(segment: string, ctx: CommandContext, allowTmpDelete: b
   }
 
   if (hits.length > 0) return hits;
-  if (redirectWrite) return ['write_cmd'];
 
   // 5. 只读 vs 常规写入命令
-  const isReadOnly = gitReadOnly || ghReadOnly || (
-    READ_ONLY_BINS.has(tool)
-    && !(tool === 'sed' && rest.some((a) => a === '-i' || a.startsWith('-i')))
-    && !(tool === 'find' && rest.some((a) => a === '-exec' || a === '-execdir' || a === '-ok'))
-    && !(tool === 'sqlite3' && !rest.includes('-readonly') && /\b(DELETE|DROP|UPDATE|INSERT|ALTER|CREATE|REPLACE|VACUUM)\b/i.test(rest.join(' ')))
-    && !(tool === 'launchctl' && ['load', 'unload', 'bootstrap', 'bootout', 'kickstart', 'kill', 'remove', 'enable', 'disable'].includes(sub ?? ''))
-  );
+  const isReadOnly = !writes && (gitReadOnly || ghReadOnly || (READ_ONLY_BINS.has(tool) && !writesByArgs(tool, rest)));
   return [isReadOnly ? 'read_cmd' : 'write_cmd'];
 }
 
-/** 识别整条 shell 命令命中的所有动作类别（含复合命令、bash -c、双引号内子命令）。 */
-export function classifyCommandActions(command: string, ctx: CommandContext = {}, allowTmpDelete = true): PolicyAction[] {
+/** 识别整条 shell 命令（或已经切好的几段）命中的所有动作类别（含复合命令、bash -c、双引号内子命令）。 */
+export function classifyCommandActions(command: string | string[], ctx: CommandContext = {}, allowTmpDelete = true): PolicyAction[] {
   const hits: PolicyAction[] = [];
-  for (const seg of splitShellSegments(command)) {
+  const segments = typeof command === 'string' ? splitShellSegments(ctx.remote ? normalizeRemote(command) : command) : command;
+  const piped = stdinScript(segments);
+  if (piped) hits.push(...classifyCommandActions(piped.script, ctx, allowTmpDelete));
+  for (const seg of segments) {
     hits.push(...classifySegment(seg, ctx, allowTmpDelete));
-  }
-  for (const sub of extractEmbeddedSubshells(command)) {
-    hits.push(...classifyCommandActions(sub, ctx, allowTmpDelete));
+    for (const sub of extractEmbeddedSubshells(seg)) hits.push(...classifyCommandActions(sub, ctx, allowTmpDelete));
   }
   return [...new Set(hits)];
 }
@@ -400,22 +583,41 @@ export function classifyFloorActions(command: string, ctx: CommandContext = {}):
 }
 
 // 推之前要扫这次往外送的提交，得知道推送在哪个仓库跑：跟着前面的 cd、git -C 和 gh 的 --source 走。
-// cd 到变量、命令替换这类认不出来的返回 null，由调用方按扫不了处理。
-export function pushDirs(command: string, cwd: string, home: string): string[] | null {
+// cd 到变量、命令替换这类认不出来的返回 null，由调用方按扫不了处理；经 ssh 在别的电脑上推的返回 'remote'。
+export function pushDirs(command: string | string[], cwd: string | null, home: string): string[] | null | 'remote' {
   const to = (from: string | null, p: string | undefined) =>
     from === null || p === undefined || p === '-' || p.includes('$') ? null : resolve(from, p === '~' ? home : p.startsWith('~/') ? join(home, p.slice(2)) : p);
-  let dir: string | null = cwd;
+  let dir = cwd;
+  // heredoc 的正文拆出来像本机命令，其实是送给前面那个 ssh 的。
+  const segments = typeof command === 'string' ? splitShellSegments(command) : command;
+  const heredoc = segments.some((s) => /(?<!<)<<(?!<)/.test(s));
+  let sawSsh = false;
   const out: string[] = [];
-  for (const segment of splitShellSegments(command)) {
-    const { tool, rest } = unwrapCommand(tokenizeSegment(segment));
+  const piped = stdinScript(segments);
+  for (const [i, segment] of segments.entries()) {
+    for (const sub of [...extractEmbeddedSubshells(segment), ...(piped?.at === i ? [piped.script] : [])]) {
+      const dirs = pushDirs(sub, dir, home);
+      if (!Array.isArray(dirs)) return dirs;
+      out.push(...dirs);
+    }
+    const { text, fed } = stripRedirects(segment);
+    const words = [...tokenizeSegment(text), ...(fed ? [fed] : [])];
+    const { tool, rest } = unwrapCommand(words);
+    if (heredoc && sawSsh && classifyFloorActions(segment).includes('push')) return 'remote';
+    if (tool && innerCommand(tool, rest)?.via === 'ssh') sawSsh = true;
     if (tool === 'cd') { dir = to(dir, rest[0] ?? home); continue; }
-    if (tool && SHELLS.includes(tool) && rest.includes('-c')) {
-      const inner = rest[rest.indexOf('-c') + 1];
-      const dirs = inner === undefined || dir === null ? null : pushDirs(inner, dir, home);
-      if (dirs === null) { if (inner && classifyFloorActions(inner).includes('push')) return null; continue; }
+    const script = tool && shellInner(tool, rest);
+    if (script) {
+      const dirs = pushDirs(script, dir, home);
+      if (!Array.isArray(dirs)) return dirs;
       out.push(...dirs); continue;
     }
-    if (!tool || !classifyFloorActions(segment).includes('push')) continue;
+    if (!tool || !classifyWords(words, {}, true).includes('push')) continue;
+    // find 逐个换目录跑，说不准在哪个仓库。
+    if (tool === 'find') return null;
+    // PowerShell、cmd 里怎么换目录不跟，按认不出处理。
+    const inner = innerCommand(tool, rest);
+    if (inner) return inner.via === 'ssh' ? 'remote' : null;
     let at = dir;
     // gh repo create --push 推的是 --source 指的目录，没给就是当前目录。
     if (tool === 'gh') {

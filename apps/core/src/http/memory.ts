@@ -101,9 +101,9 @@ export function createMemoryApp({ dataDir, config, ledger, writer, yuan, port, a
     const consolidated = hasRuns ? ledger.db.prepare("SELECT COUNT(*) AS n FROM consolidation_runs WHERE device_id=? AND day=? AND status='ok'").get(config.agent.device_id, today) as { n: number } : { n: 0 };
     let memoryRepo = false;
     try { const git = join(dirname(memoryPath(dataDir, 'memory/probe.md', ['memory'])), '.git'); memoryRepo = existsSync(git) && lstatSync(git).isDirectory() && !lstatSync(git).isSymbolicLink(); } catch { /* 不跟随越界仓库。 */ }
-    // 只让撤最近一次成功的整理：更早的撤了会和之后的整理打架。
-    const last = hasRuns ? ledger.db.prepare("SELECT commit_sha FROM consolidation_runs WHERE status='ok' AND commit_sha IS NOT NULL ORDER BY finished_at DESC, rowid DESC LIMIT 1").get() as { commit_sha: string } | undefined : undefined;
-    const undo = last ? (ledger.db.prepare("SELECT id FROM learned WHERE kind='memory_consolidated' AND artifact=? AND settled_at IS NULL").get(`memory:${last.commit_sha}`) as { id: number } | undefined)?.id ?? null : null;
+    // 只让撤最近一次成功的整理：更早的撤了会和之后的整理打架。那次整理留下的全忘掉了（commit_sha 是空）就没得撤。
+    const undo = hasRuns ? (ledger.db.prepare(`SELECT id FROM learned WHERE kind='memory_consolidated' AND settled_at IS NULL
+      AND artifact='memory:'||(SELECT commit_sha FROM consolidation_runs WHERE status='ok' ORDER BY finished_at DESC, rowid DESC LIMIT 1)`).get() as { id: number } | undefined)?.id ?? null : null;
     return c.json({ ...yuan.memoryStatus(), last_consolidated_at: progress?.last_consolidated_at ?? null, consolidated_today: consolidated.n, memory_repo: memoryRepo, undo });
   });
   // 最近一轮上下文各层估了多少；启动后还没跑过一轮是 null。

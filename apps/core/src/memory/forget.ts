@@ -105,7 +105,7 @@ export const FORGET_TEXT_COLUMNS: Record<string, string[]> = {
   agent_steps: ['title', 'detail'], agent_files: ['path', 'name', 'rel_path'], chat_sys: ['text'], brain_permissions: ['detail', 'reason'],
   schedules: ['name', 'prompt','src_event_ids'], schedule_runs: ['note'], skill_events: ['name', 'reasons'], watchdog_alerts: ['detail'],
   channel_bindings: ['owner_label'], inbound_files: ['path', 'name'], waits: ['title', 'missing'],
-  plans: ['title', 'src_event_ids'], plan_steps: ['title', 'expect', 'spec', 'note'], plan_revisions: ['reason'],
+  plans: ['title', 'src_event_ids', 'project_dir'], plan_steps: ['title', 'expect', 'spec', 'note'], plan_revisions: ['reason'],
   // 浅记命中就整行删（forgetExecute），不留擦过的空壳在背景里。
   recents: ['original', 'goal', 'text', 'topic', 'src_event_ids'],
   // 口味也整行删；证据里带着来源话的 event_id，那句话被忘了，规则跟着走。
@@ -121,7 +121,7 @@ export const FORGET_TEXT_COLUMNS: Record<string, string[]> = {
   // 对话名是主人第一句的开头；seed 是开旁聊时带走的原话。
   conversations: ['title', 'cwd', 'seed'],
   // bot 的名字和岗位说明是主人的原话；技能名和 skill_events.name 一样擦。
-  bots: ['name', 'role', 'skills', 'reason', 'domain'],
+  bots: ['name', 'role', 'skills', 'reason', 'domain', 'folder'],
   bot_routines: ['name', 'prompt'],
   task_grants: ['target'],
 };
@@ -338,6 +338,19 @@ export function forgetCounts(scope: ForgetScope | ForgetCounts): ForgetCounts {
   return Object.fromEntries(['archive_lines', 'memory_items', 'thread_cards', 'backups', 'ledger_rows', 'mandates', 'logs', 'files'].map(k => {
     const value = scope[k as keyof ForgetCounts]; return [k, Array.isArray(value) ? value.length : value ?? 0];
   })) as ForgetCounts;
+}
+/** 忘掉会重写记忆的 git 历史，整理的提交号跟着变，按改写的对照表换上；那次整理留下的全忘了，提交就没了，不再给撤。 */
+export function relinkConsolidations({ db }: Ledger, rewritten: Map<string, string | null>): void {
+  const runs = db.prepare('SELECT id,commit_sha FROM consolidation_runs WHERE commit_sha IS NOT NULL').all() as { id: string; commit_sha: string }[];
+  db.transaction(() => {
+    for (const { id, commit_sha: old } of runs) {
+      const commit = rewritten.get(old);
+      if (commit === undefined || commit === old) continue;
+      db.prepare('UPDATE consolidation_runs SET commit_sha=? WHERE id=?').run(commit, id);
+      if (commit) db.prepare("UPDATE learned SET artifact=? WHERE kind='memory_consolidated' AND artifact=?").run(`memory:${commit}`, `memory:${old}`);
+      else db.prepare("UPDATE learned SET action=NULL WHERE kind='memory_consolidated' AND artifact=?").run(`memory:${old}`);
+    }
+  })();
 }
 export const forgetDigest = (terms: string[], scope: ForgetScope) => forgetHash(JSON.stringify({ terms: normalizeTerms(terms), scope }));
 

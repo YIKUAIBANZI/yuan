@@ -9,7 +9,7 @@ import { afterEach, describe, expect, it } from 'vitest';
 import { AcpBrain, type AcpBrainOptions } from '../src/agent/brain/acp.ts';
 import { cliEnv } from '../src/agent/brain/proc.ts';
 import { baseWorkerEnv } from '../src/workers/env.ts';
-import { blindNote, CLI_SYSTEM_PROMPT, SessionStore } from '../src/agent/brain/cli.ts';
+import { blindNote, CLAUDE_SYSTEM_PROMPT, CLI_SYSTEM_PROMPT, SessionStore } from '../src/agent/brain/cli.ts';
 import { DEFAULT_PERMISSION_POLICY } from '@yuan/shared';
 import type { BrainEvent, BrainMessage, BrainTurnInput, PermissionAsk } from '../src/agent/brain/types.ts';
 import type { YuanTool } from '../src/agent/types.ts';
@@ -84,6 +84,29 @@ describe('AcpBrain', () => {
     expect(rpc.some(l => l.method === 'session/resume')).toBe(false);
   });
 
+  it.each([
+    '⚠ Third-party quota reached. Please switch to Gemini models or upgrade your subscription to increase your limits. Resets in 98h12m4s.',
+    '⚠ Individual quota reached. Resets in 3h12m5s.',
+    '⚠ failed to construct executor: plan model not specified; you must specify a valid model',
+    'Agent execution error: model unreachable: dial tcp: i/o timeout',
+  ])('后台问答拿到的是报错原文：返回空，不当结果（%s）', async (notice) => {
+    const f = fixture('', { command: { command: process.execPath, args: [fakeAcp, `--say=${encodeURIComponent(notice)}`] } });
+    expect(await f.brain.once({ system: '后台规则', prompt: '后台正文', model: 'sonnet', timeoutMs: 5000 })).toBeNull();
+  });
+
+  it('后台问答的正常结果以「⚠ 」开头：照常返回', async () => {
+    const f = fixture('', { command: { command: process.execPath, args: [fakeAcp, `--say=${encodeURIComponent('⚠ 账本里有两条记录对不上。')}`] } });
+    expect((await f.brain.once({ system: '后台规则', prompt: '后台正文', model: 'sonnet', timeoutMs: 5000 }))?.text).toBe('⚠ 账本里有两条记录对不上。');
+  });
+
+  it('经 MCP 端点列工具：外部连接器的不带常驻标记', async () => {
+    const f = fixture(); await f.brain.startTurn(f.input('tool', { tools: [echo, { ...echo, name: 'mcp__amap__route' }] })).done;
+    const tools = f.logs().find((l) => l.method === 'mcp')?.list?.tools as { name: string; _meta?: unknown }[];
+    expect(tools.map((t) => [t.name, t._meta])).toEqual([['echo', { 'anthropic/alwaysLoad': true }], ['mcp__amap__route', undefined]]);
+    const created = f.logs().find((l) => l.method === 'session/new')?.params as { systemPrompt: { content: { text: string }[] } };
+    expect(created.systemPrompt.content[0]?.text).toContain(CLAUDE_SYSTEM_PROMPT);
+  });
+
   it('后台权限请求不交给主人，超时或取消时丢弃未完成回复', async () => {
     const f = fixture();
     const input = { system: '后台规则', model: 'sonnet', timeoutMs: 5000 };
@@ -111,7 +134,7 @@ describe('AcpBrain', () => {
     expect(created.systemPrompt.mode).toBe('override');
     expect(created.systemPrompt.content[0]?.text).toBe(`${CLI_SYSTEM_PROMPT}\n\n人设`);
     expect(created.mcpServers[0]?.url).toMatch(/^http:\/\/127\.0\.0\.1:\d+\/web$/);
-    expect(created._meta.claudeCode.options).toMatchObject({ tools: [], settingSources: [], strictMcpConfig: true, allowedTools: ['mcp__yuan__*'] });
+    expect(created._meta.claudeCode.options).toMatchObject({ tools: ['ToolSearch'], settingSources: [], strictMcpConfig: true, allowedTools: ['mcp__yuan__*', 'ToolSearch'] });
     const env = f.logs().find((l) => l.method === 'spawn')?.env ?? [];
     expect(env).toEqual(expect.arrayContaining(['CLAUDE_CODE_EXECUTABLE', 'CLAUDE_CODE_DISABLE_AUTO_MEMORY']));
     for (const name of ['DEEPSEEK_API_KEY', 'ANTHROPIC_API_KEY', 'TELEGRAM_BOT_TOKEN']) expect(env).not.toContain(name);

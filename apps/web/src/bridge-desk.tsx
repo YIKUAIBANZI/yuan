@@ -2,6 +2,7 @@ import { useEffect, useState } from 'react';
 import { excerpt } from './format.ts';
 import type { Read } from './settings/use-settings.ts';
 import { shortTime } from './side-rows.tsx';
+import { Signal } from './signal.tsx';
 import './styles/bridge.css';
 
 import { Mark, names, type Contact } from './bridge-mark.tsx';
@@ -55,7 +56,7 @@ export function BridgeRows({ read, current, open }: { read: Read; current: strin
           <span className="side-row-line"><span className="side-row-name">{person?.name || names[t]}</span>
             {last && <time className="side-row-time">{shortTime(new Date(last.at).toISOString())}</time>}</span>
           <span className="side-row-line"><span className="side-row-sub">{row?.drafts ? row.drafts + ' 项任务待确认' : said ?? (person?.name ? names[t] + ' · ' : '') + status}</span>
-            {!!row?.drafts && <span className="side-dot" data-tone="warn" />}</span>
+            <Signal waiting={row?.drafts ?? 0} fresh={0} /></span>
         </span>
       </button>;
     })}

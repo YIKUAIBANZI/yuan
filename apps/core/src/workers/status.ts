@@ -6,21 +6,22 @@ import type { Ledger } from '../ledger/db.ts';
 import { latestQuotas, type QuotaSample } from '../metrics/quota-latest.ts';
 import { codexLoggedIn } from './codex.ts';
 import { resolveExecutable } from './env.ts';
-import { quotaUntil, quotaWindowMins } from './quota.ts';
-import { brainOf } from './models.ts';
+import { modelOnly, needsTopUp, quotaUntil, quotaWindowMins, quotaWord } from './quota.ts';
+import { brainOf, modelMatches, type Catalogs } from './models.ts';
 import type { Worker, WorkersRegistry } from './registry.ts';
 
 export type WorkerContext = { ledger: Ledger; env: NodeJS.ProcessEnv; apiModels: () => ApiModel[];
   /** 这个月走 API 的钱到没到上限（metrics/month.ts）：到了是那个数，自带工人先不派。 */
-  monthFull?: () => number | null };
+  monthFull?: () => number | null;
+  /** 各家已经列出来的型号，找水平相近的用（workers/peers.ts）。 */
+  catalogs?: Pick<Catalogs, 'peek'> | undefined };
 
 export const FAMILY = { 'claude-agent-acp': 'Claude Code', 'codex-acp': 'Codex', 'yuan-agent': '子 agent' } as const;
 // 模型页接上的第三方 agent 用目录里的名字。
 export const familyOf = (w: Worker): string => w.adapter === 'acp' ? agentOf(w.agent as string)?.label ?? String(w.agent) : FAMILY[w.adapter];
-const pad = (n: number) => String(n).padStart(2, '0');
 
 /**
- * 撞限额之后的读数能不能证明额度回来了。samples 是这一家还在周期里的各窗口最新读数。
+ * 撞限额之后的读数能不能证明额度回来了。samples 是这一家还在周期里、这次的型号用得到的各窗口最新读数。
  * 任何一个窗口是 0% 都不算：分不清工人用的是哪组模型，宁可晚放，不拿别组的余量放行。
  * 撞的那个窗口要有之后的新读数；原话没说是哪个窗口，就每个窗口都要。旧读数不当有额度。
  */
@@ -31,25 +32,72 @@ function quotaBack(samples: QuotaSample[], quota: WorkerQuota, at: Date): boolea
   return hit.length > 0 && hit.every((s) => Date.parse(s.at) > at.getTime());
 }
 
-// 每个工人只看最近一次额度事件；它给的恢复时间还没到，这个工人就算挡住。
+// 整个账号的窗口。只管某个型号的（seven_day_opus 这类）不在里面；纯数字是只报一组额度的第三方工人。
+const ACCOUNT_WINDOW = /^(?:five_hour|seven_day|primary|secondary|\d+)$/;
+/** 读数到这个数就当用完：再派过去，开工没几步就停。 */
+const USED_UP_PCT = 99;
+// 「组/分钟」窗口的组名（Antigravity 的「Gemini Models/10080」）；不分组的是 undefined。
+const windowGroup = (window: string) => window.includes('/') ? window.slice(0, window.lastIndexOf('/')) : undefined;
+/** 型号 id 里带着组名里的词就算那组：gemini-… 归「Gemini Models」，claude-…、gpt-… 归「Claude and GPT models」。认不出、没挑型号是 undefined。 */
+function modelGroup(model: string | null, groups: string[]): string | undefined {
+  const fit = groups.filter((g) => g.toLowerCase().split(/\W+/).some((word) => word !== '' && word !== 'and' && word !== 'models' && model?.toLowerCase().includes(word)));
+  return fit.length === 1 ? fit[0] : undefined;
+}
+
+// ran 是撞的那一轮真用的型号，named 是派工点名的。
+type Hit = { worker: string; at: string; ran: string | null; named: string | null; quota: WorkerQuota };
+const ROUND_MODEL = "(SELECT json_extract(i.payload,'$.model') FROM worker_events i WHERE i.assignment_id = a.id AND i.kind = 'init_verified' ORDER BY i.id DESC LIMIT 1)";
+const quotaHits = (ledger: Ledger): Hit[] => (ledger.db.prepare(`SELECT a.worker, e.payload, e.at, ${ROUND_MODEL} AS ran, json_extract(t.mandate,'$.model') AS named
+  FROM worker_events e JOIN assignments a ON a.id = e.assignment_id JOIN tickets t ON t.id = a.ticket_id WHERE e.kind = 'worker_quota' ORDER BY e.id`).all() as (Omit<Hit, 'quota'> & { payload: string })[])
+  .map(({ payload, ...r }) => ({ ...r, quota: JSON.parse(payload) as WorkerQuota }));
+/** since 之后新开的一轮正常做完了没有；fits 挑哪些型号的才算数。被补充打断的那一轮也记成 completed，不算做完。 */
+const workedSince = (ledger: Ledger, worker: string, since: string, fits: (model: string | null) => boolean = () => true): boolean =>
+  (ledger.db.prepare(`SELECT ${ROUND_MODEL} AS model FROM assignments a WHERE a.worker = ? AND a.status = 'completed' AND a.cancel_kind IS NULL AND a.started_at > ?
+    AND NOT EXISTS (SELECT 1 FROM worker_events e WHERE e.assignment_id = a.id AND e.kind = 'worker_quota')`).all(worker, since) as { model: string | null }[]).some((r) => fits(r.model));
+
+/** 只是型号用完的那次，这个型号是不是也跟着没额度。null 是没挑、跟账号默认：那一轮也没点名，用的就是同一个默认。 */
+function sharesLimit(hit: Hit, model: string | null): boolean {
+  if (/switch to Gemini models/i.test(hit.quota.raw)) return !/gemini/i.test(model ?? '');
+  return hit.ran === null || (model === null ? hit.named === null || !modelMatches(hit.ran, hit.named) : modelMatches(hit.ran, model));
+}
+
+/** 最近一次撞的是余额用完、之后没做成过一轮：什么时候充值不知道，不标成挡住，但换人别换给它。 */
+export function outOfMoney(ledger: Ledger, worker: string): boolean {
+  const last = quotaHits(ledger).findLast((h) => h.worker === worker);
+  return last !== undefined && needsTopUp(last.quota) && !workedSince(ledger, worker, last.at);
+}
+
+// 两样都算挡住：额度事件给的恢复时间还没到，或最新读数里额度已经用完。都挡着时取晚的那个。
 // 提前放开有两种：之后新开的一轮正常做完了，或之后读到的额度回来了。事件本身留着不删。
-export function blockedWorkers(ledger: Ledger, workers: WorkersRegistry['workers'], now: Date): Map<string, Date> {
-  const rows = ledger.db.prepare("SELECT a.worker, e.payload, e.at FROM worker_events e JOIN assignments a ON a.id = e.assignment_id WHERE e.kind = 'worker_quota' ORDER BY e.id").all() as { worker: string; payload: string; at: string }[];
-  const blocked = new Map<string, Date>();
-  // 被补充打断的那一轮也记成 completed，不算做完。
-  const worked = ledger.db.prepare(`SELECT 1 FROM assignments a WHERE a.worker = ? AND a.status = 'completed' AND a.cancel_kind IS NULL AND a.started_at > ?
-    AND NOT EXISTS (SELECT 1 FROM worker_events e WHERE e.assignment_id = a.id AND e.kind = 'worker_quota') LIMIT 1`);
-  let samples: QuotaSample[] | undefined;
-  for (const [worker, r] of new Map(rows.map((r) => [r.worker, r]))) {
-    const quota = JSON.parse(r.payload) as WorkerQuota; const at = new Date(r.at);
-    const until = quotaUntil(quota, at);
-    if (until <= now || worked.get(worker, r.at)) continue;
-    const family = workers[worker] && brainOf(workers[worker]);
-    if (family !== undefined) {
-      samples ??= latestQuotas(ledger, (name) => workers[name] && brainOf(workers[name]), now);
-      if (quotaBack(samples.filter((s) => s.family === family), quota, at)) continue;
-    }
-    blocked.set(worker, until);
+// 都按这次要用的型号看：model 不给就是模型页给这家挑的。额度分组的，分不清是哪组时有一组用完就算，宁可晚放。
+export function blockedWorkers(ledger: Ledger, workers: WorkersRegistry['workers'], now: Date, model?: string): Map<string, Date> {
+  const blocked = new Map<string, Date>(); const hits = quotaHits(ledger);
+  const samples = latestQuotas(ledger, (name) => workers[name] && brainOf(workers[name]), now);
+  // 过了周期的组不在最新读数里，从流水里数，不然它的型号会认不出。
+  const grouped = ledger.db.prepare("SELECT DISTINCT window FROM quota_samples WHERE who = ? AND window LIKE '%/%' AND at > ?");
+  for (const [worker, w] of Object.entries(workers)) {
+    const family = brainOf(w); const using = model ?? cliModel(ledger, w);
+    const groups = [...new Set((grouped.all(`brain:${family}`, new Date(now.getTime() - 7 * 86_400_000).toISOString()) as { window: string }[]).map((r) => windowGroup(r.window) as string))];
+    const group = modelGroup(using, groups);
+    const mine = samples.filter((s) => s.family === family && (group === undefined || (windowGroup(s.window) ?? group) === group));
+    // 整个账号的和只是型号的各看最近一次，免得一个盖住另一个。
+    const own = hits.filter((h) => h.worker === worker && !needsTopUp(h.quota));
+    const account = own.findLast((h) => !modelOnly(h.quota)); const only = own.findLast((h) => modelOnly(h.quota) && sharesLimit(h, using));
+    const held = (hit: Hit | undefined, readings: QuotaSample[], fits?: (m: string | null) => boolean): Date[] => {
+      if (!hit) return [];
+      const at = new Date(hit.at); const until = quotaUntil(hit.quota, at);
+      return until > now && !workedSince(ledger, worker, hit.at, fits) && !quotaBack(readings, hit.quota, at) ? [until] : [];
+    };
+    const ends = [
+      ...held(account, mine),
+      // Claude 单个型号的额度没有自己的读数，账号的读数证明不了它回来了。
+      ...held(only, mine.filter((s) => windowGroup(s.window) !== undefined), (m) => only !== undefined && sharesLimit(only, m)),
+      ...mine.filter((s) => s.used_pct >= USED_UP_PCT && (s.resets_at !== null || s.window_mins !== null) && (ACCOUNT_WINDOW.test(s.window) || windowGroup(s.window) !== undefined)
+        && !workedSince(ledger, worker, s.at, (m) => { const g = modelGroup(m, groups); return g === undefined || (windowGroup(s.window) ?? g) === g; }))
+        .map((s) => new Date(s.resets_at !== null ? Date.parse(s.resets_at) : Date.parse(s.at) + (s.window_mins as number) * 60_000)),
+    ];
+    const until = new Date(Math.max(0, ...ends.map((d) => d.getTime())));
+    if (until > now) blocked.set(worker, until);
   }
   return blocked;
 }
@@ -65,6 +113,19 @@ export function workerPick(ledger: Ledger, w: Worker, named: { model?: string; e
   const model = named.model ?? page?.model ?? null;
   const effort = named.effort ?? (named.model === undefined && page ? page.effort : null);
   return { model, effort };
+}
+export type ModelPick = { model: string; effort?: string };
+/** 票上给这个工人点名的型号和档位：换给它时记的那份优先；派工时点名的是按头一个接活的那家挑的，别家不认。 */
+export function pickOn(mandate: string, worker: string, isFirst: boolean): Partial<ModelPick> | undefined {
+  const m = JSON.parse(mandate) as Partial<ModelPick> & { switch_models?: Record<string, ModelPick> };
+  return m.switch_models?.[worker] ?? (isFirst ? { ...m.model !== undefined && { model: m.model }, ...m.effort !== undefined && { effort: m.effort } } : undefined);
+}
+export const firstWorkerOf = (ledger: Ledger, ticketId: string): string | undefined => (ledger.db.prepare('SELECT worker FROM assignments WHERE ticket_id=? ORDER BY rowid LIMIT 1').get(ticketId) as { worker: string } | undefined)?.worker;
+export const namedOn = (ledger: Ledger, ticket: { id: string; mandate: string }, worker: string): Partial<ModelPick> | undefined => pickOn(ticket.mandate, worker, firstWorkerOf(ledger, ticket.id) === worker);
+/** 开工用的那份：模型页删了重加、换了名字的同一家，派工时点名的照认。 */
+export function namedPick(ledger: Ledger, workers: WorkersRegistry['workers'], ticket: { id: string; mandate: string }, worker: string): Partial<ModelPick> {
+  const w = workers[worker]; const first = workers[firstWorkerOf(ledger, ticket.id) as string];
+  return pickOn(ticket.mandate, worker, first?.adapter === w?.adapter && first?.agent === w?.agent && first?.model === w?.model) ?? {};
 }
 export const cliModel = (ledger: Ledger, w: Worker): string | null => workerPick(ledger, w).model;
 
@@ -96,9 +157,8 @@ function installed(ctx: WorkerContext, w: Worker): string | undefined {
 export function workerStatus(ctx: WorkerContext, name: string, w: Worker, now: Date, blocked = blockedWorkers(ctx.ledger, { [name]: w }, now)): { ok: boolean; word: string } {
   const missing = installed(ctx, w); if (missing) return { ok: false, word: missing };
   if (w.adapter === 'yuan-agent' && (ctx.monthFull?.() ?? null) !== null) return { ok: false, word: '这个月花到上限了' };
-  const until = blocked.get(name); if (!until) return { ok: true, word: '可用' };
-  const day = until.toDateString() !== now.toDateString() ? `${until.getMonth() + 1}月${until.getDate()}日 ` : '';
-  return { ok: false, word: `额度用完，约 ${day}${pad(until.getHours())}:${pad(until.getMinutes())} 恢复` };
+  const until = blocked.get(name);
+  return until ? { ok: false, word: quotaWord(until, now) } : { ok: true, word: '可用' };
 }
 
 // Claude Code、Codex 的 model 是命令行认的 id，换成名字由 http 那层做（要问连着的命令行）。

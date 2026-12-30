@@ -3,6 +3,7 @@ import { randomUUID } from 'node:crypto';
 import { existsSync, mkdirSync, readFileSync, readdirSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { expect, it } from 'vitest';
+import { setNote } from '../src/activities/note.ts';
 import { recordSkillVersion, skillsOverview } from '../src/agent/skills.ts';
 import { settleLearned } from '../src/dream/learned.ts';
 import { signal } from '../src/feedback/index.ts';
@@ -42,6 +43,7 @@ function setup() {
       if (kind === 'correct') say('不对，先问范围', signalDay - 0.1);
       signal(f.ledger, { episodeId: ep, targetKind: 'reply', targetId: `r-${ep}-${useDay}`, signal: kind as 'correct', detail: '不是这样', at: ago(signalDay) });
     }
+    return u.event_id;
   };
   const bad = (name = '周报', mine = true) => { live(name, mine); used(name, 'ep-1', 10); };
   const run = () => improveJob({ ...f, env: { YUAN_TEST_KEY: 'fake' }, now: () => new Date(), signal: new AbortController().signal });
@@ -52,25 +54,30 @@ function setup() {
   const learned = (kind: string) => f.ledger.db.prepare('SELECT id,version,line,action,settled_as FROM learned WHERE kind=? ORDER BY id').all(kind) as { id: number; version: number; line: string; action: string | null; settled_as: string | null }[];
   const settle = (id: number, as: 'approve' | 'reject' | 'undo') => settleLearned({ ledger: f.ledger, dataDir: f.dataDir, writer: f.writer }, id, as);
   const versions = (name = '周报') => history(f.ledger, `skill:${name}`);
-  return { f, file, live, event, used, bad, run, answer, learned, settle, versions };
+  // 夜里跑完记一笔，下一晚从这里接着看。
+  const night = async () => {
+    const startedAt = new Date().toISOString();
+    const result = await run();
+    saveRun(f.ledger, { job: 'improve', day: '2026-12-01', startedAt, endedAt: new Date().toISOString(), result });
+    return result;
+  };
+  return { f, file, live, event, used, bad, run, night, answer, learned, settle, versions };
 }
-
-const SINCE = '';
 
 it('一个技能用过一次、之后被纠正，就出一个改进目标，带那件事和使用的时间', () => {
   const { f, bad } = setup(); bad();
-  expect(findTargets(f.ledger, f.dataDir, SINCE)).toMatchObject([{ name: '周报', mine: true, cases: [{ episode: 'ep-1' }] }]);
+  expect(findTargets(f.ledger, f.dataDir)).toMatchObject([{ name: '周报', mine: true, cases: [{ episode: 'ep-1' }] }]);
 });
 
 it('主人写的技能也出目标，只是 mine 是 false', () => {
   const { f, bad } = setup(); bad('周报', false);
-  expect(findTargets(f.ledger, f.dataDir, SINCE)).toMatchObject([{ name: '周报', mine: false }]);
+  expect(findTargets(f.ledger, f.dataDir)).toMatchObject([{ name: '周报', mine: false }]);
 });
 
 it('用完之后主人一句话没说、只点了 👎：不算目标，不调模型', async () => {
   const { f, live, used, run } = setup(); live('周报');
   used('周报', 'ep-1', 10, 9, 'reject');
-  expect(findTargets(f.ledger, f.dataDir, SINCE)).toEqual([]);
+  expect(findTargets(f.ledger, f.dataDir)).toEqual([]);
   expect((await run()).status).toBe('noop');
   expect(f.fake.requests).toHaveLength(0);
 });
@@ -78,19 +85,78 @@ it('用完之后主人一句话没说、只点了 👎：不算目标，不调�
 it('纠正发生在使用之前的不算', () => {
   const { f, live, used } = setup(); live('周报');
   used('周报', 'ep-1', 10, 11);
-  expect(findTargets(f.ledger, f.dataDir, SINCE)).toEqual([]);
+  expect(findTargets(f.ledger, f.dataDir)).toEqual([]);
 });
 
 it('内置技能不出目标', () => {
   const { f, bad, used } = setup(); bad('别的');
   used('multi-step-dispatch', 'ep-b', 10);
-  expect(findTargets(f.ledger, f.dataDir, SINCE).map((t) => t.name)).toEqual(['别的']);
+  expect(findTargets(f.ledger, f.dataDir).map((t) => t.name)).toEqual(['别的']);
 });
 
-it('只看上次之后的不满意：纠正在 since 之前的不再出', () => {
+it('只看上次之后的不满意：编号和时间都看过的不再出', () => {
   const { f, bad } = setup(); bad();
-  expect(findTargets(f.ledger, f.dataDir, ago(5))).toEqual([]);
-  expect(findTargets(f.ledger, f.dataDir, ago(12))).toHaveLength(1);
+  const { id } = f.ledger.db.prepare('SELECT MAX(id) AS id FROM feedback').get() as { id: number };
+  expect(findTargets(f.ledger, f.dataDir, { id, at: ago(0) })).toEqual([]);
+  expect(findTargets(f.ledger, f.dataDir, { id: id - 1, at: ago(0) })).toHaveLength(1);
+  expect(findTargets(f.ledger, f.dataDir, { id, at: ago(12) })).toHaveLength(1);
+});
+
+it('纠正记的是上次跑之前的时间、但上次跑完才记下：照样改', async () => {
+  const { f, live, used, night, answer, learned } = setup(); live('周报');
+  used('周报', 'ep-1', 10, null);
+  await night();
+  // 口味那一步补记时，at 写的是主人说话那一刻。
+  const u = f.writer.user('不对，先问范围', 'thr-main'); f.ledger.recordUser(u);
+  f.ledger.db.prepare('UPDATE inbound SET episode_id=?, created_at=? WHERE id=?').run('ep-1', ago(9), u.event_id);
+  signal(f.ledger, { episodeId: 'ep-1', targetKind: 'reply', targetId: u.event_id, signal: 'correct', detail: '先问范围', at: ago(9) });
+  answer({ diagnosis: '没先问范围', body: NEW_BODY }, 'owner');
+  expect((await night()).changes).toBe(1);
+  expect(learned('skill_revised')).toHaveLength(1);
+});
+
+it('主人没说话、只写了批注：照样改，批注原话进提示词和审查', async () => {
+  const { f, file, live, used, run, answer } = setup(); live('周报');
+  const turnId = used('周报', 'ep-1', 10, null);
+  setNote(f.ledger, turnId, '开头要先问清是哪一周');
+  answer({ diagnosis: '没先问哪一周', body: NEW_BODY }, 'owner');
+  expect((await run()).changes).toBe(1);
+  expect(readFileSync(file('周报'), 'utf8')).toContain(NEW_BODY);
+  expect(f.fake.requests[0]?.body).toContain('其中照技能做完之后说的：开头要先问清是哪一周');
+  expect(f.fake.requests[1]?.body).toContain('开头要先问清是哪一周');
+});
+
+it('批注看过没改，主人又改写了它：第二晚再看', async () => {
+  const { f, live, used, night, answer } = setup(); live('周报');
+  const turnId = used('周报', 'ep-1', 10, null);
+  const noteId = () => (f.ledger.db.prepare("SELECT id FROM feedback WHERE signal='correct'").get() as { id: number }).id;
+  setNote(f.ledger, turnId, '不太对');
+  const first = noteId();
+  answer({ skip: true });
+  await night();
+  setNote(f.ledger, turnId, '开头要先问清是哪一周');
+  // 改写是删了重记，编号没变，只有时间新了。
+  expect(noteId()).toBe(first);
+  answer({ diagnosis: '没先问哪一周', body: NEW_BODY }, 'owner');
+  expect((await night()).changes).toBe(1);
+});
+
+it('一晚超过三个技能被纠正：全都改', async () => {
+  const { live, used, run, answer, learned } = setup();
+  const all = ['周报', '月报', '日报', '年报'];
+  for (const [i, name] of all.entries()) {
+    live(name); used(name, `ep-${i}`, 10);
+    answer({ diagnosis: '没先问范围', body: NEW_BODY }, 'owner');
+  }
+  expect((await run()).changes).toBe(4);
+  expect(learned('skill_revised').map((l) => l.line).sort()).toEqual(all.map((n) => `改了技能「${n}」：没先问范围`).sort());
+});
+
+it('升级前的那次记录没有编号：从头看，之前漏掉的纠正补上', async () => {
+  const { f, bad, run, answer } = setup(); bad();
+  saveRun(f.ledger, { job: 'improve', day: '2026-12-01', startedAt: new Date().toISOString(), endedAt: new Date().toISOString(), result: { status: 'noop', changes: 0, lines: [] } });
+  answer({ diagnosis: '没先问范围', body: NEW_BODY }, 'owner');
+  expect((await run()).changes).toBe(1);
 });
 
 it('元学的技能被纠正：直接换上新正文，多一版 rsi 的 live，学到的多一行能撤的 skill_revised', async () => {
@@ -199,11 +265,10 @@ it('改出来的新行没来历：不改', async () => {
 });
 
 it('看过没改的那批信号，第二晚不再调模型；出了新的不满意才再看', async () => {
-  const { f, bad, used, run, answer } = setup(); bad();
+  const { f, bad, used, run, night, answer } = setup(); bad();
   answer({ skip: true });
-  await run();
+  await night();
   const asked = f.fake.requests.length;
-  saveRun(f.ledger, { job: 'improve', day: '2026-12-01', startedAt: new Date().toISOString(), endedAt: new Date().toISOString(), result: { status: 'noop', changes: 0, lines: [] } });
   await run();
   expect(f.fake.requests).toHaveLength(asked);
   used('周报', 'ep-2', -1, -2);

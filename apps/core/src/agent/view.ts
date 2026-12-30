@@ -6,7 +6,7 @@ import { assembleMemoryPrefix, estimateTokens } from '../memory/inject.ts';
 import type { Standing } from './brain/types.ts';
 import { dataBlock } from './data.ts';
 
-export const MEMORY_BUDGET = 8_000;
+export const MEMORY_BUDGET = 16_000;
 export const RAW_HARD_CAP = 80_000;
 const HISTORY_NOTE = '（更早的原文没带上，用 recall 搜）';
 
@@ -21,6 +21,8 @@ export type ViewInput = {
   pendingIds: string[];
   tasks: ContextTask[];
   scene: string;
+  // 派活要看的几块；派不了活的轮次不传。
+  dispatch?: Standing[];
   waits: string | null;
   // 这条线上没做完的清单；老的调用方不传。
   plans?: string | null;
@@ -152,11 +154,11 @@ export function assemble(input: ViewInput): View {
   const tasks = taskLines.length ? dataBlock('tasks', '当前 Thread 任务；进行中补一句优先选工人在跑的票，已结束任务仅供回顾：\n' + taskLines.join('\n')) : null;
   const turn = [
     tasks ?? '',
-    input.plans ?? '', input.waits ?? '', input.learned ?? '', input.recents ?? '', input.scene,
+    input.plans ?? '', input.waits ?? '', input.learned ?? '', input.recents ?? '', ...(input.dispatch ?? []).map((s) => s.text ?? ''), input.scene,
   ].filter(Boolean).join('\n\n');
   return {
     system, memory, summary, history, historyNote: from > 0 ? HISTORY_NOTE : null, turn, pending,
-    standing: [{ name: '任务', text: tasks }, { name: '清单', text: input.plans ?? null }, ...input.standing ?? []],
+    standing: [{ name: '任务', text: tasks }, { name: '清单', text: input.plans ?? null }, ...input.standing ?? [], ...input.dispatch ?? []],
     layers: [
       { id: 'L0', tokens: estimateTokens(input.stable) }, { id: 'L1', tokens: prefix.tokens }, { id: 'L2s', tokens: estimateTokens(summary) },
       { id: 'L2r', tokens: total }, { id: 'L3', tokens: estimateTokens(turn) }, { id: 'L4', tokens: pending.reduce((n, e) => n + eventTokens(e), 0) },

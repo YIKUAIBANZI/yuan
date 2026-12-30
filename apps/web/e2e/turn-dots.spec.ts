@@ -74,3 +74,32 @@ test('一页页往上翻，用键盘跳到很早的一问', async ({ page, yuan 
   await expect(page.locator('.msg-banz:focus')).toContainText('历史占位 3');
   await expect(page.locator('.msg-banz:focus')).toBeInViewport();
 });
+
+test('点点在对话右边：夹在滚动条和气泡中间，两边都不压；预览往左出，不出窗口', async ({ page, yuan }) => {
+  await yuan.open(page);
+  const rail = page.getByRole('navigation', { name: '对话跳转' });
+  await expect(rail.locator('[aria-current]')).toBeVisible();
+  const look = () => page.evaluate(() => {
+    const rect = (s: string) => { const r = document.querySelector(s)?.getBoundingClientRect(); if (!r) throw new Error(`没找到 ${s}`); return r; };
+    const pane = rect('.board-chat'), dots = rect('.turn-dots'), log = document.querySelector<HTMLElement>('.chat-log');
+    const mine = [...document.querySelectorAll('.msg-banz .msg-text')].at(-1)?.getBoundingClientRect();
+    if (!mine || !log) throw new Error('没有气泡');
+    return { toEdge: pane.right - dots.right, toBubble: dots.left - mine.right, half: dots.left > pane.left + pane.width / 2 };
+  });
+  const tasks = page.locator('.chat-head button[aria-label="任务"]');
+  for (const width of [1100, 1280, 1700]) for (const open of ['true', 'false']) {
+    await page.setViewportSize({ width, height: 800 });
+    if (await tasks.getAttribute('aria-pressed') !== open) await tasks.click();
+    await page.waitForTimeout(500);
+    const at = await look();
+    expect(at.half).toBe(true);
+    expect(at.toEdge).toBeCloseTo(9, 0);
+    expect(at.toBubble).toBeGreaterThanOrEqual(-0.5);
+    await page.screenshot({ path: test.info().outputPath(`dots-${width}-${open === 'true' ? 'open' : 'closed'}.png`) });
+  }
+  await rail.locator('[aria-current]').hover();
+  const tip = await rail.getByRole('tooltip').boundingBox();
+  const box = await rail.boundingBox();
+  expect((tip?.x ?? 0) + (tip?.width ?? 0)).toBeLessThanOrEqual((box?.x ?? 0) + 1);
+  expect(tip?.x ?? -1).toBeGreaterThanOrEqual(0);
+});

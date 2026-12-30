@@ -3,18 +3,13 @@ import { z } from 'zod';
 import type { CoreEvent } from '@yuan/shared';
 import type { Ledger } from '../ledger/db.ts';
 import { emitInbox } from '../ledger/inbox.ts';
-import { attention, recordAttention, recordView } from './episodes.ts';
+import { recordAttention, recordView } from './episodes.ts';
 import { restoreWait, settleWait } from './waits.ts';
 
 const View = z.object({ turn_id: z.string().min(1), chars: z.number().int().nonnegative() });
 
 /** 挂在 mountBoard 之后：会话检查由它的 /api/* 中间件做。 */
 export function mountEpisodes(app: Hono, ledger: Ledger, o: { timezone: string; emit: (event: CoreEvent) => void }): void {
-  app.get('/api/episodes/:id/attention', (c) => {
-    const id = c.req.param('id');
-    if (!ledger.db.prepare('SELECT 1 FROM episodes WHERE id=?').get(id)) return c.json({ error: 'episode 不存在' }, 404);
-    return c.json(attention(ledger, id));
-  });
   // 看板上看到的字由看板自己报（渠道的字在发出时记 read）。
   app.post('/api/attention', async (c) => {
     const input = View.safeParse(await c.req.json().catch(() => null));

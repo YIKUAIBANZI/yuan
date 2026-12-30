@@ -13,7 +13,7 @@ export const PROFILE_TAB_KEY = 'yuan.profile-tab';
 export const TABS = [['today', '今天'], ['all', '全部'], ['cron', '定时']] as const;
 const PROFILE_PAGES = ['memory', 'intro', 'look'] as const;
 /** bot 资料推进去的几页，带着是哪个 bot。 */
-export const BOT_PAGES = ['bot-role', 'bot-skills', 'bot-mcp', 'bot-worker', 'bot-model', 'bot-pulse', 'bot-schedules', 'bot-look'] as const;
+export const BOT_PAGES = ['bot-role', 'bot-skills', 'bot-mcp', 'bot-worker', 'bot-model', 'bot-folder', 'bot-pulse', 'bot-schedules', 'bot-look'] as const;
 export type BotPage = (typeof BOT_PAGES)[number];
 /** 记忆里能手改的两份。 */
 export type MemFileName = 'profile.md' | 'preferences.md';

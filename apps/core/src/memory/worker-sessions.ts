@@ -10,7 +10,7 @@ export function deleteCodexThread(home: string, threadId: string, codexDir: stri
   execFileSync(codexInstall().binary, ['delete', '--force', threadId], { env: { PATH: process.env.PATH ?? '', HOME: home, CODEX_HOME: codexDir }, stdio: 'ignore' });
 }
 
-const syncDir = (path: string) => { const fd = openSync(path, 'r'); try { fsyncSync(fd); } finally { closeSync(fd); } };
+export const syncDir = (path: string) => { const fd = openSync(path, 'r'); try { fsyncSync(fd); } finally { closeSync(fd); } };
 const mentions = (path: string, terms: string[]) => (lstatSync(path).isDirectory()
   ? readdirSync(path, { recursive: true, withFileTypes: true }).filter(e => e.isFile()).map(e => join(e.parentPath, e.name)) : [path])
   .some(file => { const bytes = readFileSync(file); return terms.some(t => bytes.includes(t)); });

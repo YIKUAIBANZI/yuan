@@ -6,6 +6,7 @@ import { TasksPane } from '../src/tasks-pane.tsx';
 import { TaskLine } from '../src/chat-parts.tsx';
 import { groupTasks } from '../src/ui-state.ts';
 import { fakeOps } from './fake-ops.ts';
+import { waitingFor } from './pane-waiting.ts';
 
 afterEach(() => { vi.useRealTimers(); });
 
@@ -19,7 +20,7 @@ const task = (activity: TaskView['activity']): TaskView => ({
 });
 const pane = (t: TaskView) => {
   vi.useFakeTimers({ now });
-  return renderToStaticMarkup(createElement(TasksPane, { tab: 'today', grouped: groupTasks([t], []), plans: [], down: [], eventsOf: x => x.events, fresh: () => false, incomplete: false, skills: 0, onSkills: vi.fn(),
+  return renderToStaticMarkup(createElement(TasksPane, { tab: 'today', grouped: groupTasks([t], []), waiting: waitingFor(groupTasks([t], [])), plans: [], eventsOf: x => x.events, fresh: () => false, incomplete: false, onSkills: vi.fn(),
     taskConvs: [], onConv: vi.fn(), onConvDone: vi.fn(), suggestions: [], onTake: vi.fn(), onDrop: vi.fn(), onTask: vi.fn(), onPlan: vi.fn(), onItem: vi.fn(), onChannel: vi.fn(), onAnswer: vi.fn(), onWait: vi.fn(), onDone: vi.fn(), ops: fakeOps(), onStopPlan: vi.fn() }));
 };
 const line = (t: TaskView) => { vi.useFakeTimers({ now }); return renderToStaticMarkup(createElement(TaskLine, { task: t, items: [], events: t.events, fresh: false, open: false, onOpen: vi.fn(), onSteer: vi.fn() })); };

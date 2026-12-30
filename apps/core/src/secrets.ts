@@ -7,13 +7,22 @@ import type { CommandResult } from './doctor.ts';
 export type RunSecurity = (command: string, args: string[], env: NodeJS.ProcessEnv, input?: string) => CommandResult | Promise<CommandResult>;
 const exec = promisify(execFile);
 const runSecurityDefault: RunSecurity = async (command, args, env, input) => {
+  let timer: NodeJS.Timeout | undefined;
   try {
-    const run = exec(command, args, { env, encoding: 'utf8', timeout: 5000 });
+    const run = exec(command, args, { env, encoding: 'utf8' });
+    // 不用 execFile 自带的 timeout：主线程堵过 5 秒后它先到期、关掉 stdout，早已正常退出的结果就成了「退出码 0、内容空」。
+    // 到点再宽限一秒，让事件循环先收到已到的结果。
+    timer = setTimeout(() => { timer = setTimeout(() => run.child.kill(), 1000); }, 5000);
     if (input !== undefined) run.child.stdin?.end(input);
     const { stdout } = await run;
     return { status: 0, stdout };
-  } catch {
+  } catch (error) {
+    const { code, signal } = error as { code?: number | string | null; signal?: string | null };
+    // 44 是钥匙串里没这一条，平常事。不记 message 和输出，免得带出密钥。
+    if (code !== 44) console.error('[keychain]', args[0], args.includes('-a') ? args[args.indexOf('-a') + 1] : '', `code=${code} signal=${signal}`);
     return { status: null, stdout: '' };
+  } finally {
+    clearTimeout(timer);
   }
 };
 
@@ -86,8 +95,11 @@ export const KEY_ERROR = '密钥只能是可见的英文字符，不含空格、
 export class SecretRefused extends Error {}
 /** 问平台时的原始报错，给日志用。有的平台把密钥放在地址里，报错会带出来，先抹掉。 */
 export function askError(error: unknown, keys: string[]): string {
-  const { message, cause } = error as Error & { cause?: { code?: string; message?: string } };
-  return keys.reduce((text, key) => text.replaceAll(key, '***'), [message, cause?.code, cause?.message].filter(Boolean).join(' '));
+  const { message, cause } = error as Error;
+  const said: unknown[] = [message];
+  // 代理回 502 时真原因在第二层 cause 里，外面那层只说「Request was cancelled.」。
+  for (let c = cause as { code?: string; message?: string; cause?: unknown } | undefined; c; c = c.cause as typeof c) said.push(c.code, c.message);
+  return keys.reduce((text, key) => text.replaceAll(key, '***'), said.filter(Boolean).join(' '));
 }
 
 export function keychainModelKeys({ env, runSecurity = runSecurityDefault }: { env: NodeJS.ProcessEnv; runSecurity?: RunSecurity }): ModelKeys {

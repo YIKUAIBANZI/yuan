@@ -51,7 +51,7 @@ it('没认领的 bot 照旧带没人认领的；没接的服务认领不了', as
   expect((await r.json(`/api/bots/${b.id}`, 'PATCH', { mcp: ['没有的'] })).status).toBe(400);
 }, 30000);
 
-it('主人一句话就能分：元调 set_bot_kit；给出去的技能不再占元的清单', async () => {
+it('主人一句话就能分：元调 set_bot_kit；给出去的技能元照样列着', async () => {
   const r = await withMcp(); const R = route(r); const b = await make(r, '记账');
   const skill = join(r.dir, 'skills/对账'); mkdirSync(skill, { recursive: true });
   writeFileSync(join(skill, 'SKILL.md'), '---\nname: 对账\ndescription: 逐笔对信用卡流水\n---\n一笔一笔来');
@@ -60,6 +60,6 @@ it('主人一句话就能分：元调 set_bot_kit；给出去的技能不再占�
   const now = ((await r.json('/api/bots')).body as { bots: BotView[] }).bots.find((x) => x.id === b.id);
   expect(now).toMatchObject({ mcp: ['mail'], skills: ['对账'] });
   R.main.push({ text: '好' }); await r.say('嗯，继续说说'); await replied(r, '好');
-  expect(text(mainLast(r))).not.toContain('逐笔对信用卡流水');
+  expect(text(mainLast(r))).toContain('逐笔对信用卡流水');
   expect(text(mainLast(r))).toContain('技能 对账');
 }, 30000);

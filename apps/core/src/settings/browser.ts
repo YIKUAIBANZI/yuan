@@ -1,4 +1,4 @@
-// 设置页「浏览器」：自带的那台开关，登录窗口，主人自己的 Chrome（开关、扩展连没连上），和按网站定的档（直接用 / 先问我 / 不许去），两台都照它。改完当场生效：闸门每次调用现读。
+// 设置页「浏览器」：自带的那台开关，登录窗口，主人自己的 Chrome（开关、扩展连没连上），和按网站定的档（允许 / 每次询问 / 禁止），两台都照它。改完当场生效：闸门每次调用现读。
 import type { Hono } from 'hono';
 import { z } from 'zod';
 import type { BrowserResponse, BrowserSites } from '@yuan/shared';
@@ -22,7 +22,7 @@ const body = z.strictObject({
 const windowBody = z.strictObject({ open: z.boolean() });
 
 const windowView = (open: boolean): NonNullable<BrowserResponse['window']> =>
-  ({ title: '元的浏览器', label: '浏览器窗口', open, state: open ? '已打开' : '未打开', action: open ? '关闭' : '打开' });
+  ({ title: '元的浏览器', open, ...(open ? { state: '窗口打开期间，元不能使用', action: '关闭窗口' } : { action: '登录网站' }) });
 
 export const sitesOf = (ledger: Pick<Ledger, 'db'>): BrowserSites => getSetting(ledger, 'browser.sites') ?? { default: 'allow', rules: [] };
 
@@ -36,12 +36,12 @@ export function mountBrowser(app: Hono, deps: Pick<SettingsDeps, 'mcp' | 'ledger
     const s = deps.mcp.servers().find((x) => x.name === CHROME && 'builtin' in x.spec);
     if (!s || !deps.chrome) return undefined;
     const ok = deps.chrome.connected;
-    return { title: 'Chrome', label: '管理标签页和标签组', on: s.state !== 'off', ...(s.why && { why: s.why }),
+    return { title: '你的 Chrome', label: '使用你已登录的账号', on: s.state !== 'off', ...(s.why && { why: s.why }),
       ...(s.state !== 'off' && { link: { label: 'Chrome 扩展', ok, ...(ok ? { state: '已连接' } : { state: '未连接', action: '安装', hint: '在扩展页右上角打开「开发者模式」，再把访达中选中的 chrome 文件夹拖进去' }) } }) };
   };
   const view = (): BrowserResponse => {
     const s = server();
-    return { state: s?.state === 'on' ? 'on' : s?.state === 'off' ? 'off' : 'failed', ...(s?.why && { why: s.why }), sites: sitesOf(deps.ledger), modes: MODES, other: '其他网站', hint: '输入网址，例如 taobao.com',
+    return { state: s?.state === 'on' ? 'on' : s?.state === 'failed' ? 'failed' : 'off', ...(s?.why && { why: s.why }), sites: sitesOf(deps.ledger), modes: MODES, other: '其他网站', hint: '输入网址，例如 taobao.com',
       ...(deps.browserWindow && { window: windowView(deps.browserWindow.isOpen()) }), chrome: chromeView() };
   };
 

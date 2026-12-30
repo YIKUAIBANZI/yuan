@@ -20,6 +20,7 @@ const { TasksPane } = await import('../src/tasks-pane.tsx');
 const { groupTasks } = await import('../src/ui-state.ts');
 const { PanelMore } = await import('../src/task-panel.tsx');
 const { fakeOps } = await import('./fake-ops.ts');
+const { waitingFor } = await import('./pane-waiting.ts');
 const { Avatar } = await import('../src/avatar.tsx');
 
 // 没做成的单接着做：原票 a（codex 失败）被 b（claude-code）接手。
@@ -84,8 +85,8 @@ it('任务列表：被接手的原票不单列，接手的那张写接管链；�
   const g = groupTasks([successor, takenOver], []);
   expect([...g.running, ...g.pending, ...g.ended].map(t => t.id)).toEqual(['b']);
   const ops = { ...fakeOps({ takeover: choices, ticket: 'b' }), label };
-  const pane = (tasks: TaskView[]) => mount(TasksPane, { tab: 'all', grouped: groupTasks(tasks, []), plans: [], down: [], eventsOf: () => [], fresh: () => false, incomplete: false, workerLabel: label,
-    onTask: vi.fn(), onPlan: vi.fn(), onItem: vi.fn(), onChannel: vi.fn(), skills: 0, onSkills: vi.fn(), taskConvs: [], onConv: vi.fn(), onConvDone: vi.fn(), onAnswer: vi.fn(), onWait: vi.fn(),
+  const pane = (tasks: TaskView[]) => mount(TasksPane, { tab: 'all', grouped: groupTasks(tasks, []), waiting: waitingFor(groupTasks(tasks, [])), plans: [], eventsOf: () => [], fresh: () => false, incomplete: false, workerLabel: label,
+    onTask: vi.fn(), onPlan: vi.fn(), onItem: vi.fn(), onChannel: vi.fn(), onSkills: vi.fn(), taskConvs: [], onConv: vi.fn(), onConvDone: vi.fn(), onAnswer: vi.fn(), onWait: vi.fn(),
     onDone: vi.fn(), ops, onStopPlan: vi.fn(), suggestions: [], onTake: vi.fn(), onDrop: vi.fn() }, { opaque: [Avatar] });
   expect(text(pane([successor, takenOver]).tree)).toContain('Codex → Claude Code');
   const m = pane([{ ...failed, ended_at: new Date().toISOString() }]);

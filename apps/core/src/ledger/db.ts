@@ -42,6 +42,17 @@ export class Ledger {
   }
   recordUser(event: UserMessage): void {
     this.touchThread(event);
+    this.addInbound(event);
+  }
+  /** 把流水里的来话整份对一遍，结果和逐条 recordUser 一样：线程只剩最后一句说了算，账本里已有的来话重写也是空操作，都不必真写。 */
+  replayUsers(events: readonly UserMessage[]): void {
+    const last = new Map<string, UserMessage>();
+    for (const event of events) last.set(event.thread_id, event);
+    for (const event of last.values()) this.touchThread(event);
+    const known = new Set(this.db.prepare('SELECT id FROM inbound').pluck().all());
+    for (const event of events) if (!known.has(event.event_id)) this.addInbound(event);
+  }
+  private addInbound(event: UserMessage): void {
     const channel = event.channel ?? '';
     const schedule = channel.startsWith('schedule:') ? channel.slice('schedule:'.length) : null;
     this.db.prepare('INSERT OR IGNORE INTO inbound (id, source, thread_id, body, created_at, via, schedule_name) VALUES (?, ?, ?, ?, ?, ?, ?)')

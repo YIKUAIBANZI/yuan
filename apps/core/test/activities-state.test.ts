@@ -20,8 +20,8 @@ it('没东西作证是「做过了」（replied），模型在结果里写「做
 
 it('问了主人一句、在等回话是「等你」', async () => {
   const f = yuanFixture();
-  f.fake.plan.push(bash, { text: '', toolCalls: [{ name: 'wait_owner', arguments: { about: '韩国行程', missing: '几号走' } }] }, { text: '几号走？' });
-  f.say('帮我排韩国行程'); await f.yuan.settled();
+  f.fake.plan.push(bash, { text: '', toolCalls: [{ name: 'wait_owner', arguments: { about: '云南行程', missing: '几号走' } }] }, { text: '几号走？' });
+  f.say('帮我排云南行程'); await f.yuan.settled();
   expect(listActivities(f.ledger, 'main').items[0]).toMatchObject({ state: 'wait' });
 });
 
@@ -29,7 +29,8 @@ it('那轮还在跑是「在做」', async () => {
   const f = yuanFixture(); const gate = createGate();
   f.fake.plan.push(bash, { text: '好了', gate }); f.say('跑一下');
   await waitFor(() => listActivities(f.ledger, 'main').items.length === 1);
-  expect(listActivities(f.ledger, 'main').items[0]).toMatchObject({ state: 'running', title: '正在运行命令' });
+  // 命令几毫秒就跑完：看的那一刻可能还在跑，也可能刚跑完、元还没说话。
+  expect(listActivities(f.ledger, 'main').items[0]).toMatchObject({ state: 'running', title: expect.stringMatching(/^(?:正在运行命令|运行了 1 条命令)$/) });
   gate.release(); await f.yuan.settled();
 });
 

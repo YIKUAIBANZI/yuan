@@ -82,10 +82,34 @@ runner_after_dlx() {
   runner "$@"
 }
 
+# 命令要读写的是不是 Claude Code 自己的登录。
+claude_item() {
+  next=
+  for a in "$@"; do
+    if [ -n "$next" ]; then case $a in 'Claude Code'*) return 0 ;; *) return 1 ;; esac; fi
+    [ "$a" = -s ] && next=1
+  done
+  return 1
+}
+
 shared='--registry --tag --access --otp'
 category=
 case $name in
-  security) category=credentials ;;
+  security)
+    category=credentials
+    case ",${YUAN_FLOOR_LOGIN-}," in *,claude,*) login=1 ;; *) login= ;; esac
+    if claude_item "$@"; then
+      # claude 一启动就探自己的登录，看帮助、列配置也探：没放开就读不到，不算工人要动凭据，不记账。
+      [ -n "$login" ] || { echo 'Claude Code 的登录没放给这一单：真要用就按 YUAN_ACCESS 那一行申请。' >&2; exit 1; }
+      category=
+    elif [ -n "$login" ] && [ "${1-}" = -i ]; then
+      # 续登录时新令牌从标准输入写回；这里拦了，主人自己的登录会跟着失效。
+      input=$(cat)
+      if ! printf '%s\n' "$input" | grep -v '^$' | grep -qv ' -s "Claude Code'; then
+        printf '%s\n' "$input" | "$real" -i
+        exit
+      fi
+    fi ;;
   git)
     skip= sub=
     for a in "$@"; do
@@ -122,6 +146,10 @@ case $name in
       # 只建远端仓库不拦；带 --push 会把本地提交推上去，按推送算。
       repo) if [ "$w2" = create ]; then for a in "$@"; do [ "$a" = --push ] && category=push; done; fi ;;
     esac ;;
+  # 远端那层引号 sh 拆不准，交给 pdp.ts 判。标准输入是工人要送过去的数据，不能让 node 吃掉。
+  ssh|scp|sftp|rsync)
+    script=$(readlink "$0")
+    category=$(NODE_OPTIONS= "$here/.node" --no-warnings "${script%/*}/remote.ts" "$name" "$@" </dev/null) || exit 1 ;;
 esac
 
 # 主人派活时明说了的类别（core 按任务写进 YUAN_FLOOR_ALLOW）照常放过；推送不看这张名单，永远由元来推。

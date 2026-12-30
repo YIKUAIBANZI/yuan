@@ -2,10 +2,9 @@
 import type { Hono } from 'hono';
 import { VIA_LABELS, type SettingChangesResponse, type Via } from '@yuan/shared';
 import type { Ledger } from '../ledger/db.ts';
-import { monthCap } from '../metrics/month.ts';
 import { change, type SettingsDeps } from './http.ts';
 import { OPTIONS } from './notify.ts';
-import type { Budget, SettingKey, SettingValues } from './store.ts';
+import { getSetting, type Budget, type SettingKey, type SettingValues } from './store.ts';
 import { wan } from './usage.ts';
 
 type Row = { id: number; key: SettingKey; before: string | null; after: string; actor: string; at: string; turn_id: string | null; undone_at: string | null };
@@ -36,25 +35,49 @@ export function listChanges(ledger: Ledger): SettingChangesResponse {
   return { changes: rows.map(r => ({ id: r.id, turn_id: r.turn_id, text: text(r), undone: r.undone_at !== null })) };
 }
 
-/** 改回去：把这个键放回流水里的 before，流水标成已撤。已撤过的原样返回；没有这条返回 null。 */
-export function undoChange(deps: Deps, id: number): Row | null {
-  const row = deps.ledger.db.prepare('SELECT * FROM setting_changes WHERE id = ?').get(id) as Row | undefined;
+type Cells = Record<string, unknown>;
+// 三把尺子存在 budget 一个键里，按把算；别的设置整个算一格。
+const cells = (key: SettingKey, json: string | null): Cells => json === null ? {} : key === 'budget' ? JSON.parse(json) as Cells : { value: JSON.parse(json) as unknown };
+// 一格都没变的是原样重存：主人又定了一次，整条都算动过。
+const touched = (r: Row): string[] => {
+  const was = cells(r.key, r.before); const now = cells(r.key, r.after);
+  const moved = Object.keys(now).filter(k => JSON.stringify(was[k]) !== JSON.stringify(now[k]));
+  return moved.length ? moved : Object.keys(now);
+};
+
+/**
+ * 只撤这一条：它改过的那一格，后来没人再动就放回去；后来又动过的，现在的值不动（全都没动时 kept 是 true）。
+ * 已撤过的原样返回；没有这条返回 null。
+ */
+export function undoChange(deps: Deps, id: number): (Row & { kept: boolean }) | null {
+  const { db } = deps.ledger;
+  const row = db.prepare('SELECT * FROM setting_changes WHERE id = ?').get(id) as Row | undefined;
   if (!row) return null;
-  if (row.undone_at === null && row.before !== null) {
-    // 三把尺子存在一个键里，而元只改得了前两把：撤它的改动，不能把主人后来设的每月上限一起带走。
-    const before = JSON.parse(row.before) as object;
-    change(deps, row.key, (row.key === 'budget' ? { ...before, month_usd: monthCap(deps.ledger) } : before) as never, 'owner');
-    deps.ledger.db.prepare('UPDATE setting_changes SET undone_at = ? WHERE id = ?').run(new Date().toISOString(), id);
+  if (row.undone_at !== null || row.before === null) return { ...row, kept: false };
+  const rows = db.prepare('SELECT * FROM setting_changes WHERE key = ? ORDER BY id').all(row.key) as Row[];
+  const back: Cells = {};
+  for (const k of touched(row)) {
+    const same = rows.filter(r => touched(r).includes(k));
+    if (same.some(r => r.id > id && r.undone_at === null)) continue;
+    // 前面那条要是已经撤了，它留下的值不能再放回来：往前找到还算数的那条，一条都没有就是最初的值。
+    const prior = same.filter(r => r.id < id);
+    const live = prior.findLast(r => r.undone_at === null);
+    const first = prior[0] ?? row;
+    back[k] = live ? cells(row.key, live.after)[k] : cells(row.key, first.before)[k];
   }
-  return row;
+  const done = [id];
+  const kept = Object.keys(back).length === 0;
+  // 放回去这一下和被撤的那条抵消，不算后来又改过。
+  if (!kept) done.push(change(deps, row.key, (row.key === 'budget' ? { ...getSetting(deps.ledger, 'budget'), ...back } : back.value) as never, 'owner'));
+  for (const n of done) db.prepare('UPDATE setting_changes SET undone_at = ? WHERE id = ?').run(new Date().toISOString(), n);
+  return { ...row, kept };
 }
 
 /** 元最近一次还没撤的改动；撤掉并返回那句话，没有返回 null。 */
 export function undoLatest(deps: Deps): string | null {
   const last = deps.ledger.db.prepare("SELECT * FROM setting_changes WHERE actor = 'yuan' AND undone_at IS NULL ORDER BY id DESC LIMIT 1").get() as Row | undefined;
   if (!last) return null;
-  undoChange(deps, last.id);
-  return text(last);
+  return undoChange(deps, last.id)?.kept ? `${text(last)}（后来又改过，现在的值没动）` : text(last);
 }
 
 export function mountChanges(app: Hono, deps: SettingsDeps): void {

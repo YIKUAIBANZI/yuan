@@ -9,6 +9,7 @@ vi.mock('../src/schedules-pane.tsx', () => ({ useNow: () => 0 }));
 const { TasksPane } = await import('../src/tasks-pane.tsx');
 const { groupTasks } = await import('../src/ui-state.ts');
 const { fakeOps } = await import('./fake-ops.ts');
+const { waitingFor } = await import('./pane-waiting.ts');
 
 type Props = Record<string, unknown> & { children?: ReactNode };
 type El = ReactElement<Props>;
@@ -33,7 +34,7 @@ const done = { id: 't1', title: '在跑的', status: 'running', ticket_status: '
 
 function render(suggestions: SuggestionView[], over: { tab?: 'today' | 'all'; tasks?: TaskView[] } = {}) {
   const spies = { onTake: vi.fn(), onDrop: vi.fn() };
-  const tree = TasksPane({ tab: over.tab ?? 'today', grouped: groupTasks(over.tasks ?? [], []), plans: [], down: [], eventsOf: () => [], fresh: () => false, incomplete: false, skills: 0, onDone: vi.fn(),
+  const tree = TasksPane({ tab: over.tab ?? 'today', grouped: groupTasks(over.tasks ?? [], []), waiting: waitingFor(groupTasks(over.tasks ?? [], [])), plans: [], eventsOf: () => [], fresh: () => false, incomplete: false, onDone: vi.fn(),
     onTask: vi.fn(), onPlan: vi.fn(), onItem: vi.fn(), onChannel: vi.fn(), onAnswer: vi.fn(), onConv: vi.fn(), onConvDone: vi.fn(), onWait: vi.fn(), onSkills: vi.fn(), taskConvs: [], suggestions, ops: fakeOps(), onStopPlan: vi.fn(), ...spies }) as El;
   const all = nodes(expand(tree));
   const group = all.filter(e => e.type === 'section' && e.props['data-group'] === 'suggest');

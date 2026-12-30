@@ -23,6 +23,12 @@ it('活锁阻挡第二个 core；正常 close 可重复并释放锁', async () =
   await present(core).close(); await present(core).close(); core = undefined;
   expect(existsSync(join(dataDir, 'run/core.lock'))).toBe(false); await start();
 });
+it('起了 core 以后全局 Response、Request 还是原来那两个', async () => {
+  const { Response: response, Request: request } = globalThis;
+  await start();
+  expect(globalThis.Response).toBe(response);
+  expect(globalThis.Request).toBe(request);
+});
 it('陈旧 pid 锁接管，进程不存在只按 ESRCH 判断', async () => {
   writeFileSync(join(dataDir, 'run/core.lock'), '2147483647\n');
   await start(); expect(present(core).port).toBeGreaterThan(0);

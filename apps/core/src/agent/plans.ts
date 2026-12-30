@@ -1,16 +1,23 @@
+import { realpathSync } from 'node:fs';
+import { join } from 'node:path';
 import { prepareProduct, reviewDelivery, stopDelivery } from '../bots/delivery.ts';
 import { botTicket, cancelTicket, enqueueBot } from '../bots/assign.ts';
-import { asksOf, clean, goneFile, relayMandate, upstreamOf } from '../bots/relay.ts';
+import { asksOf, clean, goneFile, relayMandate, stepDirs, upstreamOf, upstreamText } from '../bots/relay.ts';
 import { liveBots } from '../bots/store.ts';
 import type { PlanStepStatus, PlanStepView, PlanView, Ticket } from '@yuan/shared';
 import { PAUSED_SQL } from '../ledger/assignments.ts';
 import type { Ledger } from '../ledger/db.ts';
 import type { DispatchInput, Tickets } from '../ledger/tickets.ts';
 import { planHeld } from '../ledger/tickets.ts';
-import { requestSteer } from '../ledger/steers.ts';
+import { requestSteer, sessionForgotten } from '../ledger/steers.ts';
+import { showAgain } from '../ledger/task-panel.ts';
 import { endedLabel, resultDigest } from '../ledger/worker-results.ts';
 import { markWork } from '../episodes/episodes.ts';
+import { namedOn } from '../workers/status.ts';
+import { projectDirs } from '../workers/task-dir.ts';
+import { doneNote } from '../pulse/store.ts';
 import { dataBlock } from './data.ts';
+import type { TurnOutcome } from './types.ts';
 export { planHeld };
 
 // 清单是元自己写的；这里只管机械的部分：到点开工、做完叫醒、判完接着走、看板和上下文要看的样子。
@@ -19,14 +26,14 @@ export type StepSpec = { key: string; title: string; expect: string;
   bot?: string; checks?: string[]; avoid?: string; product_bot?: string; review_bot?: string; worker?: string; model?: string; effort?: string; after?: string[];
   repo?: string; paths?: string[]; actions?: string[]; context?: string; skills?: string[]; acceptance?: unknown };
 // 校验一步、备好派工输入；目录、git 这类准备在这里做，账本事务之外。dryRun 是写清单时的预校验，不该留下任何东西。
-export type Prepare = (step: StepSpec, extra: { inputs: string[]; continueFrom?: string; srcEventIds: string[]; threadId: string; dryRun?: boolean }) =>
+export type Prepare = (step: StepSpec, extra: { inputs: string[]; continueFrom?: string; srcEventIds: string[]; threadId: string; plan?: { title: string; dir?: string }; upstream?: string; dryRun?: boolean }) =>
   { ok: true; input: DispatchInput } | { ok: false; code: string; text: string };
 export type Rejection = { ok: false; code: string; text: string };
 export type PlanDiff = { added: string[]; changed: string[]; removed: string[] };
 export type PlanDeps = { prepare: Prepare; tickets: Tickets };
 export type PlanTurn = { botId?: string; id: string; threadId: string; episodeId: string | null; srcEventIds: string[]; source: 'chat' | 'schedule' | 'plan' };
 
-type PlanRow = { id: string; title: string; thread_id: string; episode_id: string | null; turn_id: string; src_event_ids: string; status: PlanView['status']; stop_reason: PlanView['stop_reason']; rev: number; created_at: string; updated_at: string };
+type PlanRow = { id: string; title: string; thread_id: string; episode_id: string | null; turn_id: string; src_event_ids: string; status: PlanView['status']; stop_reason: PlanView['stop_reason']; rev: number; created_at: string; updated_at: string; project_dir: string | null };
 type StepRow = { id: string; plan_id: string; key: string; position: number; title: string; expect: string; spec: string; after: string; status: PlanStepStatus; ticket_id: string | null; redo_of: string | null; note: string | null; updated_at: string; old_tickets: string };
 // 这一步换下来的票（重做另派、停下后重写再开工）记进 old_tickets，仍算清单里的票，不单独验收、不单独汇报。
 const RETIRE = "old_tickets=CASE WHEN plan_steps.ticket_id IS NULL THEN plan_steps.old_tickets ELSE json_insert(plan_steps.old_tickets,'$[#]',plan_steps.ticket_id) END";
@@ -42,6 +49,11 @@ const specOf = (s: StepRow): StepSpec => ({ ...JSON.parse(s.spec) as Omit<StepSp
 const planRow = (ledger: Ledger, id: string) => ledger.db.prepare('SELECT * FROM plans WHERE id=?').get(id) as PlanRow | undefined;
 const stepRows = (ledger: Ledger, planId: string) => ledger.db.prepare('SELECT * FROM plan_steps WHERE plan_id=? ORDER BY position').all(planId) as StepRow[];
 const ticketOf = (ledger: Ledger, id: string) => ledger.db.prepare('SELECT * FROM tickets WHERE id=?').get(id) as Ticket;
+// 重做还给上次那个工人；它可能是换上来的，型号也用上次那张票上的，不照这一步原来写的。
+function sameWorker(ledger: Ledger, ticket: Ticket): Pick<StepSpec, 'worker' | 'model' | 'effort'> {
+  const worker = workerOf(ledger, ticket.id); if (worker === undefined) return {};
+  return { model: undefined, effort: undefined, ...namedOn(ledger, ticket, worker), worker };
+}
 const workerOf = (ledger: Ledger, ticketId: string) => (ledger.db.prepare('SELECT worker FROM assignments WHERE ticket_id=? ORDER BY rowid DESC LIMIT 1').get(ticketId) as { worker: string } | undefined)?.worker;
 /** 一件事最多几个专岗接力：再多，交接比做事还费。 */
 const MAX_BOTS = 3;
@@ -106,12 +118,13 @@ export function planView(ledger: Ledger, id: string): PlanView {
 }
 
 /** 整张重写；不带 planId 是新建。写完把等得到的步骤派出去。 */
-export function writePlan(ledger: Ledger, op: string, turn: PlanTurn, input: { planId?: string; title: string; reason?: string; steps: StepSpec[] }, deps: PlanDeps): { ok: true; plan: PlanView; diff: PlanDiff } | Rejection {
+export function writePlan(ledger: Ledger, op: string, turn: PlanTurn, input: { planId?: string; title: string; project?: string; reason?: string; steps: StepSpec[] }, deps: PlanDeps): { ok: true; plan: PlanView; diff: PlanDiff } | Rejection {
   const db = ledger.db;
   const prior = db.prepare('SELECT plan_id,diff FROM plan_revisions WHERE op_id=?').get(op) as { plan_id: string; diff: string } | undefined;
   if (prior) return { ok: true, plan: planView(ledger, prior.plan_id), diff: JSON.parse(prior.diff) as PlanDiff };
   const bad = shape(input.steps) ?? botSteps(ledger, turn, input.steps); if (bad) return bad;
   if (turn.source === 'plan' && !input.reason?.trim()) return no('reason_required', '只有汇报的这一轮改清单要写 reason：为什么改');
+  if (input.project !== undefined && input.steps.every((s) => s.repo !== undefined)) return no('project_repo', 'project 只用于有不带仓库步骤的清单');
   const old = input.planId === undefined ? undefined : planRow(ledger, input.planId);
   if (input.planId !== undefined && !old) return no('plan_unknown', `没有这份清单：${input.planId}`);
   if (old?.status === 'done') return no('plan_done', `「${old.title}」已经做完了；要接着做就另写一份清单`);
@@ -158,6 +171,8 @@ export function writePlan(ledger: Ledger, op: string, turn: PlanTurn, input: { p
     removed: before.filter((s) => !input.steps.some((n) => n.key === s.key)).map((s) => s.key),
   };
   const at = new Date().toISOString();
+  const projectDir = input.project === undefined || old?.project_dir ? null
+    : projectDirs(join(realpathSync(ledger.dataDir), 'workspace', 'tasks'), { title: input.title, project: input.project, cell: '', busy: () => false }).projectDir;
   const id = db.transaction(() => {
     const id = old?.id ?? `plan-${turn.id}-${(db.prepare('SELECT COUNT(*) AS n FROM plans WHERE turn_id=?').get(turn.id) as { n: number }).n + 1}`;
     const rev = (old?.rev ?? 0) + 1;
@@ -171,10 +186,15 @@ export function writePlan(ledger: Ledger, op: string, turn: PlanTurn, input: { p
       // 主人发话后的重写把他这次的话也带给之后开工的步骤。
       const src = turn.source === 'chat' ? [...new Set([...JSON.parse(old.src_event_ids) as string[], ...turn.srcEventIds])] : JSON.parse(old.src_event_ids) as string[];
       db.prepare("UPDATE plans SET title=?,rev=?,src_event_ids=?,status='active',stop_reason=NULL,updated_at=? WHERE id=?").run(input.title, rev, JSON.stringify(src), at, id);
-      if (old.status === 'stopped') db.prepare("UPDATE inbox_items SET status='resolved' WHERE id LIKE ? AND status='open'").run(`plan:${id}:stopped:%`);
+      if (old.status === 'stopped') {
+        db.prepare("UPDATE inbox_items SET status='resolved' WHERE id LIKE ? AND status='open'").run(`plan:${id}:stopped:%`);
+        showAgain(ledger, { kind: 'plan', id });
+      }
     }
+    if (projectDir) db.prepare('UPDATE plans SET project_dir=? WHERE id=?').run(projectDir, id);
     for (const s of before) if (redo.has(s.key) && s.ticket_id) cancelTicket(ledger, s.ticket_id);
-    for (const s of before.filter((s) => !input.steps.some((n) => n.key === s.key))) db.prepare('DELETE FROM plan_steps WHERE id=?').run(s.id);
+    const gone = before.filter((s) => !input.steps.some((n) => n.key === s.key));
+    for (const s of gone) db.prepare('DELETE FROM plan_steps WHERE id=?').run(s.id);
     input.steps.forEach((n, position) => {
       if (kept(n.key)) db.prepare('UPDATE plan_steps SET position=? WHERE id=?').run(position, `${id}:${n.key}`);
       // 停下、取消后被主人重写的步骤从头来：重做次数重新算。
@@ -182,6 +202,10 @@ export function writePlan(ledger: Ledger, op: string, turn: PlanTurn, input: { p
         ON CONFLICT(id) DO UPDATE SET position=excluded.position,title=excluded.title,expect=excluded.expect,spec=excluded.spec,after=excluded.after,status='pending',${RETIRE},ticket_id=NULL,redo_of=NULL,note=NULL,updated_at=excluded.updated_at`)
         .run(`${id}:${n.key}`, id, n.key, position, n.title, n.expect, specJson(n), JSON.stringify(n.after ?? []), at);
     });
+    // 删掉的步骤派过的票仍是清单里的票，挂到终点那步名下，不然会单独冒出来等验收。
+    const orphans = [...new Set(gone.flatMap((s) => [...JSON.parse(s.old_tickets) as string[], ...(s.ticket_id ? [s.ticket_id] : [])]))];
+    const end = stepRows(ledger, id).find((s) => s.key === terminalKey(input.steps.map((n) => ({ key: n.key, after: n.after ?? [] })))) as StepRow;
+    if (orphans.length) db.prepare('UPDATE plan_steps SET old_tickets=? WHERE id=?').run(JSON.stringify([...orphans, ...JSON.parse(end.old_tickets) as string[]]), end.id);
     db.prepare('INSERT INTO plan_revisions (op_id,plan_id,rev,turn_id,reason,diff,at) VALUES (?,?,?,?,?,?,?)').run(op, id, rev, turn.id, input.reason ?? null, JSON.stringify(diff), at);
     return id;
   })();
@@ -220,12 +244,12 @@ function launch(ledger: Ledger, step: StepRow, spec: StepSpec, deps: PlanDeps, r
   if (spec.bot !== undefined) return launchBot(ledger, plan, step, { ...spec, bot: spec.bot }, before, redoOf);
   const sameRepo = spec.repo === undefined ? [] : before.filter((o) => (JSON.parse(o.spec) as { repo?: string }).repo === spec.repo);
   const continueFrom = sameRepo.length === 1 ? sameRepo[0]?.ticket_id ?? undefined : undefined;
-  // 专岗交来的：文件照前几单的产物给，交接单写进背景；没交文件的只有交接单。
-  const hands = before.flatMap((o) => { const t = o.ticket_id ? ticketOf(ledger, o.ticket_id) : undefined; const u = t?.bot_id ? upstreamOf(ledger, o, t) : undefined; return u ? [{ id: t?.id, ...u }] : []; });
+  const upstream = before.flatMap((o) => { const t = o.ticket_id ? ticketOf(ledger, o.ticket_id) : undefined; const u = t && upstreamOf(ledger, o, t); return u ? [{ ...u, ticket: t, expect: o.expect }] : []; });
+  // 专岗交来的文件照前几单的产物给，没交文件的不算产物；工人交的由派工那边自己查。
+  const hands = upstream.filter((u) => u.ticket.bot_id);
   const missing = goneFile(hands);
   if (missing) { halt(ledger, plan, step, `上一步交的文件不见了：${missing}`, null); return undefined; }
-  if (hands.length) spec = { ...spec, context: [spec.context, dataBlock('upstream', JSON.stringify(hands.map(({ title, by, hand }) => ({ title, by, hand }))))].filter(Boolean).join('\n') };
-  const r = deps.prepare(spec, { inputs: before.flatMap((o) => o.ticket_id && !hands.some((h) => h.id === o.ticket_id && !h.hand.outputs.length) ? [o.ticket_id] : []), ...(continueFrom && { continueFrom }), srcEventIds: JSON.parse(plan.src_event_ids) as string[], threadId: plan.thread_id });
+  const r = deps.prepare(spec, { plan: { title: plan.title, ...(plan.project_dir && { dir: plan.project_dir }) }, inputs: before.flatMap((o) => o.ticket_id && !hands.some((h) => h.ticket.id === o.ticket_id && !h.hand.outputs.length) ? [o.ticket_id] : []), ...(upstream.length && { upstream: upstreamText(upstream) }), ...(continueFrom && { continueFrom }), srcEventIds: JSON.parse(plan.src_event_ids) as string[], threadId: plan.thread_id });
   if (!r.ok) { halt(ledger, plan, step, `派不出去：${r.text}`, null); return undefined; }
   return db.transaction(() => {
     const prefix = `plan:${step.id}:`;
@@ -236,7 +260,7 @@ function launch(ledger: Ledger, step: StepRow, spec: StepSpec, deps: PlanDeps, r
     markWork(ledger, plan.episode_id);
     const at = new Date().toISOString();
     db.prepare(`UPDATE plan_steps SET status='running',${RETIRE},ticket_id=?,redo_of=?,updated_at=? WHERE id=?`).run(ticket.id, redoOf ?? step.redo_of, at, step.id);
-    db.prepare('UPDATE plans SET updated_at=? WHERE id=?').run(at, plan.id);
+    db.prepare('UPDATE plans SET project_dir=COALESCE(project_dir,?),updated_at=? WHERE id=?').run(r.input.projectDir ?? null, at, plan.id);
     return ticket.id;
   })();
 }
@@ -249,29 +273,33 @@ function launchBot(ledger: Ledger, plan: PlanRow, step: StepRow, spec: StepSpec 
   const upstream = before.flatMap((o) => (o.ticket_id && upstreamOf(ledger, o, ticketOf(ledger, o.ticket_id))) || []);
   const missing = goneFile(upstream);
   if (missing) { halt(ledger, plan, step, `上一步交的文件不见了：${missing}`, null); return undefined; }
-  const last = redoOf ?? (JSON.parse(step.old_tickets) as string[]).at(-1);
-  const mine = last === undefined ? undefined : relayMandate(ticketOf(ledger, last)).hand;
+  // 旧票名单里可能挂着被删掉的步骤的票，只认这一步自己的。
+  const last = redoOf ?? (JSON.parse(step.old_tickets) as string[]).findLast((t) => relayMandate(ticketOf(ledger, t)).relay?.key === step.key);
+  const prior = last === undefined ? undefined : ticketOf(ledger, last);
+  const mine = prior && relayMandate(prior).hand;
   const context = [spec.context, mine && `你上一版交的，在它上面改，不从头来：\n${dataBlock('previous', JSON.stringify(mine))}`].filter(Boolean).join('\n');
+  const dirs = stepDirs(ledger, plan, bot.name, prior);
   return db.transaction(() => {
     const prefix = `plan:${step.id}:`;
     const n = (db.prepare("SELECT COUNT(*) AS n FROM tickets WHERE bot_id IS NOT NULL AND substr(json_extract(mandate,'$.op'),1,?)=?").get(prefix.length, prefix) as { n: number }).n;
     const id = enqueueBot(ledger, { bot, thread: plan.thread_id, turn: plan.turn_id, src: JSON.parse(plan.src_event_ids) as string[], via: ledger.lastVia(), op: `${prefix}${n + 1}`,
-      title: step.title, goal: step.title, deliverable: step.expect, acceptance: spec.checks ?? [], ...(context && { context }), avoid: spec.avoid, relay: { plan: plan.id, key: step.key }, upstream });
+      title: step.title, goal: step.title, deliverable: step.expect, acceptance: spec.checks ?? [], ...(context && { context }), avoid: spec.avoid, relay: { plan: plan.id, key: step.key }, dirs, upstream });
     const at = new Date().toISOString();
     db.prepare(`UPDATE plan_steps SET status='running',${RETIRE},ticket_id=?,redo_of=?,updated_at=? WHERE id=?`).run(id, redoOf ?? step.redo_of, at, step.id);
-    db.prepare('UPDATE plans SET updated_at=? WHERE id=?').run(at, plan.id);
+    db.prepare('UPDATE plans SET project_dir=?,updated_at=? WHERE id=?').run(dirs.project_dir, at, plan.id);
     return id;
   })();
 }
 
-// 这一步停下交给主人：清单停住，出一张卡，卡上是元说的原因。
+const stopCard = (plan: PlanRow, key: string) => `plan:${plan.id}:stopped:${plan.rev}:${key}`;
+// 这一步停下交给主人：清单停住，出一张卡，卡上是元说的原因。同一步接着做又停下，把原来那张重新打开。
 function halt(ledger: Ledger, plan: PlanRow, step: StepRow, note: string, ticketId: string | null): void {
   const db = ledger.db; const at = new Date().toISOString();
   db.transaction(() => {
     db.prepare("UPDATE plan_steps SET status='stopped',note=?,updated_at=? WHERE id=?").run(note, at, step.id);
     db.prepare("UPDATE plans SET status='stopped',stop_reason='stopped',updated_at=? WHERE id=?").run(at, plan.id);
-    db.prepare("INSERT OR IGNORE INTO inbox_items (id,kind,ref_id,body,status,created_at) VALUES (?,'alert',?,?,'open',?)")
-      .run(`plan:${plan.id}:stopped:${plan.rev}:${step.key}`, ticketId, JSON.stringify({ type: 'plan_stopped', plan_id: plan.id, key: step.key, title: step.title, note }), at);
+    db.prepare("INSERT INTO inbox_items (id,kind,ref_id,body,status,created_at) VALUES (?,'alert',?,?,'open',?) ON CONFLICT(id) DO UPDATE SET ref_id=excluded.ref_id,body=excluded.body,status='open',created_at=excluded.created_at")
+      .run(stopCard(plan, step.key), ticketId, JSON.stringify({ type: 'plan_stopped', plan_id: plan.id, key: step.key, title: step.title, note }), at);
   })();
 }
 
@@ -306,8 +334,8 @@ export function judgeStep(ledger: Ledger, op: string, input: { planId: string; k
     return { ok: true, plan: planView(ledger, plan.id), next: '清单停下了，卡已经给主人；等他发话再接着做。' };
   }
   if (input.verdict === 'redo') {
-    // 做完的票续同一个会话同一个分支；没做成或分支没了的给同一个工人另派一张。
-    if (specOf(step).bot === undefined && ticket.outcome === 'done' && ticket.branch_discarded_at === null) {
+    // 做完的票续同一个会话同一个分支；没做成、分支没了或会话被忘掉的给同一个工人另派一张。
+    if (specOf(step).bot === undefined && ticket.outcome === 'done' && ticket.branch_discarded_at === null && !sessionForgotten(ledger, ticket.id)) {
       db.transaction(() => {
         requestSteer(ledger, { ticketId: ticket.id, text: note ?? '', source: 'router', op: `${op}:redo`, reopen: true });
         db.prepare("UPDATE plan_steps SET status='running',redo_of=ticket_id,note=?,updated_at=? WHERE id=?").run(note, at, step.id);
@@ -317,7 +345,7 @@ export function judgeStep(ledger: Ledger, op: string, input: { planId: string; k
     db.prepare('UPDATE plan_steps SET note=?,updated_at=? WHERE id=?').run(note, at, step.id);
     const spec = specOf(step);
     const id = launch(ledger, step, spec.bot !== undefined ? { ...spec, context: [spec.context, `元看过上一版，要你改的：${note}`].filter(Boolean).join('\n') }
-      : { ...spec, worker: workerOf(ledger, ticket.id) ?? spec.worker, expect: `${spec.expect}\n\n${note}` }, deps, ticket.id);
+      : { ...spec, ...sameWorker(ledger, ticket), expect: `${spec.expect}\n\n${note}` }, deps, ticket.id);
     return { ok: true, plan: planView(ledger, plan.id), next: id ? `已另派一张票 ${id} 重做这一步，做完再叫你。` : '重做派不出去，清单停下了，卡已经给主人。' };
   }
   db.prepare("UPDATE plan_steps SET status='passed',note=?,updated_at=? WHERE id=?").run(specOf(step).product_bot ? input.note : note ?? null, at, step.id);
@@ -325,7 +353,7 @@ export function judgeStep(ledger: Ledger, op: string, input: { planId: string; k
   const now = planView(ledger, plan.id);
   const running = now.steps.filter((s) => s.status === 'running' || s.status === 'judging');
   const next = done ? '清单做完了，该给主人一条总汇报。'
-    : now.status === 'stopped' ? '清单停下了（有一步派不出去），卡已经给主人。'
+    : now.status === 'stopped' ? plan.status === 'stopped' ? '清单停着，等主人发话。' : '清单停下了（有一步派不出去），卡已经给主人。'
     : started.length ? `下一步开工了：${now.steps.filter((s) => s.ticket_id && started.includes(s.ticket_id)).map((s) => `「${s.title}」${s.ticket_id}`).join('、')}。`
     : running.length ? `还有 ${running.map((s) => `「${s.title}」`).join('、')} 没判完，做完会再叫你。` : '清单停着，等主人发话。';
   return { ok: true, plan: now, next };
@@ -342,14 +370,24 @@ function reopen(ledger: Ledger, step: StepRow, ticketId: string | null, at: stri
 function activate(ledger: Ledger, planId: string, at: string): void {
   ledger.db.prepare("UPDATE plans SET status='active',stop_reason=NULL,updated_at=? WHERE id=?").run(at, planId);
   ledger.db.prepare("UPDATE inbox_items SET status='resolved' WHERE id LIKE ? AND status='open'").run(`plan:${planId}:stopped:%`);
+  showAgain(ledger, { kind: 'plan', id: planId });
 }
 
-/** 清单里没做成的那步被换人接手：接手票挂回这一步，清单接着跑，不另成一张散单。返回清单号。 */
+/** 清单里没做成的那步被换人接手：接手票挂回这一步，不另成一张散单。别的步都没停着，清单就接着跑；还有停着的就照旧停着等主人。返回清单号。 */
 export function adoptTakeover(ledger: Ledger, fromId: string, toId: string): string | undefined {
   const step = ledger.db.prepare("SELECT s.* FROM plan_steps s JOIN plans p ON p.id=s.plan_id WHERE s.ticket_id=? AND s.status IN ('running','judging','stopped','dropped') AND p.status<>'done'").get(fromId) as StepRow | undefined;
   if (!step) return undefined;
-  const at = new Date().toISOString();
-  ledger.db.transaction(() => { reopen(ledger, step, toId, at); activate(ledger, step.plan_id, at); })();
+  const db = ledger.db; const at = new Date().toISOString();
+  db.transaction(() => {
+    reopen(ledger, step, toId, at);
+    const plan = planRow(ledger, step.plan_id) as PlanRow;
+    const left = stepRows(ledger, plan.id).find((s) => s.status === 'stopped' || s.status === 'dropped');
+    if (!left) { activate(ledger, plan.id, at); return; }
+    showAgain(ledger, { kind: 'plan', id: plan.id });
+    db.prepare("UPDATE inbox_items SET status='resolved' WHERE id=? AND status='open'").run(stopCard(plan, step.key));
+    // 剩下的那步是主人取消的，没出过卡：补一张，不然清单停着却没人提醒。
+    if (!db.prepare("SELECT 1 FROM inbox_items WHERE id LIKE ? AND status='open'").get(`plan:${plan.id}:stopped:%`)) halt(ledger, plan, left, left.note ?? '这一步取消了，后面的步骤还等着它', left.ticket_id);
+  })();
   return step.plan_id;
 }
 
@@ -388,22 +426,63 @@ export function cancelPlan(ledger: Ledger, tickets: Tickets, planId: string): { 
 }
 
 const lastWords = (files: string[]) => files.length ? `这是最后一步。判过以后这几个文件会自动跟在你那句话后面，不用写路径：${files.join('、')}` : '这是最后一步。';
-function wakeText(ledger: Ledger, plan: PlanRow, step: StepRow, ticket: Ticket): string {
+function wakeText(ledger: Ledger, plan: PlanRow, step: StepRow, ticket: Ticket, timezone: string): string {
+  const last = !stepRows(ledger, plan.id).some((s) => afterOf(s).includes(step.key));
+  // 没等他点先做的，到最后一步要跟主人说结果时才点明来历。
+  const note = last ? doneNote(ledger, [ticket.id], timezone) : null;
   const plain = JSON.parse(ticket.mandate) as { repo?: string | null };
-  const head = `清单「${plan.title}」（${plan.id}）的步骤 ${step.key}「${step.title}」${step.redo_of ? '重做后' : ''}结束了：票 ${ticket.id} ${endedLabel(ticket.outcome, plain.repo === null)}。\n这一步要的是：${step.expect}`;
+  const head = `清单「${plan.title}」（${plan.id}）的步骤 ${step.key}「${step.title}」${step.redo_of ? '重做后' : ''}结束了：票 ${ticket.id} ${endedLabel(ticket.outcome, plain.repo === null)}。\n这一步要的是：${step.expect}${note ? `\n${note}` : ''}`;
   if (specOf(step).product_bot && step.note) return head+'\n'+dataBlock('review',step.note);
   if (ticket.bot_id) {
     const m = relayMandate(ticket);
-    return `${head}\n${m.hand ? `它填的交接单如下，是它自己说的：没填 yes 的、要紧的，打开文件或出处看一眼再判。${terminalKey(stepRows(ledger, plan.id).map((s) => ({ key: s.key, after: afterOf(s) }))) === step.key ? lastWords(finalFiles(ledger, plan.id)) : ''}\n${dataBlock('hand_back', JSON.stringify(m.hand))}` : dataBlock('hand_back', (m as { response?: string }).response ?? '没说原因')}`;
+    return `${head}\n${m.hand ? `它填的交接单如下，是它自己说的：没填 yes 的、要紧的，打开文件或出处看一眼再判。${last ? lastWords(finalFiles(ledger, plan.id)) : ''}\n${dataBlock('hand_back', JSON.stringify(m.hand))}` : dataBlock('hand_back', (m as { response?: string }).response ?? '没说原因')}`;
   }
   const worker = ledger.db.prepare("SELECT body FROM inbound WHERE source='worker' AND ticket_id=? ORDER BY rowid DESC LIMIT 1").get(ticket.id) as { body: string } | undefined;
   return worker ? `${head}\n${dataBlock('worker_result', resultDigest(worker.body, { status: ticket.status, outcome: ticket.outcome, title: ticket.title }))}` : head;
 }
 
-/** 启动、每次 kick、每次汇报后跑，幂等：票结束的步骤转等判并叫醒元，取消的步骤停掉清单，补开工，全部过了收尾。 */
-export function stagePlans(ledger: Ledger, deps: PlanDeps, now = new Date()): { woke: boolean; changed: string[] } {
-  const db = ledger.db; const at = now.toISOString(); const changed = new Set<string>(); let woke = false;
+// 同一步同一张票可能结束好几次（重做、停下后接着做），每次叫醒按次数编号，不撞号。
+type Wake = { id: string; created_at: string; processed: number; turn_id: string | null };
+const wakePrefix = (stepId: string, ticketId: string) => `plan:${stepId}:${ticketId}:`;
+function wakesOf(ledger: Ledger, stepId: string, ticketId: string): Wake[] {
+  const prefix = wakePrefix(stepId, ticketId);
+  return ledger.db.prepare("SELECT id,created_at,processed,turn_id FROM inbound WHERE ticket_id=? AND source='plan' AND substr(id,1,?)=? ORDER BY rowid").all(ticketId, prefix.length, prefix) as Wake[];
+}
+function wake(ledger: Ledger, plan: PlanRow, step: StepRow, ticket: Ticket, at: string, timezone: string, more = ''): void {
+  ledger.db.prepare("INSERT INTO inbound (id,source,thread_id,ticket_id,body,created_at,episode_id) VALUES (?,'plan',?,?,?,?,?)")
+    .run(`${wakePrefix(step.id, ticket.id)}${wakesOf(ledger, step.id, ticket.id).length + 1}`, plan.thread_id, ticket.id, wakeText(ledger, plan, step, ticket, timezone) + more, at, plan.episode_id);
+}
+
+const TURN_END: Record<TurnOutcome, string> = { replied: '说了话就结束了', silent: '没出声就结束了', failed: '出错了', stopped: '被主人停了', interrupted: '被打断了' };
+/** 叫醒元的那一轮收了尾却没判：接下来再叫一次，还是出卡给主人。 */
+export type MissedJudge = { plan: string; step: string; ticket: string; turn_id: string; status: TurnOutcome; next: 'rewake' | 'card' };
+// 只补叫一次；再不判，或那一轮是主人停的，就出卡，步骤仍等判，主人说一句元照样能判。
+function chaseUnjudged(ledger: Ledger, at: string, timezone: string): MissedJudge[] {
+  const db = ledger.db; const missed: MissedJudge[] = [];
+  for (const s of db.prepare("SELECT s.* FROM plan_steps s JOIN plans p ON p.id=s.plan_id WHERE s.status='judging' AND p.status='active'").all() as (StepRow & { ticket_id: string })[]) {
+    const wakes = wakesOf(ledger, s.id, s.ticket_id);
+    const last = wakes.at(-1);
+    if (!last?.processed) continue;
+    const turn = db.prepare("SELECT id,source,status FROM turns WHERE id=? AND status<>'running'").get(last.turn_id) as { id: string; source: string; status: TurnOutcome } | undefined;
+    if (!turn) continue;
+    const plan = planRow(ledger, s.plan_id) as PlanRow;
+    const stopped = turn.source === 'plan' && turn.status === 'stopped';
+    const again = !stopped && wakes.filter((w) => w.created_at >= s.updated_at).length === 1;
+    if (again) wake(ledger, plan, s, ticketOf(ledger, s.ticket_id), at, timezone, `\n\n上次叫醒你时这一步没判：那一轮${TURN_END[turn.status]}。这次看完必须调 judge_step 给出 pass、redo 或 stop；拿不准就 stop，交给主人。`);
+    else if (!db.prepare("INSERT OR IGNORE INTO inbox_items (id,kind,ref_id,body,status,created_at) VALUES (?,'alert',?,?,'open',?)")
+      .run(`plan:${plan.id}:unjudged:${last.id}`, s.ticket_id, JSON.stringify({ type: 'plan_unjudged', plan_id: plan.id, key: s.key, title: s.title, note: stopped ? '审核被你停止' : '已尝试两次' }), at).changes) continue;
+    missed.push({ plan: plan.id, step: s.key, ticket: s.ticket_id, turn_id: turn.id, status: turn.status, next: again ? 'rewake' : 'card' });
+  }
+  return missed;
+}
+
+/** 启动、每次 kick、每次汇报后跑，幂等：票结束的步骤转等判并叫醒元，漏判的补叫或出卡，取消的步骤停掉清单，补开工，全部过了收尾。 */
+export function stagePlans(ledger: Ledger, deps: PlanDeps, now = new Date(), timezone = Intl.DateTimeFormat().resolvedOptions().timeZone): { woke: boolean; changed: string[]; missed: MissedJudge[] } {
+  const db = ledger.db; const at = now.toISOString(); const changed = new Set<string>(); let woke = false; let missed: MissedJudge[] = [];
   db.transaction(() => {
+    // 离开等判的路有好几条（判了、取消、改清单、换人接手），漏判的卡统一在这里收；要赶在下面有步骤重新转等判之前。
+    for (const id of db.prepare(`UPDATE inbox_items SET status='resolved' WHERE id GLOB 'plan:*:unjudged:*' AND status='open' AND NOT EXISTS
+      (SELECT 1 FROM plan_steps s WHERE s.plan_id=json_extract(body,'$.plan_id') AND s.key=json_extract(body,'$.key') AND s.status='judging') RETURNING json_extract(body,'$.plan_id')`).pluck().all() as string[]) changed.add(id);
     const ended = db.prepare("SELECT s.* FROM plan_steps s JOIN plans p ON p.id=s.plan_id JOIN tickets t ON t.id=s.ticket_id WHERE s.status='running' AND t.status='ended' AND p.status<>'done'").all() as StepRow[];
     for (const s of ended) {
       const plan = planRow(ledger, s.plan_id); const ticket = ticketOf(ledger, s.ticket_id ?? '');
@@ -437,19 +516,17 @@ export function stagePlans(ledger: Ledger, deps: PlanDeps, now = new Date()): { 
         continue;
       }
       db.prepare("UPDATE plan_steps SET status='judging',updated_at=? WHERE id=?").run(at, s.id);
-      // 同一步同一张票可能结束好几次（重做、停下后接着做），按这张票第几次叫醒编号，不撞号。
-      const prefix = `plan:${s.id}:${ticket.id}:`;
-      const n = (db.prepare("SELECT COUNT(*) AS n FROM inbound WHERE source='plan' AND substr(id,1,?)=?").get(prefix.length, prefix) as { n: number }).n;
-      const id = `${prefix}${n + 1}`;
-      woke = db.prepare("INSERT OR IGNORE INTO inbound (id,source,thread_id,ticket_id,body,created_at,episode_id) VALUES (?,'plan',?,?,?,?,?)")
-        .run(id, plan.thread_id, ticket.id, wakeText(ledger, plan, s, ticket), at, plan.episode_id).changes === 1 || woke;
+      wake(ledger, plan, s, ticket, at, timezone);
+      woke = true;
     }
+    missed = chaseUnjudged(ledger, at, timezone);
+    for (const m of missed) { changed.add(m.plan); woke ||= m.next === 'rewake'; }
   })();
   for (const { id, status } of db.prepare("SELECT id,status FROM plans WHERE status='active'").all() as { id: string; status: string }[]) {
     const r = settle(ledger, id, deps);
     if (r.started.length || r.done || planRow(ledger, id)?.status !== status) changed.add(id);
   }
-  return { woke, changed: [...changed] };
+  return { woke, changed: [...changed], missed };
 }
 
 /** 这条线上没做完的清单，每步一行，放进每轮的上下文。 */

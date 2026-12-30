@@ -11,7 +11,7 @@ export type FoundAgent = { id: BrainId; label: string; via?: string; why?: strin
 /** 自定义模型能选的接口格式。suffix：没开「完整 URL」时 core 补到地址后面的那段；example：地址框的占位。 */
 export type ApiFormat = { id: ModelApi; label: string; suffix: string; example: string };
 /** 「添加 API 模型」的一条预置：选了就填好接口格式和地址，models 是这家当下的型号（新的在前）。 */
-export type ModelPreset = { id: string; label: string; api: ModelApi; url: string; models: { id: string; label: string }[] };
+export type ModelPreset = { id: string; label: string; icon?: string; api: ModelApi; url: string; models: { id: string; label: string }[] };
 /** 主人在看板加的模型。label 空着就显示 model。 */
 export type CustomModel = { api: ModelApi; url: string; full_url: boolean; model: string; label: string; max_tokens: number };
 /** POST /api/brain/models、PUT /api/brain/models/:id 的请求体。key 只进不出；改的时候留空是不换。 */
@@ -80,6 +80,8 @@ export type BackgroundView = {
   notice: { custom: boolean; value: BrainId | null; options: { id: BrainId; label: string }[]; pick: BrainPick | null };
 };
 export type BrainPermitView = { id: string; short_code: string; brain: BrainId; channel: Via; verb: string; detail: string; created_at: string;
+  /** 工人要的才有：是哪个任务。前台自己要的不带。 */
+  task?: { id: string; title: string };
   /** 有截图（GET /api/brain/permits/:id/shot）；x、y 是要点的位置，占宽高的百分比。 */
   shot?: { x?: number; y?: number };
   /** 多给一个「以后都不问」的钮，写这句；POST …/permits/:id/always。 */

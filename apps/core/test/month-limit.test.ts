@@ -90,8 +90,8 @@ it('到了：自带 API 工人不派，订阅的照派；没点名时跳过它',
   expect((refused as { reason: string }).reason).toContain('$20');
   expect(precheck({ worker: 'claude-code' }, workers, day(20))).toMatchObject({ ok: true });
   const ctx = { ledger, env: {}, apiModels: () => [{ id: 'api-a', label: 'x', spec: {} }] as never };
-  expect(pickWorker({ ...ctx, monthFull: () => null }, workers, NOW)).toBe('api-a');
-  expect(pickWorker({ ...ctx, monthFull: () => 20 }, workers, NOW)).toBe('claude-code');
+  expect(pickWorker({ ...ctx, monthFull: () => null }, workers, NOW)).toEqual({ worker: 'api-a' });
+  expect(pickWorker({ ...ctx, monthFull: () => 20 }, workers, NOW)).toEqual({ worker: 'claude-code' });
 });
 
 it('后台调用：到了就当没有 API 模型；挑的是订阅 CLI 时照用', async () => {

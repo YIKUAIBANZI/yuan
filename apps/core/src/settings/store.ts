@@ -1,6 +1,6 @@
 // 设置的存取：主人在看板（或让元在聊天里）改过的值记在 settings 表，盖过 yaml 里写的。
 // yaml 在启动时读成对象传给各处；这里把表里的值盖到这些运行中的对象上，所以改完不用重启。
-import type { BrainId, BrainModelPrefs, BrainPick, BrowserSites, ComputerApp, Look, PermissionPolicy, ReportMode, WelcomeStep } from '@yuan/shared';
+import type { BrainId, BrainModelPrefs, BrainPick, BrowserSites, ChannelId, ComputerApp, Look, PermissionPolicy, ReportMode, WelcomeStep } from '@yuan/shared';
 import { DEFAULT_PERMISSION_POLICY, normalizePermissionPolicy } from '@yuan/shared';
 import type { AddedAgent } from '../agent/brain/catalog.ts';
 import { JEV_KEY } from '../config.ts';
@@ -20,6 +20,8 @@ export type SettingValues = {
   'rules': Rule[];
   'report.mode': ReportMode;
   'channels.order': string[];
+  /** 主人断开的渠道（靠密钥连的）：密钥留着，重启也不连，点「连接」才去掉。 */
+  'channels.off': ChannelId[];
   'agent.name': string;
   /** 怎么称呼主人；没设过或空串就不写进人设。 */
   'owner.name': string;

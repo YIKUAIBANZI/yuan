@@ -63,7 +63,7 @@ const taskDirOf = (yuan: Yuan) => {
   return row ? (JSON.parse(row.mandate) as { task_dir: string }).task_dir : '';
 };
 
-test('资料→记忆：导入信息列出 Claude Code 和没连的 Gmail，点连接去连接器页', async ({ page, yuan }) => {
+test('资料→记忆：导入信息列出 Claude Code 和没连的邮箱，点连接去连接器页', async ({ page, yuan }) => {
   seedSession(yuan);
   await yuan.open(page);
   await openIntro(page);
@@ -81,8 +81,8 @@ test('资料→记忆：导入信息列出 Claude Code 和没连的 Gmail，点�
   await mail.getByRole('button', { name: '连接', exact: true }).click();
   const dialog = page.locator('#settings');
   await expect(dialog).toBeVisible();
-  const gmail = dialog.locator('section[data-connector-page=google]');
-  await expect(gmail).toBeVisible();
+  // 邮箱和另外三家是一次连上的，落在 Google 那一页。
+  await expect(dialog.locator('section[data-connector-page=google]')).toBeVisible();
   await expect(dialog.locator('[data-connector-page]')).toHaveCount(1);
 });
 

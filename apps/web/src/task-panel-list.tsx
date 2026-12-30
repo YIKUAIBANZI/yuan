@@ -23,10 +23,10 @@ export function rowRef(row: PanelRowElement): PanelRef | null {
   if (attrs?.['data-row-conv']) return { kind: 'conversation',id: attrs['data-row-conv'] };
   return null;
 }
-/** 一组行：置顶的只进置顶组，移除的不显示；顺序就是传进来的顺序。 */
-export function PanelList({ rows,pinned = false }: { rows: ReactNode[]; pinned?: boolean }) {
+/** 一组行：置顶的在置顶组，移除的不显示；顺序就是传进来的顺序。 */
+export function PanelList({ rows }: { rows: ReactNode[] }) {
   const panel = useTaskPanel();
   const meta = new Map(panel?.snapshot?.items.map(i => [panelKey(i),i]));
-  const visible = rows.filter(Boolean).filter(row => { const ref = rowRef(row as PanelRowElement); const item = ref && meta.get(panelKey(ref)); return !item?.dismissed_at && (!!item?.pinned === pinned); });
+  const visible = rows.filter(Boolean).filter(row => { const ref = rowRef(row as PanelRowElement); const item = ref && meta.get(panelKey(ref)); return !item?.dismissed_at && !item?.pinned; });
   return <ul className="ws-rows">{visible}</ul>;
 }

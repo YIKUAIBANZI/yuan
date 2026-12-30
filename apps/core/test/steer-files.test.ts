@@ -3,7 +3,7 @@ import { existsSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { expect, it, vi } from 'vitest';
 import { MAX_ATTACH_BYTES, MAX_ATTACH_FILES } from '@yuan/shared';
-import { steerViews } from '../src/ledger/steers.ts';
+import { steerViewsFor } from '../src/ledger/steers.ts';
 import { computeForgetScope } from '../src/memory/forget.ts';
 import { fixture } from './m3-fixture.ts';
 import { waitFor } from './helpers.ts';
@@ -20,7 +20,7 @@ it('补话带文件：存进收件夹，气泡看得到文件、看不到路径�
   expect((await steer({ text: '照这份改', files: [file('稿子.md', '第二版')] })).status).toBe(202);
   const path = join(inbox, '稿子.md');
   expect(readFileSync(path, 'utf8')).toBe('第二版');
-  expect(steerViews(f.ledger, f.ticket.id)).toEqual([expect.objectContaining({ text: '照这份改', attachments: [expect.objectContaining({ name: '稿子.md', path })] })]);
+  expect(steerViewsFor(f.ledger, [f.ticket.id]).get(f.ticket.id)).toEqual([expect.objectContaining({ text: '照这份改', attachments: [expect.objectContaining({ name: '稿子.md', path })] })]);
   await f.execute('start_assignment');
   await waitFor(() => f.rows().some((r) => r.method === 'session/prompt'), 15000);
   const prompt = JSON.stringify(f.rows().find((r) => r.method === 'session/prompt')?.params);

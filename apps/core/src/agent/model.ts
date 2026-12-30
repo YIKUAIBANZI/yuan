@@ -1,4 +1,5 @@
-import { createModels, createProvider } from '@earendil-works/pi-ai';
+// 只要这一块：包的总入口会连校验、流解析一起加载。
+import { createModels, createProvider } from '@earendil-works/pi-ai/models';
 import type { Model } from '@earendil-works/pi-ai';
 import { anthropicMessagesApi } from '@earendil-works/pi-ai/api/anthropic-messages.lazy';
 import { openAICompletionsApi } from '@earendil-works/pi-ai/api/openai-completions.lazy';

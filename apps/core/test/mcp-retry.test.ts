@@ -40,6 +40,7 @@ async function setup(status: number | null | undefined) {
 it('网络断着没连上：日志写真原因，一分钟后自己再试，通了就能用并叫看板重拉', async () => {
   const f = await setup(null);
   expect(f.state()).toBe('failed');
+  expect(f.hub.servers()[0]?.why).toBeTruthy();
   expect(f.logs.find((l) => l.type === 'mcp_server_failed')?.reason).toMatch(/fetch failed（.+）/);
   const hits = f.remote.hits; await vi.advanceTimersByTimeAsync(59_000); expect(f.remote.hits).toBe(hits);
   await vi.advanceTimersByTimeAsync(1000);
@@ -48,6 +49,7 @@ it('网络断着没连上：日志写真原因，一分钟后自己再试，通�
   await vi.advanceTimersByTimeAsync(4 * 60_000); expect(f.remote.hits).toBe(again);
   await vi.advanceTimersByTimeAsync(60_000);
   await vi.waitFor(() => expect(f.state()).toBe('on'));
+  expect(f.hub.servers()[0]?.why).toBeUndefined();
   await vi.waitFor(() => expect(f.changed).toHaveBeenCalled());
   expect(f.logs.at(-1)?.type).toBe('mcp_server_reconnected');
 });

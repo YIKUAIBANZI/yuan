@@ -1,6 +1,8 @@
 import { randomBytes, randomUUID } from 'node:crypto';
 import type Database from 'better-sqlite3';
 import { z } from 'zod';
+import { fileLine } from '@yuan/shared';
+import type { Subscription } from './wake.ts';
 
 export const cloud = z.enum(['dots','muse']);
 export type Cloud = z.infer<typeof cloud>;
@@ -8,17 +10,24 @@ export const connect = z.strictObject({ provider: cloud, address: z.email().max(
   .refine(x => x.provider === 'muse' ? /@muse\.ai$/i.test(x.address) : /@([a-z0-9-]+\.)?dotmail\.com$/i.test(x.address));
 type Route = { provider: Cloud; address: string; automatic: number; state: 'waiting'|'verified'|'failed'; probe: string; expires: number };
 export type Delivery = { provider: Cloud; address: string; message_id: string; token: string; text: string;
-  criteria: string | null; phase: string; expires: number; kind: string };
+  criteria: string | null; phase: string; expires: number; kind: string; woken_at: number | null };
+// 实测从事件送达到取信 18 秒和 75 秒各一次；过了这么久就当没叫醒。
+const WAKE_MS = 3 * 60_000;
+// 这个记号后面的路径元会去读、会挂成附件，只能由元自己写，对方正文里的要换掉。
+const FILE_MARK = fileLine('').trim();
+export const outsideText = (text: string) => text.replaceAll(FILE_MARK, '[文件]');
 export function deliveryQueue(db: Database.Database, now: () => number) {
   db.exec(`CREATE TABLE IF NOT EXISTS bridge_routes (
     provider TEXT PRIMARY KEY, address TEXT NOT NULL, automatic INTEGER NOT NULL, state TEXT NOT NULL, probe TEXT NOT NULL, expires INTEGER NOT NULL);
     CREATE TABLE IF NOT EXISTS bridge_delivery (
     message_id TEXT PRIMARY KEY REFERENCES bridge_messages(message_id),token TEXT UNIQUE NOT NULL,phase TEXT NOT NULL,expires INTEGER NOT NULL);
-    CREATE INDEX IF NOT EXISTS bridge_delivery_phase ON bridge_delivery(phase);`);
+    CREATE INDEX IF NOT EXISTS bridge_delivery_phase ON bridge_delivery(phase);
+    CREATE TABLE IF NOT EXISTS bridge_subscription (id TEXT PRIMARY KEY, url TEXT NOT NULL, secret TEXT NOT NULL, expires INTEGER NOT NULL);
+    CREATE TABLE IF NOT EXISTS bridge_wakes (message_id TEXT PRIMARY KEY REFERENCES bridge_messages(message_id), at INTEGER NOT NULL);`);
   const route = (p: string) => db.prepare('SELECT * FROM bridge_routes WHERE provider=?').get(p) as Route | undefined;
-  const select = `SELECT m.provider,r.address,m.message_id,d.token,m.text,j.criteria,d.phase,d.expires,m.kind
+  const select = `SELECT m.provider,r.address,m.message_id,d.token,m.text,j.criteria,d.phase,d.expires,m.kind,w.at AS woken_at
     FROM bridge_delivery d JOIN bridge_messages m USING(message_id) JOIN bridge_routes r USING(provider)
-    LEFT JOIN bridge_jobs j USING(message_id) WHERE m.state='dispatching' AND d.expires>?
+    LEFT JOIN bridge_jobs j USING(message_id) LEFT JOIN bridge_wakes w USING(message_id) WHERE m.state='dispatching' AND d.expires>?
     AND (r.state='verified' OR (r.state='waiting' AND r.probe=m.message_id))`;
   function enqueue(id: string) {
     const row = db.prepare("SELECT provider FROM bridge_messages WHERE message_id=? AND state='pending' AND channel='default'").get(id) as {provider:string}|undefined;
@@ -38,13 +47,13 @@ export function deliveryQueue(db: Database.Database, now: () => number) {
     db.prepare("UPDATE bridge_messages SET state='dispatching' WHERE message_id=?").run(id);
     db.prepare("INSERT INTO bridge_delivery VALUES(?,?,'queued',?)").run(id,randomBytes(32).toString('hex'),now()+600000);
   }).immediate;
-  // A cancelled or completed Muse entry may still be resident at the relay.
+  // A cancelled or completed entry may still be resident at the relay.
   // Persist the revocation until the relay acknowledges it or the ID expires.
-  function revokeNext(){
-    return db.prepare(`SELECT m.provider,'' AS address,m.message_id,d.token,'' AS text,NULL AS criteria,d.phase,d.expires,m.kind
+  function revokeNext(p:Cloud){
+    return db.prepare(`SELECT m.provider,'' AS address,m.message_id,d.token,'' AS text,NULL AS criteria,d.phase,d.expires,m.kind,NULL AS woken_at
       FROM bridge_delivery d JOIN bridge_messages m USING(message_id)
-      WHERE m.provider='muse' AND m.state!='dispatching' AND d.phase NOT IN ('queued','closed') AND d.expires>?
-      ORDER BY m.seq LIMIT 1`).get(now()) as Delivery|undefined;
+      WHERE m.provider=? AND m.state!='dispatching' AND d.phase NOT IN ('queued','closed') AND d.expires>?
+      ORDER BY m.seq LIMIT 1`).get(p,now()) as Delivery|undefined;
   }
   function revoked(id:string){
     db.prepare("UPDATE bridge_delivery SET phase='closed' WHERE message_id=?").run(id);
@@ -75,8 +84,8 @@ export function deliveryQueue(db: Database.Database, now: () => number) {
     return db.prepare("UPDATE bridge_delivery SET phase=? WHERE message_id=? AND phase=? AND expires>? AND message_id IN (SELECT message_id FROM bridge_messages WHERE state='dispatching')")
       .run(to,id,from,now()).changes===1;
   }
-  const finish=db.transaction((p:Cloud,token:string,answer:string,failed=false)=>{
-    const row=db.prepare(select+" AND m.provider=? AND d.token=? AND d.phase IN ('sending','sent','unknown')").get(now(),p,token) as Delivery|undefined;
+  const finish=db.transaction((p:Cloud,token:string,answer:string,failed=false,files:string[]=[])=>{
+    const row=db.prepare(select+" AND m.provider=? AND d.token=? AND d.phase IN ('sending','sent','unknown','woken','read')").get(now(),p,token) as Delivery|undefined;
     if(!row) return false;
     const text=z.string().trim().min(1).max(16000).parse(answer);
     const probe=row.kind==='probe';
@@ -85,14 +94,38 @@ export function deliveryQueue(db: Database.Database, now: () => number) {
     if(probe) db.prepare('UPDATE bridge_routes SET state=? WHERE provider=? AND probe=?').run(failed?'failed':'verified',p,row.message_id);
     db.prepare('UPDATE bridge_messages SET state=? WHERE message_id=?').run(state,row.message_id);
     db.prepare("INSERT INTO bridge_updates(message_id,request_key,lease_id,status,text,created_at) VALUES(?,'mail','mail',?,?,?)")
-      .run(row.message_id,state,text,now());
+      .run(row.message_id,state,[outsideText(text),...files].join('\n'),now());
     return !failed;
   }).immediate;
-  function inbox() {
+  function waiting() {
     const row=active('dots');
-    return row && ['sending','sent','unknown'].includes(row.phase)?[packet(row)]:[];
+    return row && ['sending','sent','unknown','woken','read'].includes(row.phase)?[row]:[];
   }
-  return { start,recover,revokeNext,revoked,disconnect,contact,enqueue,active,phase,finish,expire,inbox };
+  const inbox=()=>waiting().map(packet);
+  const read=(id:string)=>['woken','sent','unknown'].some(from=>phase(id,from,'read'));
+  /** 小 d 来取信：给它当前这条，并记下已取。 */
+  const collect=db.transaction(()=>waiting().map(row=>{
+    read(row.message_id);
+    return packet(row);
+  })).immediate;
+  const saveSubscription=db.transaction(({id,url,secret,expires}:Subscription)=>{
+    db.prepare('DELETE FROM bridge_subscription').run();
+    db.prepare('INSERT INTO bridge_subscription VALUES(?,?,?,?)').run(id,url,secret,expires);
+  }).immediate;
+  function dropSubscription(url:string) {
+    db.prepare('DELETE FROM bridge_subscription WHERE url=?').run(url);
+  }
+  function subscription() {
+    return db.prepare('SELECT * FROM bridge_subscription WHERE expires>?').get(now()) as Subscription|undefined;
+  }
+  const woken=db.transaction((id:string)=>{
+    if(!phase(id,'preparing','woken'))return false;
+    db.prepare('INSERT INTO bridge_wakes VALUES(?,?)').run(id,now());
+    return true;
+  }).immediate;
+  const overslept=(item:Delivery)=>item.phase==='woken' && now()-(item.woken_at ?? 0)>=WAKE_MS;
+  return { start,recover,revokeNext,revoked,disconnect,contact,enqueue,active,phase,finish,expire,inbox,collect,read,
+    saveSubscription,dropSubscription,subscription,woken,overslept };
 }
 export function packet(row:Delivery) {
   return {message_id:row.token,kind:row.kind,text:row.text,criteria:row.criteria,expires:row.expires};

@@ -169,7 +169,7 @@ const OLD = '先搜索，再汇总。';
 const NEW = '先搜索，再核对来源，最后汇总。';
 const skillsSection = (page: Page) => sectionOf(page, 'skills');
 const proposal = (page: Page, name: string) => skillsSection(page).locator('li.skill-item[data-proposal]').filter({ hasText: name });
-const liveItem = (page: Page, name: string) => skillsSection(page).locator('.skills-live li.skill-item[data-skill]').filter({ hasText: name });
+const liveItem = (page: Page, name: string) => skillsSection(page).getByRole('region', { name: '已启用', exact: true }).locator('li.skill-item[data-skill]').filter({ hasText: name });
 
 test.describe('技能', () => {
   test('元学的技能用过一次：名字旁边写试用 1/3', async ({ page, yuan }) => {
@@ -180,7 +180,7 @@ test.describe('技能', () => {
     await expect(liveItem(page, '短视频调研').locator('small[data-trial]')).toHaveText('试用 1/3');
   });
 
-  test('改动提议：待你定里有、任务面板等你里有；点开看对比；点改后正文是新的', async ({ page, yuan }) => {
+  test('改动提议：待确认里有、任务面板等你里有；点开看对比；点改后正文是新的', async ({ page, yuan }) => {
     seedRevise(yuan, '资料整理', OLD, NEW);
     seedArchive(yuan, '旧清单', '逐条核对。');
     seedSkill(yuan, '短视频调研', OLD);
@@ -200,7 +200,7 @@ test.describe('技能', () => {
     await expect(proposal(page, '资料整理')).toHaveAttribute('data-kind', 'revise');
     await expect(proposal(page, '旧清单')).toHaveAttribute('data-kind', 'archive');
     await expect(liveItem(page, '短视频调研').locator('small[data-trial]')).toHaveText('试用 1/3');
-    await expect(skillsSection(page).locator('.skills-pending')).toBeVisible();
+    await expect(skillsSection(page).getByRole('region', { name: '待确认', exact: true }).locator('li[data-proposal]')).toHaveCount(2);
     await page.waitForTimeout(700);
     await page.screenshot({ path: join(SHOTS, '3-设置技能-试用与提议.png') });
 

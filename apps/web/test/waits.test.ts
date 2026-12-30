@@ -7,9 +7,10 @@ vi.mock('react', async importOriginal => ({ ...await importOriginal<typeof impor
 vi.mock('../src/schedules-pane.tsx', () => ({ useNow: () => 0 }));
 
 const { TasksPane } = await import('../src/tasks-pane.tsx');
-const { needsYou } = await import('../src/format.ts');
-const { floatState, groupTasks } = await import('../src/ui-state.ts');
+const { needsYou } = await import('../src/waiting.ts');
+const { floatState, floatView, groupTasks } = await import('../src/ui-state.ts');
 const { fakeOps } = await import('./fake-ops.ts');
+const { waitingFor } = await import('./pane-waiting.ts');
 
 const wait = (over: Partial<InboxItem> = {}): InboxItem => ({ id: 'w1', kind: 'wait', ref_id: null, body: {}, status: 'open', created_at: '',
   wait: { id: 'wait-1', title: '订机票', missing: '还差出发日期', asked_at: '2026-11-27T08:00:00Z', due: null, event_id: 'ev-9', ask_event_id: null }, ...over });
@@ -26,7 +27,7 @@ const text = (n: ReactNode): string => Array.isArray(n) ? n.map(text).join('') :
 
 function render(inbox: InboxItem[], skills = 0, tasks: TaskView[] = []) {
   const spies = { onTask: vi.fn(), onPlan: vi.fn(), onItem: vi.fn(), onChannel: vi.fn(), onAnswer: vi.fn(), onConv: vi.fn(), onConvDone: vi.fn(), onWait: vi.fn(), onSkills: vi.fn(), onDone: vi.fn() };
-  const tree = TasksPane({ tab: 'today', grouped: groupTasks(tasks, inbox), plans: [], down: [], eventsOf: () => [{ id: 1, assignment_id: 'a', kind: 'thought', payload: '{}', at: new Date(0).toISOString() }], fresh: () => false, incomplete: false, skills, taskConvs: [], suggestions: [], onTake: vi.fn(), onDrop: vi.fn(), ops: fakeOps(), onStopPlan: vi.fn(), ...spies }) as ReactElement<Props>;
+  const tree = TasksPane({ tab: 'today', grouped: groupTasks(tasks, inbox), waiting: waitingFor(groupTasks(tasks, inbox), [], skills), plans: [], eventsOf: () => [{ id: 1, assignment_id: 'a', kind: 'thought', payload: '{}', at: new Date(0).toISOString() }], fresh: () => false, incomplete: false, taskConvs: [], suggestions: [], onTake: vi.fn(), onDrop: vi.fn(), ops: fakeOps(), onStopPlan: vi.fn(), ...spies }) as ReactElement<Props>;
   const all = nodes(tree);
   const click = (el: ReactElement<Props> | undefined) => (el?.props.onClick as () => void)();
   // Row 是函数组件，没展开：行的 data-* 在它的 attrs 属性里，标题、副行在 title、sub 里。
@@ -78,14 +79,16 @@ it('和审批卡并排：卡和行都在，「等你」数字是 2', () => {
 });
 
 it('needsYou：一件等回话的事说「待回复」，再加一件说件数', () => {
-  expect(needsYou([{ kind: 'wait', status: 'open' }], [])).toBe('待回复');
-  expect(needsYou([{ kind: 'wait', status: 'open' }, { kind: 'approval', status: 'open' }], [])).toBe('2 件事待处理');
+  const said = (inbox: InboxItem[]) => needsYou(waitingFor(groupTasks([], inbox)).list);
+  expect(said([wait()])).toBe('待回复');
+  expect(said([wait(), approval()])).toBe('2 件事待处理');
 });
 
 it('groupTasks：等回话的事没有任务归属，进 loose，浮窗是 need', () => {
   const inbox = [wait()];
   expect(groupTasks([running], inbox).loose.map(i => i.id)).toEqual(['w1']);
-  expect(floatState({ inbox, tasks: [running], thinking: false })).toBe('need');
+  const needs = needsYou(waitingFor(groupTasks([running], inbox)).list);
+  expect(floatView(needs, null, floatState({ tasks: [running], thinking: false }), 0).state).toBe('need');
 });
 
 const doneTask = (over: Partial<TaskView> = {}) => ({ id: 'd', title: '导出 PDF', status: 'completed', ticket_status: 'ended', outcome: 'done', accepted_at: null, branch_discarded_at: null, steers: [], delegations: [], wording: { recorded: '', delivered: null, confirmed: null }, ...over }) as unknown as TaskView;

@@ -123,7 +123,10 @@ rl.on('line', (line) => {
     // 真 app-server 拒收 mcp__ 开头的动态工具名，一个不合规整个 thread/start 失败。
     if (m.method === 'thread/start' && p.dynamicTools.some((t) => t.name.startsWith('mcp__'))) { send({ id: m.id, error: { code: -32600, message: 'dynamic tool name is reserved' } }); return; }
     if (m.method === 'thread/resume' && scenario === 'resume-other') { error(m.id, 'serverOverloaded'); return; }
-    if (m.method === 'thread/start') dynamic = p.dynamicTools.map((t) => t.name);
+    // 真 codex：平铺的动态工具带 deferLoading，整个 thread/start 被拒。
+    const flat = m.method === 'thread/start' && p.dynamicTools.find((t) => t.type !== 'namespace' && t.deferLoading);
+    if (flat) { send({ id: m.id, error: { code: -32600, message: `deferred dynamic tool must include a namespace: ${flat.name}` } }); return; }
+    if (m.method === 'thread/start') dynamic = p.dynamicTools.flatMap((t) => t.type === 'namespace' ? t.tools.map((x) => ({ namespace: t.name, tool: x.name })) : [{ namespace: null, tool: t.name }]);
     threadId = m.method === 'thread/resume' ? p.threadId : `thread-${++round}`;
     reply(m.id, { thread: { id: threadId } });
   } else if (m.method === 'turn/start') {
@@ -146,8 +149,10 @@ rl.on('line', (line) => {
         heartbeat = setInterval(() => notify('item/reasoning/textDelta', { delta: 'thinking' }), 50); return;
       }
       if (scenario === 'tool') { request('tool', 'item/tool/call', { tool: 'echo', arguments: { value: '工具参数' }, callId: 'call-1', namespace: null }); return; }
-      // tool-ext：按注册时的名字调第一个外接工具（ext__ 开头）。
-      if (scenario === 'tool-ext') { request('tool', 'item/tool/call', { tool: dynamic.find((n) => n.startsWith('ext__')), arguments: { value: '工具参数' }, callId: 'call-1', namespace: null }); return; }
+      // tool-ext：按注册时的名字调第一个外接工具（命名空间 ext__ 开头）。
+      if (scenario === 'tool-ext') { request('tool', 'item/tool/call', { ...dynamic.find((t) => t.namespace?.startsWith('ext__')), arguments: { value: '工具参数' }, callId: 'call-1' }); return; }
+      // tool-ext-flat：旧会话里外接工具是平铺注册的，调回来不带命名空间。
+      if (scenario === 'tool-ext-flat') { request('tool', 'item/tool/call', { tool: 'ext__notes__a_b', arguments: { value: '工具参数' }, callId: 'call-1', namespace: null }); return; }
       if (scenario === 'approval') {
         notify('item/started', { item: { type: 'fileChange', id: 'change', changes: [{ path: 'a.txt' }, { path: 'b.txt' }] } });
         request('command', 'item/commandExecution/requestApproval', { itemId: 'cmd', command: 'echo ' + 'x'.repeat(600), startedAtMs: 0 }); return;

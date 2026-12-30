@@ -9,7 +9,11 @@ export function notify(ledger: Ledger, text: string, at: Date, now: Date, recent
   const stamp = at.toISOString();
   const key = fingerprint(recentId ?? [sources, text.trim()], stamp);
   const old = ledger.db.prepare('SELECT id FROM schedules WHERE notification_key=? AND deleted_at IS NULL').get(key) as { id: string } | undefined;
-  if (old) return old.id;
+  if (old) {
+    // 主人在看板、手机上关过的，他又说了一遍就重新打开。
+    ledger.db.prepare('UPDATE schedules SET enabled=1,next_at=at,name=?,prompt=?,updated_at=? WHERE id=? AND enabled=0').run(text, text, now.toISOString(), old.id);
+    return old.id;
+  }
   if (recentId && ledger.db.prepare('SELECT 1 FROM recents WHERE id=? AND remind_at=? AND reminder_cancelled_at IS NULL').get(recentId, stamp)) return recentId;
   const schedule = createSchedule(ledger, { name: text, prompt: text, kind: 'once', cron: null, at: stamp, next_at: stamp }, now);
   ledger.db.prepare("UPDATE schedules SET recent_id=?,purpose='reminder',notification_key=?,src_event_ids=? WHERE id=?").run(recentId, key, JSON.stringify(sources), schedule.id);

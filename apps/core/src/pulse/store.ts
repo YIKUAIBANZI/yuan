@@ -5,7 +5,7 @@ import { PAUSED_SQL } from '../ledger/assignments.ts';
 import { endedLabel, liveLabel } from '../ledger/worker-results.ts';
 import { clock, localDate, parseAt } from '../scheduler/timing.ts';
 import { getSetting } from '../settings/store.ts';
-import { oneLine } from '../suggest/generate.ts';
+import { oneLine } from '../agent/data.ts';
 
 // 每判一次落一行，哪怕什么都没起：最新一行的时刻就是下一拍的起点，重启接得上。
 // 专岗的回头看（follow.ts）也记在这张表：bot_id 有值的是专岗的，空的是元的。do、watch 只有元有，follow 只有专岗有，idle 两边都有。
@@ -96,7 +96,7 @@ export function pulseDoOf(ledger: Ledger, ticketIds: string[]): { title: string;
   return [...seen.values()];
 }
 
-/** 「做完由元自己说」那一轮的附加说明：结果所属的票里有「先做」派出去的，提醒元头一句说清这是他先做的。由汇报那一轮的组装处调用。 */
+/** 「做完由元自己说」那一轮的附加说明：结果所属的票里有「先做」派出去的，提醒元头一句说清这是他先做的。工人汇报和专岗交回都带。 */
 export function doneNote(ledger: Ledger, ticketIds: string[], timezone: string): string | null {
   const lines = pulseDoOf(ledger, ticketIds).map((p) =>
     `「${p.title}」是你没等他点、自己先做的：他 ${stamp(p.saidAt, timezone)} 说过「${oneLine(p.said).slice(0, 120)}」。头一句说清这是你先做的，再说结论；没做、没验的说清；最后只留一件要他定的，没有就不问；几个答案说得完就在问句下面单独一行写两三个，像「[[查机票和签证]] [[先放着]]」。`);
@@ -104,14 +104,15 @@ export function doneNote(ledger: Ledger, ticketIds: string[], timezone: string):
 }
 
 /**
- * 这条汇报先压着不说：报的票全是「先做」派出去的，而且主人多半在睡（夜里、近 30 分钟没说话），
+ * 这条来话先压着不说：工人的汇报或专岗交回的话，说的票全是「先做」派出去的，而且主人多半在睡（夜里、近 30 分钟没说话），
  * 或者主线有定时来话排着、一刻钟内要到（晨报先说）。有一张不是先做的票就不压。
  */
-export function heldReport(ledger: Ledger, reportInboundId: string, now: Date, timezone: string): boolean {
+export function heldReport(ledger: Ledger, inboundId: string, now: Date, timezone: string): boolean {
   const db = ledger.db;
-  const { n, pulsed } = db.prepare(`SELECT COUNT(DISTINCT r.ticket_id) AS n,
-    COUNT(DISTINCT CASE WHEN EXISTS (SELECT 1 FROM tickets t, json_each(t.mandate,'$.src_event_ids') j JOIN pulse_runs p ON p.inbound_id=j.value AND p.kind='do' WHERE t.id=r.ticket_id) THEN r.ticket_id END) AS pulsed
-    FROM report_batches b, json_each(b.fact_ids) f JOIN report_facts r ON r.id=f.value WHERE b.inbound_id=?`).get(reportInboundId) as { n: number; pulsed: number };
+  const { n, pulsed } = db.prepare(`WITH r AS (SELECT f.ticket_id FROM report_batches b, json_each(b.fact_ids) j JOIN report_facts f ON f.id=j.value WHERE b.inbound_id=@id
+      UNION SELECT ticket_id FROM inbound WHERE id=@id AND source='bot')
+    SELECT COUNT(*) AS n, COUNT(CASE WHEN EXISTS (SELECT 1 FROM tickets t, json_each(t.mandate,'$.src_event_ids') j JOIN pulse_runs p ON p.inbound_id=j.value AND p.kind='do' WHERE t.id=r.ticket_id) THEN 1 END) AS pulsed
+    FROM r`).get({ id: inboundId }) as { n: number; pulsed: number };
   if (!n || pulsed < n) return false;
   const asleep = night(now, timezone) && !db.prepare("SELECT 1 FROM inbound WHERE source='chat' AND julianday(created_at)>=julianday(?)").get(new Date(now.getTime() - AWAKE_MS).toISOString());
   // 失败了的定时轮等新输入才重试，不能让它把汇报一直压着。
@@ -123,9 +124,9 @@ export function heldReport(ledger: Ledger, reportInboundId: string, now: Date, t
   return asleep || !!queued || !!soon;
 }
 
-/** 这几条来话起的那一轮结束了：填上轮号和结果。whose 是收谁的行，元和专岗各收各的。返回收了几行，没有就不用告诉看板。 */
+/** 这几条来话起的那一轮结束了：填上轮号和结果；失败的会重试，以最后一轮为准。whose 是收谁的行，元和专岗各收各的。返回收了几行，没有就不用告诉看板。 */
 export function endPulse(ledger: Ledger, whose: 'yuan' | 'bot', inboundIds: string[], turnId: string, outcome: PulseOutcome): number {
-  const q = ledger.db.prepare(`UPDATE pulse_runs SET turn_id=?, outcome=? WHERE inbound_id=? AND outcome IS NULL AND bot_id IS ${whose === 'bot' ? 'NOT NULL' : 'NULL'}`);
+  const q = ledger.db.prepare(`UPDATE pulse_runs SET turn_id=?, outcome=? WHERE inbound_id=? AND (outcome IS NULL OR outcome='failed') AND bot_id IS ${whose === 'bot' ? 'NOT NULL' : 'NULL'}`);
   let n = 0;
   for (const id of inboundIds) n += q.run(turnId, outcome, id).changes;
   return n;

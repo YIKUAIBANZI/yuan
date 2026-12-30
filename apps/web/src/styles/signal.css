@@ -1,0 +1,6 @@
+.signal { flex: none; width: var(--dot); height: var(--dot); border-radius: 50%; background: var(--brand); }
+/* 有事等你才用橙，带件数。 */
+.signal[data-tone="warn"] {
+  display: inline-grid; place-items: center; width: auto; min-width: var(--badge); height: var(--badge); padding: 0 var(--s1); border-radius: var(--badge);
+  background: var(--warn-dot); color: var(--on-warn); font-family: var(--round); font-size: var(--f-2xs); font-weight: 600; line-height: 1; font-variant-numeric: tabular-nums;
+}

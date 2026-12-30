@@ -1,6 +1,6 @@
 import type { ReactNode } from 'react';
 
-export type IconName = 'pause' | 'play' | 'swap' | 'pin' | 'unpin' | 'remove' | 'calendar' | 'tag' | 'minus' | 'back' | 'terminal' | 'close' | 'stop' | 'send' | 'list' | 'bell' | 'bellOff' | 'check' | 'ring' | 'dot' | 'cross' | 'chevron' | 'file' | 'image' | 'blank' | 'folder' | 'copy' | 'bullets' | 'numbers' | 'tasks' | 'clock' | 'settings' | 'sidebar' | 'thumbUp' | 'thumbDown' | 'plus' | 'mic' | 'eye' | 'eyeOff' | 'grip' | 'search' | 'more' | 'usage' | 'models' | 'runtime' | 'connectors' | 'globe' | 'skills' | 'access' | 'channels' | 'lock' | 'wrench' | 'pencil' | 'bulb' | 'checksq' | 'square' | 'refresh' | 'external' | 'star' | 'starOn' | 'expand' | 'shrink' | 'quote' | 'archive' | 'branch' | 'computer' | 'smile' | 'reply' | 'mail' | 'heart' | 'book' | 'layers' | 'badge';
+export type IconName = 'pause' | 'play' | 'swap' | 'pin' | 'unpin' | 'remove' | 'calendar' | 'tag' | 'minus' | 'back' | 'terminal' | 'close' | 'stop' | 'send' | 'list' | 'bell' | 'bellOff' | 'check' | 'ring' | 'dot' | 'cross' | 'chevron' | 'file' | 'image' | 'blank' | 'folder' | 'copy' | 'bullets' | 'numbers' | 'tasks' | 'clock' | 'settings' | 'sidebar' | 'thumbUp' | 'thumbDown' | 'plus' | 'mic' | 'eye' | 'eyeOff' | 'grip' | 'search' | 'more' | 'usage' | 'models' | 'runtime' | 'connectors' | 'globe' | 'skills' | 'access' | 'channels' | 'lock' | 'wrench' | 'pencil' | 'bulb' | 'refresh' | 'external' | 'star' | 'starOn' | 'expand' | 'shrink' | 'quote' | 'archive' | 'branch' | 'computer' | 'smile' | 'reply' | 'mail' | 'heart' | 'book' | 'layers' | 'badge' | 'hand' | 'ban' | 'drop' | 'key';
 const ICONS: Record<IconName, ReactNode> = {
   // 任务菜单：暂停、继续、换工人、置顶、移除。
   pause: <path d="M5.8 3.8v8.4M10.2 3.8v8.4" strokeWidth="2" />,
@@ -57,10 +57,8 @@ const ICONS: Record<IconName, ReactNode> = {
   // 对话头的状态小字：干活、写东西。
   wrench: <path d="M11.6 2.5 9.6 4.5l.4 1.5 1.5.4 2-2a3.3 3.3 0 0 1-4.3 4.1l-4.5 4.5a1.45 1.45 0 0 1-2.05-2.05L7.1 6.5a3.3 3.3 0 0 1 4.5-4z" />,
   pencil: <path d="M2.8 13.2l.7-3 7.2-7.2a1.6 1.6 0 0 1 2.3 2.3l-7.2 7.2zM9.6 4.1l2.3 2.3" />,
-  // 任务面板：等你回话的卡、做完的行。
+  // 任务面板：等你回话的卡。
   bulb: <path d="M6 11.6v-.9c0-.6-.4-1-.8-1.4a4 4 0 1 1 5.6 0c-.4.4-.8.8-.8 1.4v.9zM6.4 13.8h3.2" />,
-  checksq: <><rect x="2.5" y="2.5" width="11" height="11" rx="2.5" /><path d="m5.3 8.2 1.9 1.9 3.6-4" /></>,
-  square: <rect x="2.5" y="2.5" width="11" height="11" rx="2.5" />,
   // 设置 → 模型：重新检查、登记处的网站、常用的型号。
   refresh: <path d="M13 8a5 5 0 1 1-1.5-3.6M13 2.8v2.8h-2.8" />,
   external: <path d="M9.5 2.8h3.7v3.7M13.2 2.8 7.6 8.4M11.8 9.6v2.6a1 1 0 0 1-1 1H3.8a1 1 0 0 1-1-1V5.2a1 1 0 0 1 1-1h2.6" />,
@@ -76,7 +74,7 @@ const ICONS: Record<IconName, ReactNode> = {
   branch: <path d="M4.5 3v5a3 3 0 0 0 3 3h4M9.5 8.5 12 11l-2.5 2.5" />,
   // 设置 → 归档，文件的归档：收纳盒。
   archive: <><rect x="2" y="2.8" width="12" height="3.4" rx="1" /><path d="M3.2 6.2v6a1.2 1.2 0 0 0 1.2 1.2h7.2a1.2 1.2 0 0 0 1.2-1.2v-6M6.5 9h3" /></>,
-  // 消息上的回应、回复；任务面板里等你那几行行首的空方框，点了就是做完。
+  // 消息上的回应、回复。
   smile: <><circle cx="8" cy="8" r="5.6" /><path d="M5.8 9.6a2.8 2.8 0 0 0 4.4 0" /><g fill="currentColor" stroke="none"><circle cx="6.1" cy="6.6" r=".8" /><circle cx="9.9" cy="6.6" r=".8" /></g></>,
   reply: <path d="M6.5 4 3 7.5 6.5 11M3.5 7.5h5.7a3.8 3.8 0 0 1 3.8 3.8v.7" />,
   // 记忆 → 读来的：邮箱那一路。
@@ -85,6 +83,11 @@ const ICONS: Record<IconName, ReactNode> = {
   heart: <path d="M8 13.2S2.6 10.2 2.6 6.5A2.9 2.9 0 0 1 8 5a2.9 2.9 0 0 1 5.4 1.5C13.4 10.2 8 13.2 8 13.2z" />,
   book: <path d="M8 4.4C6.8 3.4 5 3 2.6 3v9.2c2.4 0 4.2.4 5.4 1.4 1.2-1 3-1.4 5.4-1.4V3C11 3 9.2 3.4 8 4.4zM8 4.4v9.2" />,
   layers: <path d="M8 2.4 2.4 5.4 8 8.4l5.6-3zM2.4 8.2 8 11.2l5.6-3M2.4 11 8 14l5.6-3" />,
+  // 连接器：每次询问、禁用；拖文件进来的那一格；要填的密钥。
+  hand: <path d="M5.4 8.6V3.9a.95.95 0 0 1 1.9 0V7.2M7.3 7.2V2.9a.95.95 0 0 1 1.9 0V7.2M9.2 7.4V3.8a.95.95 0 0 1 1.9 0v4.4M11.1 7.6V5.7a.95.95 0 0 1 1.9 0v4a4.2 4.2 0 0 1-4.2 4.1c-1.8 0-2.9-.6-3.8-2L3 8.9a1 1 0 0 1 1.6-1.1l.8.9" />,
+  ban: <><circle cx="8" cy="8" r="5.6" /><path d="m4.1 4.1 7.8 7.8" /></>,
+  drop: <path d="M8 2.6v6.6M5.2 6.6 8 9.4l2.8-2.8M2.8 10.4v1.5a1.5 1.5 0 0 0 1.5 1.5h7.4a1.5 1.5 0 0 0 1.5-1.5v-1.5" />,
+  key: <><circle cx="5.3" cy="10.7" r="2.7" /><path d="m7.3 8.7 5.5-5.5M10.4 5.6l1.8 1.8" /></>,
   badge: <><rect x="2.8" y="3.4" width="10.4" height="10" rx="2" /><path d="M6.4 3.4V2.2h3.2v1.2M5.4 11.2a2.7 2.7 0 0 1 5.2 0" /><circle cx="8" cy="7.4" r="1.4" /></>,
 };
 export function Icon({ name }: { name: IconName }) {

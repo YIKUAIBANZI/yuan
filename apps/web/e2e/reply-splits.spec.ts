@@ -7,7 +7,7 @@ import { shotTo } from './shared.ts';
 // 主人在元说话中间插话：气泡按「原话、元说的前半、插话、元说的后半」排，刷新不变。
 const SHOTS = join(homedir(), 'runs', 'yuan', '1204-reply-splits');
 
-const ORIGINAL='为啥你会给我三种格式的结果';
+const ORIGINAL='这份清单怎么有好几个版本';
 // 夹具里预置了历史，只看从这句原话起的气泡。
 const bubbles=async(page:Page)=>{const all=await page.locator('article.msg .msg-text').allTextContents();return all.slice(all.lastIndexOf(ORIGINAL));};
 

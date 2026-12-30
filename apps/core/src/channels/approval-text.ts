@@ -48,6 +48,8 @@ export function idleText(tasksRunning: number): string {
   return tasksRunning ? `现在没在干活。后台有 ${tasksRunning} 个任务在跑，要停哪个说名字。` : '现在没在干活。';
 }
 export const BOUND_TEXT = '绑好了。以后只认这个号。';
+/** WhatsApp 新扫上时发在主人自己的聊天里。 */
+export const SCANNED_TEXT = '连上了。以后在这个聊天里跟我说就行。';
 
 /** 微信发不了文件：换成路径和大小。 */
 export function filesOnMacText(files: { path: string; size: number }[]): string {
@@ -56,7 +58,7 @@ export function filesOnMacText(files: { path: string; size: number }[]): string 
   const head = files.length === 1 ? `文件在 Mac 上：${files.map(line).join('')}。` : `文件在 Mac 上：\n${files.map(line).join('\n')}\n`;
   return `${head}微信里发不了文件，回到 Mac 在看板里能打开。`;
 }
-function sizeText(bytes: number): string {
+export function sizeText(bytes: number): string {
   if (bytes < 1024 * 1024) return `${Math.max(1, Math.round(bytes / 1024))} KB`;
   return `${(bytes / 1024 / 1024).toFixed(1).replace(/\.0$/, '')} MB`;
 }

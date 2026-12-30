@@ -109,7 +109,7 @@ export function reconcileProcessLoss(tickets: Tickets, assignmentId: string): vo
     tickets.event(a.id, 'unknown', { reason: '连接中断' });
   }
 }
-export function reconcileLedger(options: { ledger: Ledger; notify: (assignmentId: string, text: string) => void; confirmExit?: ExitCheck; /** 换人目标此刻还派不派得出去；不给就停在暂停。 */ canSwitch?: (worker: string) => boolean }): void {
+export function reconcileLedger(options: { ledger: Ledger; notify: (assignmentId: string, text: string) => void; confirmExit?: ExitCheck; /** 还能不能换给他（装着、登录着）；不给就停在暂停。 */ canSwitch?: (worker: string) => boolean }): void {
   const { ledger, notify, confirmExit = confirmProcessExit } = options; const tickets = new Tickets(ledger); const db = ledger.db;
   db.transaction(() => {
     // 顺序是恢复协议的一部分；先处理 inflight，再恢复 Assignment。
@@ -127,7 +127,9 @@ export function reconcileLedger(options: { ledger: Ledger; notify: (assignmentId
       if(a.cancel_kind==='steer' && a.status!=='stop_requested'){
         // ACP stdio 无法重接；补充取消不能走用户停止或失败汇报。
         if(confirmExit(a,true))db.prepare("UPDATE assignments SET status='completed',ended_at=? WHERE id=?").run(new Date().toISOString(),a.id);
-        else {db.prepare("UPDATE assignments SET status='unknown' WHERE id=?").run(a.id);db.prepare("UPDATE steers SET status='failed',reason='重启后无法确认旧工人退出' WHERE assignment_id=? AND status IN ('recorded','cancelling')").run(a.id);}
+        else {db.prepare("UPDATE assignments SET status='unknown',ended_at=? WHERE id=?").run(new Date().toISOString(),a.id);db.prepare("UPDATE steers SET status='failed',reason='重启后无法确认旧工人退出' WHERE assignment_id=? AND status IN ('recorded','cancelling')").run(a.id);}
+        // 没有补充等着带它续跑了：没人会再推这张票，交给主人。
+        if(tickets.latest(a.ticket_id)?.id===a.id && tickets.get(a.ticket_id)?.status!=='ended' && !db.prepare("SELECT 1 FROM steers WHERE ticket_id=? AND status IN ('recorded','cancelling')").get(a.ticket_id))tickets.setState(a.ticket_id,'waiting_user',null);
         continue;
       }
       const pendingSteer=db.prepare("SELECT 1 FROM steers WHERE assignment_id=? AND status='recorded'").get(a.id);

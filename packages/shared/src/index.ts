@@ -148,7 +148,6 @@ export type MessagesResponse = {
 /** 停：stopped 是真停下了一轮；idle 是本来就没在跑（话由调用方写）。 */
 export type AgentStopResponse = { result: 'stopped' | 'idle'; tasks_running: number };
 export type RecordedResponse = { event_id: string; status: 'recorded' };
-export type SessionResponse = { paired: true; session_id: string };
 /** 第一次用的五步：怎么称呼、挑大脑、挑工人、沙盒和每月上限、派第一件活。 */
 export type WelcomeStep = 'name' | 'brain' | 'workers' | 'limits' | 'job';
 /** GET /api/welcome：还没和元说过话、也没走完时 show 为真。steps 是这台要走的几步（配置文件里写了模型的没有 brain）；month_caps 是每月上限的几个现成数（美元，null 是不设）；jobs 是第一件活的几个现成说法。
@@ -192,19 +191,13 @@ export type IntentFrame = { text: string; assumptions: string[] };
 export type TaskThreadResponse = { id: string; goal: string; intent_frame: IntentFrame | null; created_at: string; started_at: string | null; ended_at: string | null };
 /** 结果卡一行（D57、ADR-051）：只写能从账本或 git 证明的事；依据 = 来源 + 原始值。 */
 export type ResultRow = { id: 'files' | 'uncommitted' | 'commits' | 'push' | 'scope' | 'denied' | 'tests' | 'verify' | 'tamper'; kind: 'did' | 'no'; text: string; source: string; evidence: string };
+/** core 亲手查过的一样成品：文件打得开吗、网页报不报错、链接在不在。skipped 是没法判（没装 Chrome、网站挡机器），不算没过。text 是给主人看的半句，接在 target 后面。 */
+export type DeliveryCheck = { kind: 'file' | 'page' | 'links'; target: string; status: 'pass' | 'fail' | 'skipped'; text: string };
 /** 没仓库的任务的结果卡：交了哪些文件、做了多久、谁做的、工人自己怎么说（只当数据显示）。 */
-export type PlainResult = { artifacts: import('./agent.ts').AgentFile[]; /** 给主人看的关键交付物（工人标的，没标就挑文档）。 */ docs: import('./agent.ts').AgentFile[]; started_at: string | null; ended_at: string | null; elapsed_ms: number | null; worker: string; worker_said: string | null };
+export type PlainResult = { artifacts: import('./agent.ts').AgentFile[]; /** 给主人看的关键交付物（工人标的，没标就挑文档）。 */ docs: import('./agent.ts').AgentFile[]; started_at: string | null; ended_at: string | null; elapsed_ms: number | null; worker: string; worker_said: string | null; /** 最后一轮交活时查的；老任务没有。 */ checks: DeliveryCheck[] };
 /** 元看交付时觉得可能没做到的一件；disclosed 是工人自己说了没做。只是提醒，不改任务状态。 */
 export type DeliveryNote = { item: string; why: string; disclosed: boolean };
 export type ResultCardResponse = { id: string; did: ResultRow[]; not: ResultRow[]; summary: string; judge: DeliveryNote[]; plain?: PlainResult; elapsed_ms?: number | null; feedback?: Rating; /** 工人干活的目录还在时给：任务目录或 worktree。 */ folder?: string };
-/** 设置页：名字、模型档、工人、阈值；只给配置里真有的值，不含 key、地址和可执行文件路径。 */
-export type SettingsResponse = {
-  name: string;
-  models: { tier: 'router' | 'fallback' | 'consolidate'; provider: string | null; model: string | null; thinking: string | null }[];
-  /** 按模型页的先后排好；没点名时取第一个 status.ok 的。 */
-  workers: import('./worker.ts').WorkerView[] | null;
-  thresholds: { key: string; label: string; value: string }[];
-};
 export * from './archive.ts';
 export * from './bots.ts';
 export * from './look.ts';

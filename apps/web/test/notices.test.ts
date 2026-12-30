@@ -3,7 +3,7 @@ import { expect, it } from 'vitest';
 import type { ConversationView, InboxItem, PanelItem, PlanView, TaskView } from '@yuan/shared';
 import { findNotices, settle, type Told } from '../src/notices.ts';
 import { groupTasks } from '../src/ui-state.ts';
-import { countWaiting } from '../src/waiting.ts';
+import { waitingOf } from '../src/waiting.ts';
 
 const task = (id: string, over: Partial<TaskView> = {}): TaskView => ({ id, rev: 1, report_mode: 'phase', assignment_ids: [`${id}-1`], title: `任务${id}`, worker: 'codex', branch: null, baseline: null,
   status: 'running', ticket_status: 'running', outcome: null, accepted_at: null, branch_discarded_at: null, steers: [], delegations: [], events: [],
@@ -29,10 +29,10 @@ function saw(...worlds: World[]) {
 it('要你答、要你批、要你回话：各说一次，点了落到那件事', () => {
   const ask = item('q', { context: of('1'), body: { question: '用哪个颜色？' } });
   const approval = item('a', { kind: 'approval', context: of('2'), body: { text: '推送到 main' } });
-  const wait = item('w', { kind: 'wait', wait: { id: 'wait-1', title: '韩国行程', missing: '几个人', asked_at: '', due: null, event_id: 'e', ask_event_id: null } });
+  const wait = item('w', { kind: 'wait', wait: { id: 'wait-1', title: '云南行程', missing: '几个人', asked_at: '', due: null, event_id: 'e', ask_event_id: null } });
   const tasks = [task('1'), task('2')];
   expect(saw({ tasks }, { tasks, inbox: [ask, approval, wait] }, { tasks, inbox: [ask, approval, wait] })).toEqual([[], [
-    '韩国行程｜待回复 · 几个人｜wait:wait-1',
+    '云南行程｜待回复 · 几个人｜wait:wait-1',
     '任务1｜待回答 · codex 问：用哪个颜色？｜task:1',
     '任务2｜待批准 · codex 要做超范围的操作：推送到 main｜task:2',
   ], []]);
@@ -60,10 +60,11 @@ it('头一回打开只记不说；没跑着见过的旧任务翻出来也不说�
   )).toEqual([[], []]);
 });
 
-it('角标数的和右栏「等你」一样：置顶和收起的任务不在里面，掉线的渠道和技能提案算', () => {
+it('角标数的和右栏「待处理」一样：置顶的照算、收起的不算，掉线的渠道和技能提案算', () => {
   const ask = (id: string) => item(`i${id}`, { context: of(id) });
   const grouped = groupTasks([task('1'), task('2'), task('3'), done('4')], [ask('1'), ask('2'), item('散')]);
-  const waiting = { grouped, taskConvs: [conv('c', 'idle'), conv('d', 'running')], down: [{ id: 'telegram' }] as never, skills: 3 };
-  expect(countWaiting(waiting, [])).toBe(6);
-  expect(countWaiting(waiting, [{ kind: 'task', id: '1', pinned: true }, { kind: 'conversation', id: 'c', dismissed_at: 'x' }] as unknown as PanelItem[])).toBe(4);
+  const data = { grouped, taskConvs: [conv('c', 'idle'), conv('d', 'running')], channels: [{ id: 'telegram' as const, label: 'Telegram', state: 'disconnected' as const, owner: null }], skills: 3 };
+  const count = (items: PanelItem[]) => waitingOf(data, items).list.length;
+  expect(count([])).toBe(6);
+  expect(count([{ kind: 'task', id: '1', pinned: true }, { kind: 'conversation', id: 'c', dismissed_at: 'x' }] as unknown as PanelItem[])).toBe(5);
 });

@@ -33,9 +33,15 @@ function isEvent(value: unknown): value is ArchiveEvent {
         && Array.isArray(e.inbound_ids) && e.inbound_ids.length > 0 && e.inbound_ids.every((id) => typeof id === 'string')));
 }
 export { isEvent as isConversationEvent };
-// D26① 唯一口径：只有 Banz 的 user_message 算"亲口说"。元的回复、守卫改写、工人与工具摘要都不算。
-export function isBanzSaid(event: { type?: string; actor?: string } | undefined): boolean {
-  return event?.type === 'user_message' && event.actor === 'banz';
+/** 主人在看板上认、改初识条目的那一下：走定时的渠道名只是为了不进聊天栏，动作是他自己做的。core 发的初识来话是 schedule:intro。 */
+export const INTRO_OWNER_CHANNEL = 'schedule:intro:owner';
+// 旧流水里这两种都记成 schedule:intro，只能照看板那两句固定的开头分；认下的记忆拿它当出处，不能一概不算。
+const OLD_INTRO_OWNER = /^(认了|改成)「/;
+// D26① 唯一口径：只有 Banz 的 user_message 算"亲口说"。元的回复、守卫改写、工人与工具摘要都不算；
+// 定时来话也记成 user_message，里面是提示词和搜来的网页，同样不算。
+export function isBanzSaid(event: { type?: string; actor?: string; channel?: string; text?: string } | undefined): boolean {
+  return event?.type === 'user_message' && event.actor === 'banz' && (!event.channel?.startsWith('schedule:') || event.channel === INTRO_OWNER_CHANNEL
+    || (event.channel === 'schedule:intro' && OLD_INTRO_OWNER.test(event.text ?? '')));
 }
 
 function isArchiveLine(value: unknown): value is ReadableArchiveLine {

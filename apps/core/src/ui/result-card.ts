@@ -1,7 +1,7 @@
 import { spawnSync } from 'node:child_process';
 import { existsSync } from 'node:fs';
 import { isAbsolute, relative, resolve, sep } from 'node:path';
-import { TESTS_NOT_RUN_TEXT, type AgentFile, type DeliveryNote, type ResultCardResponse, type ResultRow } from '@yuan/shared';
+import { TESTS_NOT_RUN_TEXT, type AgentFile, type DeliveryCheck, type DeliveryNote, type ResultCardResponse, type ResultRow } from '@yuan/shared';
 import { plainTaskDir, workerName } from '../workers/task-dir.ts';
 import { selectDeliverables } from '../workers/deliverables.ts';
 import type { Ledger } from '../ledger/db.ts';
@@ -178,7 +178,7 @@ function plainCard(ledger: Ledger, id: string): ResultCardResponse {
   const elapsed_ms = span.started_at && span.ended_at ? Date.parse(span.ended_at) - Date.parse(span.started_at) : null;
   // 每轮交活都可能标关键交付物，合起来算；一轮都没标才按文档挑。
   const rounds = (db.prepare("SELECT body FROM inbound WHERE ticket_id=? AND source='worker' AND json_extract(body,'$.outcome')='done' ORDER BY rowid").all(id) as { body: string }[])
-    .map(r => JSON.parse(r.body) as { deliverables?: string[]; deliverables_marked?: boolean; task_dir?: string });
+    .map(r => JSON.parse(r.body) as { deliverables?: string[]; deliverables_marked?: boolean; task_dir?: string; delivery?: DeliveryCheck[] });
   const marked = rounds.some(r => r.deliverables) ? rounds.flatMap(r => r.deliverables ?? []) : undefined;
   // 归档了的文档不列，到设置 → 归档里恢复。
   const archived = new Set((db.prepare('SELECT id FROM agent_files WHERE ticket_id=? AND archived_at IS NOT NULL').all(id) as { id: string }[]).map(r => r.id));
@@ -191,7 +191,7 @@ function plainCard(ledger: Ledger, id: string): ResultCardResponse {
   return {
     id, did: [], not: [], judge: judgeNotes(ledger, id),
     summary: artifacts.length ? `交了 ${artifacts.length} 个文件` : '没有产物',
-    plain: { artifacts, docs, started_at: span.started_at, ended_at: span.ended_at, elapsed_ms, worker: workerName(ledger, span.worker ?? ''), worker_said: done?.said ?? null },
+    plain: { artifacts, docs, started_at: span.started_at, ended_at: span.ended_at, elapsed_ms, worker: workerName(ledger, span.worker ?? ''), worker_said: done?.said ?? null, checks: rounds.at(-1)?.delivery ?? [] },
     ...folderOf(ledger, id),
   };
 }

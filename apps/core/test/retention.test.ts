@@ -90,6 +90,19 @@ it('额度读数：超过 90 天的删掉，每家每个窗口留最新一条', 
   expect(ids(ledger, 'quota_samples')).toEqual([latest, other, edge, now]);
 });
 
+it('大脑的工具收据：回完、没吭声、停掉的轮结束超过 7 天才删；失败、打断、在跑的轮一直留着', () => {
+  const { ledger, db } = fresh();
+  const call = (id: string, status: string, ended: string | null) => {
+    db.prepare("INSERT INTO turns (id,via,source,status,started_at,ended_at) VALUES (?,'web','owner',?,?,?)").run(id, status, ago(100), ended);
+    db.prepare("INSERT INTO brain_tool_calls (turn_id,call_key,ordinal,tool,args,result) VALUES (?,'k',1,'read','{}','结果')").run(id);
+  };
+  for (const status of ['replied', 'silent', 'stopped']) { call(`${status}-old`, status, ago(8)); call(`${status}-new`, status, ago(6)); }
+  call('old-east', 'replied', east(ago(7, 1000))); call('edge-east', 'replied', east(ago(7, -1000)));
+  call('failed', 'failed', ago(100)); call('interrupted', 'interrupted', ago(100)); call('running', 'running', null);
+  expect(pruneLedger(ledger, NOW)).toMatchObject({ brain_tool_calls: 4 });
+  expect(ids(ledger, 'brain_tool_calls', 'turn_id')).toEqual(['replied-new', 'silent-new', 'stopped-new', 'edge-east', 'failed', 'interrupted', 'running']);
+});
+
 function board() {
   const r = fresh();
   const tickets = new Tickets(r.ledger);

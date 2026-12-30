@@ -3,7 +3,7 @@ import { useEffect, useRef, useState } from 'react';
 import type { KeyboardEvent, ReactNode } from 'react';
 import type { AccessResponse, BrainId, BrainResponse, BrainView, OwnerResponse, UsageResponse, WelcomeStep } from '@yuan/shared';
 import type { Brain } from './brain.tsx';
-import { Cmd } from './channel-detail.tsx';
+import { Cmd } from './cmd.tsx';
 import { Icon } from './icon.tsx';
 import { ModelForm } from './model-form.tsx';
 import { ProviderIcon } from './provider-icon.tsx';
@@ -116,7 +116,7 @@ function PickBrain({ brain, data, at }: { brain: Brain; data: BrainResponse; at:
       <button type="button" className="btn btn-soft" disabled={busy !== null} onClick={() => void run('detect', async () => { await brain.detect(); return null; })}>{busy === 'detect' ? '检测中' : '重新检测'}</button>
     </div>}
     <Sheet id="welcome-model" label="添加模型" open={form} onClose={() => setForm(false)} className="sheet-narrow">
-      <ModelForm brain={brain} data={data} id={null} preset={data.presets[0]?.id} onBack={() => setForm(false)} onSaved={() => undefined} />
+      <ModelForm brain={brain} data={data} id={null} preset={data.presets[0]?.id} from="选择模型" onBack={() => setForm(false)} onSaved={() => undefined} />
     </Sheet>
   </Screen>;
 }

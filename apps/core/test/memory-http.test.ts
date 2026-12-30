@@ -12,7 +12,7 @@ it('挂载精确前缀，新GET接口不被既有SPA兜底吞掉', async () => {
   const f = memoryFixture(); const client = await boardClient(f.dataDir, 8765, f.send);
   const response = await client('/api/memory/status');
   expect(response.status).toBe(200); expect(response.headers.get('content-type')).toContain('application/json');
-  expect(await response.json()).toMatchObject({ injection_tokens: 0, injection_budget: 8000, truncated: [], last_consolidated_at: null, consolidated_today: 0, memory_repo: false });
+  expect(await response.json()).toMatchObject({ injection_tokens: 0, injection_budget: 16000, truncated: [], last_consolidated_at: null, consolidated_today: 0, memory_repo: false });
 });
 it('无cookie 401，错Host/Origin 403，非JSON 415；撤销和过期cookie同样拒绝', async () => {
   const f = memoryFixture(); const client = await boardClient(f.dataDir, 8765, f.send);

@@ -4,7 +4,7 @@ import { homedir } from 'node:os';
 import { join } from 'node:path';
 import type { Page } from '@playwright/test';
 import { test, expect } from './fixture.ts';
-import { addPage, backToModels, brainNames, closeSettings, connectFound, duty, openAdd, openModels, openOrder, orderNames, orderPage, shotTo, toFront } from './shared.ts';
+import { addPage, backToModels, brainNames, closeSettings, connectFound, dropHere, duty, openAdd, openModels, openOrder, orderNames, orderPage, shotTo, toFront } from './shared.ts';
 
 const SHOTS = join(homedir(), 'yuan-v1', 'brain');
 const lastReply = (page: Page) => page.locator('article.msg-yuan div.msg-text[data-message-text]').last();
@@ -42,7 +42,7 @@ test.describe('两家都登着', () => {
     await radios.first().click();
     await effort.getByRole('button', { name: 'low' }).click();
     await expect(effort.getByRole('button', { name: 'low' })).toHaveAttribute('aria-pressed', 'true');
-    await page.locator('#settings .settings-pushed').getByRole('button', { name: '返回', exact: true }).click();
+    await backToModels(page);
     await expect(row(page, 'claude').locator('.prov-status')).toContainText('假模型 · low');
 
     await expect(duty(page, '大脑').locator('.brain-duty')).toHaveText(/^DeepSeek · /);
@@ -69,13 +69,13 @@ test.describe('两家都登着', () => {
     await toFront(page, 'Claude');
     const before = ownPick();
     await openOrder(page);
-    const own = orderPage(page).locator('section.brain-own');
+    const own = orderPage(page).getByRole('region', { name: 'Claude', exact: true });
     await expect(own.getByRole('heading')).toHaveText('Claude');
     const radios = own.getByRole('radiogroup', { name: '模型' }).getByRole('radio');
     const effort = own.getByRole('group', { name: '思考档位' });
     await expect(radios).toHaveCount(3);
     await expect(radios.first()).toHaveAttribute('aria-checked', 'true');
-    await expect(radios.first().locator('.menu-aside')).toHaveText('假模型');
+    await expect(radios.first().locator('.set-row-line')).toHaveText('假模型');
 
     // 档位落在实际用的型号上：「默认」时也能调，调完分工那行的字跟着变。
     await expect(effort).toBeVisible();
@@ -128,7 +128,7 @@ test.describe('只用 Codex', () => {
     await yuan.open(page);
     await models(page);
     await row(page, 'deepseek').locator('button.prov-main').click();
-    await page.locator('[data-brain-page=deepseek]').getByRole('button', { name: '断开', exact: true }).click();
+    await dropHere(page.locator('[data-brain-page=deepseek]'));
     await expect(names(page)).toHaveText(['Claude', 'Codex']);
     await models(page);
     await openAdd(page);
@@ -163,7 +163,7 @@ test.describe('Codex 没登录', () => {
     const popup = page.waitForEvent('popup');
     await page.locator('[data-brain-page=codex]').getByRole('button', { name: '登录', exact: true }).click();
     await expect.poll(async () => (await popup).url()).toBe('about:blank#fake-codex-login');
-    await page.locator('#settings .settings-pushed').getByRole('button', { name: '返回', exact: true }).click();
+    await backToModels(page);
     await expect(row(page, 'codex').locator('.prov-status')).toContainText('假模型');
   });
 });
@@ -234,6 +234,43 @@ test.describe('Claude 要跑命令', () => {
     await expect(lastReply(page)).toContainText('你好');
     expect((yuan.ledger.db.prepare('SELECT status FROM brain_permissions').all() as { status: string }[]).map(r => r.status)).toEqual(Array(5).fill('denied'));
   });
+});
+
+// 卡带不带任务由 core 测过，这里看两张摞着时认不认得出、点任务名去不去得了，所以往 /api/brain 里塞两张。
+test('两件活的工人同时要跑命令：各写明是哪个任务，名字长了也看得全，点名字去那个任务', async ({ page, yuan }) => {
+  await yuan.open(page);
+  const id = await yuan.dispatch(page, '删除配音草稿目录里的旧文件');
+  const real = await page.evaluate(async () => (await fetch('/api/brain')).json() as Promise<object>);
+  const permit = (key: string, task: { id: string; title: string }) => ({ id: key, short_code: key, brain: 'claude-code', channel: 'web', verb: '跑命令', detail: `rm -r ${key}`, created_at: new Date().toISOString(), task });
+  await page.route('**/api/bootstrap?*', route => route.fulfill({ json: {} }));
+  await page.route('**/api/brain', route => route.fulfill({ json: { ...real, permits: [permit('A1', { id: 'tkt-none', title: '清理封面' }), permit('B2', { id, title: '删除配音草稿目录里的旧文件' })] } }));
+  await page.reload();
+  await expect(page.getByRole('alert', { name: '「清理封面」：claude-code要跑命令' })).toBeVisible();
+  const card = page.getByRole('alert', { name: '「删除配音草稿目录里的旧文件」：claude-code要跑命令' });
+  await expect(card.locator('.permit-detail')).toHaveText('rm -r B2');
+  const title = card.getByRole('button', { name: '删除配音草稿目录里的旧文件', exact: true });
+  expect(await title.evaluate(el => el.scrollWidth <= el.clientWidth)).toBe(true);
+  await shotTo(SHOTS, page, '08-两件活同时等批');
+  await title.click();
+  await expect(page.locator('#workspace .thread-title')).toHaveText('删除配音草稿目录里的旧文件');
+});
+
+test('好几件活一起等批、窗口又矮：这一摞自己滚，最早那张不会顶到头像底下', async ({ page, yuan }) => {
+  await yuan.open(page);
+  const real = await page.evaluate(async () => (await fetch('/api/brain')).json() as Promise<object>);
+  const permits = [1, 2, 3, 4].map(n => ({ id: `P${n}`, short_code: `P${n}`, brain: 'claude-code', channel: 'web', verb: '跑命令', detail: `rm -r /tmp/${'很长的目录名/'.repeat(20)}${n}`, created_at: new Date().toISOString(), task: { id: `tkt-${n}`, title: `第 ${n} 件` } }));
+  await page.route('**/api/bootstrap?*', route => route.fulfill({ json: {} }));
+  await page.route('**/api/brain', route => route.fulfill({ json: { ...real, permits } }));
+  await page.setViewportSize({ width: 1280, height: 720 });
+  await page.reload();
+  const [first, last] = [page.getByRole('button', { name: '第 1 件', exact: true }), page.getByRole('button', { name: '第 4 件', exact: true })];
+  await expect(first).toBeVisible();
+  const [name, head] = [await first.boundingBox(), await page.locator('.chat-head').boundingBox()];
+  if (!name || !head) throw new Error('卡或头像没画出来');
+  expect(name.y).toBeGreaterThan(head.y + head.height);
+  await last.scrollIntoViewIfNeeded();
+  await expect(last).toBeInViewport();
+  await shotTo(SHOTS, page, '09-四件活同时等批');
 });
 
 // 电脑操控的批准卡：卡本身由 core 测过，这里只看图和圈画对没有，所以往 /api/brain 里塞一张。

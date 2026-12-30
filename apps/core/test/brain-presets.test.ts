@@ -1,5 +1,6 @@
 import { MODEL_APIS } from '@yuan/shared';
 import { expect, it } from 'vitest';
+import { presetIcon } from '../src/agent/brain/preset-icons.ts';
 import { MODEL_PRESETS } from '../src/agent/brain/presets.ts';
 
 it('预置每家都填得进表单：接口格式是认得的、地址是 https 的完整网址、型号不重复', () => {
@@ -20,4 +21,11 @@ it('型号来自 pi-ai 的目录：不带日期快照，套餐专用的地址不
   expect(MODEL_PRESETS.filter((p) => /coding|token-plan/.test(p.url))).toEqual([]);
   // 通义那家只列它自己的型号，目录里同一个套餐下别家的不混进来。
   expect(MODEL_PRESETS.find((p) => p.id === 'qwen')?.models.every((m) => m.id.startsWith('qwen'))).toBe(true);
+});
+
+it('预置每家都有图标：自带的直接给 data:，Anthropic 和 OpenAI 借本机那两家在登记处的地址', () => {
+  for (const p of MODEL_PRESETS) {
+    const borrowed = p.id === 'anthropic' || p.id === 'openai';
+    expect(presetIcon(p.id), p.label).toMatch(borrowed ? /^\/api\/brain\/icons\/[\w.-]+$/ : /^data:image\/svg\+xml,%3Csvg/);
+  }
 });
