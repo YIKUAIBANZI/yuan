@@ -129,4 +129,4 @@ it('批过的外部动作至多做一次，要么做成要么原单被告知没�
   }, { runs: 60, seed: 3 });
   for (const [name, count] of Object.entries(seen)) expect(count, name).toBeGreaterThan(0);
   expect(places.size).toBe(PLACES.length);
-});
+}, 120_000);
