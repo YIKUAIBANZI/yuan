@@ -33,7 +33,6 @@ ${place}
 ${fullScreen}
 }
 _ = NSApplication.shared
-func settle() { for _ in 0..<3 { RunLoop.main.run(until: Date().addingTimeInterval(0.001)) } }
 var keep: [Host] = []
 ${swiftIO}
 for r in requests() {
@@ -54,6 +53,12 @@ for r in requests() {
   func read() -> [String: Any] {
     ["bandHeight": band.frame.height, "bandTop": band.frame.maxY, "winHeight": window.frame.height,
      "x": buttons.map { $0.frame.minX }, "midY": buttons.map { $0.frame.midY }]
+  }
+  // 机器忙时几毫秒内不一定轮到它摆，等到摆好或满 2 秒再读；没摆回去的读到的就是错位置。
+  func settle() {
+    let end = Date().addingTimeInterval(2)
+    repeat { for _ in 0..<3 { RunLoop.main.run(until: Date().addingTimeInterval(0.001)) } }
+    while (band.frame.height != tokenHeadHeight || band.frame.maxY != window.frame.height || buttons[0].frame.minX != 19 || buttons.contains { $0.frame.midY != tokenHeadHeight / 2 }) && Date() < end
   }
   host.placeLights(); settle()
   var seen: [[String: Any]] = [read()]
@@ -80,7 +85,7 @@ for r in requests() {
   window.delegate = nil; window.close()
 }
 `));
-  }, 60_000);
+  }, 180_000);
   afterAll(() => swift?.close());
 
   type Reply = { native: number; gap: number; extra: string; seen: Lights[] };
@@ -97,7 +102,7 @@ for r in requests() {
     }, { runs: 60 });
     expect(checked).toBeGreaterThan(200);
     expect(moved).toBeGreaterThan(150);
-  }, 30_000);
+  });
 
   it('系统的灯距是多少，壳里就照多少摆，看板左上角按差值多让', async () => {
     let cases = 0;
@@ -113,5 +118,5 @@ for r in requests() {
     for (const s of real.seen) expectPlaced(s, real.native);
     expect(real.seen).toHaveLength(1);
     expect(real.native).toBeGreaterThanOrEqual(20);
-  }, 30_000);
+  });
 });

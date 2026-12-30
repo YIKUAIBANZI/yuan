@@ -29,4 +29,4 @@ it('带着别人的署名和工人的临时目录跑，署名与删除审批的�
       { TMPDIR: outer, GIT_AUTHOR_NAME: 'outer', GIT_AUTHOR_EMAIL: 'outer@localhost', GIT_COMMITTER_NAME: 'outer', GIT_COMMITTER_EMAIL: 'outer@localhost', GIT_AUTHOR_DATE: 'invalid-date', GIT_COMMITTER_DATE: 'invalid-date' });
     expect(out).toMatch(/Test Files\s+2 passed/);
   } finally { rmSync(outer, { recursive: true, force: true }); }
-}, 30_000);
+});

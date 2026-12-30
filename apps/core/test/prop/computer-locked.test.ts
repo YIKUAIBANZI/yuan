@@ -41,7 +41,7 @@ ${branch}
   print("went on")
 }
 `);
-  }, 60_000);
+  }, 180_000);
 
   it('拿不到窗口元素时，锁着屏就说屏幕锁着，没锁就不说', async () => {
     let cases = 0, blamed = 0;
@@ -55,5 +55,5 @@ ${branch}
       cases++;
     }
     expect([cases, blamed]).toEqual([24, 3]);
-  }, 30_000);
+  });
 });

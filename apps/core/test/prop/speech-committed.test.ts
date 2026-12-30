@@ -36,7 +36,7 @@ for r in requests() {
   reply(seen)
 }
 `));
-  }, 60_000);
+  }, 180_000);
   afterAll(() => swift?.close());
 
   it('任意分段和停顿，每次上报都是全部已定稿段加当前这段', async () => {
@@ -52,5 +52,5 @@ for r in requests() {
     }, { runs: 300 });
     expect(finals).toBeGreaterThan(200);
     expect(revisedAfterPause).toBeGreaterThan(200);
-  }, 30_000);
+  });
 });
