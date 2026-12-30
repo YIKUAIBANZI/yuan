@@ -8,7 +8,7 @@ import { waitFor } from '../helpers.ts';
 
 const HOURS = 3_600_000;
 
-it.fails('刚说了不到一小时的话被打断后会自动重跑', async () => {
+it('刚说了不到一小时的话被打断后会自动重跑', async () => {
   let broken = true; let ago = 2 * HOURS;
   const f = yuanFixture({ now: () => new Date(Date.now() - ago), toolFactories: [() => { if (broken) throw new Error('装配工具出错'); return []; }] });
   f.say('两小时前那件'); await f.yuan.settled();
@@ -24,7 +24,7 @@ it.fails('刚说了不到一小时的话被打断后会自动重跑', async () =
   expect(f.ledger.db.prepare('SELECT processed FROM inbound WHERE id=?').get(fresh.event_id)).toEqual({ processed: 0 });
 });
 
-it.fails('恢复上次遗留的轮时不盖掉同时到的新话的回答', async () => {
+it('恢复上次遗留的轮时不盖掉同时到的新话的回答', async () => {
   const gate = createGate(); let voiced = 0;
   const f = yuanFixture({ voiceModel: async () => { voiced++; await gate.wait; return '刚才那句被打断了'; } });
   const old = f.writer.user('一小时多以前的话', 'thr-main', 'web'); f.ledger.recordUser(old);
@@ -40,6 +40,29 @@ it.fails('恢复上次遗留的轮时不盖掉同时到的新话的回答', asyn
   thinking.release(); await f.yuan.settled();
   expect(f.fake.requests).toHaveLength(1);
   expect(f.replies().map((r) => r.text)).toContain('新话的回答');
+});
+
+it('前一条还在等措辞时，后一条遗留的话被新来的话带着重开：由新开的那轮答，恢复不再插手', async () => {
+  const gate = createGate(); let voiced = 0;
+  const f = yuanFixture({ voiceModel: async () => { voiced++; await gate.wait; return '刚才那句被打断了'; } });
+  const at = new Date(Date.now() - 2 * HOURS).toISOString();
+  const bot = insertBot(f.ledger.db, { name: '记账', role: '记账', skills: [], at });
+  // 一条在专岗那里，一条在主线：主线的这句还没轮到收拾。
+  const [first, second] = [bot.conv, undefined].map((conv) => {
+    const e = f.writer.user('一小时多以前的话', 'thr-main', 'web', conv); f.ledger.recordUser(e);
+    openTurn(f.ledger, { id: `turn-${e.event_id}`, via: 'web', source: 'chat', at });
+    f.ledger.db.prepare('UPDATE turns SET conv=? WHERE id=?').run(conv ?? null, `turn-${e.event_id}`);
+    f.ledger.db.prepare('UPDATE inbound SET turn_id=?,conv=? WHERE id=?').run(`turn-${e.event_id}`, conv ?? null, e.event_id);
+    return e;
+  });
+  const recovered = f.yuan.recoverInterrupted();
+  await waitFor(() => voiced === 1);
+  const thinking = createGate();
+  f.fake.plan.push({ gate: thinking, text: '两句一起答了' });
+  f.say('现在问的'); await waitFor(() => f.fake.requests.length === 1);
+  gate.release(); await recovered;
+  thinking.release(); await f.yuan.settled();
+  expect(f.replies().map((r) => [r.turn_id, r.text])).toEqual([[`turn-${first?.event_id}`, '刚才那句被打断了'], [`turn-${second?.event_id}`, '两句一起答了']]);
 });
 
 // 专岗定时轮：主人上次从 Telegram 说过话，回复先落专岗对话，再署名发到主线。
@@ -64,6 +87,6 @@ it('主线那句已进流水时重启后发到渠道', async () => {
   expect(await crashedSchedule(true)).toEqual(['telegram']);
 });
 
-it.fails('专岗定时结果崩在两次流水之间重启后仍发到渠道', async () => {
+it('专岗定时结果崩在两次流水之间重启后仍发到渠道', async () => {
   expect(await crashedSchedule(false)).toEqual(['telegram']);
 });

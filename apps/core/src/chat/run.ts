@@ -4,7 +4,7 @@ import { createInterface } from 'node:readline';
 import { clearLine, cursorTo } from 'node:readline';
 import { join } from 'node:path';
 import { setTimeout as delay } from 'node:timers/promises';
-import type { AgentStatus, ChatDone, InboxResponse, MessagesResponse, MetaResponse, PlanView, TasksResponse, TaskView } from '@yuan/shared';
+import type { AgentStatus, BrainResponse, ChatDone, InboxResponse, MessagesResponse, MetaResponse, PlanView, TasksResponse, TaskView } from '@yuan/shared';
 import { yuanCommand } from '../command.ts';
 import { loadConfig } from '../config.ts';
 import { call, CoreDown, failText, get, pair, stream, type Link } from './client.ts';
@@ -30,7 +30,10 @@ const plansOf = (r: TasksResponse): PlanView[] => (r as Partial<TasksResponse>).
 
 export async function runChat(link: Link, io: ChatIo, first?: string): Promise<number> {
   const p = paint(io.color);
-  const { name } = await get<MetaResponse>(link, '/api/meta');
+  let name = '元';
+  // 主人自己接的模型当工人时，编号没人认得，印他起的名字。
+  let workerNames = new Map<string, string>();
+  const workerName = (id: string) => workerNames.get(id) ?? id;
   const cards = new Map<number, Card>(); const numberOf = new Map<string, number>(); let used = 0;
   const phases = new Map<string, Phase>(); const titles = new Map<string, TaskView>();
   const ended = new Set<string>(); const reported = new Set<string>();
@@ -61,14 +64,14 @@ export async function runChat(link: Link, io: ChatIo, first?: string): Promise<n
     inboxQueue = inboxQueue.then(async () => {
       const { items } = await get<InboxResponse>(link, '/api/inbox');
       const live = new Set<string>();
-      for (const item of items) { const card = inboxCard(item); if (card) { live.add(card.ref); open(card); } }
+      for (const item of items) { const card = inboxCard(item, workerName); if (card) { live.add(card.ref); open(card); } }
       for (const [, card] of cards) if (card.blocks && !live.has(card.ref)) close(card.ref);
     });
     return inboxQueue;
   };
   const onTask = (t: TaskView) => {
     const prev = phases.get(t.id);
-    for (const line of taskLines(prev, t)) io.print(p('dim', `· ${line}`));
+    for (const line of taskLines(prev, t, workerName)) io.print(p('dim', `· ${line}`));
     if (prev !== undefined && prev !== 'ended' && t.ticket_status === 'ended') ended.add(t.id);
     phases.set(t.id, phaseOf(t)); titles.set(t.id, t);
     round?.tasks.add(t.id);
@@ -84,7 +87,7 @@ export async function runChat(link: Link, io: ChatIo, first?: string): Promise<n
   };
   // 汇报带着它报到的票（report_tickets）；说过了这张票才算报完。core 只把做完（done/end）的票挂上去，失败、取消的等不到。
   const noteReports = (messages: MessagesResponse['messages']) => {
-    for (const m of messages) if (m.type === 'assistant_message') for (const r of m.report_tickets ?? []) reported.add(r.id);
+    for (const m of messages) if (m.type === 'assistant_message') for (const r of m.report_tickets ?? []) if (r.state !== 'doubt') reported.add(r.id);
   };
   const onDone = async (done: ChatDone) => {
     io.thinking?.(false);
@@ -180,7 +183,16 @@ export async function runChat(link: Link, io: ChatIo, first?: string): Promise<n
     if (error instanceof CoreDown) lost();
     else io.print(p('bad', error instanceof Error ? error.message : String(error)));
   };
-  const initial = await get<TasksResponse>(link, '/api/tasks');
+  let initial: TasksResponse;
+  try {
+    ({ name } = await get<MetaResponse>(link, '/api/meta'));
+    initial = await get<TasksResponse>(link, '/api/tasks');
+    workerNames = new Map((await get<BrainResponse>(link, '/api/brain')).brains.filter(b => b.custom).map(b => [b.id, b.label]));
+  } catch (error) {
+    if (!(error instanceof CoreDown)) throw error;
+    lost();
+    return 1;
+  }
   for (const t of initial.tasks) { phases.set(t.id, phaseOf(t)); titles.set(t.id, t); if (t.used_by !== undefined) folded.add(t.id); }
   for (const plan of plansOf(initial)) planShown.set(plan.id, planLines(plan).join('\n'));
   const events = stream(link, abort.signal);

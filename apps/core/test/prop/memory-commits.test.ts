@@ -39,7 +39,7 @@ test('忘掉以后点撤整理，给出结果而不是抛错', async () => {
   expect(() => settleLearned({ ledger: f.ledger, dataDir: f.dataDir, writer: f.writer }, f.id, 'undo')).not.toThrow();
 });
 
-test.fails('记忆提交失败一次后用同一个操作号重做，只有一条且作者是元', () => {
+test('记忆提交失败一次后用同一个操作号重做，只有一条且作者是元', () => {
   const f = forgetRig(); const src = f.heard('记住我喝美式').event_id;
   const remember = () => f.writer.editMemory('preferences.md', () => [{ type: 'add', section: '偏好', status: 'stated', text: '喝美式', src: [src], at: '2026-11-07' }], { by: 'yuan', message: 'remember', srcEventIds: [src], opId: 'op-1' });
   const bin = mkdtempSync(join(tmpdir(), 'prop-git-'));
@@ -223,8 +223,7 @@ test('记的提交已经不在了：报 git 的原始错误，不说成又改过
   expect(() => f.writer.revertConsolidation('a'.repeat(40))).toThrow(/cat-file/);
 });
 
-// 还没修：改历史那一步失败后重跑时，条目已经不在文件里，拿不到编号，旧版本留在历史里。
-test.fails('忘到改历史那步失败、重跑以后，撤整理带不回删掉的那条的旧版本', async () => {
+test('忘到改历史那步失败、重跑以后，撤整理带不回删掉的那条的旧版本', async () => {
   const f = await nights([
     (_f, said) => [add('有糖尿病', said('我有糖尿病'))],
     (_f, said, idOf) => [{ op: 'update', id: idOf('有糖尿病'), text: '有糖尿病，在打胰岛素', src: [said('开始打胰岛素了')] }],
@@ -237,8 +236,7 @@ test.fails('忘到改历史那步失败、重跑以后，撤整理带不回删�
   expect(f.texts()).toEqual([]);
 });
 
-// 还没修：整理新开的小节名不带忘掉的词时，历史里还剩这一行，按钮就还在。
-test.fails('那次整理记的全忘掉了，只新开的小节名剩着，也没有撤的按钮', async () => {
+test('那次整理记的全忘掉了，只新开的小节名剩着，也没有撤的按钮', async () => {
   const f = await nights([(_f, said) => [add('喝美式', said('我喝美式'), '饮食')]]);
   f.forget(['美式']);
   expect(await f.button()).toBeNull();

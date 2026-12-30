@@ -1,5 +1,6 @@
 import { homedir } from 'node:os';
 import { basename } from 'node:path';
+import type { JotArgs } from '../recents/jot.ts';
 
 // 步骤行的写法照 docs/design/v1/ui.md 第 2 节；文字由代码生成，模型说什么不影响这一行。
 export type StepLookups = { ticketTitle(id: string): string | undefined };
@@ -18,6 +19,20 @@ export function stepTool(name: string): string {
   return m ? `mcp:${m[1]}` : name;
 }
 
+// 键就是 jot 的全部动作：加了新动作不在这里写一句，类型过不了。
+const JOT: Record<JotArgs['op'], (text: string) => [string, string]> = {
+  add: (text) => ['随手记', text],
+  update: (text) => ['随手记', text],
+  list: () => ['看随手记的', ''],
+  close: () => ['划掉一笔', ''],
+  asked: () => ['记下问过了', ''],
+  archive: () => ['归档一笔', ''],
+  restore: () => ['重开一笔', ''],
+  remind: (text) => ['设提醒', text],
+  reschedule: () => ['改提醒时间', ''],
+  cancel: () => ['取消提醒', ''],
+};
+
 function verbTitle(tool: string, a: Record<string, unknown>, lookups: StepLookups): [string, string] {
   const task = () => { const id = str(a.ticket_id); return id ? lookups.ticketTitle(id) ?? id : ''; };
   switch (tool) {
@@ -33,6 +48,7 @@ function verbTitle(tool: string, a: Record<string, unknown>, lookups: StepLookup
     case 'consolidate_now': return ['整理记忆', ''];
     case 'dispatch_task': return ['派', str(a.title)];
     case 'list_tasks': return ['看任务', ''];
+    case 'list_worker_tools': return ['看外部工具', ''];
     case 'get_task': return ['看任务', task()];
     case 'steer_task': return ['补一句', task()];
     case 'takeover_task': return ['换人接着做', task()];
@@ -57,6 +73,7 @@ function verbTitle(tool: string, a: Record<string, unknown>, lookups: StepLookup
     case 'propose_bot': return ['提议 bot', str(a.name)];
     case 'propose_routine': return ['提议定时', str(a.name)];
     case 'assign_bot': return ['交活', [a.bot, a.title].filter((x) => typeof x === 'string').join(' · ')];
+    case 'steer_bot': return ['补充给 bot', head(str(a.text), 24)];
     case 'answer_bot': return ['回 bot', head(str(a.answer), 24)];
     case 'ask_yuan': return ['问元', head(str(a.question), 24)];
     case 'set_bot_kit': return [a.mcp || a.skills ? '分工具' : '看工具', str(a.bot)];
@@ -73,9 +90,21 @@ function verbTitle(tool: string, a: Record<string, unknown>, lookups: StepLookup
     case 'read_activity': return ['看活动', str(a.bot)];
     case 'undo_setting': return ['撤回设置', ''];
     case 'intro': return a.op === 'list' ? ['看读来的', ''] : a.op === 'start' ? ['再读一次', ''] : a.op === 'strike' ? ['划掉读来的', ''] : a.op === 'fix' ? ['改读来的', head(str(a.text), 24)] : ['认下读来的', ''];
-    case 'jot': return a.op === 'list' ? ['看随手记的', ''] : a.op === 'close' ? ['划掉一笔', ''] : a.op === 'asked' ? ['记下问过了', ''] : ['随手记', head(str(a.text), 24)];
+    // 模型可能填错动作，那一步会被工具退回，照「随手记」写。
+    case 'jot': return (Object.hasOwn(JOT, str(a.op)) ? JOT[a.op as JotArgs['op']] : JOT.add)(head(str(a.text), 24));
+    case 'get_quota': return ['看额度', ''];
+    case 'plan': return [a.plan_id ? '改清单' : '列清单', str(a.title)];
+    case 'judge_step': return ['检查步骤', a.verdict === 'pass' ? '通过' : a.verdict === 'redo' ? '返工' : a.verdict === 'stop' ? '停下' : ''];
+    case 'cancel_plan': return ['停清单', ''];
+    case 'list_learned': return ['看学到的', ''];
+    case 'undo_learned': return ['撤回学到的', ''];
+    case 'set_role': return ['定岗位说明', head(str(a.role), 24)];
+    case 'setup_delivery_team': return ['建 bot', [a.product_bot, a.review_bot].filter((x) => typeof x === 'string').join(' · ')];
+    case 'delegate_external_ai': return ['派给外部 AI', head(str(a.text), 24)];
+    case 'track_external_ai': return ['看外部 AI 进度', ''];
   }
-  return [tool.startsWith('mcp:') ? '调' : '用', tool];
+  // 走到这里的只该是直连对话里别家 agent 自己的工具，报什么名写什么名。元的工具漏写一句，steps-words-law 会红。
+  return ['用', tool];
 }
 
 export function describeStep(name: string, args: unknown, result: { text: string; failed: boolean } | undefined, lookups: StepLookups): { verb: string; title: string; detail: string } {

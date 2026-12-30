@@ -30,17 +30,27 @@ it('只用一种围栏、缩进不超过三格且没有列表时，编辑器和�
   expect(inside).toBeGreaterThan(100); expect(outside).toBeGreaterThan(100);
 });
 
-test.fails('两种围栏混用时编辑器当代码的行和渲染出的代码块相同', () => {
+it('两种围栏、列表、引用、各种缩进随便混，编辑器和渲染认成代码的行都相同', async () => {
+  let inside = 0;
+  const line = ['```', '~~~', '  ```', '    ```', '```js', '- @', '  - @', '1. @', '- ```', '> ```', '> @', '  @', '    @', '# @', '@', ''];
+  await forAll((d) => d.list(() => d.pick(line), 1, 10), (lines) => {
+    const got = fenceViews(lines); inside += got.rendered.length;
+    expect(got.editor).toEqual(got.rendered);
+  }, { runs: 1000 });
+  expect(inside).toBeGreaterThan(500);
+});
+
+test('两种围栏混用时编辑器当代码的行和渲染出的代码块相同', () => {
   const got = fenceViews(['```', '~~~', '```', '# @']);
   expect(got.editor).toEqual(got.rendered);
 });
 
-test.fails('列表项里开的围栏不会让编辑器把后面整篇当代码', () => {
+test('列表项里开的围栏不会让编辑器把后面整篇当代码', () => {
   const got = fenceViews(['- @', '  ```', '# @']);
   expect(got.editor).toEqual(got.rendered);
 });
 
-test.fails('缩进很深的收尾围栏在编辑器和渲染里算法相同', () => {
+test('缩进很深的收尾围栏在编辑器和渲染里算法相同', () => {
   const got = fenceViews(['```', '    ```', '# @']);
   expect(got.editor).toEqual(got.rendered);
 });
@@ -69,12 +79,12 @@ it('工具事件之间工人没说话时，任务详情和看板折出的步骤�
   expect(folded).toBeGreaterThan(50); expect(renamed).toBeGreaterThan(100);
 });
 
-test.fails('任务详情和看板对同一串事件折出的步骤相同，隔着工人的话也一样', () => {
+it('任务详情和看板对同一串事件折出的步骤相同，隔着工人的话也一样', () => {
   const got = both([{ kind: 'tool_call', who: 'a', call: '1', title: '读' }, { kind: 'message_chunk', who: 'a', said: '好' }, { kind: 'tool_call', who: 'a', call: '2', title: '读' }]);
   expect(got.detail).toEqual(got.board);
 });
 
-test.fails('两个派工各说了一段空白，详情和看板折出的步骤仍相同', () => {
+it('两个派工各说了一段空白，详情和看板折出的步骤仍相同', () => {
   const got = both([{ kind: 'tool_call', who: 'a', call: '1', title: '读' }, { kind: 'message_chunk', who: 'b', said: ' ' }, { kind: 'message_chunk', who: 'a', said: ' ' }, { kind: 'tool_call', who: 'a', call: '2', title: '读' }]);
   expect(got.detail).toEqual(got.board);
 });

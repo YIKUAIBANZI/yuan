@@ -129,8 +129,8 @@ async function main(): Promise<number> {
     }
     if (command === 'start' || foreground) {
       ensureDataDir(dataDir);
-      const [{ createCore }, { browserBuiltin, browserWindow, profileOf }, { computerBuiltin }, { chromeBuiltin }, { ChromeDesk }, { sitesOf }, { appList }] = await Promise.all([
-        import('./start.ts'), import('./agent/mcp-browser.ts'), import('./agent/mcp-computer.ts'), import('./agent/mcp-chrome.ts'), import('./chrome/desk.ts'), import('./settings/browser.ts'), import('./settings/computer.ts')]);
+      const [{ createCore }, { browserBuiltin, browserWindow, profileOf }, { computerBuiltin }, { chromeBuiltin, profileBuiltin }, { ChromeDesk }, { Profiles }, { profileScanner }, { logMemory }, { sitesOf }, { appList }] = await Promise.all([
+        import('./start.ts'), import('./agent/mcp-browser.ts'), import('./agent/mcp-computer.ts'), import('./agent/mcp-chrome.ts'), import('./chrome/desk.ts'), import('./chrome/profiles.ts'), import('./settings/browser-profiles.ts'), import('./log.ts'), import('./settings/browser.ts'), import('./settings/computer.ts')]);
       // createCore 一开头就拿运行锁：装配途中来的第一次停止先记下，装配完立刻走正常停止，免得进程被默认处理直接杀掉、锁留在那。
       // 装配可能等很久（MCP、首次编译），再按一次就不等了：锁里是自己才删，删不掉也照退，下次启动会按 pid 已死当陈锁收掉。
       let core: Awaited<ReturnType<typeof createCore>> | undefined = undefined;
@@ -151,9 +151,11 @@ async function main(): Promise<number> {
       // 装配失败时 createCore 自己放锁再抛；这里卸掉信号处理，免得残留句柄让 Ctrl-C 失灵。
       const login = browserWindow(profileOf(dataDir));
       const chrome = new ChromeDesk();
-      core = await createCore({ dataDir, env: process.env, browserWindow: login, chrome,
+      const { timezone } = loadConfig(join(dataDir, 'config/yuan.yaml'));
+      const profiles = new Profiles(chrome.lines, profileScanner((entry) => logMemory(dataDir, timezone, entry)));
+      core = await createCore({ dataDir, env: process.env, browserWindow: login, chrome, profiles,
         ...(process.platform === 'darwin' && { front: () => { execFile('open', ['-b', 'cn.yikuaibanz.yuan'], (error) => { if (error) process.stderr.write(`元.app 没叫到前台：${error.message}\n`); }); } }),
-        mcpBuiltins: (ledger) => [browserBuiltin(dataDir, () => sitesOf(ledger), login), computerBuiltin(dataDir, appList(ledger), () => sitesOf(ledger)), chromeBuiltin(dataDir, () => sitesOf(ledger), chrome)] })
+        mcpBuiltins: (ledger) => [browserBuiltin(dataDir, () => sitesOf(ledger), login, () => profiles.name), computerBuiltin(dataDir, appList(ledger), () => sitesOf(ledger)), chromeBuiltin(dataDir, () => sitesOf(ledger), chrome), profileBuiltin(dataDir, () => sitesOf(ledger), profiles)] })
         .catch((error: unknown) => { off(); throw error; });
       if (stopping) shutdown('SIGTERM');
       return 0;

@@ -33,6 +33,9 @@ const BASE = [
   'gh pr create', 'gh pr create --title x', 'gh pr comment 1 -b x', 'gh issue create', 'gh issue comment 3 -b hi', 'gh pr view 1', 'gh pr list', 'gh pr merge 1', 'gh pr review 1',
   'gh issue list', 'gh repo create x', 'gh repo create x --source .', 'gh repo create x --push', 'gh repo create x --source . --push', 'gh repo create x -s ./x --push',
   'gh repo create x --source=sub --push', 'gh repo create x --source $DIR --push', 'gh repo view', 'gh auth status', 'gh auth login', 'gh run list', 'gh api repos/a/b -X POST', 'gh release create v1', 'gh -R a/b pr create',
+  // 别名、带值的开关、换目录的几种写法
+  'gh pr new', 'gh issue new', 'gh release new v1', 'gh repo new x --source . --push', 'gh repo create x --push=true', 'gh repo create x -s./x --push', 'git --config-env a=B push', 'git --attr-source HEAD push',
+  'cd -- sub && git push', 'cd -P sub && git push', 'pushd sub && git push', 'pushd sub && popd && git push', 'env -C sub git push', 'cd /usr && rm -rf x', 'cd sub; rm -rf /tmp/x', 'rm -rf ~root/x', 'env -C /usr rm -rf /tmp/x',
   // 子命令前面带全局选项、经 npx 一类代跑
   'npm -C x publish', 'npm --prefix=x publish', 'npm -w p publish', 'npm --loglevel silent publish', 'pnpm -w publish', 'pnpm --filter p publish', 'pnpm -C x deploy', 'npm --prefix x run deploy', 'npm --prefix x run publish',
   'yarn --cwd x publish', 'yarn publish --tag next', 'yarn add x', 'npx -y vercel@latest deploy', 'npx --yes wrangler deploy', 'npx -p vercel vercel deploy', 'npx -- vercel deploy', 'pnpm dlx vercel deploy', 'yarn dlx wrangler deploy', 'bunx vercel deploy', 'bun x vercel deploy',

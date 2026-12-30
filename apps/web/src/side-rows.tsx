@@ -1,6 +1,7 @@
 import { useId, useRef, useState } from 'react';
 import type { CSSProperties, KeyboardEvent, MouseEvent, PointerEvent, ReactNode } from 'react';
 import type { ConversationView } from '@yuan/shared';
+import { imeKey } from './ime.ts';
 import { Avatar } from './avatar.tsx';
 import { convTitle, folderName } from './conversations.ts';
 import { Icon } from './icon.tsx';
@@ -89,7 +90,8 @@ function Row({ view, mark, acts, drag, fold, children }: {
         onClick={() => acts.open(view.id)} onKeyDown={drag?.onKeyDown}>{children}</button>
       : <input className="field side-rename" aria-label="新名字" value={editing} autoFocus onChange={e => setEditing(e.target.value)}
         onKeyDown={e => {
-          if (e.key === 'Enter' && !e.nativeEvent.isComposing && e.keyCode !== 229) { e.preventDefault(); act(() => acts.rename(view.id, editing.trim())); }
+          if (imeKey(e)) return;
+          if (e.key === 'Enter') { e.preventDefault(); act(() => acts.rename(view.id, editing.trim())); }
           if (e.key === 'Escape') { e.preventDefault(); setEditing(null); setError(''); }
         }} />}
     <button type="button" className="icon-btn side-more" aria-label={`${title}的菜单`} aria-haspopup="menu" popoverTarget={id} style={{ anchorName: anchor } as CSSProperties} onClick={() => setConfirm(false)}><Icon name="more" /></button>

@@ -49,7 +49,7 @@ it('SSE 每 15 秒发送心跳事件，取消读取后清除订阅与定时器',
   } finally { vi.useRealTimers(); hub.close(); await router.close(); ledger.close(); rmSync(dataDir, { recursive: true, force: true }); }
 });
 
-it('视频按 Range 只回那一段：整文件、一段、bytes=0-、越界 416；mp4/webp 带对的类型', async () => {
+it('视频按 Range 只回那一段：整文件、一段、bytes=0-、越界 416；mp4/webp 带对的类型；HEAD 和空文件', async () => {
   const dataDir = mkdtempSync(join(tmpdir(), 'yuan-range-'));
   const config = testConfig(dataDir, 'http://127.0.0.1:1'); config.models.router = null;
   const ledger = new Ledger(dataDir); const writer = new MemoryWriter({ dataDir, deviceId: 'mac', timezone: 'UTC' });
@@ -75,6 +75,12 @@ it('视频按 Range 只回那一段：整文件、一段、bytes=0-、越界 416
 
     const rest = await ranged('bytes=0-');
     expect(rest.status).toBe(206); expect(rest.headers.get('content-range')).toBe('bytes 0-9/10'); expect(await rest.text()).toBe('0123456789');
+    const head = await get('/assets/clip.mp4', { method: 'HEAD' });
+    expect([head.status, head.headers.get('content-length'), head.body]).toEqual([200, '10', null]);
+    writeFileSync(join(distDir, 'assets', 'empty.mp4'), '');
+    const empty = await get('/assets/empty.mp4');
+    expect([empty.status, empty.headers.get('content-length'), await empty.text()]).toEqual([200, '0', '']);
+
     // Safari 先探两个字节。
     expect(await (await ranged('bytes=0-1')).text()).toBe('01');
     expect(await (await ranged('bytes=8-99')).text()).toBe('89');

@@ -7,7 +7,7 @@ import type { Ticket } from '@yuan/shared';
 import { planView, resumePlan } from '../agent/plans.ts';
 import { newId } from '../ledger/ids.ts';
 import { ownerChoseWorker } from '../ledger/worker-quota.ts';
-import { requestSteer, sessionForgotten } from '../ledger/steers.ts';
+import { requestSteer, sessionForgotten, SteerError } from '../ledger/steers.ts';
 import { switchModel } from '../workers/peers.ts';
 import type { WorkersRegistry } from '../workers/registry.ts';
 import { lastSuccessor, recommendWorker, successorOf, takeOver, takeoverChoices, unfinished } from '../workers/takeover.ts';
@@ -49,7 +49,8 @@ export function mountTakeover(app: Hono, deps: CommandDispatchDeps): void {
         touched.push(id, t.ticket_id); return t.ticket_id;
       }
       if (ticket.outcome !== 'done' || ticket.branch_discarded_at !== null || sessionForgotten(deps.ledger, id)) return null;
-      requestSteer(deps.ledger, { ticketId: id, text: `主人让这一步接着做${note ? `。上次停下是因为：${note}` : '。'}`, source: 'router', op: `plan-resume:${id}:${Date.now()}`, reopen: true });
+      try { requestSteer(deps.ledger, { ticketId: id, text: `主人让这一步接着做${note ? `。上次停下是因为：${note}` : '。'}`, source: 'router', op: `plan-resume:${id}:${Date.now()}`, reopen: true }); }
+      catch (error) { if (error instanceof SteerError) return { ok: false, code: 'steer_refused', text: error.message }; throw error; }
       touched.push(id); return id;
     });
     if (!r.ok) return c.json({ error: r.text, code: r.code }, r.code === 'plan_unknown' ? 404 : 409);

@@ -40,7 +40,8 @@ export function Sheet({ id, label, open, onClose, children, className = '', focu
   // 开着就整个卸掉的（换了对话、附件拿走了），这时它已经不在页面上了。
   useEffect(() => markOpen, []);
   return <dialog ref={ref} id={id} className={`sheet ${className}`} aria-label={label} tabIndex={focusContainer ? -1 : undefined}
-    onClose={() => { markOpen(); onClose(); }} onCancel={e => { e.preventDefault(); onClose(); }}
+    // 卡上再开一张卡时，React 会把里面那张的关闭传出来：只认自己的，不然两张一起关。
+    onClose={e => { if (e.target !== e.currentTarget) return; markOpen(); onClose(); }} onCancel={e => { if (e.target !== e.currentTarget) return; e.preventDefault(); onClose(); }}
     onClick={e => { if (e.target === e.currentTarget) onClose(); }}>
     {shown && children}
   </dialog>;

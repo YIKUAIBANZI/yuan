@@ -15,6 +15,7 @@ import { useSettingChanges } from '../settings/changes.tsx';
 import { addOlder, mergeSnapshot } from '../task-state.ts';
 import type { BoardRead } from '../task-thread.tsx';
 import { MILESTONE_MS, readLocal, writeLocal } from '../ui-state.ts';
+import { useSynced } from '../synced.ts';
 import { useStream } from '../use-stream.ts';
 import { useWorkers } from '../workers.ts';
 import type { Chat } from './use-chat.ts';
@@ -45,24 +46,22 @@ export type CoreData = ReturnType<typeof useCoreData>;
 /** core 那边的东西在看板上的一份：任务、等你、定时、渠道……连上时整份拉，之后跟着事件流走。事件流也在这里开。 */
 export function useCoreData(read: BoardRead, boot: Boot | null, chat: Chat) {
   const { dispatch, known } = chat;
-  const [meta, setMeta] = useState<MetaResponse | null>(null);
+  const [meta, metaSync] = useSynced<MetaResponse | null>(null);
   const [connected, setConnected] = useState(true);
   const [tasks, setTasks] = useState<TaskView[]>([]);
   const [workerEvents, setWorkerEvents] = useState<EventStore>({});
   const [eventsIncomplete, setEventsIncomplete] = useState(false);
-  const [inbox, setInbox] = useState<InboxItem[]>([]);
-  const [threads, setThreads] = useState<ThreadView[]>([]);
-  const [plans, setPlans] = useState<PlanView[]>([]);
+  const [inbox, inboxSync] = useSynced<InboxItem[]>([]);
+  const [threads, threadsSync] = useSynced<ThreadView[]>([]);
+  const [plans, plansSync] = useSynced<PlanView[]>([]);
   const [schedules, setSchedules] = useState<Schedules>('loading');
   const [pulse, setPulse] = useState<PulseView | null>(null);
   const [agent, setAgent] = useState<AgentStatus | null>(null);
   const [channels, setChannels] = useState<ChannelView[]>([]);
-  const [forgets, setForgets] = useState<ForgetPreview[]>([]);
+  const [forgets, forgetsSync] = useSynced<ForgetPreview[]>([]);
   const [suggestions, setSuggestions] = useState<SuggestionView[]>([]);
   // 元每说完一轮加一：记忆页据此重读。
   const [turns, setTurns] = useState(0);
-  const threadSeq = useRef(0);
-  const inboxSeq = useRef(0);
   // 更早结束的任务翻到哪了：undefined 是没有更早的，null 是翻完了。
   const olderCursor = useRef<string | null | undefined>(undefined);
   const olderQueue = useRef(Promise.resolve());
@@ -72,13 +71,12 @@ export function useCoreData(read: BoardRead, boot: Boot | null, chat: Chat) {
   const [introRev, setIntroRev] = useState(0);
   const brain = useBrain(read);
   const workers = useWorkers(read);
-  const convs = useConversations(read);
+  const convs = useConversations(read, tasks.map(t => t.title));
   const bots = useBots(read);
 
   const refreshMeta = useCallback(async () => {
     try {
-      const response = await read('/api/meta');
-      if (response.ok) setMeta(await response.json() as MetaResponse);
+      await metaSync.pull(async () => { const response = await read('/api/meta'); return response.ok ? await response.json() as MetaResponse : null; });
     } catch {
       // 连接状态由事件流负责显示，连上后会重拉。
     }
@@ -86,14 +84,19 @@ export function useCoreData(read: BoardRead, boot: Boot | null, chat: Chat) {
 
   const refreshTasks = useCallback(async (signal?: AbortSignal): Promise<number | null> => {
     try {
-      const response = await read('/api/tasks', { signal });
-      if (!response.ok) return null;
-      const snapshot = await response.json() as TasksResponse;
-      if (signal?.aborted) return null;
-      if (olderCursor.current === undefined && snapshot.more) olderCursor.current = snapshot.next_before;
-      setTasks((list) => mergeSnapshot(list, snapshot.tasks));
-      setPlans(snapshot.plans);
-      return snapshot.worker_event_cursor;
+      let cursor: number | null = null;
+      await plansSync.pull(async () => {
+        const response = await read('/api/tasks', { signal });
+        if (!response.ok) return null;
+        const snapshot = await response.json() as TasksResponse;
+        if (signal?.aborted) return null;
+        // 这一页最早结束的那张手上没有，和翻过的就接不上：断线时结束的多过一页。从它重新往下翻。
+        if (snapshot.more && !shown.current.tasks.some((t) => t.id === snapshot.next_before && t.ticket_status === 'ended')) olderCursor.current = snapshot.next_before;
+        setTasks((list) => mergeSnapshot(list, snapshot.tasks));
+        cursor = snapshot.worker_event_cursor;
+        return snapshot.plans;
+      });
+      return cursor;
     } catch {
       return null;
     }
@@ -111,9 +114,9 @@ export function useCoreData(read: BoardRead, boot: Boot | null, chat: Chat) {
       }
     }).catch(() => { /* 下次滚到底或搜索时再取。 */ });
   }, [read]);
-  const refreshInbox = useCallback(async () => { const seq = ++inboxSeq.current; try { const response = await read('/api/inbox'); if (response.ok) { const snapshot = await response.json() as InboxResponse; if (seq === inboxSeq.current) setInbox(snapshot.items); } } catch { /* 重连时重新取快照。 */ } }, [read]);
-  const refreshThreads = useCallback(async () => { const seq = ++threadSeq.current; try { const response = await read('/api/threads'); if (response.ok) { const snapshot = await response.json() as ThreadsResponse; if (seq === threadSeq.current && Array.isArray(snapshot.threads)) setThreads(snapshot.threads); } } catch { /* 重连时重取。 */ } }, [read]);
-  const refreshForgets = useCallback(async () => { try { const response = await read('/api/memory/forget/proposals'); if (response.ok) setForgets((await response.json() as { proposals: ForgetPreview[] }).proposals); } catch { /* 重连时重取。 */ } }, [read]);
+  const refreshInbox = useCallback(async () => { try { await inboxSync.pull(async () => { const response = await read('/api/inbox'); return response.ok ? (await response.json() as InboxResponse).items : null; }); } catch { /* 重连时重新取快照。 */ } }, [read]);
+  const refreshThreads = useCallback(async () => { try { await threadsSync.pull(async () => { const response = await read('/api/threads'); if (!response.ok) return null; const { threads } = await response.json() as ThreadsResponse; return Array.isArray(threads) ? threads : null; }); } catch { /* 重连时重取。 */ } }, [read]);
+  const refreshForgets = useCallback(async () => { try { await forgetsSync.pull(async () => { const response = await read('/api/memory/forget/proposals'); return response.ok ? (await response.json() as { proposals: ForgetPreview[] }).proposals : null; }); } catch { /* 重连时重取。 */ } }, [read]);
   const changed = useCallback(() => { void refreshTasks(); void refreshInbox(); }, [refreshTasks, refreshInbox]);
   // 里程碑那一段放到什么时候；放着的时候再来一单不重头放。
   const [milestoneUntil, setMilestoneUntil] = useState<number | null>(null);
@@ -121,7 +124,7 @@ export function useCoreData(read: BoardRead, boot: Boot | null, chat: Chat) {
   const shown = useRef({ tasks, plans, forgets: 0 });
   // 流只在连上时接一次处理函数；切过去要用当下这一拍的换对话函数，所以经 ref 转一手。
   const followSide = useRef<(id: string) => void>(() => undefined);
-  useStream(read, { dispatch, known, setConnected, setTasks, setPlans, setWorkerEvents, setEventsIncomplete, setAgent, setChannels, setSchedules, setSuggestions, setPulse, setTurns, setSettingsRev, setIntroRev, shown, onMilestone,
+  useStream(read, { dispatch, known, setConnected, setTasks, setPlans: plansSync.push, setWorkerEvents, setEventsIncomplete, setAgent, setChannels, setSchedules, setSuggestions, setPulse, setTurns, setSettingsRev, setIntroRev, shown, onMilestone,
     onOpened: id => followSide.current(id),
     refresh: chat.io.refresh, refreshMeta, refreshTasks, refreshInbox, refreshThreads, refreshForgets, refreshBrain: brain.refresh, refreshWorkers: workers.refresh, refreshConversations: convs.refresh, refreshBots: bots.refresh, conv: chat.io.convRef, boot, catchUp: chat.io.catchUp });
   useEffect(() => { shown.current = { tasks, plans, forgets: forgets.length }; }, [tasks, plans, forgets]);
@@ -153,7 +156,7 @@ export function useMissingTickets(read: BoardRead, data: Pick<CoreData, 'tasks' 
     if (olderCursor.current === undefined) return;
     const wanted = [
       ...stack.flatMap(p => p.kind === 'task' ? [p.id] : []),
-      ...state.messages.flatMap(m => [m.handoff?.ticket_id, ...(m.report_tickets?.map(r => r.id) ?? []), m.about?.kind === 'task' ? m.about.id : undefined]),
+      ...state.messages.flatMap(m => [m.handoff?.ticket_id, ...(m.report_tickets?.map(r => r.id) ?? []), ...(m.report_about?.map(a => a.id) ?? []), m.about?.kind === 'task' ? m.about.id : undefined]),
       ...Object.values(state.notes).flat().map(n => 'ticket_id' in n ? n.ticket_id : undefined),
     ];
     const have = new Set(tasks.map(t => t.id));

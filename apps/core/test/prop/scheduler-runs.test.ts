@@ -54,7 +54,7 @@ test('跨换时日按拍推进，同一个到点时刻不跑第二次', () => {
   expect(ran).toBeGreaterThan(500);
 });
 
-test.fails('到点收来话时出错，重启后那次运行不再停在进行中', () => {
+test('到点收来话时出错，重启后那次运行不再停在进行中', () => {
   const f = schedFixture();
   const s = createSchedule(f.ledger, { name: '喝水', prompt: '喝水', kind: 'once', cron: null, at: new Date(f.clock.ms + 1000).toISOString(), next_at: new Date(f.clock.ms + 1000).toISOString() }, new Date(f.clock.ms));
   f.scheduler.stop();

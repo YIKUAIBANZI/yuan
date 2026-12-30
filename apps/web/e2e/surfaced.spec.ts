@@ -182,10 +182,10 @@ test('记忆页·近期：三条各自带日子、提醒、近况；收起都让
   await expect(group.locator(`li[data-recent=${b.id}] .ws-row-sub`)).toContainText('提醒');
   await expect(group.locator(`li[data-recent=${c.id}] .ws-row-sub`)).toHaveCount(0);
   await group.locator(`li[data-recent=${a.id}]`).hover();
-  await group.locator(`li[data-recent=${a.id}]`).getByRole('button', { name: '收起', exact: true }).click();
+  await group.locator(`li[data-recent=${a.id}]`).getByRole('button', { name: '移除', exact: true }).click();
   await expect(group.locator(`li[data-recent=${a.id}]`)).toHaveCount(0);
   await group.locator(`li[data-recent=${c.id}]`).hover();
-  await group.locator(`li[data-recent=${c.id}]`).getByRole('button', { name: '收起', exact: true }).click();
+  await group.locator(`li[data-recent=${c.id}]`).getByRole('button', { name: '移除', exact: true }).click();
   await expect(group.locator(`li[data-recent=${c.id}]`)).toHaveCount(0);
   await expect(group.locator('li[data-recent]')).toHaveCount(1);
   await page.reload();

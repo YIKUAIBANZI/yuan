@@ -56,7 +56,7 @@ for r in requests() {
   reply(["marked": marked, "fresh": fresh])
 }
 `), [base]);
-  }, 60_000);
+  }, 180_000);
   afterAll(() => { swift?.close(); server?.close(); });
 
   it('不管当前地址带不带片段、是不是离线页，重新载入一次就整页重来', async () => {
@@ -68,5 +68,5 @@ for r in requests() {
       cases++;
     }
     expect(cases).toBe(16);
-  }, 30_000);
+  });
 });

@@ -38,6 +38,14 @@ func giveBack(_ pid: pid_t) {
   if let window = focusedWindow(pid) { AXUIElementPerformAction(window, kAXRaiseAction as CFString) }
 }
 
+/// 把这个应用切到最前，只抬这一扇窗，它别的窗口不动。
+func bringFront(_ pid: pid_t, _ window: AXUIElement, _ id: CGWindowID) {
+  var psn: PSN = (0, 0)
+  if psnOfPid?(pid, &psn) == 0 { _ = setFront?(&psn, id, 0x200) }
+  makeKey(pid, id)
+  AXUIElementPerformAction(window, kAXRaiseAction as CFString)
+}
+
 func focusedWindow(_ pid: pid_t) -> AXUIElement? { attribute(AXUIElementCreateApplication(pid), kAXFocusedWindowAttribute).map { $0 as! AXUIElement } }
 
 /// 刚刚这一下切换是不是主人自己点的、⌘Tab 的。只看切过去的那一刻：他平时打字也一直在按修饰键，时间放宽了会认错。
@@ -45,6 +53,9 @@ func byOwner() -> Bool {
   func within(_ type: CGEventType, _ seconds: Double) -> Bool { CGEventSource.secondsSinceLastEventType(.hidSystemState, eventType: type) < seconds }
   return within(.leftMouseDown, 0.25) || within(.leftMouseUp, 0.25) || within(.flagsChanged, 0.15)
 }
+
+/// 借真鼠标拖的时候目标就得在最前，这段时间 keepFront 不管。
+var mouseBorrowed = false
 
 /// 动作期间目标自己蹦到最前（新开的应用、弹窗常这样）就切回主人原来那个；是他自己切的就不再管。
 /// 主人正用着的就是这个应用时，还的是他那扇窗：在他的 Chrome 里新开一扇，不能盖住他正在看的。window 是元在动的那扇，和他是同一扇就不管。
@@ -60,7 +71,7 @@ func keepFront(_ bundle: String, window: CGWindowID? = nil) {
     var since: [CGWindowID: Date] = [:]
     while true {
       usleep(5_000)
-      guard let now = frontPid() else { continue }
+      guard !mouseBorrowed, let now = frontPid() else { continue }
       if now != owner {
         guard isTarget(now), !byOwner() else { return }
         giveBack(owner)
@@ -69,10 +80,7 @@ func keepFront(_ bundle: String, window: CGWindowID? = nil) {
         if Date().timeIntervalSince(since[top]!) > 0.5 { continue }
         // 问系统窗口表，不问应用自己：它正忙着开窗，要等它开完才答，主人这时打的字就进了新窗。
         if byOwner() { return }
-        var psn: PSN = (0, 0)
-        if psnOfPid?(owner, &psn) == 0 { _ = setFront?(&psn, mineID, 0x200) }
-        makeKey(owner, mineID)
-        AXUIElementPerformAction(mine, kAXRaiseAction as CFString)
+        bringFront(owner, mine, mineID)
       }
     }
   }
@@ -128,41 +136,125 @@ struct Pointer {
   private let gesture = Int64(Date().timeIntervalSince1970 * 1000) & 0x7FFF_FFFF
   init(pid: pid_t, window: CGWindowID, frame: CGRect) { self.pid = pid; self.window = window; self.frame = frame }
 
-  // 字段号：40 目标进程，51、91、92 窗口号，58 同一次点击的编号，0 手势阶段，1 连击数，7 触控来源。少了窗口号后台窗口收不到。
-  private func stamp(_ e: CGEvent, _ local: CGPoint, _ fields: [UInt32: Int64] = [:]) {
+  // 字段号：40 目标进程，51、91、92 窗口号，58 同一次点击的编号，0 手势阶段，1 连击数，3 哪个键，7 触控来源。少了窗口号后台窗口收不到。
+  // 修饰键总要写明：不写就带上主人这会儿按着的，他按着 ctrl 时左键会变成右键。
+  private func stamp(_ e: CGEvent, _ local: CGPoint, _ flags: CGEventFlags, _ fields: [UInt32: Int64] = [:]) {
     for (field, value) in fields.merging([40: Int64(pid), 51: Int64(window), 91: Int64(window), 92: Int64(window)], uniquingKeysWith: { a, _ in a }) { skyField?(e, field, value) }
     windowLocation?(e, local)
-    e.flags = []
+    e.flags = flags
   }
   private func post(_ e: CGEvent) { if let skyPost { skyPost(pid, e) } else { e.postToPid(pid) } }
-  private func mouse(_ type: CGEventType, _ point: CGPoint, phase: Int64, clicks: Int64) {
-    guard let e = CGEvent(mouseEventSource: source, mouseType: type, mouseCursorPosition: point, mouseButton: .left) else { return }
+  private func mouse(_ type: CGEventType, _ point: CGPoint, phase: Int64, clicks: Int64, button: CGMouseButton = .left, flags: CGEventFlags = [], touch: Int64 = 3) {
+    guard let e = CGEvent(mouseEventSource: source, mouseType: type, mouseCursorPosition: point, mouseButton: button) else { return }
     let outside = point.x < 0 && point.y < 0
-    stamp(e, outside ? point : CGPoint(x: point.x - frame.minX, y: point.y - frame.minY), [0: phase, 1: clicks, 3: 0, 7: 3, 58: gesture])
+    stamp(e, outside ? point : CGPoint(x: point.x - frame.minX, y: point.y - frame.minY), flags, [0: phase, 1: clicks, 3: Int64(button.rawValue), 7: touch, 58: gesture])
     post(e)
   }
-
-  /// still：真按下去之前再核对一次目标。
-  func click(_ point: CGPoint, still: () -> Bool) -> Bool {
+  /// 窗口外的一下空点：Chromium 要先有一次点击才肯把后面的当成人点的，不碰页面上任何东西。
+  private func prime(_ point: CGPoint) {
     mouse(.mouseMoved, point, phase: 2, clicks: 0); usleep(15_000)
-    // 窗口外的一下空点：Chromium 要先有一次点击才肯把后面的当成人点的，不碰页面上任何东西。
     let outside = CGPoint(x: -1, y: -1)
     mouse(.leftMouseDown, outside, phase: 1, clicks: 1); usleep(1_000)
     mouse(.leftMouseUp, outside, phase: 2, clicks: 1); usleep(100_000)
+  }
+
+  /// still：真按下去之前再核对一次目标。
+  func click(_ point: CGPoint, button: CGMouseButton = .left, count: Int = 1, flags: CGEventFlags = [], still: () -> Bool) -> Bool {
+    prime(point)
     guard still() else { return false }
-    mouse(.leftMouseDown, point, phase: 3, clicks: 1); usleep(20_000)
-    mouse(.leftMouseUp, point, phase: 3, clicks: 1)
+    let (down, up): (CGEventType, CGEventType) = button == .right ? (.rightMouseDown, .rightMouseUp) : (.leftMouseDown, .leftMouseUp)
+    for n in 1...Int64(max(1, count)) {
+      if n > 1 { usleep(80_000) }
+      mouse(down, point, phase: 3, clicks: n, button: button, flags: flags); usleep(20_000)
+      mouse(up, point, phase: 3, clicks: n, button: button, flags: flags)
+    }
     return true
   }
 
-  func scroll(_ point: CGPoint, pixels: Int32) {
+  /// 在这扇窗里按住拖过去：画线、选文字、拉滑块。拖着拖着启动了系统拖放（文件、列表排序）就松手回 session：
+  /// 按键没真按着，系统的拖放一启动就在原地收场，得换 drop 那种拖法。调用方走 drag.swift 的 drag，它会接着办。
+  enum DragEnding { case done, changed, session }
+  func drag(path: [CGPoint], flags: CGEventFlags = [], holdMs: Int = 30, still: () -> Bool) -> DragEnding {
+    prime(path[0])
+    guard still() else { return .changed }
+    let board = NSPasteboard(name: .drag), before = board.changeCount
+    mouse(.leftMouseDown, path[0], phase: 3, clicks: 1, flags: flags, touch: 0); usleep(UInt32(holdMs) * 1000)
+    var last = path[0]
+    defer { mouse(.leftMouseUp, last, phase: 3, clicks: 1, flags: flags, touch: 0) }
+    // 先挪几小步等一等：要启动系统拖放的这时就启动了，还没离开原地，收场等于没拖。
+    for (i, point) in (dragNudge(path) + dragSteps([dragNudge(path)[3]] + path.dropFirst())).enumerated() {
+      mouse(.leftMouseDragged, point, phase: 3, clicks: 1, flags: flags, touch: 0)
+      last = point
+      usleep(i == 3 ? 80_000 : 10_000)
+      if board.changeCount != before { return .session }
+    }
+    usleep(50_000)
+    return .done
+  }
+
+  /// 后台投系统拖放：按下以后一步跳到终点，拖放一启动指针就在目标上，系统当场投下，不用真鼠标。
+  /// 投给屏幕上那个点最上面的窗口，所以动手前要核对目标没被挡着。
+  /// cover：终点这会儿被谁挡着。拖放一启动就投下了，所以要在挪过去之前问，挡着就原地松开。
+  enum Drop { case dropped, refused, none, covered(String) }
+  func drop(from: CGPoint, to: CGPoint, flags: CGEventFlags = [], holdMs: Int = 120, cover: () -> String?, still: () -> Bool) -> Drop? {
+    prime(from)
+    guard still() else { return nil }
+    let board = NSPasteboard(name: .drag), before = board.changeCount
+    func began(within seconds: Double) -> Bool {
+      let end = Date().addingTimeInterval(seconds)
+      while board.changeCount == before { if Date() > end { return false }; usleep(3_000) }
+      return true
+    }
+    mouse(.leftMouseDown, from, phase: 3, clicks: 1, flags: flags, touch: 0); usleep(UInt32(holdMs) * 1000)
+    // 发一下就等它启动，启动了绝不再发：应用忙的时候移动会排队，每一下都从头再拖一次，一份文件就投了好几份。
+    var started = false
+    for _ in 0..<3 where !started {
+      if let why = cover() { mouse(.leftMouseUp, from, phase: 3, clicks: 1, flags: flags, touch: 0); return .covered(why) }
+      mouse(.leftMouseDragged, to, phase: 3, clicks: 1, flags: flags, touch: 0)
+      started = began(within: 0.3)
+    }
+    // 等图出来再松手；迟迟不松，系统会改按真鼠标的位置算。收得快的图一闪就没，等不到也松。
+    let start = Date()
+    while started, !dragImage(pid), Date().timeIntervalSince(start) < 0.1 { usleep(5_000) }
+    mouse(.leftMouseUp, to, phase: 3, clicks: 1, flags: flags, touch: 0)
+    guard started else { return Drop.none }
+    // 没人收时图要滑回起点，约半秒；收下的几十毫秒就没了。
+    let released = Date()
+    while dragImage(pid) { if Date().timeIntervalSince(released) > 0.3 { return .refused }; usleep(5_000) }
+    return .dropped
+  }
+
+  /// pixels 正数往上，dx 正数往左。
+  func scroll(_ point: CGPoint, pixels: Int32, dx: Int32 = 0) {
     mouse(.mouseMoved, point, phase: 2, clicks: 0); usleep(15_000)
     for _ in 0..<8 {
-      guard let e = CGEvent(scrollWheelEvent2Source: source, units: .pixel, wheelCount: 1, wheel1: pixels / 8, wheel2: 0, wheel3: 0) else { return }
+      guard let e = CGEvent(scrollWheelEvent2Source: source, units: .pixel, wheelCount: 2, wheel1: pixels / 8, wheel2: dx / 8, wheel3: 0) else { return }
       e.location = point
-      stamp(e, CGPoint(x: point.x - frame.minX, y: point.y - frame.minY))
+      stamp(e, CGPoint(x: point.x - frame.minX, y: point.y - frame.minY), [])
       post(e); usleep(20_000)
     }
+  }
+}
+
+/// 这个应用正拖着东西：拖放时跟着指针的那张图是它的一扇窗，单独一层。
+func dragImage(_ pid: pid_t) -> Bool {
+  let list = CGWindowListCopyWindowInfo([.optionOnScreenOnly], kCGNullWindowID) as? [[String: Any]] ?? []
+  return list.contains { $0[kCGWindowLayer as String] as? Int == Int(CGWindowLevelForKey(.draggingWindow)) && $0[kCGWindowOwnerPID as String] as? pid_t == pid }
+}
+
+/// 起手的四小步，朝第一段的方向，每步 3 点：越过拖动的门槛，又没离开原地。
+func dragNudge(_ path: [CGPoint]) -> [CGPoint] {
+  let dx = path[1].x - path[0].x, dy = path[1].y - path[0].y, length = max(1, hypot(dx, dy))
+  return (1...4).map { CGPoint(x: path[0].x + dx / length * CGFloat($0) * 3, y: path[0].y + dy / length * CGFloat($0) * 3) }
+}
+
+/// 沿途经点一步步走，每步约 12 点；整条最多 60 步，长的步子大一点，不拖时间。
+func dragSteps(_ path: [CGPoint]) -> [CGPoint] {
+  let legs = zip(path, path.dropFirst()).map { ($0, $1, hypot($1.x - $0.x, $1.y - $0.y)) }
+  let stride = max(12, legs.reduce(0) { $0 + $1.2 } / 60)
+  return legs.flatMap { from, to, length -> [CGPoint] in
+    let n = max(1, Int((length / stride).rounded(.up)))
+    return (1...n).map { i in let t = CGFloat(i) / CGFloat(n); return CGPoint(x: from.x + (to.x - from.x) * t, y: from.y + (to.y - from.y) * t) }
   }
 }
 

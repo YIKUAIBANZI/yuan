@@ -1,4 +1,4 @@
-import type { CoreEvent, PermissionPolicy, WorkerAdapter, WorkerHandle } from '@yuan/shared';
+import type { CoreEvent, PermissionPolicy, WorkerAdapter, WorkerEvent, WorkerHandle } from '@yuan/shared';
 import type { Approver } from '../../agent/brain/types.ts';
 import { SYSTEM_TIMEZONE, type Config } from '../../config.ts';
 import type { RunSecurity } from '../../secrets.ts';
@@ -58,8 +58,14 @@ export class RunnerState {
         });
     }
   }
+  /** 事务还没提交时先不推：回滚了账本里就没有这条，同一个号会给别的事件。 */
+  private push(e: WorkerEvent): void {
+    const { db } = this.options.ledger;
+    if (!db.inTransaction) { this.progress.push(e); return; }
+    queueMicrotask(() => { if (db.open && db.prepare('SELECT 1 FROM worker_events WHERE id=? AND assignment_id=? AND kind=? AND at=?').get(e.id, e.assignment_id, e.kind, e.at)) this.progress.push(e); });
+  }
   event(id: string, kind: string, payload: unknown): void {
-    const e = this.tickets.event(id, kind, payload); this.progress.push(e);
+    const e = this.tickets.event(id, kind, payload); this.push(e);
     if (kind === 'verifying' || kind === 'upstream_retry') this.update(this.tickets.assignment(id).ticket_id);
     // 提交事件后巡检；不会在工人回调的事务里启动外部动作。
     queueMicrotask(() => { if (!this.closing) this.options.workerEvent?.(); });

@@ -4,7 +4,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { Hono } from 'hono';
 import { describe, expect, it } from 'vitest';
-import type { SettingChangesResponse } from '@yuan/shared';
+import { REPORT_MODE_LABELS, type SettingChangesResponse } from '@yuan/shared';
 import { settingTools } from '../src/agent/tools/settings.ts';
 import type { ToolEnv } from '../src/agent/types.ts';
 import { Ledger } from '../src/ledger/db.ts';
@@ -32,10 +32,11 @@ describe('元在聊天里改设置', () => {
   it('汇报方式：改、列出、撤销、重启后还是原来的', async () => {
     const r = rig(); const orig = r.config.report.default_mode;
     expect(orig).not.toBe('all_done');
-    expect(await r.call('change_setting', { setting: 'report_mode', value: 'all_done' })).toContain('改好了：汇报方式已改为：仅完成时');
+    const said = `汇报方式已改为：${REPORT_MODE_LABELS.all_done}`;
+    expect(await r.call('change_setting', { setting: 'report_mode', value: 'all_done' })).toContain(`改好了：${said}`);
     expect(r.config.report.default_mode).toBe('all_done');
     const { changes } = await r.changes();
-    expect(changes).toEqual([{ id: expect.any(Number), turn_id: 'turn-7', text: '汇报方式已改为：仅完成时', undone: false }]);
+    expect(changes).toEqual([{ id: expect.any(Number), turn_id: 'turn-7', text: said, undone: false }]);
     const res = await r.undo(present(changes[0]).id);
     expect(present(((await res.json()) as SettingChangesResponse).changes[0]).undone).toBe(true);
     expect(r.config.report.default_mode).toBe(orig);

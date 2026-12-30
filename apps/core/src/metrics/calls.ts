@@ -15,7 +15,7 @@ export const CALL_KEEP_DAYS = 90;
 // model_calls.role 的全部取值：主循环是 brain，其余按用途命名。
 export const ROLES = {
   retryPlan: 'retry_plan', brain: 'brain', consolidate: 'consolidate', skillReview: 'skill_review', delegate: 'delegate', intent: 'intent', compact: 'compact', repoNotes: 'repo_notes', testEdits: 'test_edits', judge: 'judge', ack: 'ack', recents: 'recents',
-  taste: 'taste', skillCandidates: 'skill_candidates', improve: 'improve', suggest: 'suggest', pulse: 'pulse', notice: 'notice', activity: 'activity',
+  taste: 'taste', skillCandidates: 'skill_candidates', improve: 'improve', suggest: 'suggest', pulse: 'pulse', notice: 'notice', activity: 'activity', pastWords: 'past_words',
 } as const;
 export type Role = typeof ROLES[keyof typeof ROLES];
 

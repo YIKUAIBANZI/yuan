@@ -55,7 +55,7 @@ it('等主人收下的判断在看板两处和服务端是同一个', () => {
       const scope = server(t, []);
       const mine = awaitingDone(t);
       if (mine) yes++;
-      expect(conclusionOf(t, []).kind === 'awaiting').toBe(mine || (held === true && awaitingDone({ ...t, plan: undefined } as TaskView)));
+      expect(conclusionOf(t, []).kind === 'awaiting').toBe(mine);
       // 服务端没把这个判断导出来；状态是 completed 时它等于「这一行还没收尾」。
       if (status === 'completed') expect(scope.endsWith(':open') && ['done', 'end'].includes(outcome ?? '') && !bot).toBe(mine);
     });

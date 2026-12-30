@@ -88,7 +88,7 @@ export function detectPolicyPreset(rules: Record<PolicyAction, PolicyEffect>): P
 
 /** 归一化策略：补全缺省项、强锁 credentials=deny、重算 preset。 */
 export function normalizePermissionPolicy(raw?: Partial<PermissionPolicy> | null): PermissionPolicy {
-  const base = raw?.preset && raw.preset !== 'custom' && raw.preset in PRESET_RULES
+  const base = raw?.preset && raw.preset !== 'custom' && Object.hasOwn(PRESET_RULES, raw.preset)
     ? PRESET_RULES[raw.preset]
     : PRESET_RULES.balanced;
   const rules = { ...base } as Record<PolicyAction, PolicyEffect>;

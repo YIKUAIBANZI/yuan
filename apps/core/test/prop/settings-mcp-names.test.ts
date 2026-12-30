@@ -49,8 +49,12 @@ it('不管命令怎么排选项，起出来的服务名和标题里都没有环�
   expect(hidden).toBeGreaterThan(800);
 });
 
-// 活着的缺口：包名前面的选项带着单独写的值时，值被当成了服务名。
-it.fails('包名前的选项值也不进服务名：收缩到 npx --api-key 密钥 包名', () => {
+it('包名前的选项值也不进服务名：收缩到 npx --api-key 密钥 包名', () => {
   const servers = parsePaste('npx --api-key zqsecretqz airtable-mcp-server', () => false);
   expect(typeof servers === 'string' ? '' : servers[0]?.name).not.toContain('zqsecretqz');
+  // 不带值的开关、值就是包名的选项，照旧认得出后面的包。
+  for (const start of ['npx --yes', 'npx --registry https://r.example --quiet', 'uvx --python 3.12', 'uvx --from', 'npx -y -p', 'pnpm dlx --silent', 'bunx --bun']) {
+    const got = parsePaste(`${start} airtable-mcp-server --port 1`, () => false);
+    expect(typeof got === 'string' ? got : got[0]?.name, start).toBe('airtable');
+  }
 });

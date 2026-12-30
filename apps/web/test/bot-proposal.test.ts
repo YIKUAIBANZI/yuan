@@ -33,7 +33,7 @@ describe('元那句话下面的提议卡', () => {
   it('快照里带着提议的那条，ChatMessage 也带着', () => {
     const state = snap([said('y1', 1, researcher)]);
     expect(state.messages[0]?.bot_proposal).toEqual(researcher);
-    const older = chatReducer(state, { type: 'page', dir: 'older', snapshot: { messages: [said('y0', 0, { ...researcher, id: 'p0' })], notes: {}, pending: [], status: 'idle' } });
+    const older = chatReducer(state, { type: 'page', dir: 'older', edge: 1, snapshot: { messages: [said('y0', 0, { ...researcher, id: 'p0' })], notes: {}, pending: [], status: 'idle' } });
     expect(older.messages.map(m => m.bot_proposal?.id)).toEqual(['p0', 'p1']);
   });
 

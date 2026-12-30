@@ -20,7 +20,7 @@ function rig(stop: BotsDeps['stop'] = async () => undefined) {
 }
 const gated = () => { let release = () => {}; const gate = new Promise<void>((resolve) => { release = resolve; }); return { gate, release }; };
 
-it.fails('在等上一步回话的专岗票最后总能等到答案或交回元', async () => {
+it('在等上一步回话的专岗票最后总能等到答案或交回元', async () => {
   const r = rig();
   const up = await r.make('查账'); const down = await r.make('写稿');
   const first = r.give(up); settleTicket(r.ledger, first, { kind: 'result', text: '好', files: [] });
@@ -34,7 +34,7 @@ it.fails('在等上一步回话的专岗票最后总能等到答案或交回元'
   expect(stranded).toBe(false);
 });
 
-it.fails('退役了的专岗名下没有没结束的票', async () => {
+it('退役了的专岗名下没有没结束的票', async () => {
   const hold = gated();
   const r = rig(() => hold.gate);
   const bot = await r.make('记账');
@@ -47,7 +47,7 @@ it.fails('退役了的专岗名下没有没结束的票', async () => {
   expect(r.open()).toEqual([]);
 });
 
-it.fails('退役了的专岗下面没有还开着的旁聊', async () => {
+it('退役了的专岗下面没有还开着的旁聊', async () => {
   const hold = gated();
   const r = rig(() => hold.gate);
   const bot = await r.make('记账');
@@ -58,13 +58,13 @@ it.fails('退役了的专岗下面没有还开着的旁聊', async () => {
   expect(r.ledger.db.prepare('SELECT title FROM conversations WHERE parent_id=? AND archived_at IS NULL').all(bot.conv)).toEqual([]);
 });
 
-it.fails('同时建两个同名专岗只成一个', async () => {
+it('同时建两个同名专岗只成一个', async () => {
   const r = rig();
   await Promise.all([r.bots.create({ name: '记账', role: '记账' }), r.bots.create({ name: '记账', role: '记账' })]);
   expect(liveBots(r.ledger.db).map((b) => b.name)).toEqual(['记账']);
 });
 
-it.fails('在岗专岗的名字不分大小写也两两不同', async () => {
+it('在岗专岗的名字不分大小写也两两不同', async () => {
   const r = rig();
   await r.make('Ops');
   await r.bots.create({ name: 'ops', role: 'ops' });

@@ -23,8 +23,8 @@ it('头一行太长只取头一句，小数点不断句；开头就是清单的�
   expect(long.lead).toBe('版本升到 5.2 了'); expect(long.body.startsWith('后面还有很多话')).toBe(true);
   expect(parseReport('- 一\n- 二')).toEqual({ lead: '', body: '- 一\n- 二', notes: [] });
 });
-it('汇报里的「工人说」只带结论和要主人知道的', () => {
-  expect(workerSaid(REPORT)).toBe('听写选 B：错字少一半 去开通账号 免费额度三月到期');
+it('汇报里的「工人说」只带结论、没验的和要主人知道的', () => {
+  expect(workerSaid(REPORT)).toBe('听写选 B：错字少一半 没验：没试方言 去开通账号 免费额度三月到期');
   expect(workerSaid('改好了\n\n两处样式\n- [x] 跑了单测')).toBe('改好了 两处样式');
 });
 it('三份工人规矩都带交代的版式；写到的两份模版真的在', () => {

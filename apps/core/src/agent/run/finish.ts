@@ -10,6 +10,7 @@ import type { TurnEnd, TurnOutcome } from '../types.ts';
 import { BRAIN_WAIT_NOTICE, NO_CONNECTION, STOPPED_TEXT } from './failures.ts';
 import { lastChat, relayOf, type Pin, type Result, type Turn } from './turn.ts';
 import type { Publisher } from './publish.ts';
+import { orReminder } from './reminder.ts';
 import { relayMoved } from './toolbox.ts';
 
 // 主人看不到工具的返回。模型常以为他看得到，只回一句「好了叫我」，他就不知道要传哪个文件。
@@ -21,7 +22,7 @@ function withHandover({ handover }: Turn, result: Result): Result {
 /** 一轮怎么收：说了、没出声、失败、被停。同步做完，中间不让出。 */
 export function finish(publisher: Publisher, turn: Turn, given: Result): TurnOutcome {
   const { state } = publisher;
-  const result = withHandover(turn, given);
+  const result = orReminder(state, turn, withHandover(turn, given));
   const { ledger, emit } = state.options;
   const consumed = turn.batch.filter((b) => turn.consumed.has(b.id));
   const aborted = turn.abort.signal.aborted;
@@ -65,7 +66,7 @@ export function finish(publisher: Publisher, turn: Turn, given: Result): TurnOut
     const said = main?.emoji ?? result.text;
     // 一次性提醒晚到时，定时器在 inbound 上留了一句「晚了多久」，接在元的话后面。
     const suffix = turn.source === 'schedule' ? ids.map((id) => ledger.db.prepare('SELECT reply_suffix FROM inbound WHERE id=?').get(id) as { reply_suffix: string | null } | undefined).find((r) => r?.reply_suffix)?.reply_suffix : null;
-    const reply = suffix ? `${said}\n${suffix}` : said;
+    const reply = [said, suffix].filter(Boolean).join('\n');
     text = reply;
     publisher.publishReply({ turnId: turn.id, text, inboundIds: ids, threadId: turn.threadId, via, proactive, files: turn.files, status: kind, ...(result.brain && { brain: result.brain }), ...(main && { reactionTo: main.to }),
       pins: pins.filter((p) => p !== main).map((p) => ({ ...p, via: pinVia(p.to) })), ...(result.splits && { splits: result.splits }), conv: turn.conv, bot: turn.made, proposal: turn.proposed, routine: turn.routine ?? triedRoutine(ledger.db, ids), card: turn.card, opened: turn.opened,
@@ -73,7 +74,7 @@ export function finish(publisher: Publisher, turn: Turn, given: Result): TurnOut
       also: () => {
         if (!main && turn.source === 'schedule' && !turn.conv &&
             ledger.db.prepare("SELECT 1 FROM schedule_runs WHERE turn_id=? AND schedule_id IN ('sch-morning','sch-evening')").get(turn.id))
-          recordMention(ledger, state.options.config.timezone, state.now());
+          recordMention(ledger, state.now());
         if (!main) for (const id of turn.askedRecents) markAsked(ledger, id, state.now());
         settle({ kind: 'result', text: reply, files: turn.files, hand: turn.hand });
       } });

@@ -1,6 +1,7 @@
 import { ticketTransition } from '../../ledger/tickets.ts';
 import { recoverAssignment, retryStart, upstreamDown } from '../../ledger/reconcile.ts';
-import { steerFiles } from '../../ledger/steers.ts';
+import { EffectDeferred } from '../../ledger/effects.ts';
+import { dirBusyWith, steerFiles } from '../../ledger/steers.ts';
 import { liveGrants, useOnceGrants } from '../../ledger/task-grants.ts';
 import { grantedReads } from '../access.ts';
 import { allowReadFiles } from '../sandbox.ts';
@@ -18,6 +19,7 @@ import { join } from 'node:path';
 import type { ToolGrant } from '../worker-tools.ts';
 import { workerProfile } from '../profile.ts';
 import { cancel } from './cancel.ts';
+import { listenChoices } from './choices.ts';
 import { permissionHandler } from './permissions.ts';
 import { prepareWorkspace } from './prepare.ts';
 import { composePrompt, promptNotes } from './prompt.ts';
@@ -34,7 +36,12 @@ export async function start(run: RunnerState, id: string, resume: boolean): Prom
   }
   if (resume && !s.external_id) { finish(run, id, 'failed', '没有 external_id，不能续跑'); return '无法续跑'; }
   if (run.closing) throw new Error('core 正在退出');
-  if (a.status === 'queued') t.transition(id, 'starting');
+  if (a.status === 'queued') {
+    // 同一个文件夹里一次只让一张票写；补话、继续、额度到点、催改、新派都从这里起步。
+    const other = dirBusyWith(run.options.ledger, a.ticket_id);
+    if (other !== undefined) throw new EffectDeferred(`等「${other}」做完再接着改`, 2000);
+    t.transition(id, 'starting');
+  }
   run.update(a.ticket_id);
   const ticket = t.get(a.ticket_id); if (!ticket) throw new Error('任务不存在');
   const worker = run.options.workers.workers[a.worker]; if (!worker) { finish(run, id, 'failed', '这个工人已经不在了（模型页断开或停用了这家）'); return '工人已经不在了'; }
@@ -71,6 +78,7 @@ export async function start(run: RunnerState, id: string, resume: boolean): Prom
     // 自带工人花的是 API 密钥的钱：记在哪家哪个型号头上，和起它时挑的是同一个。
     const billed = worker.adapter === 'yuan-agent' ? chooseApiModel(run.options.apiModels?.() ?? [], pick.model)?.spec : undefined;
     const executable = worker.adapter === 'claude-agent-acp' ? resolveExecutable(worker.executable, run.options.env) : worker.adapter === 'acp' ? worker.executable : CODEX_BUNDLED;
+    const choices = listenChoices(run, id);
     const handle = await run.options.adapter.start({ adapter: worker.adapter, cwd, sandbox, env, executable, ...(worker.agent && { agent: worker.agent }),
       model: pick.model, effort: pick.effort, prompt,
       ...(resume && s.external_id ? { externalId: s.external_id } : {}),
@@ -91,9 +99,12 @@ export async function start(run: RunnerState, id: string, resume: boolean): Prom
           const ticketNow = t.get(ticket.id); if (ticketNow?.status === 'open') { ticketTransition('open','running'); run.options.ledger.db.prepare("UPDATE tickets SET status='running',updated_at=? WHERE id=?").run(new Date().toISOString(), ticket.id); }
         }
         run.event(id, kind, payload);
+        choices.hear(kind, payload);
       },
       onPermission: permissionHandler(run, { id, ticketId: ticket.id, worker: a.worker, native, externalTools: !!grant, workspace, over: over.signal }),
     });
+    // 在 watchTurn 之前挂上：先说选择，再出这一轮的汇报。
+    void handle.result.then(choices.end, choices.end);
     // 怎么错的由 watchTurn 记，这里只管收卡。
     void handle.result.catch(() => {}).then(() => over.abort());
     run.active.set(id, handle); useOnceGrants(run.options.ledger, ticket.id, id);

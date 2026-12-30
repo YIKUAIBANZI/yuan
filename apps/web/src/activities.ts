@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import type { ActivitiesResponse, ActivityItem } from '@yuan/shared';
+import { getJson } from './get-json.ts';
 import type { BoardRead } from './task-thread.tsx';
 
 type Change = { conv: string } | 'unknown' | 'forgotten';
@@ -46,8 +47,8 @@ export function useActivities(read: BoardRead, conv: string, wanted: boolean): A
   const get = useCallback(async (before?: string) => {
     const query = new URLSearchParams({ conv, ...before !== undefined && { before } });
     // 断网和读不出是一回事：都画成「读不出来」。
-    const response = await read(`/api/activities?${query}`).catch(() => null);
-    return response?.ok ? await response.json() as ActivitiesResponse : null;
+    const got = await getJson<ActivitiesResponse>(read, `/api/activities?${query}`);
+    return got.ok ? got.value : null;
   }, [read, conv]);
   const reload = useCallback(() => {
     const mine = ++seq.current;

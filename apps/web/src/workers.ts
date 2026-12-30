@@ -1,5 +1,6 @@
 import { useCallback, useState } from 'react';
 import type { TaskView, WorkerView, WorkersResponse } from '@yuan/shared';
+import { getJson } from './get-json.ts';
 import type { BoardRead } from './task-thread.tsx';
 
 export type Workers = { list: WorkerView[]; refresh: () => void };
@@ -12,7 +13,7 @@ export const chainLabel = (task: Pick<TaskView, 'worker' | 'chain'>, label: Work
 export function useWorkers(read: BoardRead): Workers {
   const [data, setData] = useState<WorkersResponse | null>(null);
   const refresh = useCallback(() => {
-    void read('/api/workers').then(async r => { if (r.ok) setData(await r.json() as WorkersResponse); });
+    void getJson<WorkersResponse>(read, '/api/workers').then(got => { if (got.ok) setData(got.value); });
   }, [read]);
   return { list: data?.workers ?? [], refresh };
 }

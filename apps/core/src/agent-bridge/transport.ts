@@ -3,15 +3,17 @@ import { existsSync } from 'node:fs';
 import type { McpHub } from '../agent/mcp.ts';
 import { bridgePath } from './desk.ts';
 import { collectFiles } from './files.ts';
-import { packet, type Delivery } from './delivery.ts';
+import { packet, type Cloud, type Delivery } from './delivery.ts';
 import { openMailbox } from './mailbox.ts';
 import { postCallback, wake, type Subscription } from './wake.ts';
 
 type Queue = ReturnType<typeof openMailbox>['delivery'];
 type Operation = 'publish' | 'poll' | 'revoke';
+type RelayAnswer = {reply?:string|null; lost?:true};
 export type Transport = {
   ready?:()=>boolean;
-  relay: (op:Operation, item: Delivery) => Promise<{reply?:string|null}>;
+  /** lost 只在 poll 时有：中继答得上话，但没有这条。 */
+  relay: (op:Operation, item: Delivery) => Promise<RelayAnswer>;
   /** 返回 unsent 是这封肯定没发出去；抛错是不知道发没发。 */
   send: (item:Delivery) => Promise<void> | Promise<'sent'|'unsent'>;
   /** 发 MCP 事件叫醒小 d，它自己来取信。 */
@@ -19,6 +21,8 @@ export type Transport = {
   /** 对方传到中继的文件拉回来，返回接在回信后面的几行。 */
   files: (item:Delivery) => Promise<string[]>;
   warn: (text:string) => void;
+  /** 每一拍报一次这家走没走完；没走完带原因。 */
+  tick?: (provider:Cloud, failed?:string) => void;
 };
 
 export function notification(item:Delivery) {
@@ -39,9 +43,25 @@ export function gmailReady(mcp:Pick<McpHub,'servers'>) {
     s.spec.url==='https://gmailmcp.googleapis.com/mcp/v1' && !s.spec.ask.includes('send_message') &&
     s.tools.some(t=>t.info.name==='send_message' && !t.off));
 }
+/** 不带 -f 调 curl：中继拒绝时要看得到它回的是「没有这条」还是别的。 */
+export function relayAnswer(op:Operation, stdout:string):RelayAnswer {
+  let result:{ok?:boolean;reply?:string|null;error?:string};
+  try { result=JSON.parse(stdout); }
+  catch { throw Error('relay_invalid',{cause:Error(stdout.trim().slice(0,200) || '空回复')}); }
+  if(result.ok===true)return result;
+  if(op==='poll' && result.error==='unavailable')return {lost:true};
+  throw Error('relay_refused',{cause:Error(`${op} ${result.error}`)});
+}
+
 export function transport(mcp:Pick<McpHub,'servers'|'call'>, dataDir:string, warn:(text:string)=>void):Transport {
+  const stuck=new Map<Cloud,string|undefined>();
   return {
     warn,
+    tick(provider,failed) {
+      // 五秒一拍，同一个原因只记一次。
+      if(failed && failed!==stuck.get(provider))warn(`${provider==='muse'?'Muse':'小 d'} 收发卡住，稍后再试：${failed}`);
+      stuck.set(provider,failed);
+    },
     files:item=>collectFiles(dataDir,item.provider,item.token),
     ready:()=>gmailReady(mcp),
     wake:(sub,item)=>wake(sub,item,postCallback),
@@ -60,14 +80,10 @@ export function transport(mcp:Pick<McpHub,'servers'|'call'>, dataDir:string, war
       // The remote command and host are fixed. Neither tokens nor content enter argv.
       return new Promise((resolve,reject)=>{
         const child=execFile('/usr/bin/ssh',['-T','-o','BatchMode=yes','-o','StrictHostKeyChecking=yes','-o','ConnectTimeout=6','yuan',
-          'sudo -n curl --max-time 5 -fsS --unix-socket /run/yuan-relay/control.sock --data-binary @- http://localhost/'+item.provider+'/'+op],
+          'sudo -n curl --max-time 5 -sS --unix-socket /run/yuan-relay/control.sock --data-binary @- http://localhost/'+item.provider+'/'+op],
           {timeout:14000,maxBuffer:150000},(err,stdout)=>{
             if(err)return reject(Error('relay_unavailable',{cause:err}));
-            try {
-              const result=JSON.parse(stdout);
-              if(result.ok!==true)throw Error();
-              resolve(result);
-            }catch{reject(Error('relay_invalid'));}
+            try { resolve(relayAnswer(op,stdout)); } catch(e) { reject(e); }
           });
         child.stdin?.on('error',()=>reject(Error('relay_input')));
         // 小 d 的正文走隧道，中继只要凭证和期限。
@@ -104,7 +120,7 @@ export async function deliver(queue:Queue, item:Delivery, io:Transport) {
     if(!queue.phase(id,item.phase,'preparing'))return;
     try { await io.relay('publish',item); }
     catch(e) {
-      if(muse){queue.phase(id,'preparing',item.phase);return;}
+      if(muse){queue.phase(id,'preparing',item.phase);throw e;}
       // 小 d 收信不靠中继，中继不通时它只是交不了文件。
       io.warn('小 d 这次不能交文件：'+cause(e));
     }
@@ -127,7 +143,11 @@ export async function deliver(queue:Queue, item:Delivery, io:Transport) {
     return mail(queue,item,io);
   }
   if(!muse || item.phase==='preparing')return;
-  const {reply}=await io.relay('poll',item);
+  const {reply,lost}=await io.relay('poll',item);
+  if(lost){
+    io.warn('中继上没有 Muse 这条了，'+(queue.lost(item)?'用原编号重投':'重投过一次还是丢，记为没送成'));
+    return;
+  }
   if(typeof reply==='string'){
     queue.finish(provider,token,reply,false,item.kind==='probe'?[]:await io.files(item));
     await io.relay('revoke',item);
@@ -143,7 +163,7 @@ export async function dispatchMail(dir:string, io:Transport, recover=false) {
     const q=store.delivery;
     if(recover)q.recover();
     q.expire();
-    await Promise.allSettled((['muse','dots'] as const).map(async p=>{
+    const step=async(p:Cloud)=>{
       const cancelled=q.revokeNext(p);
       if(cancelled){
         try { await io.relay('revoke',cancelled); }
@@ -156,6 +176,7 @@ export async function dispatchMail(dir:string, io:Transport, recover=false) {
       }
       const item=q.active(p);
       if(item)await deliver(q,item,io);
-    }));
+    };
+    await Promise.all((['muse','dots'] as const).map(p=>step(p).then(()=>io.tick?.(p),e=>io.tick?.(p,cause(e)))));
   } finally {store.close();}
 }

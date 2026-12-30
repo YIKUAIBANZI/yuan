@@ -64,6 +64,13 @@ export function countedSince(ledger: Ledger, since: Date): number {
     .get(since.toISOString()) as { n: number }).n;
 }
 
+/** 一天几条的名额占了几个：算数的，加上看到了、还可能说出口的（没收尾，或没说成等着重试）。收尾时没话说就把名额还回来。 */
+export function takenSince(ledger: Ledger, since: Date): number {
+  const { n } = ledger.db.prepare(`SELECT COUNT(*) AS n FROM pulse_runs p WHERE at>=? AND kind='watch' AND (outcome IS NULL
+    OR (outcome='failed' AND EXISTS (SELECT 1 FROM inbound i WHERE i.id=p.inbound_id AND i.processed=0)))`).get(since.toISOString()) as { n: number };
+  return countedSince(ledger, since) + n;
+}
+
 /** 「先做」那一轮派活时记进票的来历：那条来话，和他说要做的那句原话。 */
 export function pulseSources(ledger: Ledger, inboundIds: string[]): string[] {
   const q = ledger.db.prepare("SELECT inbound_id,src_event_id FROM pulse_runs WHERE inbound_id=? AND kind='do'");
@@ -104,13 +111,13 @@ export function doneNote(ledger: Ledger, ticketIds: string[], timezone: string):
 }
 
 /**
- * 这条来话先压着不说：工人的汇报或专岗交回的话，说的票全是「先做」派出去的，而且主人多半在睡（夜里、近 30 分钟没说话），
+ * 这条来话先压着不说：工人的汇报、先做了的选择或专岗交回的话，说的票全是「先做」派出去的，而且主人多半在睡（夜里、近 30 分钟没说话），
  * 或者主线有定时来话排着、一刻钟内要到（晨报先说）。有一张不是先做的票就不压。
  */
 export function heldReport(ledger: Ledger, inboundId: string, now: Date, timezone: string): boolean {
   const db = ledger.db;
   const { n, pulsed } = db.prepare(`WITH r AS (SELECT f.ticket_id FROM report_batches b, json_each(b.fact_ids) j JOIN report_facts f ON f.id=j.value WHERE b.inbound_id=@id
-      UNION SELECT ticket_id FROM inbound WHERE id=@id AND source='bot')
+      UNION SELECT ticket_id FROM inbound WHERE id=@id AND (source='bot' OR id LIKE 'choice:%'))
     SELECT COUNT(*) AS n, COUNT(CASE WHEN EXISTS (SELECT 1 FROM tickets t, json_each(t.mandate,'$.src_event_ids') j JOIN pulse_runs p ON p.inbound_id=j.value AND p.kind='do' WHERE t.id=r.ticket_id) THEN 1 END) AS pulsed
     FROM r`).get({ id: inboundId }) as { n: number; pulsed: number };
   if (!n || pulsed < n) return false;

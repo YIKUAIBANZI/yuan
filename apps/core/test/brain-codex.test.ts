@@ -348,6 +348,18 @@ describe('CodexBrain once（整理记忆等一次性问答）', () => {
     expect(sent.map((t) => [t.type, t.name, t.deferLoading])).toEqual([
       ['function', 'ext__browser__open', undefined], ['function', 'ext__chrome__click', undefined], ['function', 'ext__computer__screenshot', undefined]]);
   });
+  it('元自己少用的工具归到 yuan 命名空间、延后加载，调回来执行的还是原来那件', async () => {
+    const f = fixture('tool-own'), rare = vi.fn(async (_id: string, args: unknown) => ({ content: [{ type: 'text' as const, text: JSON.stringify(args) }], details: {} }));
+    const own = f.input().tools[0] as YuanTool;
+    const result = await f.brain.startTurn(f.input({ tools: [own, { ...own, name: 'read_memory', execute: rare }] })).done;
+    expect(result.status).toBe('finished');
+    const start = f.rpc().find((m) => m.method === 'thread/start')?.params;
+    expect(start?.dynamicTools).toMatchObject([{ type: 'function', name: 'echo' }, { type: 'namespace', name: 'yuan', tools: [{ type: 'function', name: 'read_memory', deferLoading: true }] }]);
+    expect(start?.baseInstructions).toContain('- yuan：read_memory');
+    expect(rare.mock.calls[0]?.slice(0, 2)).toEqual(['call-1', { value: '工具参数' }]);
+    expect(f.rpc().find((m) => m.id === 'tool')?.result).toMatchObject({ success: true });
+    expect(f.executed).not.toHaveBeenCalled();
+  });
   it('外接工具按服务挂到 ext__ 命名空间、延后加载发给 Codex，调用回来认回原名、参数原样', async () => {
     const f = fixture('tool-ext'), ext = vi.fn(async (_id: string, args: unknown) => ({ content: [{ type: 'text' as const, text: JSON.stringify(args) }], details: {} }));
     const own = f.input().tools[0] as YuanTool;

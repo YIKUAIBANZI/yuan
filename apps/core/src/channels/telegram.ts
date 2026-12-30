@@ -28,6 +28,8 @@ const POLL_S = 30;
 // 电脑睡醒后旧连接常是死的，不给超时要等 undici 默认的 300 秒才报错，这期间收不到消息。
 const POLL_TIMEOUT_MS = (POLL_S + 15) * 1000;
 const GETME_TIMEOUT_MS = 15000;
+// 附件在收消息的循环里下：挂住了，后面的话全堵着。问地址和下载合起来只给这么久。
+const DOWNLOAD_TIMEOUT_MS = 45_000;
 // 认不出的 token 回 401，形状就不对的回 404。
 const REFUSED = [401, 404];
 // 醒着连续断这么久才报断开：短的抖动自己会好，不值得在对话里记一对断开/连上。
@@ -85,8 +87,9 @@ export function createTelegram(opts: { env: NodeJS.ProcessEnv; runSecurity?: Run
   }
 
   async function download(fileId: string): Promise<Uint8Array> {
-    const { file_path } = await call<{ file_path: string }>('getFile', { file_id: fileId });
-    const res = await doFetch(`${base}/file/bot${token}/${file_path}`, { signal: abort.signal });
+    const signal = AbortSignal.any([abort.signal, AbortSignal.timeout(DOWNLOAD_TIMEOUT_MS)]);
+    const { file_path } = await call<{ file_path: string }>('getFile', { file_id: fileId }, DOWNLOAD_TIMEOUT_MS);
+    const res = await doFetch(`${base}/file/bot${token}/${file_path}`, { signal });
     if (!res.ok) throw new Error(`下载失败 ${res.status}`);
     return new Uint8Array(await res.arrayBuffer());
   }

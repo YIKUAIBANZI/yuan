@@ -1,3 +1,4 @@
+import { createHash, randomBytes } from 'node:crypto';
 import { existsSync, readdirSync, readFileSync, rmSync } from 'node:fs';
 import { Agent, type AgentOptions } from 'node:https';
 import { join } from 'node:path';
@@ -16,6 +17,11 @@ const VERSION_REFUSED = 405;
 // 已经是最新的还被拒：等新版本发出来，不用几秒一趟地撞。
 const NEWER_VERSION_MS = 30 * 60_000;
 const log = (...args: unknown[]) => console.error('[whatsapp]', ...args);
+// 自己发出去的也会在自聊里回流（本机报一遍，平台还会再来，隔了重启也会补），不能当成主人的话。
+// 号由元自己起：样子照 baileys 的（3EB0 加 18 位十六进制），后一半是前一半算出来的，光看号就认得出，不用记、重启也不忘。
+const signed = (head: string) => head + createHash('sha256').update(`yuan:${head}`).digest('hex').slice(0, 10).toUpperCase();
+const ownId = () => signed(`3EB0${randomBytes(4).toString('hex').toUpperCase()}`);
+const isOwnId = (id: string) => id.length === 22 && signed(id.slice(0, 12)) === id;
 type ILogger = NonNullable<Parameters<typeof MakeSocket>[0]['logger']>;
 const quiet: ILogger = { level: 'silent', child: () => quiet, trace() {}, debug() {}, info() {}, warn() {}, error() {} };
 const mask = (jid: string) => { const d = jid.split('@')[0]?.split(':')[0] ?? ''; return d.length > 7 ? `${d.slice(0, 3)}****${d.slice(-4)}` : `${d.slice(0, 2)}****`; };
@@ -40,8 +46,6 @@ export function createWhatsapp(opts: { proxy: string | null; socket?: WaSocketFa
     return got.version;
   });
   let version: WAVersion | undefined;
-  // 自己发出去的也会在自聊里回流（发出时本机报一遍 append，还可能再来一遍），记下来不当成主人的话；认过也不删，删了第二遍就成了元跟自己说话。
-  const sentIds = new Set<string>();
   let sink: ChannelSink | undefined;
   let sock: WaSocket | undefined;
   let stopped = false;
@@ -108,7 +112,7 @@ export function createWhatsapp(opts: { proxy: string | null; socket?: WaSocketFa
       inbox = inbox.then(async () => {
         for (const m of messages) {
           // 自己发出去的不算，回流几遍都不算；点的表情、手机和关联设备之间对钥匙的消息不是一句话。
-          if (sentIds.has(m.key.id ?? '') || !m.key.fromMe || !isSelf(m.key.remoteJid) || !m.message || m.message.reactionMessage || m.message.protocolMessage) continue;
+          if (isOwnId(m.key.id ?? '') || !m.key.fromMe || !isSelf(m.key.remoteJid) || !m.message || m.message.reactionMessage || m.message.protocolMessage) continue;
           const incoming = await toIncoming(m, s);
           if (!incoming.text && !incoming.files.length) { log('这种消息还不会收', Object.keys(m.message).join()); continue; }
           await s.receive(incoming);
@@ -172,10 +176,8 @@ export function createWhatsapp(opts: { proxy: string | null; socket?: WaSocketFa
   const send: ChannelAdapter['send'] = async (to, part) => {
     const live = sock;
     if (!live) throw new Error('WhatsApp 没连上');
-    const sent = part.kind === 'text'
-      ? await live.sendMessage(to.chatId, { text: part.text })
-      : await live.sendMessage(to.chatId, { document: readFileSync(part.path), fileName: part.name, mimetype: 'application/octet-stream' });
-    if (sent?.key.id) sentIds.add(sent.key.id);
+    await live.sendMessage(to.chatId, part.kind === 'text' ? { text: part.text }
+      : { document: readFileSync(part.path), fileName: part.name, mimetype: 'application/octet-stream' }, { messageId: ownId() });
   };
 
   return {
@@ -196,8 +198,7 @@ export function createWhatsapp(opts: { proxy: string | null; socket?: WaSocketFa
       const live = sock;
       if (!live) throw new Error('WhatsApp 没连上');
       // 主人的自聊：来话都是 fromMe。
-      const sent = await live.sendMessage(to.chatId, { react: { text: emoji, key: { remoteJid: to.chatId, fromMe: true, id: platformMsgId } } });
-      if (sent?.key.id) sentIds.add(sent.key.id);
+      await live.sendMessage(to.chatId, { react: { text: emoji, key: { remoteJid: to.chatId, fromMe: true, id: platformMsgId } } }, { messageId: ownId() });
     },
     async login() {
       sock?.end(undefined);

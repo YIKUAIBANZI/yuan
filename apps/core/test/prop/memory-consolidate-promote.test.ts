@@ -33,11 +33,14 @@ test('有主人原话的 confirmed 写入让建议转正，定下的条目不会
       const next = add(word(step.word), [said ? owner : mine], { status });
       const old = f.items().find(i => !i.supersededBy && i.text === word(step.other));
       const had = model.get(word(step.word));
-      if (had && had !== 'proposed') seen.kept++;
-      if (had === 'proposed' && effective !== 'proposed') { seen.promoted++; model.set(word(step.word), effective); }
-      if (!had) model.set(word(step.word), effective);
       const replace = step.op === 'supersede' && old;
-      if (replace && step.other !== step.word) model.delete(word(step.other));
+      // 已经定下的，没有主人原话取代不了，那条新说法也不留。
+      if (!(replace && !said && old.status !== 'proposed')) {
+        if (had && had !== 'proposed') seen.kept++;
+        if (had === 'proposed' && effective !== 'proposed') { seen.promoted++; model.set(word(step.word), effective); }
+        if (!had) model.set(word(step.word), effective);
+        if (replace && step.other !== step.word) model.delete(word(step.other));
+      }
       expect((await f.run([replace ? { op: 'supersede', id: old.id, replacement: next } : next])).status).toBe('ok');
       const got = f.items().filter(i => !i.supersededBy && i.text.startsWith(`例${example}词`)).map(i => [i.text, i.status]);
       expect(got.sort()).toEqual([...model].sort());

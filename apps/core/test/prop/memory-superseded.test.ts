@@ -20,7 +20,7 @@ function replaced(file = 'profile.md') {
   return { ...f, b, dangling, items: () => parseMemory(f.writer.readMemory(file).text).items };
 }
 
-test.fails('忘掉新说法后，没有条目指向已经不存在的取代者', () => {
+test('忘掉新说法后，没有条目指向已经不存在的取代者', () => {
   const f = replaced(); f.forget(['暗号甲']);
   expect(f.items().some(i => i.id === f.b)).toBe(false);
   expect(f.dangling()).toEqual([]);

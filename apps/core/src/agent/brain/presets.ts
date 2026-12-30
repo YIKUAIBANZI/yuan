@@ -3,11 +3,13 @@
 // 目录里只有套餐专用地址的两家（智谱、通义）换成它们按量付费的兼容地址——套餐的 key 条款上只许在指定的编码工具里用。
 import { ANTHROPIC_MODELS } from '@earendil-works/pi-ai/providers/anthropic.models';
 import { DEEPSEEK_MODELS } from '@earendil-works/pi-ai/providers/deepseek.models';
+import { GOOGLE_MODELS } from '@earendil-works/pi-ai/providers/google.models';
 import { MINIMAX_CN_MODELS } from '@earendil-works/pi-ai/providers/minimax-cn.models';
 import { MOONSHOTAI_CN_MODELS } from '@earendil-works/pi-ai/providers/moonshotai-cn.models';
 import { OPENAI_MODELS } from '@earendil-works/pi-ai/providers/openai.models';
 import { OPENROUTER_MODELS } from '@earendil-works/pi-ai/providers/openrouter.models';
 import { QWEN_TOKEN_PLAN_CN_MODELS } from '@earendil-works/pi-ai/providers/qwen-token-plan-cn.models';
+import { XAI_MODELS } from '@earendil-works/pi-ai/providers/xai.models';
 import { XIAOMI_MODELS } from '@earendil-works/pi-ai/providers/xiaomi.models';
 import { ZAI_MODELS } from '@earendil-works/pi-ai/providers/zai.models';
 import type { ModelApi, ModelPreset } from '@yuan/shared';
@@ -42,6 +44,8 @@ export const MODEL_PRESETS: ModelPreset[] = SOURCES.map(({ id, label, api, url, 
 }));
 
 // 目录记成 0 的是套餐里的型号，不是不要钱：当没有单价。
-const COSTS = new Map(SOURCES.flatMap(({ catalog }) => Object.values(catalog)).filter((m) => m.cost.input > 0).map((m) => [m.id, m.cost]));
-/** 表单里能选的这几家，目录里记的每百万词元美元价。 */
+// Google 和 xAI 不在表单里，只用来查价；排在前面，同名的以表单那几家为准。
+const PRICED: Record<string, Entry>[] = [GOOGLE_MODELS, XAI_MODELS, ...SOURCES.map((s) => s.catalog)];
+const COSTS = new Map(PRICED.flatMap((catalog) => Object.values(catalog)).filter((m) => m.cost.input > 0).map((m) => [m.id, m.cost]));
+/** 表单里能选的这几家加上 Google、xAI，目录里记的每百万词元美元价。 */
 export const catalogCost = (model: string): Cost | undefined => COSTS.get(model);

@@ -1,4 +1,5 @@
 // 手机发来的请求照样走看板的 HTTP 接口：同一套会话、同一套确认令牌，core 不知道对面是手机。
+import { setImmediate as breathe } from 'node:timers/promises';
 import { z } from 'zod';
 import type { Peer } from './room.ts';
 
@@ -10,6 +11,10 @@ const call = z.union([
 const OPEN = /^\/api\/(?:(?:meta|session|bootstrap|stream|agent\/stop|brain|brain\/chain|notebook|settings\/look)|(?:messages|conversations|bots|texts|files|looks|brain\/permits|tasks|plans|inbox|schedules|channels|ui\/(?:tasks|steps)|privileged\/(?:nonces|approvals|tasks|plans|inbox|sessions))(?:\/[^/]+)*)$/;
 /** 只能看的。 */
 const READ = /^\/api\/(?:profile|folders\/recent|memory\/items)$/;
+/** 中继一帧有上限，超了整条连接被断，所以文件切开发；手机按收到的先后接起来。 */
+const CHUNK = 1024 * 1024;
+/** 两头都要整份放在内存里，再大手机上的应用会被系统关掉。 */
+const MAX_BODY = 200 * 1024 * 1024;
 
 export function tunnel(peer: Peer, { base, cookie, rejected }: { base: string; cookie: string; rejected: () => void }): { receive(message: unknown): void; left(): void } {
   const running = new Map<number, AbortController>();
@@ -18,6 +23,11 @@ export function tunnel(peer: Peer, { base, cookie, rejected }: { base: string; c
     if (url.origin !== base || !(OPEN.test(url.pathname) || c.method === 'GET' && READ.test(url.pathname))) { peer.send({ id: c.id, status: 403, text: '{"error":"手机上不能做这个"}', end: true }); return; }
     const response = await fetch(url, { method: c.method, signal, headers: { Cookie: cookie, Origin: base, ...(c.body !== undefined && { 'Content-Type': 'application/json' }), ...(c.after && { 'Last-Event-ID': c.after }) }, ...(c.body !== undefined && { body: c.body }) });
     if (response.status === 401) rejected();
+    if (Number(response.headers.get('content-length')) > MAX_BODY) {
+      await response.body?.cancel();
+      peer.send({ id: c.id, status: 413, text: '{"error":"文件太大，请在电脑上查看"}', end: true });
+      return;
+    }
     const type = response.headers.get('content-type') ?? '';
     if (type.startsWith('text/event-stream') && response.body) {
       peer.send({ id: c.id, status: response.status });
@@ -25,7 +35,17 @@ export function tunnel(peer: Peer, { base, cookie, rejected }: { base: string; c
       for await (const chunk of response.body) peer.send({ id: c.id, text: decoder.decode(chunk, { stream: true }) });
       peer.send({ id: c.id, end: true });
     } else if (type.includes('json')) peer.send({ id: c.id, status: response.status, text: await response.text(), end: true });
-    else peer.send({ id: c.id, status: response.status, data: Buffer.from(await response.arrayBuffer()).toString('base64'), end: true });
+    else {
+      const bytes = Buffer.from(await response.arrayBuffer());
+      for (let at = 0; ; at += CHUNK) {
+        const end = at + CHUNK >= bytes.length;
+        peer.send({ id: c.id, ...(at === 0 && { status: response.status }), data: bytes.subarray(at, at + CHUNK).toString('base64'), ...(end && { end: true }) });
+        if (end) break;
+        // 压缩和加密是同步的，几十兆一口气做完会卡住整个元；手机不等了也从这里停。
+        await breathe();
+        signal.throwIfAborted();
+      }
+    }
   };
   return {
     receive(message) {

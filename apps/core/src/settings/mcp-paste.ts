@@ -18,7 +18,13 @@ const SUBCOMMANDS = new Set(['run', 'exec', 'dlx', 'x', 'tool']);
 
 // docker 的选项多半带一个值（-e KEY、-v /a:/b），不带的只有这些。
 const DOCKER_FLAGS = /^(-[itdPq]+|--(rm|init|interactive|tty|detach|privileged|read-only|publish-all|quiet|no-healthcheck|sig-proxy|oom-kill-disable))$/;
-const takesValue = (option: string) => /^(-\w|--[\w-]+)$/.test(option) && !DOCKER_FLAGS.test(option);
+// 包启动器写在包名前面的选项同理：不带值的是这些，另几个带的值就是包或项目目录，能当名字。
+const LAUNCHER_FLAGS = /^(-[yqsv]+|--(yes|no(-.+)?|quiet|silent|verbose|offline|prefer-offline|prefer-online|ignore-existing|bun|isolated|refresh|frozen|locked))$/;
+const NAMED_BY = /^(-m|-p|--(package|from|directory|project))$/;
+// 直接跑脚本的：选项是给解释器的，没有密钥，多半也不带值。
+const INTERPRETERS = new Set(['node', 'deno', 'bun', 'python', 'python3']);
+const takesValue = (cmd: string, option: string) => /^(-\w|--[\w-]+)$/.test(option) && !INTERPRETERS.has(cmd)
+  && !(cmd === 'docker' ? DOCKER_FLAGS.test(option) : LAUNCHER_FLAGS.test(option) || NAMED_BY.test(option));
 
 const clean = (raw: string) => raw.replace(/[^A-Za-z0-9-]+/g, '-').replace(/^-+|-+$/g, '');
 function nameOf(spec: PastedSpec): string {
@@ -30,7 +36,7 @@ function nameOf(spec: PastedSpec): string {
     raw = labels.filter((l) => !GENERIC.has(l)).at(-1) ?? labels.at(-1) ?? '';
   } else {
     const cmd = basename(spec.command);
-    const pkg = RUNNERS.has(cmd) ? spec.args.find((a, i, all) => !a.startsWith('-') && !SUBCOMMANDS.has(a) && !PAIR.test(a) && !(cmd === 'docker' && takesValue(all[i - 1] ?? ''))) : undefined;
+    const pkg = RUNNERS.has(cmd) ? spec.args.find((a, i, all) => !a.startsWith('-') && !SUBCOMMANDS.has(a) && !PAIR.test(a) && !takesValue(cmd, all[i - 1] ?? '')) : undefined;
     raw = (pkg ?? cmd).split('/').at(-1)?.replace(/(.)@.*$/, '$1').replace(/^(mcp-server-|server-|mcp-)/, '').replace(/(-mcp-server|-mcp|-server)$/, '') ?? '';
   }
   return clean(raw) || 'mcp';

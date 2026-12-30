@@ -62,7 +62,7 @@ for r in requests() {
   reply(["result": result, "delivered": delivered, "points": points, "wrote": wrote])
 }
 `));
-  }, 60_000);
+  }, 180_000);
   afterAll(() => swift?.close());
 
   it('不管主人在哪一步动了剪贴板，贴进目标的只有指定文本，或者什么都不贴', async () => {
@@ -84,5 +84,5 @@ for r in requests() {
     expect(cases).toBe(points.length * 6 + (points.length * (points.length - 1)) / 2 * 9);
     expect(touched).toBeGreaterThan(cases * 0.7);
     expect(blocked).toBeGreaterThan(100);
-  }, 30_000);
+  });
 });

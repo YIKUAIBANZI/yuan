@@ -2,6 +2,7 @@
 import { useEffect, useRef, useState } from 'react';
 import type { KeyboardEvent, ReactNode } from 'react';
 import type { AccessResponse, BrainId, BrainResponse, BrainView, OwnerResponse, UsageResponse, WelcomeStep } from '@yuan/shared';
+import { imeKey } from './ime.ts';
 import type { Brain } from './brain.tsx';
 import { Cmd } from './cmd.tsx';
 import { Icon } from './icon.tsx';
@@ -16,9 +17,14 @@ import { Sheet } from './sheet.tsx';
 import type { BoardRead } from './task-thread.tsx';
 import type { WelcomeAt } from './use-welcome.ts';
 
-export function Welcome({ at, brain, read, onSend }: { at: WelcomeAt; brain: Brain; read: BoardRead; onSend: (text: string) => void }) {
+export function Welcome({ at, brain, read, drafted, onSend }: {
+  at: WelcomeAt; brain: Brain; read: BoardRead;
+  /** 聊天输入框里已经有东西：字、文件、文件夹。 */
+  drafted: boolean;
+  onSend: (text: string) => void;
+}) {
   const data = brain.data;
-  if (at.step === 'name') return <AskName read={read} at={at} />;
+  if (at.step === 'name') return <AskName read={read} at={at} drafted={drafted} />;
   if (at.step === 'job') {
     return <Screen step="job" title="从第一个任务开始" skip={at.next}>
       <ul className="welcome-list">{at.jobs.map(job => <li key={job}>
@@ -45,7 +51,7 @@ function Screen({ step, title, skip, children }: { step: WelcomeStep; title: str
   </section>;
 }
 
-function AskName({ read, at }: { read: BoardRead; at: WelcomeAt }) {
+function AskName({ read, at, drafted }: { read: BoardRead; at: WelcomeAt; drafted: boolean }) {
   const { data, send } = useSettings<OwnerResponse>(read, '/api/settings/owner', 0);
   const [draft, setDraft] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
@@ -54,11 +60,11 @@ function AskName({ read, at }: { read: BoardRead; at: WelcomeAt }) {
     if (failed === null) at.next(); else setError(failed);
   };
   const onKeyDown = (e: KeyboardEvent) => {
-    // 输入法里按回车是选字，不是交；WebKit 那一下只带 229。
-    if (e.key === 'Enter' && !e.nativeEvent.isComposing && e.keyCode !== 229) { e.preventDefault(); void go(); }
+    if (e.key === 'Enter' && !imeKey(e)) { e.preventDefault(); void go(); }
   };
+  // 这张卡比聊天输入框晚到：主人已经在那边打字就不抢焦点。autoFocus 只在挂上那一刻算数，之后他清空了也不会再跳过来。
   return <Screen step="name" title={OWNER_LABEL}>
-    <input className="field welcome-field" aria-label={OWNER_LABEL} autoComplete="off" maxLength={20} autoFocus value={draft ?? data?.name ?? ''}
+    <input className="field welcome-field" aria-label={OWNER_LABEL} autoComplete="off" maxLength={20} autoFocus={!drafted} value={draft ?? data?.name ?? ''}
       onChange={e => setDraft(e.target.value)} onKeyDown={onKeyDown} />
     {error && <p className="form-error" role="alert">{error}</p>}
     <button type="button" className="btn btn-primary" onClick={() => void go()}>继续</button>

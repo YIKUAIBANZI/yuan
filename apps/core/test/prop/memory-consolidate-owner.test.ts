@@ -16,10 +16,19 @@ function setup() {
   const items = () => parseMemory(f.writer.readMemory('profile.md').text).items;
   return { ...f, said, fresh, mine, seed, run, items };
 }
-test.fails('没有主人原话的改写不能盖掉主人定下的条目', async () => {
+test('没有主人原话的改写不能盖掉主人定下的条目', async () => {
   const f = setup(); const a = f.seed('我不吃香菜');
   expect((await f.run([{ op: 'update', id: a, text: '什么都吃', src: [f.mine.event_id] }])).status).toBe('ok');
   expect(f.items().filter(i => !i.supersededBy).map(i => [i.status, i.text])).toContainEqual(['stated', '我不吃香菜']);
+});
+
+test('没有主人原话的说法也取代不了主人定下的、亲手写的条目', async () => {
+  const f = setup(); const a = f.seed('我不吃香菜');
+  const now = f.writer.readMemory('profile.md');
+  f.writer.replaceMemory('profile.md', now.hash, `${now.text}- 每天早睡 <!-- m:HAND src: at:2026-11-07 by:banz -->\n`);
+  const swap = (id: string, text: string) => ({ op: 'supersede', id, replacement: { kind: 'state', file: 'profile.md', section: '档案', status: 'stated', text, src: [f.mine.event_id] } });
+  expect((await f.run([swap(a, '什么都吃'), swap('HAND', '熬夜也行')])).status).toBe('ok');
+  expect(f.items().map(i => [i.text, !!i.supersededBy])).toEqual([['我不吃香菜', false], ['每天早睡', false]]);
 });
 
 test('主人在看板里写什么，之后的整理都能做完', async () => {

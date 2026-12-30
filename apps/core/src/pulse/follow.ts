@@ -146,6 +146,8 @@ export function startFollow(deps: {
     // 没判成也落一行：今天算看过了，不追着重试。
     try { pick = await judge({ ledger, timezone, bot, now, memory, complete }); }
     catch (error) { failed(error, bot); }
+    // 判的时候它退役了：不往收起的对话里放话。
+    if (getBot(ledger.db, bot.id)?.status !== 'live') return;
     // 先落行再收来话，和元那一拍一样：宁可漏起，不起两次。
     const id = insertPulse(ledger, { at: now, kind: pick ? 'follow' : 'idle', manual, botId: bot.id, ...(pick && { title: pick.title }), ...(pick?.srcEventId && { srcEventId: pick.srcEventId }) });
     if (pick) setPulseInbound(ledger, id, deps.accept({ source: 'schedule', scheduleName: '回头看', text: followText(pick), conv: bot.conv }).event_id);

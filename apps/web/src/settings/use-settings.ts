@@ -1,10 +1,18 @@
 // 设置各分区取数和改数：一个分区对着 core 的一个地址，改完 core 回整页的新数据。
 import { useCallback, useEffect, useRef, useState } from 'react';
 import type { SettingsError } from '@yuan/shared';
+import { getJson } from '../get-json.ts';
 
 export type Read = (path: string, init?: RequestInit) => Promise<Response>;
 /** 写请求断在半路：可能已经落盘，所以不说「没存上」，和聊天里没收到回执用同一句。 */
 export const UNCONFIRMED = '没有收到确认，可能未保存';
+/** 交一次写，只问成没成：成了回 null，被拒回 core 那句，断在半路回「没有收到确认」。 */
+export async function tryWrite(read: Read, path: string, method: 'POST' | 'PUT' | 'DELETE', body?: unknown): Promise<string | null> {
+  const r = await read(path, { method, body: JSON.stringify(body ?? {}) }).catch(() => null);
+  return r === null ? UNCONFIRMED : r.ok ? null : (await r.json() as SettingsError).error;
+}
+/** 汇报方式（通用页）和主动消息先发哪个（渠道页）在 core 是同一个地址。 */
+export const NOTIFY_API = '/api/settings/notify';
 /** 改一处：成了把回来的整页换上、回 null；没成回 core 那句话。 */
 export type Send = (path: string, method: 'POST' | 'PUT' | 'DELETE', body?: unknown) => Promise<string | null>;
 
@@ -20,7 +28,8 @@ export function useSettings<T>(read: Read, path: string, stamp: number): { data:
   useEffect(() => { live.current.on = true; return () => { live.current.on = false; }; }, []);
   const reload = useCallback(() => {
     const seq = ++live.current.seq;
-    return read(path).then(async (r): Promise<T | typeof FAILED | typeof MISSING> => r.ok ? await r.json() as T : r.status === 404 ? MISSING : FAILED).catch((): typeof FAILED => FAILED).then(next => {
+    return getJson<T>(read, path).then(got => {
+      const next = got.ok ? got.value : got.status === 404 ? MISSING : FAILED;
       if (live.current.on && seq === live.current.seq) setData(prior => next === FAILED && prior !== null && prior !== FAILED ? prior : next);
     });
   }, [read, path]);

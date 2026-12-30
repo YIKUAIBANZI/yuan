@@ -15,12 +15,12 @@ const inputs = {
   keep_tabs: z.object({ tabs: z.array(z.int()).min(1).describe('要留着的编号') }),
 };
 type Own = keyof typeof inputs;
-const about: Record<Own, string> = {
-  tabs: '列出主人自己的 Chrome 里现在开着的标签页：编号、标题、网址、在哪个标签组，最近看过的在前。他说「我开着的那个页面」「这几个标签页」、或者要用他登录着的网站时，先用它认出是哪一页。主人 Chrome 里的事都走这一套；list_browsers、open_url 那套留给别的浏览器，或者这套说没连上的时候。',
-  open_tab: '在主人的 Chrome 里后台新开一页，收进以这件事命名的标签组，用的是他的登录，不打断他正在看的页。查公开资料、不需要他的登录或标签页时用元自己的浏览器，别用这个。' + ROUTE,
+const about = (yours: boolean): Record<Own, string> => ({
+  tabs: `列出${yours ? '主人自己的 Chrome ' : '主人给元的浏览器选的那个 Profile '}里现在开着的标签页：编号、标题、网址、在哪个标签组，最近看过的在前。他说「我开着的那个页面」「这几个标签页」、或者照次序该用这台时，先用它认出是哪一页。${yours ? '主人 Chrome 里的事都走这一套；list_browsers、open_url 那套留给别的浏览器，或者这套说没连上的时候。' : ''}`,
+  open_tab: `在${yours ? '主人的 Chrome ' : '那个 Profile '}里后台新开一页，收进以这件事命名的标签组，用的是他的登录，不打断他正在看的页。${yours ? '他没点名用哪台时，先后看元的浏览器（browser）那个 browser_navigate 的说明；没有那台就用这个。' : ''}${ROUTE}`,
   use_tab: '接手主人已经开着的一页，或切回这件事里开过的另一页，之后的操作都在这页上做。他的页留在原处，用完放开，不会关。他已经开着的页就接手，别再开一份。',
   keep_tabs: '自己开的页在这一轮说完话后自动关掉；页面本身就是要交给主人的（他要看的结果、填到一半等他登录或付款的），用它点名留着。查资料路过的不留。',
-};
+});
 /** 不碰当前页的：调完不用再看落在哪。 */
 export const stillTools = new Set<string>(['tabs', 'keep_tabs']);
 
@@ -29,6 +29,7 @@ type Result = { content: { type: string; text?: string }[]; isError?: boolean; _
 const say = (text: string): Result => ({ content: [{ type: 'text', text }] });
 
 export function withTabs(pages: ToolClient, desk: ChromeDesk, sites: () => BrowserSites): ToolClient {
+  const told = about(desk.yours);
   const list = async () => {
     const tabs = await desk.tabs();
     const shown = tabs.filter((t) => siteOf(hostOf(t.url) ?? '', sites()).mode !== 'block');
@@ -67,7 +68,7 @@ export function withTabs(pages: ToolClient, desk: ChromeDesk, sites: () => Brows
   return {
     listTools: async (...args) => {
       const listed = await pages.listTools(...args);
-      return { ...listed, tools: [...(Object.keys(inputs) as Own[]).map((name) => ({ name, description: about[name], inputSchema: z.toJSONSchema(inputs[name]) as { type: 'object' } })),
+      return { ...listed, tools: [...(Object.keys(inputs) as Own[]).map((name) => ({ name, description: told[name], inputSchema: z.toJSONSchema(inputs[name]) as { type: 'object' } })),
         ...listed.tools.filter((t) => pageTools.has(t.name))] };
     },
     callTool: async ({ name, arguments: args = {}, _meta }) => {

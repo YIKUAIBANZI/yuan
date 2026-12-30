@@ -55,7 +55,7 @@ export function useChatLog(read: BoardRead, chat: Chat, tasks: TaskView[]) {
   const pendingJump = useRef<string | null>(null);
   const lastTop = useRef(0);
   // 往上翻页前记下高度，翻完把眼前这句留在原地。
-  const anchor = useRef<{ height: number; top: number } | null>(null);
+  const anchor = useRef<{ height: number; top: number; edge: string } | null>(null);
   const tailRef = useRef('');
   const shown = useRef<{ first: string | undefined; height: number }>({ first: undefined, height: 0 });
   // 点了「回到最新」正在往下滚：滚到底之前不算离开底部，免得那个钮闪一下。
@@ -65,8 +65,10 @@ export function useChatLog(read: BoardRead, chat: Chat, tasks: TaskView[]) {
   useLayoutEffect(() => {
     const log = logRef.current;
     if (log === null) return;
-    const paged = anchor.current !== null;
-    if (anchor.current) { log.scrollTop = anchor.current.top + log.scrollHeight - anchor.current.height; anchor.current = null; }
+    // 翻的路上整段换过，那一页没接上，记的高度也作废。
+    const from = state.messages.some(m => m.event_id === anchor.current?.edge) ? anchor.current : null;
+    anchor.current = null;
+    if (from) log.scrollTop = from.top + log.scrollHeight - from.height;
     if (pendingJump.current) {
       const node = document.getElementById(`message-${pendingJump.current}`);
       if (node) { pendingJump.current = null; pinnedRef.current = false; reveal(node); }
@@ -74,7 +76,7 @@ export function useChatLog(read: BoardRead, chat: Chat, tasks: TaskView[]) {
     // 换对话、忘掉、跳到远处的一句：整段换了或变矮了。往上翻页也会换掉第一条，那是接着滚，不碰。
     const was = shown.current;
     shown.current = { first: state.messages[0]?.event_id, height: log.scrollHeight };
-    if (!paged && (was.first !== shown.current.first || shown.current.height < was.height)) resettle(log);
+    if (!from && (was.first !== shown.current.first || shown.current.height < was.height)) resettle(log);
     // 没贴着底时，末尾多了东西才算「下面有新的」；往上翻出来的旧消息不算。
     const tail = `${state.messages.at(-1)?.event_id ?? ''}:${state.stream?.length ?? 0}`;
     if (!pinnedRef.current && state.live && tailRef.current !== '' && tail !== tailRef.current) setBelow(true);
@@ -85,7 +87,7 @@ export function useChatLog(read: BoardRead, chat: Chat, tasks: TaskView[]) {
   useGutter(logRef);
 
   // 贴着底时，版面变了（右栏开合、输入框变高）或内容自己长高了（图片加载出来）也跟着贴住；没贴底时眼前那行不动。
-  useHoldPlace(logRef, () => pinnedRef.current, lastTop);
+  const hold = useHoldPlace(logRef, () => pinnedRef.current, lastTop);
   useViewReport(logRef, read, state.messages);
   useEffect(() => { known.current ??= state.messages.length > 0 ? new Set() : null; for (const m of state.messages) known.current?.add(m.event_id); }, [state.messages]);
   // 刚点的表情先照点的画；core 收下就换成它给的那一排，没收下退回点之前。
@@ -142,8 +144,8 @@ export function useChatLog(read: BoardRead, chat: Chat, tasks: TaskView[]) {
       const snapshot = await io.fetchPage({ [dir === 'older' ? 'before' : 'after']: String(edge.device_seq) });
       if (!snapshot) return;
       const log = logRef.current;
-      if (dir === 'older' && log) anchor.current = { height: log.scrollHeight, top: log.scrollTop };
-      dispatch({ type: 'page', dir, snapshot });
+      if (dir === 'older' && log) anchor.current = { height: log.scrollHeight, top: log.scrollTop, edge: edge.event_id };
+      dispatch({ type: 'page', dir, edge: edge.device_seq, snapshot });
     } finally { io.paging.current = false; }
   };
   const onScroll = () => {
@@ -172,5 +174,5 @@ export function useChatLog(read: BoardRead, chat: Chat, tasks: TaskView[]) {
     if (event.deltaY < 0 && log.scrollTop > 0) { pinnedRef.current = false; setAway(true); }
   };
 
-  return { away, below, reacted, react, stick, reloadChat, toLatest, send, showMessage, loadPage, onScroll, onWheel };
+  return { away, below, reacted, react, stick, reloadChat, toLatest, send, showMessage, loadPage, hold, onScroll, onWheel };
 }

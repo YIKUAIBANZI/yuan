@@ -34,15 +34,19 @@ it('Origin 不对、路径不对的连不进来；扩展连上、断开都叫一
   expect(onChange).toHaveBeenCalledTimes(2);
 });
 
-it('第二个 Chrome 资料连上来被回绝，第一个照常用', async () => {
+it('第二个 Chrome 资料也连着，还用第一个；第一个断了换它', async () => {
   const s = await setup();
   const second = new FakeChrome();
   cleanups.push(() => second.disconnect());
   await second.connect(s.url);
-  expect(await second.closed).toBe('busy');
+  await second.flush();
   expect(s.desk.connected).toBe(true);
   expect((await s.desk.tabs()).map((t) => t.id)).toEqual([s.his.id]);
   expect(second.calls).toEqual([]);
+  const other = second.seed('https://other.com/');
+  s.chrome.disconnect();
+  await waitFor(() => second.calls.length > 0);
+  expect((await s.desk.tabs()).map((t) => t.id)).toEqual([other.id]);
 });
 
 it('刚连上、开头那一问还没回就断开：不漏接，重连照常能用', async () => {

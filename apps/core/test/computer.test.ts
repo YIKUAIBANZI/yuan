@@ -1,76 +1,18 @@
-import { chmodSync, copyFileSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, writeFileSync } from 'node:fs';
+import { mkdirSync, mkdtempSync, readFileSync, realpathSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { fileURLToPath } from 'node:url';
 import { Hono } from 'hono';
-import { dump } from 'js-yaml';
-import { afterEach, beforeEach, expect, it } from 'vitest';
-import type { BrowserSites, ComputerApp, ComputerAppsResponse, ComputerResponse } from '@yuan/shared';
-import { computerBuiltin } from '../src/agent/mcp-computer.ts';
-import { helperOf } from '../src/computer/helper.ts';
-import { browserGuard } from '../src/agent/mcp-browser.ts';
-import type { PermissionAsk } from '../src/agent/brain/types.ts';
-import { startMcp, type Builtin, type McpHub } from '../src/agent/mcp.ts';
-import type { ToolEnv } from '../src/agent/types.ts';
+import { expect, it } from 'vitest';
+import type { ComputerApp, ComputerAppsResponse, ComputerResponse } from '@yuan/shared';
+import { startMcp, type McpHub } from '../src/agent/mcp.ts';
 import { Ledger } from '../src/ledger/db.ts';
-import { appList, mountComputer, appsOf } from '../src/settings/computer.ts';
-import { change, type SettingsDeps } from '../src/settings/http.ts';
-import type { Live } from '../src/settings/store.ts';
-import { testConfig } from './helpers.ts';
+import { mountComputer, appsOf } from '../src/settings/computer.ts';
+import type { SettingsDeps } from '../src/settings/http.ts';
 import { yuanFixture } from './agent-helpers.ts';
 import { externalToolExecutor, WorkerTools } from '../src/workers/worker-tools.ts';
 import { Client } from '@modelcontextprotocol/sdk/client/index.js';
 import { StdioClientTransport } from '@modelcontextprotocol/sdk/client/stdio.js';
-
-const FAKE = fileURLToPath(new URL('./fakes/fake-computer-helper.mjs', import.meta.url));
-const BROWSER = fileURLToPath(new URL('./fakes/fake-browser-mcp.ts', import.meta.url));
-const BRIDGE = fileURLToPath(new URL('../src/agent/brain/mcp-bridge.mjs', import.meta.url));
-const cleanups: (() => unknown)[] = [];
-afterEach(async () => { for (const c of cleanups.splice(0).reverse()) await c(); });
-// probe 和 status 由测试进程自己跑假助手，靠环境变量控制。
-beforeEach(() => { delete process.env.FAKE_PROBE; delete process.env.FAKE_SCREEN; delete process.env.FAKE_AX; });
-
-const live = { config: testConfig('/tmp', 'http://127.0.0.1:9'), workers: { workers: {} }, watchdog: { budget: { tokens: null } } } as unknown as Live;
-const CALC: ComputerApp = { bundle: 'com.apple.calculator', name: '计算器' };
-const NOTES = 'com.apple.Notes';
-const MEMO: ComputerApp = { bundle: NOTES, name: '备忘录' };
-
-type Node = { d: number; ref: string; role: string; name: string; value: string; act: boolean; at?: number[] };
-async function rig(opts: { ask?: ComputerApp[]; yaml?: boolean; on?: boolean; tree?: Node[]; allow?: boolean | 'always'; sites?: BrowserSites['rules'] } = {}) {
-  const dataDir = mkdtempSync(join(tmpdir(), 'yuan-cp-'));
-  mkdirSync(join(dataDir, 'config'));
-  if (opts.yaml) writeFileSync(join(dataDir, 'config/mcp.yaml'), dump({ servers: {} }));
-  // 设置接口只认数据目录里编好的那个助手，把假的放在那里。
-  mkdirSync(join(dataDir, 'run'));
-  const [bin] = helperOf(dataDir) as [string];
-  copyFileSync(FAKE, bin); chmodSync(bin, 0o755);
-  // 先问我的名单和真入口一样，每次现从设置表读。
-  const ledger = new Ledger(dataDir); cleanups.push(() => ledger.close());
-  if (opts.ask) change({ ledger, live, emit: () => undefined } as unknown as SettingsDeps, 'computer.ask', opts.ask);
-  // hub 只给自带服务透传 PATH、HOME、LANG，FAKE_TREE 靠 env 命令塞进助手；改写这个文件就是界面变了。
-  const treeFile = join(dataDir, 'tree.json');
-  const setTree = (nodes: Node[]) => writeFileSync(treeFile, JSON.stringify(nodes));
-  if (opts.tree) setTree(opts.tree);
-  const verbLog = join(dataDir, 'verbs.jsonl'); writeFileSync(verbLog, '');
-  // 当前网址同样靠文件改：主人自己换了页就改写它。
-  const pageFile = join(dataDir, 'page'); writeFileSync(pageFile, '');
-  const setPage = (url: string) => writeFileSync(pageFile, url);
-  // 系统的文件选择框开没开，也靠文件改。
-  const panelFile = join(dataDir, 'panel'); writeFileSync(panelFile, '');
-  const setPanel = (state: '' | 'open' | 'after-press') => writeFileSync(panelFile, state);
-  const helper = ['/usr/bin/env', `FAKE_LOG=${verbLog}`, `FAKE_PAGE=${pageFile}`, `FAKE_PANEL=${panelFile}`, ...(opts.tree ? [`FAKE_TREE=${treeFile}`] : []), process.execPath, FAKE];
-  // 助手实际做过的动作；name、probe 是闸门现问的，不算。
-  const verbs = () => readFileSync(verbLog, 'utf8').split('\n').filter(Boolean).map((l) => (JSON.parse(l) as string[])[0] as string).filter((v) => !['name', 'probe', 'cursor', 'cursor-to'].includes(v));
-  const calls = (verb: string) => readFileSync(verbLog, 'utf8').split('\n').filter(Boolean).map((l) => JSON.parse(l) as string[]).filter((l) => l[0] === verb).map((l) => l.slice(1));
-  const browser: Builtin = { name: 'browser', label: '浏览器', command: process.execPath, args: [BROWSER], page: true, guard: browserGuard(() => ({ default: 'allow', rules: [] })) };
-  const asks: PermissionAsk[] = [];
-  const hub: McpHub = await startMcp({ callbackUrl: () => 'http://localhost/oauth/callback', dataDir, env: { PATH: process.env.PATH, HOME: dataDir }, log: () => undefined,
-    approve: async (ask) => { asks.push(ask); return opts.allow ? { allow: true, reason: '', ...(opts.allow === 'always' && { always: true as const }) } : { allow: false, reason: '主人拒绝了。' }; }, builtins: [browser, computerBuiltin(dataDir, appList(ledger), () => ({ default: 'allow', rules: opts.sites ?? [] }), helper)] });
-  cleanups.push(() => hub.close());
-  if (opts.on !== false) await hub.connect('computer');
-  return { hub, dataDir, ledger, setTree, setPage, setPanel, asks, verbs, calls };
-}
-const gate = (hub: McpHub, tool: string, args: object) => hub.gate('computer', tool, args);
+import { agentCall, BRIDGE, CALC, chat, cleanups, el, gate, live, MEMO, NOTES, refOf, rig, shotId, snapOf, turn, act, wechat, win, type Node } from './computer-rig.ts';
 
 it('电脑操控默认是关的、没有工具；同时带着的浏览器照样默认开', async () => {
   const { hub } = await rig({ on: false });
@@ -79,9 +21,9 @@ it('电脑操控默认是关的、没有工具；同时带着的浏览器照样�
   expect(hub.catalog().some((t) => t.server === 'computer')).toBe(false);
 });
 
-it('打开后列出十三个工具；screenshot 带一张图', async () => {
+it('打开后列出十八个工具；screenshot 带一张图', async () => {
   const { hub } = await rig();
-  expect(hub.catalog().filter((t) => t.server === 'computer').map((t) => t.name).sort()).toEqual(['click', 'click_element', 'hand_over_files', 'key', 'list_apps', 'list_browsers', 'open_app', 'open_url', 'screenshot', 'scroll', 'type_into', 'type_text', 'ui_tree']);
+  expect(hub.catalog().filter((t) => t.server === 'computer').map((t) => t.name).sort()).toEqual(['click', 'click_element', 'drag', 'hand_over_files', 'key', 'list_apps', 'list_browsers', 'list_windows', 'open_app', 'open_url', 'pick_menu', 'read_menu', 'screenshot', 'scroll', 'type_into', 'type_text', 'ui_tree', 'zoom']);
   const r = await hub.call('computer', 'screenshot', { app: CALC.bundle });
   expect(r.isError).toBe(false);
   expect(r.images).toHaveLength(1);
@@ -144,32 +86,24 @@ it('工人调「先问我」里的应用：不执行，出一张「应用」卡�
   expect(ledger.db.prepare("SELECT count(*) AS n FROM approvals WHERE action='worker_permission'").get()).toEqual({ n: 1 });
 });
 
-// 界面元素：假助手的树由测试给，改写它就是界面变了。
-const win = (name = '聊天'): Node => ({ d: 0, ref: 'w0', role: 'window', name, value: '', act: false });
-const el = (i: number, role: string, name: string): Node => ({ d: 1, ref: `w0.${i}`, role, name, value: '', act: true });
-const chat = (send = '发送'): Node[] => [win(), el(0, 'textbox', '消息'), el(1, 'button', send), el(2, 'link', '帮助')];
-const refOf = (text: string, needle: string) => text.split('\n').find((l) => l.includes(needle))?.match(/\[ref=([^\]]+)\]/)?.[1] as string;
-const snapOf = (text: string) => text.match(/\[ref=(s\d+):/)?.[1];
-const wechat = 'com.tencent.xinWeChat';
-
 it('ui_tree 一行一个元素，带 ref，按钮、输入框、链接各是各的角色词', async () => {
   const { hub } = await rig({ tree: chat() });
   const r = await hub.call('computer', 'ui_tree', { app: wechat });
   expect(r.isError).toBe(false);
   const lines = r.text.split('\n');
   expect(lines).toHaveLength(4);
-  expect(lines[0]).toMatch(/^- window "聊天" \[ref=s\d+:w0\]$/);
-  expect(lines[1]).toMatch(/^ {2}- textbox "消息" \[ref=s\d+:w0\.0\]$/);
-  expect(lines[2]).toMatch(/^ {2}- button "发送" \[ref=s\d+:w0\.1\]$/);
-  expect(lines[3]).toMatch(/^ {2}- link "帮助" \[ref=s\d+:w0\.2\]$/);
+  expect(lines[0]).toMatch(/^- window "聊天" \[ref=[a-z0-9]{5}\.1\]$/);
+  expect(lines[1]).toMatch(/^ {2}- textbox "消息" \[ref=[a-z0-9]{5}\.2\]$/);
+  expect(lines[2]).toMatch(/^ {2}- button "发送" \[ref=[a-z0-9]{5}\.3\]$/);
+  expect(lines[3]).toMatch(/^ {2}- link "帮助" \[ref=[a-z0-9]{5}\.4\]$/);
 });
 
-it('click_element 做完带回新界面：说清只是系统收下，新 ref 当场能用，旧 ref 作废', async () => {
+it('click_element 做完带回新界面：界面没变就说很可能没生效，新 ref 当场能用，旧 ref 作废', async () => {
   const { hub, verbs } = await rig({ tree: chat() });
   const t1 = await hub.call('computer', 'ui_tree', { app: wechat });
   const r = await hub.call('computer', 'click_element', { app: wechat, effect: 'none', ref: refOf(t1.text, '"发送"') });
   expect(r.isError).toBe(false);
-  expect(JSON.parse(r.text.split('\n')[0] as string)).toMatchObject({ status: 'accepted', press: 'accepted', retry: false, note: expect.stringContaining('系统收下了') });
+  expect(JSON.parse(r.text.split('\n')[0] as string)).toMatchObject({ status: 'accepted', press: 'accepted', retry: false, changed: false, note: expect.stringContaining('没有变化') });
   expect(snapOf(r.text)).not.toBe(snapOf(t1.text));
   const next = await hub.call('computer', 'click_element', { app: wechat, effect: 'none', ref: refOf(r.text, '"帮助"') });
   expect(next.isError).toBe(false);
@@ -190,14 +124,6 @@ it('type_into：回读一致是 verified，回车提交是 accepted，两种都�
   expect(JSON.parse(sent.text.split('\n')[0] as string)).toMatchObject({ status: 'accepted', set: 'verified', confirm: 'accepted', note: expect.any(String) });
   expect((await hub.call('computer', 'click_element', { app: wechat, effect: 'none', ref: refOf(sent.text, '"帮助"') })).isError).toBe(false);
 });
-
-// 前台那几样要先过闸门（绑定目标），和元、工人走的一样。
-const act = (hub: McpHub, tool: string, args: object) => {
-  const bound = { ...args };
-  hub.gate('computer', tool, bound);
-  return hub.call('computer', tool, bound);
-};
-const shotId = (text: string) => (JSON.parse(text.split('\n')[0] as string) as { shot: string }).shot;
 
 it('click、key、type_text、scroll（刚看的是截图）做完带回新截图，拿新编号能接着点', async () => {
   const { hub } = await rig();
@@ -345,6 +271,12 @@ it('设置页：应用图标是 PNG，几处同时要只画一次、画过的不
   expect((await icon('..%2F..%2Fledger')).status).toBe(400);
 });
 
+it('设置页：电脑操控关着也给应用图标，浏览器 Profile 那块面板要用', async () => {
+  const s = await settings();
+  expect((await s.req('PUT', '', { on: false })).body.state).toBe('off');
+  expect((await s.app.request(`/api/settings/computer/apps/${CALC.bundle}/icon`)).status).toBe(200);
+});
+
 it('设置页：系统权限没给时那一项是未授予，带「前往授权」', async () => {
   process.env.FAKE_SCREEN = '0';
   const s = await settings();
@@ -355,14 +287,6 @@ it('设置页：系统权限没给时那一项是未授予，带「前往授权�
 
 // 回车提交：可能是搜索也可能是发送，听元照界面说；界面上写着花钱、发送的字先算。
 const ENTER_TREE: Node[] = [win(), el(0, 'textbox', '消息'), el(1, 'searchbox', '搜索'), el(2, 'textbox', '付款金额')];
-const turn = (ownerAsked?: (s: string) => boolean) => ({ config: { agent: { name: '元' } }, turn: { who: { of: 'main', name: '主对话' }, turnId: 'turn-1', threadId: 'th', via: 'web', signal: new AbortController().signal }, ...(ownerAsked && { ownerAsked }) }) as unknown as ToolEnv;
-const agentCall = async (hub: McpHub, name: string, args: object, env = turn()) => {
-  const tool = hub.tools(env).find((t) => t.name === `mcp__computer__${name}`);
-  if (!tool) throw new Error(`没有工具 ${name}`);
-  const r = await tool.execute('1' as never, args as never, undefined as never) as { content: { text: string }[] };
-  return r.content[0]?.text ?? '';
-};
-
 it('按回车：元说是搜索、开网址这类就不问，说会发出去、会花钱、看不出来的要问', async () => {
   const { hub } = await rig();
   const k = (combo: string, effect: string) => gate(hub, 'key', { app: wechat, combo, effect });
@@ -383,7 +307,7 @@ it('往输入框填字并回车：元说会发出去要问，说不会就不问�
   expect(g(refOf(t, '"消息"'), { submit: true, effect: 'none' })).toBeNull();
   expect(g(refOf(t, '"消息"'))).toEqual({ block: '没写 effect，补上再调' });
   expect(g(refOf(t, '"搜索"'))).toBeNull();
-  expect(g('s1:w9.9')?.block).toContain('过期');
+  expect(g('zzzzz.99')?.block).toContain('过期');
   expect(g(refOf(t, '"消息"'), {})).toBeNull();
 });
 

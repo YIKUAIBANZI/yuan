@@ -80,7 +80,7 @@ export function useChatIO({ read, dispatch, known, arrived, conv, warn }: {
 
   /** 整段换上来的消息（翻页、跳转、换对话）不做入场动画。 */
   const settle = (snapshot: MessagesResponse) => { for (const m of snapshot.messages) { known.current?.add(m.event_id); arrived.current.delete(m.event_id); } return snapshot; };
-  /** 读一段；读完已经换了对话、已经有更新的最新一段、没连上，都当没读到。 */
+  /** 读一段；读完已经换了对话、没连上，都当没读到。读最新一段的路上已经读到了更新的，就给那一份：眼前在看旧话时，那次读没把它换上来。 */
   const fetchPage = async (query: Record<string, string> = {}) => {
     const asked = convRef.current;
     const newest = Object.keys(query).length === 0;
@@ -91,7 +91,7 @@ export function useChatIO({ read, dispatch, known, arrived, conv, warn }: {
       const snapshot = await response.json() as MessagesResponse;
       if (asked !== convRef.current) return null;
       if (newest) {
-        if (seq < snapshotSeq.current.applied) return null;
+        if (seq < snapshotSeq.current.applied) return settle(last.current.get(asked) ?? snapshot);
         snapshotSeq.current.applied = seq;
         last.current.set(asked, snapshot);
       }

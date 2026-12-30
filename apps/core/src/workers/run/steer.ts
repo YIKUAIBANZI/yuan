@@ -4,6 +4,7 @@ import { confirmProcessExit } from '../../ledger/reconcile.ts';
 import { EffectDeferred } from '../../ledger/effects.ts';
 import { isPaused, isPausing } from '../../ledger/pause.ts';
 import { newId } from '../../ledger/ids.ts';
+import { reopenRecoveryCards } from '../../ledger/inbox.ts';
 import { CANCEL_GRACE_MS, type RunnerState } from './state.ts';
 export const dbSteersPending=(ledger:Ledger,id:string)=>!!ledger.db.prepare("SELECT 1 FROM steers WHERE assignment_id=? AND status='recorded'").get(id);
 export function adoptSteers(run: RunnerState, id: string): void {
@@ -14,6 +15,7 @@ export function adoptSteers(run: RunnerState, id: string): void {
 }
 export function failSteers(run: RunnerState, ticketId: string, reason: string): void {
   run.options.ledger.db.prepare("UPDATE steers SET status='failed',reason=? WHERE ticket_id=? AND status IN ('recorded','cancelling')").run(reason, ticketId);
+  reopenRecoveryCards(run.options.ledger, ticketId);
   run.update(ticketId);
 }
 export async function sendSteer(run: RunnerState, ticketId: string): Promise<string> {
@@ -30,6 +32,10 @@ export async function sendSteer(run: RunnerState, ticketId: string): Promise<str
   }
   if (isPausing(a)) throw new EffectDeferred('等工人停下再接着做', 1000);
   if (isPaused(ticket, a)) {
+    // 只有暂停以后补的话才算让他接着做；暂停前那句的转交是重启后重放的，不能反过来叫醒工人，留到点继续时带上。
+    const since = db.prepare(`SELECT 1 FROM steers s JOIN effects e ON e.op_id='steer:'||s.id WHERE s.ticket_id=? AND s.status='recorded'
+      AND e.rowid>(SELECT MIN(rowid) FROM effects WHERE kind='send_cancel' AND json_extract(payload,'$.assignmentId')=?)`).get(ticketId, a.id);
+    if (!since) return '主人暂停了，继续时带上';
     t.resume(ticketId); run.update(ticketId); run.options.wakeEffects();
     return '补充已记下';
   }

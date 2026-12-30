@@ -1,12 +1,12 @@
 import { useEffect, useState } from 'react';
 import type { FormEvent } from 'react';
 import type { BotPulseView, BotView, PulseRunView, PulseView } from '@yuan/shared';
-import { MAX_TEXT_LENGTH } from '@yuan/shared';
 import { Avatar } from './avatar.tsx';
 import { Icon } from './icon.tsx';
 import { dailyLine, pastText } from './schedule-text.ts';
 import { useNow } from './schedules-pane.tsx';
 import { ThreadBody } from './thread-body.tsx';
+import { TooLong, overAbout } from './too-long.tsx';
 
 /** 元的每小时一拍，或者 bot 的每天一眼：右上角开关，最近几次一行一条，现在看一眼，底下跟它说。 */
 export function PulseDetail({ pulse, bot, backLabel, timezone, onEnable, onLook, onBack, onTask, onJump, onSay }: {
@@ -41,9 +41,10 @@ export function PulseDetail({ pulse, bot, backLabel, timezone, onEnable, onLook,
     setError('');
     void onLook().catch(failed).finally(() => setLooking(false));
   };
+  const over = overAbout('pulse', bot ? '每日检查' : '每小时检查', say.trim());
   const submit = (event: FormEvent) => {
     event.preventDefault();
-    if (say.trim() === '') return;
+    if (say.trim() === '' || over > 0) return;
     onSay(say.trim()); setSay('');
   };
   const talk = `给${bot?.name ?? '元'}发消息`;
@@ -67,9 +68,10 @@ export function PulseDetail({ pulse, bot, backLabel, timezone, onEnable, onLook,
           : <ul className="ws-rows">{pulse.runs.map(run => <li key={run.id}><RunRow run={run} now={now} timezone={timezone} onTask={onTask} onJump={onJump} /></li>)}</ul>}
       </section>
     </ThreadBody>
+    <TooLong className="thread-error" over={over} />
     <form className="bar thread-input" onSubmit={submit}>
-      <input className="bar-input" aria-label={talk} placeholder={talk} value={say} maxLength={MAX_TEXT_LENGTH} onChange={event => setSay(event.target.value)} />
-      {say.trim() !== '' && <button className="bar-go" type="submit" aria-label="发送" title="发送"><Icon name="send" /></button>}
+      <input className="bar-input" aria-label={talk} placeholder={talk} value={say} onChange={event => setSay(event.target.value)} />
+      {say.trim() !== '' && <button className="bar-go" type="submit" aria-label="发送" title="发送" disabled={over > 0}><Icon name="send" /></button>}
     </form>
   </section>;
 }

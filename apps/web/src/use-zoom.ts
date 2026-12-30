@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState } from 'react';
 import type { Dispatch, RefObject, SetStateAction } from 'react';
+import { imeKey } from './ime.ts';
 import { useTrap } from './use-trap.ts';
 
 /** 右栏的一页放大到盖住整个窗口（文件预览、任务详情、文档）。inside 是页里任一元素，focus 把焦点放进这一页写字的地方。 */
@@ -16,7 +17,7 @@ export function useZoom(inside: RefObject<HTMLElement | null>, focus: (() => voi
   useEffect(() => {
     if (!big) return;
     const onKey = (event: globalThis.KeyboardEvent) => {
-      if (event.isComposing || event.metaKey || event.ctrlKey || event.altKey) return;
+      if (imeKey(event) || event.metaKey || event.ctrlKey || event.altKey) return;
       const target = event.target instanceof HTMLElement ? event.target : null;
       if (event.key === 'Escape') {
         if (target?.closest('[popover], dialog')) return;

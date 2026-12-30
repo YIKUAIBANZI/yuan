@@ -104,7 +104,32 @@ test('搜「外观」落过去，焦点在现在用着的那一张上', async ({
   await yuan.open(page);
   await search(page, '外观');
   await results(page).getByRole('option').click();
-  await expect(sectionOf(page, 'general').getByRole('radio', { checked: true })).toBeFocused();
+  await expect(sectionOf(page, 'general').getByRole('radiogroup', { name: '外观' }).getByRole('radio', { checked: true })).toBeFocused();
+});
+
+test('搜「任务汇报」落到通用页，焦点在现在选着的那一种上；渠道页里没有它了', async ({ page, yuan }) => {
+  await yuan.open(page);
+  await search(page, '汇报');
+  await expect(results(page).getByRole('option')).toHaveText(['任务汇报通用']);
+  await results(page).getByRole('option').click();
+  const group = sectionOf(page, 'general').getByRole('radiogroup', { name: '任务汇报' });
+  await expect(group).toBeInViewport();
+  await expect(group.getByRole('radio', { checked: true })).toBeFocused();
+  await page.locator('#settings .settings-tab', { hasText: /^渠道$/ }).click();
+  await expect(sectionOf(page, 'channels').locator('li[data-channel=telegram]')).toBeVisible();
+  await expect(sectionOf(page, 'channels').locator('[data-setting=report]')).toHaveCount(0);
+});
+
+test('选了蓝，搜「颜色」落过去，焦点在「蓝」上', async ({ page, yuan }) => {
+  await yuan.open(page);
+  await openSettings(page, 'general');
+  const blue = sectionOf(page, 'general').getByRole('radiogroup', { name: '颜色' }).getByRole('radio', { name: '蓝', exact: true });
+  await blue.click();
+  await expect(blue).toHaveAttribute('aria-checked', 'true');
+  await closeSettings(page);
+  await search(page, '颜色');
+  await results(page).getByRole('option', { name: /^颜色/ }).click();
+  await expect(blue).toBeFocused();
 });
 
 test('搜「执行权限」落过去，焦点在现在选着的那一档上', async ({ page, yuan }) => {

@@ -1,7 +1,7 @@
 import { expect, it } from 'vitest';
 import type { ReportTask } from '@yuan/shared';
 import { ACTION_CATEGORIES } from '@yuan/shared';
-import { approvalMessage, severalText } from '../../src/channels/approval-text.ts';
+import { approvalMessage, severalText, sizeText } from '../../src/channels/approval-text.ts';
 import { planReport, statusText } from '../../src/ledger/reports.ts';
 import { precheck } from '../../src/policy/precheck.ts';
 import { testWorkers } from '../helpers.ts';
@@ -58,4 +58,8 @@ it('派工前因为动作被挡下时，理由里说的是动作的中文名', (
     refused++; expect(got.reason.split('：')[0]).not.toMatch(INTERNAL);
   });
   expect(refused).toBeGreaterThan(0);
+});
+
+it('微信里报的文件大小取整后满 1024 就进位', () => {
+  for (const bytes of [1024 ** 2 - 600, 1024 ** 2 - 500, 1024 ** 2 - 1, 1024 ** 2]) expect(sizeText(bytes)).toMatch(/^(?:102[0-3] KB|1 MB)$/);
 });

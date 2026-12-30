@@ -52,3 +52,11 @@ it('一排几张：顶对齐不拉伸（矮的不补灰），一样高、宽按�
   // 哪一处的图都不裁成方块。
   expect(chat).not.toMatch(/msg-thumb[^{}]*\{[^}]*object-fit:\s*cover/);
 });
+
+it('汇报挂的那张：整页长截图认成长图（只露上面一截），手机一屏和横图不算', () => {
+  const long = (width: number, height: number) => renderToStaticMarkup(createElement(FileCards, { files: [{ ...image('a'), width, height }], read, openId: null, onOpen: () => {} })).includes('data-long');
+  expect(long(1280, 4000)).toBe(true);
+  expect(long(390, 844)).toBe(false);
+  expect(long(1280, 800)).toBe(false);
+  expect(rule('.msg-cover [data-long] > img')).toMatchObject({ 'object-fit': 'cover', 'object-position': 'top' });
+});

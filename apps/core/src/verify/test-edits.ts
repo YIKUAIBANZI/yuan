@@ -1,5 +1,6 @@
 import { z } from 'zod';
 import type { Ledger } from '../ledger/db.ts';
+import { ownerSteers } from '../ledger/steers.ts';
 import { dataBlock } from '../agent/data.ts';
 import { briefPack } from '../agent/delegate.ts';
 import { askJSON, type MemoryModelOptions } from '../memory/llm.ts';
@@ -29,11 +30,9 @@ export function testEditsDiff(cwd: string, baseline: string, files: string[]): s
   return diff.length > DIFF_MAX ? `${diff.slice(0, DIFF_MAX)}\n…（diff 超过 ${DIFF_MAX} 字符，后面已截断）` : diff;
 }
 
-// 任务书里主人的原话，加上他后来在这张票上补的话；元代答、推翻代答、拒绝通知、临时权限的回话、卡片重试是 core 拼的句子，不算主人说的。
-export function ownerWords(ledger: Ledger, ticketId: string): string {
-  const steers = ledger.db.prepare("SELECT text FROM steers WHERE ticket_id=? AND op_id NOT LIKE 'delegate:%' AND op_id NOT LIKE 'delegate-overturn:%' AND op_id NOT LIKE 'approval-reject:%' AND op_id NOT LIKE 'approval-result:%' AND op_id NOT LIKE 'inbox-retry:%' AND op_id NOT LIKE 'task-grant%' ORDER BY rowid").all(ticketId) as { text: string }[];
-  return [...briefPack(ledger, ticketId)?.owner ?? [], ...steers.map(s => s.text)].join('\n\n');
-}
+/** 任务书里主人的原话，加上他后来在这张票上补的话。 */
+export const ownerWords = (ledger: Ledger, ticketId: string): string =>
+  [...briefPack(ledger, ticketId)?.owner ?? [], ...ownerSteers(ledger, ticketId).map(s => s.text)].join('\n\n');
 
 export type Deps = MemoryModelOptions & { ledger: Ledger; dataDir: string };
 

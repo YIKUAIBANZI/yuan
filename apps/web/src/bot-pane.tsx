@@ -1,6 +1,7 @@
 import { useEffect, useState } from 'react';
 import type { ReactNode } from 'react';
 import type { BotBrain, BotView, BrainResponse, McpResponse, SkillsResponse, WorkerView } from '@yuan/shared';
+import { getJson } from './get-json.ts';
 import { accountOf, calledAll, calledOf, together } from './accounts.ts';
 import { NameEdit, ProfileCard, ProfileSwitch, type ProfileTabs } from './agent-pane.tsx';
 import { Avatar } from './avatar.tsx';
@@ -45,7 +46,7 @@ export function BotProfile({ bot, bots, brain, tabs, schedules, read, onPage, wo
       <ProfileCard wide icon="badge" tone={2} label={BOT_TITLES['bot-role']} body={excerpt(bot.role) || '未设置'} page="bot-role" onClick={() => onPage('bot-role')} />
       <ProfileCard icon="skills" tone={4} label={BOT_TITLES['bot-skills']} body={bot.skills.join('、') || '未设置'} page="bot-skills" onClick={() => onPage('bot-skills')} />
       <ProfileCard icon="connectors" tone={5} label={BOT_TITLES['bot-mcp']} body={bot.mcp.length ? mcpLabels : '跟随元'} page="bot-mcp" onClick={() => onPage('bot-mcp')} />
-      <ProfileCard icon={bot.worker === null ? <YuanAvatar state="idle" size="row" animated={false} /> : <Avatar name={bot.worker} size="row" />} label={BOT_TITLES['bot-worker']} body={bot.worker === null ? '由元选择' : workerLabel(bot.worker)} page="bot-worker" onClick={() => onPage('bot-worker')} />
+      <ProfileCard icon={bot.worker === null ? <YuanAvatar state="idle" size="row" animated={false} /> : <Avatar name={bot.worker} size="row" />} label={BOT_TITLES['bot-worker']} body={bot.worker === null ? '自动选择' : workerLabel(bot.worker)} page="bot-worker" onClick={() => onPage('bot-worker')} />
       <ProfileCard icon={head ? <ProviderIcon icon={head.icon} name={head.label} /> : 'models'} label={BOT_TITLES['bot-model']} body={model?.short} page="bot-model" onClick={() => onPage('bot-model')} />
       <ProfileCard icon="folder" tone={2} label={BOT_TITLES['bot-folder']} body={bot.folder.custom ? folderName(bot.folder) : '默认'} page="bot-folder" onClick={() => onPage('bot-folder')} />
       <ProfileCard icon="runtime" tone={1} label={BOT_TITLES['bot-pulse']} body={bot.pulse.enabled ? '每日检查' : '已关闭'} page="bot-pulse" onClick={() => onPage('bot-pulse')} />
@@ -59,7 +60,7 @@ function useMcp(read: BoardRead) {
   const [servers, setServers] = useState<McpResponse['servers'] | null>(null);
   useEffect(() => {
     let on = true;
-    void read('/api/settings/mcp').then(async r => { if (r.ok && on) setServers((await r.json() as McpResponse).servers); });
+    void getJson<McpResponse>(read, '/api/settings/mcp').then(got => { if (got.ok && on) setServers(got.value.servers); });
     return () => { on = false; };
   }, [read]);
   return servers;
@@ -73,7 +74,7 @@ export function BotSkills({ bot, bots, read }: { bot: BotView; bots: Bots; read:
   // 进来读一次：这一页开着时技能库很少变，变了退出来再进就是新的。
   useEffect(() => {
     let on = true;
-    void read('/api/skills').then(async r => { if (r.ok && on) setLive((await r.json() as SkillsResponse).live); });
+    void getJson<SkillsResponse>(read, '/api/skills').then(got => { if (got.ok && on) setLive(got.value.live); });
     return () => { on = false; };
   }, [read]);
   if (live === null) return null;
@@ -94,7 +95,7 @@ export function BotSkills({ bot, bots, read }: { bot: BotView; bots: Bots; read:
   </>;
 }
 
-/** 连接器：接着的外部服务全列。打开就归它，元不再直接用；别的专岗也带着的，行里写谁在用。 */
+/** 连接器：接着的外部服务全列，几个专岗可以共用一个。每行的状态照 core 的 mcpFor：开了的，元不再使用；一个都没开时，没人开的那些跟随元能用；开了任意一个，其余的就是「未开启」。 */
 export function BotConnectors({ bot, bots, read, onConnect }: { bot: BotView; bots: Bots; read: BoardRead; onConnect: () => void }) {
   const servers = useMcp(read);
   const [error, setError] = useState('');
@@ -104,23 +105,28 @@ export function BotConnectors({ bot, bots, read, onConnect }: { bot: BotView; bo
     void bots.patch(bot.id, { mcp: bot.mcp.includes(name) ? bot.mcp.filter(s => s !== name) : [...bot.mcp, name] }).catch((e: unknown) => setError(said(e)));
   };
   const others = (name: string) => bots.list.filter(b => b.id !== bot.id && b.mcp.includes(name)).map(b => b.name).join('、');
+  const stateOf = (name: string) => {
+    const who = others(name);
+    if (bot.mcp.includes(name)) return who ? `与 ${who} 共用 · 元不再使用` : '元不再使用';
+    if (who) return `未开启 · ${who} 使用中`;
+    return bot.mcp.length ? '未开启' : '跟随元';
+  };
   return <>
     {error && <p className="form-error" role="alert">{error}</p>}
     {servers.length === 0 && <button type="button" className="link-btn" onClick={onConnect}>去连接</button>}
     <ul className="set-rows">
       {together(servers).map(s => {
-        const on = bot.mcp.includes(s.name);
-        const account = accountOf(s, servers), line = [others(s.name), on && '仅由此 bot 使用'].filter(Boolean).join(' · ');
+        const account = accountOf(s, servers);
         return <li key={s.name} className="set-row" data-mcp={s.name}>
-          <span className="skill-text"><span className="skill-title">{s.label}</span>{account && <span className="skill-line">{account}</span>}{line && <span className="skill-line">{line}</span>}</span>
-          <Switch on={on} label={calledOf(s, servers)} onToggle={() => toggle(s.name)} />
+          <span className="skill-text"><span className="skill-title">{s.label}</span>{account && <span className="skill-line">{account}</span>}<span className="skill-line">{stateOf(s.name)}</span></span>
+          <Switch on={bot.mcp.includes(s.name)} label={calledOf(s, servers)} onToggle={() => toggle(s.name)} />
         </li>;
       })}
     </ul>
   </>;
 }
 
-/** 先派给：元来挑，或者某个工人。单选，点了就存。 */
+/** 默认工人：派活时自动挑，或者固定某个工人。单选，点了就存。 */
 export function BotWorker({ bot, bots, workers, workerLabel }: { bot: BotView; bots: Bots; workers: WorkerView[]; workerLabel: WorkerLabel }) {
   const [error, setError] = useState('');
   const pick = (worker: string | null) => {
@@ -137,7 +143,7 @@ export function BotWorker({ bot, bots, workers, workerLabel }: { bot: BotView; b
     </button>;
   return <>
     <div className="new-conv-agents" role="radiogroup" aria-label={BOT_TITLES['bot-worker']}>
-      {row(null, <YuanAvatar state="idle" size="row" animated={false} />, '由元选择')}
+      {row(null, <YuanAvatar state="idle" size="row" animated={false} />, '自动选择')}
       {workers.map(w => row(w.name, <Avatar name={w.name} size="row" />, workerLabel(w.name), w.status.ok ? undefined : w.status.word))}
     </div>
     {error && <p className="form-error" role="alert">{error}</p>}

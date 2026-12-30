@@ -2,7 +2,9 @@
 import type { AgentStatus, ConversationView, MetaResponse } from '@yuan/shared';
 import { plainReply } from '@yuan/shared/choices';
 import type { ChatState, LocalMessage } from '../chat-state.ts';
+import { reportLine } from '../conclusion.ts';
 import { folderName } from '../conversations.ts';
+import { ownWords } from '../quote-body.ts';
 import { AVATAR_STATUS } from '../ui-state.ts';
 
 /** 眼前这一轮走到哪了。convView 在主线上是 null。 */
@@ -37,10 +39,10 @@ export const setupHint = (meta: MetaResponse | null): string | null => meta === 
   : null;
 
 /** 左栏元那一行下面的最后一句。 */
-export function mainLastSaid(state: ChatState, onMain: boolean, main: ConversationView | null): { text: string; at: string | null } | null {
+export function mainLastSaid(state: ChatState, onMain: boolean, main: ConversationView | null, titles: readonly string[]): { text: string; at: string | null } | null {
   if (!onMain) return main?.last ?? null;
   const said = state.messages.findLast(m => !m.reaction_to && !m.handoff);
-  return said ? { text: said.actor === 'yuan' ? plainReply(said.text) : said.text, at: said.occurred_at ?? null } : null;
+  return said ? { text: said.actor === 'yuan' ? reportLine(plainReply(said.text), titles) : ownWords(said.text), at: said.occurred_at ?? null } : null;
 }
 
 /** 头上那一行：元的旁聊写「旁聊」，bot 闲着和元一样写「待命中」，它的旁聊写「旁聊 · 名字」，直连对话写哪家在哪个文件夹，它的旁聊写「旁聊 · 文件夹」。

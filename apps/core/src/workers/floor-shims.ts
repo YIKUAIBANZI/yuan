@@ -39,7 +39,7 @@ export function takeFloorLog(file: string): FloorHit[] {
   return lines.flatMap((line) => {
     const tab = line.indexOf('\t');
     const action = line.slice(0, tab);
-    const canonical = CANONICAL[action];
+    const canonical = Object.hasOwn(CANONICAL, action) ? CANONICAL[action] : undefined;
     return tab > 0 && canonical ? [{ action: action as SteerAction, request: { toolCall: { name: 'Bash', rawInput: { command: canonical } } }, command: line.slice(tab + 1) }] : [];
   });
 }

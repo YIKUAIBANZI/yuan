@@ -4,6 +4,13 @@ export function parseWorkerQuestion(message: string): string | null {
   if (!line.startsWith(PREFIX)) return null;
   return [...line.slice(PREFIX.length).trim()].slice(0, 2000).join('') || null;
 }
+/** 压成一行、截短、不留句尾标点。「；」换掉：看板靠它拆汇报。 */
+export function brief(text: string, max: number): string {
+  const line = text.replace(/\s+/g, ' ').replaceAll('；', '，').trim().replace(/[。.，,\s]+$/u, '');
+  return line.length > max ? `${line.slice(0, max - 1)}…` : line;
+}
+/** 说给主人和写进任务行的提问，留多长。 */
+export const QUESTION_MAX = 200;
 // 只检测问题候选，不能把自然语言变成授权；代码块之外的整条最终消息都检查。
 export function looksLikeUnmarkedQuestion(message: string): boolean {
   if (parseWorkerQuestion(message)) return false;
@@ -26,16 +33,16 @@ export class FinalWorkerMessage {
   private tail = '';
   private raw = '';
   private truncated = false;
-  private questionTail = '';
+  private lineEnd = '';
   private questionFence = 0;
   private sawQuestion = false;
   private line = '';
   private lineLength = 0;
   private lineHasText = false;
   private lastNonempty = '';
-  reset(): void { this.tail = ''; this.raw = ''; this.truncated = false; this.questionTail = ''; this.questionFence = 0; this.sawQuestion = false; this.line = ''; this.lineLength = 0; this.lineHasText = false; this.lastNonempty = ''; }
+  reset(): void { this.tail = ''; this.raw = ''; this.truncated = false; this.lineEnd = ''; this.questionFence = 0; this.sawQuestion = false; this.line = ''; this.lineLength = 0; this.lineHasText = false; this.lastNonempty = ''; }
   private questionOnLine(): boolean {
-    return !this.questionFence && !/^\s*`{3,}/u.test(this.line) && /[？?]$/u.test(this.questionTail.trim().replace(/^[\s*_`]+|[\s*_`）)]+$/gu, ''));
+    return !this.questionFence && !/^\s*`{3,}/u.test(this.line) && /[？?]/u.test(this.lineEnd);
   }
   rawText(): string { return this.raw + (this.truncated ? '\n[工人最终消息已截断]' : ''); }
   hasUnmarkedQuestion(): boolean { return !parseWorkerQuestion(this.text()) && (this.sawQuestion || this.questionOnLine()); }
@@ -46,17 +53,19 @@ export class FinalWorkerMessage {
     for (const char of text) {
       if (char === '\n') {
         this.sawQuestion ||= this.questionOnLine();
-        const fence = /^\s*(`{3,})(.*)$/u.exec(this.line);
+        // 行尾的 \r 不算这一行的字，和整段判时按 \r?\n 切行一致。
+        const fence = /^\s*(`{3,})(.*)$/u.exec(this.line.replace(/\r$/u, ''));
         if (fence) {
           const ticks = (fence[1] ?? '').length;
           if (!this.questionFence) this.questionFence = ticks;
           else if (ticks >= this.questionFence && !fence[2]?.trim()) this.questionFence = 0;
         }
-        this.questionTail = '';
+        this.lineEnd = '';
         if (this.lineHasText) this.lastNonempty = this.line;
         this.line = ''; this.lineLength = 0; this.lineHasText = false;
       } else {
-        this.questionTail = (this.questionTail + char).slice(-256);
+        // 只记这一行最后一个有意义的字：后面跟多长的空白、括号都不影响判它是不是问号。
+        if (!/[\s*_`）)]/u.test(char)) this.lineEnd = char;
         if (/\S/u.test(char)) this.lineHasText = true;
         // parseWorkerQuestion本来就去掉问题首部空白；不让任意长空白占掉问题额度。
         if (this.line === PREFIX && /\s/u.test(char)) continue;

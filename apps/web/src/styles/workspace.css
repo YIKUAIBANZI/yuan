@@ -115,7 +115,14 @@ div.ws-row:hover, div.ws-row:active { background: transparent; }
   border-radius: var(--r-row); background: var(--surface);
 }
 .out-thumb:is([data-kind="text"], [data-kind="md"]) { background: var(--surface-on); box-shadow: inset 0 0 0 1px var(--line-2); }
-.out-thumb img { display: block; width: 100%; height: 100%; object-fit: cover; }
+.out-thumb :is(img, video) { display: block; width: 100%; height: 100%; object-fit: cover; }
+/* PDF 的第一页撑满格宽，竖页从顶上露起，横页居中。 */
+.out-pdf { height: 100%; display: grid; align-content: safe center; }
+.out-pdf canvas { display: block; width: 100%; }
+.out-length {
+  position: absolute; right: var(--s15); bottom: var(--s15); padding: 0 var(--s15); border-radius: var(--r-chip);
+  background: var(--video-shade); color: var(--on-video); font-size: var(--f-xs); font-weight: 500; line-height: var(--lh); font-variant-numeric: tabular-nums;
+}
 .out-lines {
   display: block; height: 100%; padding: var(--s2) var(--s25); overflow: hidden;
   color: var(--ink-2); font-size: var(--f-thumb); line-height: 1.45; white-space: pre-wrap; overflow-wrap: anywhere;
@@ -683,7 +690,7 @@ button.run:active { transform: scale(.9); }
 .file-preview .thread-title { text-autospace: no-autospace; }
 /* 上下两头淡出去：正文是滑进页头和输入框底下的，不是被一刀切掉。留白和淡出一样高，停在头尾时卡片不被淡掉。 */
 .preview-scroll { flex: 1 1 auto; min-height: 0; overflow: auto; padding: var(--s3) var(--s3) var(--s6); }
-.preview-scroll:not([data-kind="web"]) { mask-image: linear-gradient(to bottom, transparent, #000 var(--s3), #000 calc(100% - var(--s6)), transparent); }
+.preview-scroll:not([data-kind="web"], [data-kind="video"]) { mask-image: linear-gradient(to bottom, transparent, #000 var(--s3), #000 calc(100% - var(--s6)), transparent); }
 /* 文档版式：一级标题是结论，二级起一节。正文里的层级比聊天拉得开。 */
 .preview .md, .out-page .md { gap: .85em; }
 .preview .md h3[data-level="1"], .out-page .md h3[data-level="1"] { margin-bottom: .1em; font-size: 1.6em; line-height: 1.35; text-wrap: balance; }
@@ -694,6 +701,10 @@ button.run:active { transform: scale(.9); }
 .preview-image { display: block; max-width: 100%; margin: 0 auto; border-radius: var(--r-control); }
 /* 捏合放大：按平时那么宽往上乘，比框宽就在框里滚。 */
 .preview-image[data-zoomed] { max-width: none; width: calc(min(100%, var(--natural)) * var(--zoom)); }
+/* 视频：按画面的宽高比尽量撑满，不裁；读到尺寸前不露出浏览器默认的那个小框。 */
+.preview-scroll[data-kind="video"] { container-type: size; display: grid; place-items: center; }
+.preview-video { display: block; width: min(100cqw, 100cqh * var(--ratio)); aspect-ratio: var(--ratio); border-radius: var(--r-control); background: var(--video-ground); }
+.preview-video:not([style*="--ratio"]) { visibility: hidden; }
 .preview-note { display: flex; flex-direction: column; align-items: center; gap: var(--s3); padding: var(--s14) 28px; color: var(--ink-2); font-size: var(--f-s); text-align: center; }
 .preview-more { margin-top: var(--s3); color: var(--ink-2); font-size: var(--f-s); }
 /* 药丸和选区都按滚动内容定位，跟着内容一起滚。 */
@@ -701,6 +712,36 @@ button.run:active { transform: scale(.9); }
 /* 网页：整块铺满，不套卡片；它自己滚。 */
 .preview-scroll[data-kind="web"] { padding: 0; overflow: hidden; display: flex; }
 .preview-web { flex: 1 1 auto; width: 100%; border: none; background: var(--web-paper); color-scheme: light; }
+/* PDF：一页接一页的白纸，宽贴着栏。放大铺满窗口后限到读正文的宽，横页可以更宽，到整页刚好看全。--w、--h 是这一页原本的大小，--zoom 是捏合的倍数。 */
+.pdf { display: flex; flex-direction: column; gap: var(--s3); overflow-anchor: none; }
+.pdf-page {
+  position: relative; flex: none; margin: 0 auto; overflow: clip;
+  width: calc(min(100%, max(var(--preview-measure), (100vh - var(--pdf-chrome)) * var(--w) / var(--h))) * var(--zoom, 1)); aspect-ratio: var(--w) / var(--h);
+  border-radius: var(--r-paper); background: var(--web-paper); box-shadow: var(--shadow-card); color-scheme: light;
+}
+.pdf-page canvas { position: absolute; inset: 0; width: 100%; height: 100%; }
+/* 文字层：看不见的字摊在画好的字上，只为能选。变量名和 markedContent 这个类是 pdf.js 写进去的，字号、伸缩、转向都由它给。 */
+.pdf-text {
+  --scale-round-x: .01px; --scale-round-y: .01px; --text-scale: calc(var(--total-scale-factor) * var(--min-font-size));
+  position: absolute; inset: 0; z-index: 0; overflow: clip; transform-origin: 0 0;
+  text-align: initial; line-height: 1; letter-spacing: normal; word-spacing: normal; text-size-adjust: none;
+  /* 宽度是 pdf.js 拿画布量的，画布不加中西文间距、不挤标点。 */
+  text-autospace: no-autospace; text-spacing-trim: space-all;
+}
+.pdf-text[data-main-rotation="90"] { transform: rotate(90deg) translateY(-100%); }
+.pdf-text[data-main-rotation="180"] { transform: rotate(180deg) translate(-100%, -100%); }
+.pdf-text[data-main-rotation="270"] { transform: rotate(270deg) translateX(-100%); }
+.pdf-text :is(span, br) { position: absolute; color: transparent; white-space: pre; cursor: text; transform-origin: 0 0; }
+.pdf-text .markedContent { display: contents; }
+.pdf-text > :not(.markedContent, .pdf-end), .pdf-text .markedContent span:not(.markedContent) {
+  z-index: 1; font-size: calc(var(--text-scale) * var(--font-height));
+  transform: rotate(var(--rotate, 0deg)) scaleX(var(--scale-x, 1)) scale(calc(1 / var(--min-font-size)));
+}
+.pdf-text ::selection { background: var(--pdf-hl); color: transparent; }
+.pdf-text br::selection { background: transparent; }
+/* 拖着选的时候垫在字底下：指针经过行间空白时不会一下选到页尾。 */
+.pdf-end { position: absolute; inset: 100% 0 0; cursor: default; user-select: none; }
+.pdf[data-selecting] .pdf-end { top: 0; }
 /* 选中一段后浮出来的「加到对话」：落在选区末尾下面，放不下翻到首行上面。 */
 .quote-pick {
   position: absolute; z-index: 2; margin-top: var(--s15);
@@ -743,7 +784,7 @@ button.run:active { transform: scale(.9); }
 }
 .workspace:has(.thread[data-zoom]) .workspace-inner { width: 100%; }
 .workspace:has(.thread[data-zoom]) .ws-resize { display: none; }
-.thread[data-zoom] .thread-head { padding-left: calc(var(--s2) + var(--lights-inset)); }
+:root[data-mac-lights] .thread[data-zoom] .thread-head { padding-left: calc(var(--s4) + var(--lights-inset)); }
 .file-preview[data-zoom] .preview { max-width: var(--preview-measure); margin: 0 auto; }
 /* 代码、表格这类纯文本按原样铺开，不按读正文的宽度折行。 */
 .file-preview[data-zoom] .preview-plain { max-width: none; }
@@ -858,8 +899,9 @@ span.brain-main { padding-right: calc(var(--s2) + var(--s4) + var(--s25)); }
 .panel-item-head { display: flex; align-items: center; }
 .panel-item-body { flex: 1; min-width: 0; }
 .panel-item-body > .ws-row { width: 100%; }
-.panel-pending-drop { display: flex; align-items: center; gap: var(--s1); min-height: var(--h-m); padding: 0 var(--s1) 0 calc(var(--s2) + var(--mark) + var(--s25)); color: var(--ink-2); font-size: var(--f-s); animation: rise var(--t-2) var(--ease); }
-.panel-pending-drop > span:first-child { flex: 1 1 auto; }
+.panel-pending-drop { display: flex; flex-wrap: wrap; align-items: center; gap: var(--s1); min-height: var(--h-m); padding: 0 var(--s1) 0 calc(var(--s2) + var(--mark) + var(--s25)); color: var(--ink-2); font-size: var(--f-s); animation: rise var(--t-2) var(--ease); }
+.panel-pending-drop > span:first-child { flex: 1 1 0; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.panel-pending-drop > [role="alert"] { flex: 1 0 100%; padding-bottom: var(--s1); color: var(--bad); }
 /* 菜单开着时，它说的那一行一直亮着。 */
 .panel-item[data-menu] :is(.task-pair, .task-row:only-child, .plan-head) { background: var(--hover); }
 /* 任务右键菜单：摆在点的那一点，从那一点长出来。 */
@@ -879,6 +921,7 @@ span.brain-main { padding-right: calc(var(--s2) + var(--s4) + var(--s25)); }
 .task-panel-menu .menu-item[aria-busy="true"] { opacity: 1; animation: fade 1s ease-in-out infinite; }
 .task-panel-menu .menu-item[data-danger], .task-panel-menu .menu-item[data-danger] > .icon { color: var(--bad); }
 .task-panel-menu .menu-item[data-danger]:is(:hover, :focus-visible) { background: var(--bad-tint); }
+.task-panel-menu .menu-item[data-danger]:active { background: linear-gradient(var(--pressed), var(--pressed)) var(--bad-tint); }
 .task-panel-menu .menu-item .menu-aside { flex: none; font-size: var(--f-xs); }
 .task-panel-menu > .form-error { max-width: var(--panel-menu-width); padding: var(--s1) var(--s25) var(--s15); }
 

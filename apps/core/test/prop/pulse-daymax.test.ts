@@ -51,7 +51,7 @@ test('每一件当场收尾时，一天的主动行为不超过上限', async ()
   expect(f.counted()).toBe(DAY_MAX);
 });
 
-test.fails('看到的那一轮迟迟没收尾时，一天的主动行为也不超过上限', async () => {
+test('看到的那一轮迟迟没收尾时，一天的主动行为也不超过上限', async () => {
   const f = rig();
   await f.beat('do');
   await f.beat('do');

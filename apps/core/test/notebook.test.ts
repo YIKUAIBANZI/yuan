@@ -73,11 +73,13 @@ it('满七天、发出的行、每日限额和两次无回应',()=>{
   const pick=(d:number)=>candidate(ledger,timezone,after(d))?.id;
   expect(pick(6.999)).toBeUndefined();
   expect(pick(7)).toBe(id);
-  recordMention(ledger,timezone,after(7));
+  reportBlock(ledger,timezone,after(7),'morning');
+  recordMention(ledger,after(7));
   expect(pick(7.5)).toBeUndefined();
   expect(pick(13)).toBeUndefined();
   expect(pick(14)).toBe(id);
-  recordMention(ledger,timezone,after(14));
+  reportBlock(ledger,timezone,after(14),'morning');
+  recordMention(ledger,after(14));
   sweepRecents(ledger,after(31));
   expect(pick(31)).toBeUndefined();
   expect(liveRecent(ledger,id)?.status).toBe('live');
@@ -117,7 +119,8 @@ it('时区跨日、暂停到指定日、等待问题优先、全天最多一件'
   expect(candidate(ledger,timezone,after(3))).toBeUndefined();
   const other=add('测量尺寸');
   expect(candidate(ledger,timezone,after(3))?.id).toBe(other);
-  recordMention(ledger,timezone,after(3));
+  reportBlock(ledger,timezone,after(3),'morning');
+  recordMention(ledger,after(3));
   ledger.db.prepare("UPDATE waits SET status='resumed'").run();
   expect(candidate(ledger,timezone,after(3.9))).toBeUndefined();
   expect(candidate(ledger,timezone,after(4))?.id).toBe(id);
@@ -146,7 +149,7 @@ it('晨报提当天行程，收尾提明天的；过完的行程只问一次，�
   const evening=reportBlock(ledger,timezone,at('2026-12-03T22:30'),'evening');
   expect(evening).toMatch(/明天的行程[^]*出差/);
   expect(evening).toMatch(/刚过去的行程[^]*看牙/);
-  recordMention(ledger,timezone,at('2026-12-03T22:30'));
+  recordMention(ledger,at('2026-12-03T22:30'));
   expect(reportBlock(ledger,timezone,at('2026-12-04T08:05'),'morning')).not.toContain('看牙');
   expect(reportBlock(ledger,timezone,at('2026-12-05T08:05'),'morning')).toMatch(/今天的行程[^]*出差/);
 });
@@ -157,7 +160,7 @@ it('到期的待办排在过完的行程前面，当天问过一件就不再问�
   write({op:'add',kind:'todo',text:'交稿',due_on:'2026-12-03'});
   const block=(d:number)=>reportBlock(ledger,timezone,after(d),'morning');
   expect(block(1.3)).toContain('交稿');
-  recordMention(ledger,timezone,after(1.3));
+  recordMention(ledger,after(1.3));
   expect(block(1.9)).toContain('没有可主动跟进的事');
   expect(block(2.3)).toMatch(/刚过去的行程[^]*看牙/);
 });

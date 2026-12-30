@@ -4,7 +4,7 @@ import { forAll, product } from './kit.ts';
 import { computerRig } from './mcp-computer-rig.ts';
 
 it('探到系统选择框时，任意坐标、按键、打字、声明的后果都被挡下并指向交给主人', async () => {
-  const { guard } = computerGuard({ name: () => '微信', probe: () => JSON.stringify({ panel: true }) }, { list: () => [], allow: () => {} });
+  const { guard } = computerGuard({ name: () => '微信', closeMenu: () => undefined, probe: () => JSON.stringify({ panel: true }) }, { list: () => [], allow: () => {} });
   let n = 0;
   await forAll((d) => ({ tool: d.pick(['click', 'key', 'type_text']), args: { app: 'a.b', x: d.int(0, 5000), y: d.int(0, 5000), combo: d.pick(['return', 'tab', 'cmd+v', 'space', 'escape', 'a']),
     text: d.text(['/', 'a', '\n'], 6), effect: d.pick(['none', 'send', 'spend', 'unsure', undefined]) } }), ({ tool, args }) => {
@@ -26,7 +26,7 @@ it('选择框开关着随便换，开着时每种输入动作都不落到界面�
     const x = 10, effect = open ? 'send' : 'none', submit = open;
     c.setPanel(false);
     const id = await c.shot();
-    const ref = (await c.refs()).find((r) => r.endsWith(tool === 'type_into' ? 'w0.0' : 'w0.1')) as string;
+    const ref = (await c.refs()).find((r) => r.endsWith(tool === 'type_into' ? '.2' : '.3')) as string;
     // 点击要的是最新一张截图。
     const shot = tool === 'click' ? await c.shot() : id;
     c.setPanel(open);

@@ -36,7 +36,7 @@ function RecentRow({ recent, read, onClosed }: { recent: RecentView; read: Board
         <span className="ws-row-lines"><span className="ws-row-title">{recent.text}</span>{sub && <span className="ws-row-sub">{sub}</span>}</span>
       </div>
       <span className="wait-acts">
-        <button type="button" className="link-btn" onClick={() => void close('drop')}>收起</button>
+        <button type="button" className="link-btn" onClick={() => void close('drop')}>{recent.remind_at ? '移除并取消提醒' : '移除'}</button>
       </span>
     </div>
     {error && <p className="form-error" role="alert">{error}</p>}

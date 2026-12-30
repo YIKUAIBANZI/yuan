@@ -10,6 +10,7 @@ import {
   type MessageEntity,
   type TriggerContext,
 } from '@yuan/shared';
+import { getJson } from './get-json.ts';
 import type { BoardRead } from './task-thread.tsx';
 
 export type SuggestionItem = {
@@ -200,10 +201,7 @@ export function useComposerCommands({ read, conv, stamp, draft, cursor, disabled
     if (conv !== MAIN_CONV) q.set('conv', conv);
     if (warm) q.set('warm', warm);
     const url = q.toString() ? `/api/commands?${q.toString()}` : '/api/commands';
-    void read(url).then(async (res) => {
-      if (!res.ok) return;
-      setCatalog(await res.json() as CommandsResponse);
-    }).catch(() => undefined);
+    void getJson<CommandsResponse>(read, url).then((got) => { if (got.ok) setCatalog(got.value); });
   }, [read, conv]);
 
   // 换了对话马上拉；别的数变了（元说完一轮、多了个 bot）等框里有字再拉，先照手上这份。

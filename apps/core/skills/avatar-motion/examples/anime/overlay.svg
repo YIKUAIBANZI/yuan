@@ -1,0 +1,7 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1024 1536">
+  <g data-face="dizzy" transform="translate(500 110)" fill="#FFD25E" stroke="#3C315B" stroke-width="5" stroke-linejoin="round">
+    <path data-part="star-a" d="M0-30 9-9 31-8 14 6 20 28 0 15-20 28-14 6-31-8-9-9Z"/>
+    <path data-part="star-b" d="M0-30 9-9 31-8 14 6 20 28 0 15-20 28-14 6-31-8-9-9Z"/>
+    <path data-part="star-c" d="M0-30 9-9 31-8 14 6 20 28 0 15-20 28-14 6-31-8-9-9Z"/>
+  </g>
+</svg>

@@ -45,7 +45,11 @@ export function beginTurn(publisher: Publisher, intents: Set<Promise<void>>, id:
     openTurn(ledger, { id, via, source, at: state.now().toISOString() });
     ledger.db.prepare('UPDATE turns SET episode_id=?,conv=? WHERE id=?').run(episodeId, conv ?? null, id);
     // 失败的轮等主人再开口才重开：批里有没进过这一轮的话，就是新来的。
-    if (chats.some((b) => b.turn_id !== id)) retireReceipts(ledger.db, id);
+    // 从他这次开口起算多久没答：轮号沿用旧话的，时间也沿用的话，刚说的会被当成隔了几个钟头、不再重跑。
+    if (chats.some((b) => b.turn_id !== id)) {
+      retireReceipts(ledger.db, id);
+      ledger.db.prepare('UPDATE turns SET started_at=? WHERE id=?').run(state.now().toISOString(), id);
+    }
     // 上次跑时插进来、这次没带上的话（定时、交来的活重跑只带自己）放回去另答，不然收尾会当它答过了。
     ledger.db.prepare('UPDATE inbound SET turn_id=NULL WHERE turn_id=? AND processed=0').run(id);
     const mark = ledger.db.prepare('UPDATE inbound SET turn_id=? WHERE id=?');

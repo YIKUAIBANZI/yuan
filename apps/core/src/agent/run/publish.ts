@@ -12,8 +12,8 @@ import type { Background } from './background.ts';
 
 /** 把元的话落到流水和账本上、推给看板和渠道。 */
 export class Publisher {
-  // 停掉那一轮的「停了」还在后台写：一条对话至多一句，键和 turns 一样。
-  private readonly stopReplies = new Map<string, () => void>();
+  // 停掉的轮那句「停了」还在后台写，按对话记。专岗两道各有一轮，一次停会有两句。
+  private readonly stopReplies = new Map<string, Set<(text: string) => void>>();
   readonly stopVoices = new Set<Promise<void>>();
   readonly state: RunState;
   readonly background: Background;
@@ -25,7 +25,13 @@ export class Publisher {
     this.kick = kick;
   }
   /** 这条对话还有没说出口的「停了」就现在发掉。 */
-  flushStop(conv: string | undefined): void { this.stopReplies.get(conv ?? MAIN_CONV)?.(); }
+  flushStop(conv: string | undefined): void {
+    const key = conv ?? MAIN_CONV;
+    const waiting = this.stopReplies.get(key) ?? [];
+    // 先摘下来再发：每句发的时候又会走到这里。
+    this.stopReplies.delete(key);
+    for (const say of waiting) say(STOPPED_TEXT);
+  }
   /** 先写流水再写账本；channel_send 和回复同一事务入队。崩在两者之间时重放会找到流水里那条，不重复说。 */
   publishReply(o: { turnId: string; text: string; inboundIds: string[]; threadId: string; via: Via; proactive: boolean; files: string[]; status?: TurnOutcome; brain?: BrainId; reactionTo?: string;
     pins?: (Pin & { via: Via })[]; conv?: string | undefined; splits?: ReplySplit[]; bot?: { id: string; name: string; conv: string } | undefined; proposal?: BotProposal | undefined; routine?: RoutineProposal | undefined; card?: SkillCard | undefined; opened?: { conv: string; title: string } | undefined;
@@ -77,11 +83,11 @@ export class Publisher {
     const say = (text: string) => {
       if (said) return;
       said = true;
-      this.stopReplies.delete(key);
+      this.stopReplies.get(key)?.delete(say);
       cut.abort();
       this.publishReply({ turnId: turn.id, text, inboundIds, threadId: turn.threadId, via, proactive: false, files: turn.files, status: 'stopped', conv: turn.conv, bot: turn.made, proposal: turn.proposed, routine: turn.routine, card: turn.card, opened: turn.opened });
     };
-    this.stopReplies.set(key, () => say(STOPPED_TEXT));
+    this.stopReplies.set(key, (this.stopReplies.get(key) ?? new Set()).add(say));
     const p = this.state.voice({ prompt: stoppedPrompt({ ...(quote && { quote }), ...(turn.scheduleName && { schedule: turn.scheduleName }) }), fallback: STOPPED_TEXT, turnId: turn.id, episodeId: turn.episodeId, signal: cut.signal })
       .then(say).catch((error: unknown) => { this.state.logError('stop_reply_failed', error, { turn_id: turn.id }); })
       .finally(() => this.stopVoices.delete(p));

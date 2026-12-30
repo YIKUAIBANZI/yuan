@@ -56,7 +56,7 @@ async function callAll(f: ReturnType<typeof codex>, brain: CodexBrain, names: st
 
 it('发给 Codex 的工具名都合法、不占保留前缀、两两不同，调用回到原工具', async () => {
   const f = codex(); const brain = f.open(); let odd = 0;
-  // 每个名字带自己的序号：换字符之后也不会撞，撞名另一条专查。
+  // 每个名字带自己的序号：换字符之后也不会撞，撞名下一条专查。
   await forAll((d) => d.list(() => ({ mcp: d.bool(), server: d.text(ODD, 4), tool: d.text(ODD, 6) }), 1, 5)
     .map((n, i) => n.mcp ? `mcp__s${n.server}__${n.tool}${i}` : `own_${i}`), async (names) => {
     const { sent, reached } = await callAll(f, brain, names);
@@ -70,9 +70,10 @@ it('发给 Codex 的工具名都合法、不占保留前缀、两两不同，调
   expect(odd).toBeGreaterThan(3);
 });
 
-it.fails('现状缺陷：mcp__a__x.y 和 mcp__a__x_y 发给 Codex 成了同一个名字，调后者跑的是前者', async () => {
+it('mcp__a__x.y 和 mcp__a__x_y 发给 Codex 是两个名字，各调各的', async () => {
   const f = codex(); const brain = f.open();
-  const { sent, reached } = await callAll(f, brain, ['mcp__a__x.y', 'mcp__a__x_y']);
-  expect(new Set(sent).size).toBe(2);
-  expect(reached).toEqual(['mcp__a__x.y', 'mcp__a__x_y']);
+  const { sent, reached } = await callAll(f, brain, ['mcp__a__x.y', 'mcp__a__x_y', 'mcp__a__x y', 'mcp__a__x_y_2']);
+  // 本来就合规的名字不动，要改的给它们让。
+  expect(sent).toEqual(['ext__a__x_y_4', 'ext__a__x_y', 'ext__a__x_y_3', 'ext__a__x_y_2']);
+  expect(reached).toEqual(['mcp__a__x.y', 'mcp__a__x_y', 'mcp__a__x y', 'mcp__a__x_y_2']);
 });

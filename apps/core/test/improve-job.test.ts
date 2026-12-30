@@ -97,9 +97,9 @@ it('内置技能不出目标', () => {
 it('只看上次之后的不满意：编号和时间都看过的不再出', () => {
   const { f, bad } = setup(); bad();
   const { id } = f.ledger.db.prepare('SELECT MAX(id) AS id FROM feedback').get() as { id: number };
-  expect(findTargets(f.ledger, f.dataDir, { id, at: ago(0) })).toEqual([]);
-  expect(findTargets(f.ledger, f.dataDir, { id: id - 1, at: ago(0) })).toHaveLength(1);
-  expect(findTargets(f.ledger, f.dataDir, { id, at: ago(12) })).toHaveLength(1);
+  expect(findTargets(f.ledger, f.dataDir, () => ({ id, at: ago(0) }))).toEqual([]);
+  expect(findTargets(f.ledger, f.dataDir, () => ({ id: id - 1, at: ago(0) }))).toHaveLength(1);
+  expect(findTargets(f.ledger, f.dataDir, () => ({ id, at: ago(12) }))).toHaveLength(1);
 });
 
 it('纠正记的是上次跑之前的时间、但上次跑完才记下：照样改', async () => {
@@ -135,8 +135,8 @@ it('批注看过没改，主人又改写了它：第二晚再看', async () => {
   answer({ skip: true });
   await night();
   setNote(f.ledger, turnId, '开头要先问清是哪一周');
-  // 改写是删了重记，编号没变，只有时间新了。
-  expect(noteId()).toBe(first);
+  // 改写是删了重记：看过的编号不再发第二次。
+  expect(noteId()).toBeGreaterThan(first);
   answer({ diagnosis: '没先问哪一周', body: NEW_BODY }, 'owner');
   expect((await night()).changes).toBe(1);
 });

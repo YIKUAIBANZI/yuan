@@ -212,7 +212,7 @@ it('手写无 id 的原文先分配 id 给模型，落盘只补注释；所有�
   expect(await f.run()).toMatchObject({ status: 'ok' });
   expect(f.fake.requests[0]?.body).toMatch(/Banz 手写原字.*m:[0-9A-Z]+/);
   const text = f.writer.readMemory('profile.md').text; expect(text).toMatch(/- Banz 手写原字 {2}<!-- m:[0-9A-Z]+/);
-  expect(parseMemory(text).items[0]).toMatchObject({ by: 'banz', text: 'Banz 手写原字', src: [] });
+  expect(parseMemory(text).items[0]).toMatchObject({ by: 'banz', text: 'Banz 手写原字 ', src: [] });
   expect(f.git('log', '-1', '--format=%B')).toContain(`src: ${u.event_id}`);
 });
 it('真实 SQLite 插入失败时 progress 同事务回滚，移除故障后从 commit 补账', async () => {

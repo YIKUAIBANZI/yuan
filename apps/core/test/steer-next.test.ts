@@ -76,7 +76,7 @@ it('没有能续的会话：如实说转不过去', async () => {
   f.ledger.db.prepare("UPDATE assignments SET status='failed' WHERE id=?").run(old.id);
   f.ledger.db.prepare("UPDATE tickets SET status='waiting_user' WHERE id=?").run(f.ticket.id);
   f.ledger.db.exec('UPDATE sessions SET external_id=NULL');
-  expect((await steerTask(f, 'lost')).next).toBe('这单没有能续上的工人会话，这句补充转不过去；要接着做只能重新派一单。');
+  expect((await steerTask(f, 'lost')).next).toBe('这单没有能续上的工人会话，这句补充转不过去；要接着做，用 dispatch_task 带 continue_from 填这单的票号，新开一单接着它做。');
   await f.execute('send_steer');
   expect(f.tickets.view(f.ticket.id)?.steers[0]?.wording).toBe('补充未转给工人：没有 external_id，不能续跑');
 });

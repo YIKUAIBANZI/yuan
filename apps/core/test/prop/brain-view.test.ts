@@ -63,7 +63,7 @@ it('任务只往结束走时续聊的会话把每条历史都见过一次', asyn
   expect(checked).toBeGreaterThan(500);
 });
 
-it.fails('任务接着做以后会话没见过的旧进展会补给它', () => {
+it('任务接着做以后会话没见过的旧进展会补给它', () => {
   const ledger = new Ledger(mkdtempSync(join(tmpdir(), 'yuan-view-')));
   ledger.db.prepare("INSERT INTO tickets (id,title,goal,status,outcome,mandate,created_at,updated_at) VALUES ('k1','k1','g','ended','done','{}','x','x')").run();
   const status = () => ledger.db.prepare("SELECT status FROM tickets WHERE id='k1'").pluck().get() as string;
@@ -88,7 +88,7 @@ function quotaCodex(dir: string): string {
   return join(dir, 'fake-codex-quota.mjs');
 }
 
-it.fails('首选那家没答成而别家替它答的话下次续聊会补给它', async () => {
+it('首选那家没答成而别家替它答的话下次续聊会补给它', async () => {
   const claude = new ScriptedBrain('claude', () => '别家替答的暗号');
   const own: { codex?: CodexBrain } = {};
   const f = yuanFixture({ brains: { claude, codex: new Proxy({} as CodexBrain, { get: (_t, k) => { const v = Reflect.get(own.codex as CodexBrain, k) as unknown; return typeof v === 'function' ? (v as () => unknown).bind(own.codex) : v; } }) } });

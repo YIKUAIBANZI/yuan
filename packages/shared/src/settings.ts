@@ -171,15 +171,28 @@ export type BrowserResponse = {
   /** 加网站那个输入框里的提示。 */
   hint: string;
   /** 登录窗口：有窗口的 Chrome，和元的浏览器同一个资料夹，主人在里面登录；开着时元用不了浏览器。core 没带时没有。
-   *  title 是那一行的名字，state 是开着时名字下面那句，action 是按钮上的字。 */
-  window?: { title: string; open: boolean; state?: string; action: string };
+   *  title 是那一行的名字，state 是开着时名字下面那句（warn：登不进去，要换条路），action 是按钮上的字；选了 Profile 不用登录窗口，没有 action。 */
+  window?: { title: string; open: boolean; state?: string; warn?: true; action?: string };
+  /** 元的浏览器用哪份登录：value 是 null 用元的独立环境；否则是本机浏览器里的一个 Profile，经扩展连过去，不复制也不改它。
+   *  browsers 是有 Profile 的浏览器，bundle 用来取应用图标。options 每次现扫本机；group 对上 browsers 里的 name，email 是这个 Profile 登录的账号，note 是独立环境名字下面的字。选中的那个找不到了也列着。core 没带时没有。
+   *  status 选了 Profile 才有：连没连上、缺什么；using 是有活正拿着它；action 是接着该点的那一下，hint 是要照着做的那一句，install 表示那句说的是装扩展的两步。 */
+  profile?: {
+    label: string; value: string | null; refresh: string;
+    browsers: ComputerApp[];
+    options: { id: string | null; label: string; group?: string; email?: string; note?: string }[];
+    status?: { ok: boolean; busy?: true; using?: true; text: string; hint?: string; install?: true; action?: { id: BrowserProfileAction; label: string } };
+  };
   /** 主人自己的 Chrome：元认他开着的标签页，自己开的收进一个标签组。core 没带时没有。
    *  link 是扩展那一行，开着才有；没连上时带去安装的按钮和照着做的那一句。 */
   chrome?: { title: string; label: string; on: boolean; why?: string; link?: { label: string; ok: boolean; state: string; action?: string; hint?: string } };
 };
-/** PUT /api/settings/browser：元自己那台的开关、主人的 Chrome 的开关，或整份网站权限；site 可以是主机名或整个网址，core 取主机名。
+/** PUT /api/settings/browser：元自己那台的开关、换 Profile、主人的 Chrome 的开关，或整份网站权限；site 可以是主机名或整个网址，core 取主机名。
  *  POST /api/settings/browser/extension：打开 Chrome 的扩展页，在访达里选中要拖进去的文件夹，回整页。 */
-export type BrowserRequest = { on: boolean } | { chrome: boolean } | { sites: BrowserSites };
+export type BrowserRequest = { on: boolean } | { profile: string | null } | { chrome: boolean } | { sites: BrowserSites };
+/** connect：在选中的 Profile 里打开一页认出它；install：在那个 Profile 里打开扩展页，在访达里选中扩展文件夹。 */
+export type BrowserProfileAction = 'connect' | 'install';
+/** POST /api/settings/browser/profile：status 里那个按钮，回整页；浏览器打不开回 500 带原因。换 Profile 走上面的 PUT：找不到回 400，登录窗口开着、别的活正在用回 409，都带原因。 */
+export type BrowserProfileRequest = { action: BrowserProfileAction };
 /** POST /api/settings/browser/window：开或关登录窗口，回整页 BrowserResponse；开不起来回 500 带原因。 */
 export type BrowserWindowRequest = { open: boolean };
 

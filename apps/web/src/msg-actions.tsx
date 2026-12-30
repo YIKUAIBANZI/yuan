@@ -3,9 +3,11 @@ import type { KeyboardEvent as ReactKeyboardEvent } from 'react';
 import { QUICK_REACTIONS, REACTION_RATING } from '@yuan/shared';
 import { choices } from '@yuan/shared/choices';
 import type { ChatMessage } from './chat-state.ts';
+import { reportWords } from './conclusion.ts';
 import { useCopied } from './copied.ts';
 import { EMOJI_GROUPS } from './emoji.ts';
 import { Icon } from './icon.tsx';
+import { ownWords } from './quote-body.ts';
 import { clockTime, formatThreadTime } from './thread-state.ts';
 
 /** 输入框上挂着的回复：回的是哪句、带不带线索、是不是自己说的、引的哪段。 */
@@ -26,18 +28,21 @@ function picked(node: HTMLElement): string {
   if (!sel || sel.isCollapsed || !node.contains(sel.anchorNode) || !node.contains(sel.focusNode)) return '';
   return sel.toString().trim();
 }
-/** 自己那句里「> 」开头的是引的别人的话，回复时只引自己说的。 */
-const ownWords = (text: string) => text.split('\n').filter(l => !l.startsWith('> ')).join('\n').trim() || text.trim();
 /** 复制、引用拿的字：元末行的选项是钮，不算话。 */
 const wordsOf = (message: ChatMessage) => message.actor === 'banz' ? message.text : choices(message.text).text;
 
-/** 回复引哪段：这句里选了字就是选的那段；没选就是气泡上看得见的字（元的话是排好版的字，不是 Markdown 原文）。 */
+const nodeOf = (message: ChatMessage) => document.getElementById(`message-${message.event_id}`);
+/** 引整句：气泡上看得见的字（元的话是排好版的字，不是 Markdown 原文）。core 只看得到引的字，气泡里省掉的任务名和工人问的原话要补回来。 */
+export function wholeOf(message: ChatMessage): string {
+  if (message.actor === 'banz') return ownWords(message.text);
+  const node = nodeOf(message);
+  const seen = node?.querySelector<HTMLElement>('[data-message-text]')?.innerText.trim();
+  return node?.dataset.whole ?? (seen ? `${node?.dataset.lead ?? ''}${seen}` : wordsOf(message).trim());
+}
+/** 回复引哪段：这句里选了字就是选的那段，没选就是整句。 */
 export function quoteOf(message: ChatMessage): string {
-  const mine = message.actor === 'banz';
-  const plain = mine ? ownWords(message.text) : wordsOf(message).trim();
-  const node = document.getElementById(`message-${message.event_id}`);
-  if (!node) return plain;
-  return picked(node) || (mine ? plain : node.querySelector<HTMLElement>('[data-message-text]')?.innerText.trim() || plain);
+  const node = nodeOf(message);
+  return node && picked(node) || wholeOf(message);
 }
 
 /** 悬停时站在气泡旁边的一条：元的话 回应、回复、更多，自己的话 回复、更多，最后是时间。
@@ -84,8 +89,8 @@ function place(menu: HTMLElement, at: Anchor) {
 
 /** 一列对话共用的一个回应盘和菜单。挂在列里，在列上听右键和气泡旁的「回应」「更多」；「更多」里只有复制和时间，回应和回复旁边已经有钮了。
  *  链接、图片、文件卡上的右键不接，留给浏览器自己的菜单。 */
-export function MessageMenu({ messages, reactionsOf, onReact, onReply }: {
-  messages: readonly ChatMessage[]; reactionsOf: (message: ChatMessage) => readonly string[]; onReact: OnReact; onReply: OnReply;
+export function MessageMenu({ messages, titles = [], reactionsOf, onReact, onReply }: {
+  messages: readonly ChatMessage[]; /** 手上的任务名：汇报复制成看得见的那句。 */ titles?: readonly string[]; reactionsOf: (message: ChatMessage) => readonly string[]; onReact: OnReact; onReply: OnReply;
 }) {
   const ref = useRef<HTMLDivElement>(null);
   const [open, setOpen] = useState<Open | null>(null);
@@ -198,7 +203,7 @@ export function MessageMenu({ messages, reactionsOf, onReact, onReply }: {
     : <>
       {open.mode === 'menu' && !mine && quick}
       {open.mode === 'menu' && <button type="button" className="menu-item" role="menuitem" onClick={() => { onReply(message, open.sel || quoteOf(message)); setOpen(null); }}><Icon name="reply" />回复</button>}
-      <button type="button" className="menu-item" role="menuitem" onClick={() => { copiedFor.current = open; copy(open.sel || wordsOf(message)); }}><Icon name={copied ? 'check' : 'copy'} />{copied ? '已复制' : '复制'}</button>
+      <button type="button" className="menu-item" role="menuitem" onClick={() => { copiedFor.current = open; copy(open.sel || (mine ? message.text : reportWords(wordsOf(message), titles))); }}><Icon name={copied ? 'check' : 'copy'} />{copied ? '已复制' : '复制'}</button>
       {message.occurred_at && <p className="msg-menu-time">{formatThreadTime(message.occurred_at)}</p>}
     </>;
   return <div ref={ref} popover="manual" className="msg-menu" role="menu" aria-label={open?.mode === 'react' ? '回应' : '消息'} tabIndex={-1}

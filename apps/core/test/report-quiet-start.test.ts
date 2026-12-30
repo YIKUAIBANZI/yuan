@@ -1,5 +1,5 @@
 // 第一次真跑：一次派三件事，13 分钟十来条摘要，开头三条只是「又一张开工了」，后面两条是同一张票的「卡住了」重报。
-// 开工不单独惊动主人，搭着下一条值得说的摘要一起算已汇报；同一张票上一条刚说过同一句、其间没再开工，就不再单独发。
+// 开工不单独惊动主人，搭着下一条值得说的摘要一起算已汇报、但不写进正文；摘要只说有新情况的票；同一张票上一条刚说过同一句、其间没再开工，就不再单独发。
 import { expect, it } from 'vitest';
 import type { ReportFact, ReportTask } from '@yuan/shared';
 import { fixture } from './m3-fixture.ts';
@@ -30,13 +30,13 @@ it('三张票先后开工、别的什么都没发生：一条摘要都不发', (
   expect(texts(f)).toEqual([]);
 });
 
-it('其中一张做完：发一条，三张票现状都在；攒下的开工随这条算已汇报，之后不补发', () => {
+it('其中一张做完：发一条，只说做完的那张；另两张攒下的开工随这条算已汇报，之后不补发', () => {
   const { f, weekly, webauth, chatlog, set, start } = three();
   const t0 = Date.now();
   start(weekly, t0); start(webauth, t0 + 4000); start(chatlog, t0 + 8000);
   set(weekly, 'ended', t0 + 60_000, 'done');
   stageReports(f.ledger, t0 + 60_000);
-  expect(texts(f)).toEqual(['3 个任务：周报 完成了，webauth 在执行，chatlog 在执行。']);
+  expect(texts(f)).toEqual(['1 个任务：周报 完成了。']);
   expect(pending(f)).toEqual({ n: 0 });
   stageReports(f.ledger, t0 + 120_000);
   stageReports(f.ledger, t0 + 3_600_000);
@@ -49,7 +49,7 @@ it('一张票卡住等主人：立刻发，不受开工规则影响', () => {
   start(weekly, t0); start(webauth, t0 + 4000); start(chatlog, t0 + 8000);
   set(chatlog, 'waiting_user', t0 + 30_000);
   stageReports(f.ledger, t0 + 30_000);
-  expect(texts(f)).toEqual([`3 个任务：周报 在执行，webauth 在执行，chatlog ${STUCK}。`]);
+  expect(texts(f)).toEqual([`1 个任务：chatlog ${STUCK}。`]);
   expect(pending(f)).toEqual({ n: 0 });
 });
 
@@ -66,9 +66,9 @@ it('真跑的事实序列：3 张依次开工，两张卡住，一张做完，�
   recordReport(f.ledger, `ticket:${chatlog}:asg-2:waiting_user:null`, chatlog, 'blocked', t0 + 41_000); stageReports(f.ledger, t0 + 162_000);
   recordReport(f.ledger, `ticket:${webauth}:asg-2:waiting_user:null`, webauth, 'blocked', t0 + 47_000); stageReports(f.ledger, t0 + 165_000);
   expect(texts(f)).toEqual([
-    `3 个任务：周报 在执行，webauth 在执行，chatlog ${STUCK}。`,
-    `3 个任务：周报 在执行，webauth ${STUCK}，chatlog ${STUCK}。`,
-    `3 个任务：周报 完成了，webauth ${STUCK}，chatlog ${STUCK}。`,
+    `1 个任务：chatlog ${STUCK}。`,
+    `1 个任务：webauth ${STUCK}。`,
+    '1 个任务：周报 完成了。',
   ]);
   expect(pending(f)).toEqual({ n: 0 });
 });

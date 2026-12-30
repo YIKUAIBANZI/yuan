@@ -35,14 +35,37 @@ it('Claude 按名字里的系列匹配，别名和全名同价；四种词元各
   expect(priceParts('claude', 'opus', M, OFF)).toEqual(opus);
 });
 
-it('Codex 没有缓存写入价时按输入价；不认识的型号和不认识的家回 null；costUsd 回 null', () => {
+it('Codex 缓存写入按自己的价，没有写入价的按输入价；不认识的型号和不认识的家回 null；costUsd 回 null', () => {
   const sol = priceParts('codex', 'gpt-6.1-sol', M, PEAK);
-  [2, 0.1, 2, 10].forEach((v, i) => expect(parts(sol)[i]).toBeCloseTo(v, 9));
+  [2, 0.1, 2.5, 10].forEach((v, i) => expect(parts(sol)[i]).toBeCloseTo(v, 9));
   expect(sol?.saved).toBeCloseTo(1.9, 9); expect(sol?.estimated).toBe(true);
   expect(costUsd('codex', 'gpt-6.1-sol', M, PEAK)).toBeNull();
+  [1.75, 0.175, 1.75, 14].forEach((v, i) => expect(parts(priceParts('codex', 'gpt-5.3-codex', M, PEAK))[i]).toBeCloseTo(v, 9));
   expect(priceParts('codex', 'gpt-9', M, PEAK)).toBeNull();
   expect(priceParts('local', 'mystery-model', M, PEAK)).toBeNull();
   expect(costUsd('local', 'mystery-model', M, PEAK)).toBeNull();
+});
+
+it('Gemini、新 Codex 型号、Antigravity 里的 Claude 都有估价，不进每月上限', () => {
+  for (const [provider, model, want] of [
+    ['antigravity', 'gemini-helium', [1.5, 0.075, 1.5, 7.5]],
+    ['antigravity', 'gemini-4-neon', [3, 0.15, 3, 15]],
+    ['codex', 'gpt-6.3-astra', [8, 0.4, 10, 40]],
+  ] as const) {
+    const r = priceParts(provider, model, M, PEAK);
+    want.forEach((v, i) => expect(parts(r)[i], model).toBeCloseTo(v, 9));
+    expect(r?.estimated, model).toBe(true);
+    expect(costUsd(provider, model, M, PEAK), model).toBeNull();
+  }
+  expect(priceParts('antigravity', 'claude-opus-5-5', M, PEAK)).toEqual(priceParts('claude', 'claude-opus-5-5', M, PEAK));
+  expect(priceParts('antigravity', 'claude-opus-5-5', M, PEAK)?.estimated).toBe(true);
+  expect(costUsd('antigravity', 'claude-opus-5-5', M, PEAK)).toBeNull();
+  expect(priceParts('antigravity', 'gemini-9', M, PEAK)).toBeNull();
+});
+
+it('走密钥的 Gemini 是真花的钱', () => {
+  expect(priceParts('api-x', 'gemini-4-neon', M, PEAK)?.estimated).toBe(false);
+  expect(costUsd('api-x', 'gemini-4-neon', M, PEAK)).toBeCloseTo(21.15, 9);
 });
 
 it('额度读数带窗口多长：Claude 按名字认，Codex 用它报的分钟数', () => {

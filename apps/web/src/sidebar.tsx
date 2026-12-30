@@ -3,6 +3,8 @@ import { useEffect, useRef, useState } from 'react';
 import type { CSSProperties, KeyboardEvent, MouseEvent, PointerEvent, ReactNode, RefObject } from 'react';
 import { MAIN_CONV } from '@yuan/shared';
 import type { BrainResponse, ChannelView, ConversationView, FilesResponse, OutputFile, TaskView, ThreadView } from '@yuan/shared';
+import { imeKey } from './ime.ts';
+import { getJson } from './get-json.ts';
 import { convTitle, layout, type Conversations } from './conversations.ts';
 import { Icon } from './icon.tsx';
 import { menuKeys, menuToggled } from './menu.tsx';
@@ -118,7 +120,7 @@ export function Sidebar({ team, onTasks, mode, searchAsk, onToggle, resize, avat
   const search = (next: string) => {
     if (query.trim() === '' && next.trim() !== '') {
       onSearch();
-      void read('/api/files').then(async r => { if (r.ok) setFiles((await r.json() as FilesResponse).files); });
+      void getJson<FilesResponse>(read, '/api/files').then(got => { if (got.ok) setFiles(got.value.files); });
       settings.ask();
     }
     setQuery(next); setActive(0);
@@ -140,7 +142,7 @@ export function Sidebar({ team, onTasks, mode, searchAsk, onToggle, resize, avat
       // 收起来的对话切不过去：带去归档页，在那里恢复。
       const archived = m.conv !== MAIN_CONV && !convs.find(m.conv);
       return { key: m.event_id, wide: true as const, open: () => archived ? onSettings({ section: 'archive' }) : onMessage(m.event_id, m.conv),
-        text: <MessageLine hit={m} archived={archived} who={speaker(m.conv, m.conv_title, m.actor)} q={q} /> };
+        text: <MessageLine hit={m} archived={archived} who={speaker(m.conv, m.conv_title, m.actor)} q={q} titles={tasks.map(t => t.title)} /> };
     })],
   ];
   const hits = groups.filter(([, list]) => list.length > 0);
@@ -151,7 +153,7 @@ export function Sidebar({ team, onTasks, mode, searchAsk, onToggle, resize, avat
   const optionId = (i: number) => `side-option-${i}`;
   const option = (i: number) => ({ id: optionId(i), role: 'option', 'aria-selected': i === at, 'data-active': i === at ? '' : undefined, onPointerEnter: () => setActive(i) });
   const onSearchKey = (event: KeyboardEvent<HTMLInputElement>) => {
-    if (event.nativeEvent.isComposing || event.keyCode === 229) return;
+    if (imeKey(event)) return;
     const step = event.key === 'ArrowDown' ? 1 : event.key === 'ArrowUp' ? -1 : 0;
     if (step !== 0 && options.length > 0) {
       event.preventDefault();

@@ -62,7 +62,7 @@ it('卡上要么是原文全文，要么是原文开头加一句还有几个字�
   expect(Math.min(whole, cut)).toBeGreaterThan(50);
 });
 
-it.fails('现状缺陷：第 3000 个字正好是表情时，卡上被截成半个字', () => {
+it('第 3000 个字正好是表情时，卡上不截成半个字', () => {
   const detail = `${'a'.repeat(2999)}😀bbbb`;
   const got = cards().show(detail);
   expect(detail.startsWith(got.replace(NOTICE, ''))).toBe(true);

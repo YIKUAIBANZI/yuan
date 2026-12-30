@@ -6,7 +6,7 @@ import type { Hono } from 'hono';
 import { z } from 'zod';
 import type { ComputerApp, ComputerAppsResponse, ComputerPermission, ComputerResponse } from '@yuan/shared';
 import type { AppList } from '../agent/mcp-computer.ts';
-import { helperOf, runHelper } from '../computer/helper.ts';
+import { buildHelper, helperOf, runHelper } from '../computer/helper.ts';
 import type { Ledger } from '../ledger/db.ts';
 import { change, type SettingsDeps } from './http.ts';
 import { getSetting, setSetting } from './store.ts';
@@ -49,7 +49,8 @@ export function mountComputer(app: Hono, deps: Pick<SettingsDeps, 'dataDir' | 'm
     const dir = join(deps.dataDir, 'run', 'app-icons'); const path = join(dir, `${bundle}.png`);
     if (!existsSync(path)) {
       mkdirSync(dir, { recursive: true });
-      const now = drawing.get(bundle) ?? runHelper(helper, ['icon', bundle, path]).finally(() => drawing.delete(bundle));
+      // 电脑操控关着也要图标（选浏览器 Profile 那块面板用），那时助手可能还没编。
+      const now = drawing.get(bundle) ?? buildHelper(deps.dataDir).then(() => runHelper(helper, ['icon', bundle, path])).finally(() => drawing.delete(bundle));
       drawing.set(bundle, now);
       if (await now === 'none') return undefined;
     }
@@ -86,7 +87,7 @@ export function mountComputer(app: Hono, deps: Pick<SettingsDeps, 'dataDir' | 'm
   });
   app.get('/api/settings/computer/apps/:bundle/icon', async (c) => {
     const bundle = c.req.param('bundle');
-    if (server()?.state !== 'on') return c.json(missing, 404);
+    if (!server()) return c.json(missing, 404);
     if (!BUNDLE.test(bundle)) return c.json({ error: '参数无效' }, 400);
     const png = await icon(bundle);
     return png ? c.body(new Uint8Array(png), 200, { 'content-type': 'image/png', 'cache-control': 'private, max-age=604800' }) : c.json({ error: '没有这个应用' }, 404);

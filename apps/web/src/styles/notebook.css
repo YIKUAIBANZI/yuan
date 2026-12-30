@@ -25,6 +25,16 @@
 .nb-text::placeholder { color:var(--ink-3); font-weight:400; }
 .nb-note { padding:0 var(--s2); color:var(--ink-2); font-size:var(--f-s); }
 .nb-note[data-tone=warn] { color:var(--warn); }
+.nb-note[data-tone=bad] { color:var(--bad); }
+/* 别处先改了：已保存的那份摆在自己写的下面，对着看完再选留哪份。 */
+.nb-clash { display:flex; flex-direction:column; gap:var(--s25); padding:var(--s3) var(--s35) var(--s35); border-radius:var(--r-card); background:var(--warn-tint); animation:rise var(--t-2) var(--ease); }
+.nb-clash-title { color:var(--warn); font-size:var(--f-s); font-weight:600; }
+.nb-clash dl { display:flex; flex-direction:column; gap:var(--s2); margin:0; }
+.nb-clash-row dt { color:var(--ink-2); font-size:var(--f-xs); }
+.nb-clash-row dd { margin:0; max-height:var(--quotes-max); overflow-y:auto; font-size:var(--f-m); line-height:1.5; white-space:pre-wrap; overflow-wrap:anywhere; }
+.nb-clash-row dd[data-empty] { color:var(--ink-2); }
+.nb-clash-acts { display:flex; flex-wrap:wrap; gap:var(--s2); }
+.nb-clash-acts > .btn { flex:1 1 auto; }
 .nb-foot { display:flex; gap:var(--s2); padding-top:var(--s1); }
 .nb-foot > .btn-primary { flex:1 1 auto; }
 .nb-foot > .btn { height:var(--h-bar); font-size:var(--f-sm); }
@@ -37,10 +47,11 @@
 .fold-row-label { flex:none; }
 .fold-row-line { display:flex; align-items:center; border-radius:var(--r-row); transition:background-color var(--t-1) ease; }
 .fold-row-line:hover { background:var(--hover); }
-.fold-row-head { flex:1 1 auto; min-width:0; display:flex; align-items:center; gap:var(--s3); min-height:var(--h-row-l); padding:0 var(--s3); border:none; border-radius:var(--r-row); background:transparent; font-size:var(--f-sm); text-align:left; }
+.fold-row-head { flex:1 1 auto; min-width:0; display:flex; align-items:center; gap:var(--s3); min-height:var(--h-row-l); padding:var(--s2) var(--s3); border:none; border-radius:var(--r-row); background:transparent; font-size:var(--f-sm); text-align:left; }
 .fold-row-head:active { background:var(--pressed); }
-.fold-row-value { flex:1 1 0; min-width:0; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; text-align:right; font-variant-numeric:tabular-nums; color:var(--ink); }
+.fold-row-value { flex:1 1 0; min-width:0; line-height:var(--lh-tight); text-align:right; text-wrap:balance; font-variant-numeric:tabular-nums; color:var(--ink); }
 .fold-row[data-open] .fold-row-value:not([data-empty]) { color:var(--brand-ink); }
+.fold-row-value > span { white-space:nowrap; }
 .fold-row-value[data-empty] { color:var(--ink-2); }
 .fold-row-chev { flex:none; color:var(--ink-3); }
 .fold-row-chev .icon { width:12px; height:12px; transition:transform var(--t-3) var(--ease); }
@@ -81,6 +92,7 @@
 .time-step .icon { width:12px; height:12px; }
 .time-cells { display:inline-flex; align-items:center; padding:0 var(--s1); font-family:var(--round); font-size:var(--f-l); font-weight:600; font-variant-numeric:tabular-nums; }
 .time-cell { width:2.2ch; height:var(--h-s); box-sizing:content-box; padding:0 var(--s05); border:none; border-radius:var(--r-chip); background:transparent; text-align:center; transition:background-color var(--t-1) ease; }
+.time-field[data-unset] > .time-cells { color:var(--ink-3); }
 .time-cell:hover { background:var(--hover); }
 .time-cell:focus { background:var(--brand-tint); color:var(--brand-ink); }
 .time-cell::selection { background:transparent; }

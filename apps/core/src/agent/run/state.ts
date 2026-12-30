@@ -148,7 +148,7 @@ export class RunState {
   /** 主动说的话发往哪：主线按渠道先后，别的对话只在看板里。 */
   proactiveVia(conv?: string): Via { return conv === undefined ? this.options.ledger.lastVia() : 'web'; }
   threadTasks(threadId: string): ContextTask[] {
-    return this.options.ledger.db.prepare(`SELECT t.id,t.title,t.status,t.outcome,t.created_at,t.updated_at,t.id IN (${LIVE_ASSIGNMENT_TICKETS_SQL}) AS has_live_assignment,${PAUSED_SQL} AS paused,json_type(t.mandate,'$.repo') IS 'null' AS plain,b.name AS bot FROM subscriptions s JOIN tickets t ON t.id=s.ticket_id LEFT JOIN bots b ON b.id=t.bot_id WHERE s.thread_id=? ORDER BY t.rowid`).all(threadId) as ContextTask[];
+    return this.options.ledger.db.prepare(`SELECT t.id,t.title,t.status,t.outcome,t.created_at,t.updated_at,t.id IN (${LIVE_ASSIGNMENT_TICKETS_SQL}) AS has_live_assignment,${PAUSED_SQL} AS paused,json_type(t.mandate,'$.repo') IS 'null' AS plain,b.name AS bot,(SELECT d.question FROM inbox_items i JOIN delegations d ON d.id=i.ref_id WHERE i.kind='question' AND i.status='open' AND d.ticket_id=t.id ORDER BY i.rowid DESC LIMIT 1) AS question,CASE WHEN t.status<>'ended' THEN (SELECT json_group_array(body) FROM (SELECT body FROM inbound WHERE ticket_id=t.id AND id LIKE 'choice:%' ORDER BY rowid DESC LIMIT 3)) END AS choices FROM subscriptions s JOIN tickets t ON t.id=s.ticket_id LEFT JOIN bots b ON b.id=t.bot_id WHERE s.thread_id=? ORDER BY t.rowid`).all(threadId) as ContextTask[];
   }
   /** 用「系统回复」模型把原本代码生成的提示说成元的话；调不到或失败退回 fallback。 */
   voice(o: { prompt: string; fallback: string; mustKeep?: string[]; turnId?: string | null; episodeId?: string | null; signal?: AbortSignal }): Promise<string> {

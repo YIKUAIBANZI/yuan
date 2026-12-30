@@ -37,8 +37,9 @@ export class Ledger {
       }
     } catch (error) { this.db.close(); throw error; }
   }
+  /** 只往前走：重启补一句早先的话，不把线程的最后一句拨回去。同一毫秒的按编号排。 */
   private touchThread(event: UserMessage | AssistantMessage): void {
-    this.db.prepare("INSERT INTO threads(id,status,last_event_id,updated_at) VALUES(?,'open',?,?) ON CONFLICT(id) DO UPDATE SET last_event_id=excluded.last_event_id,updated_at=excluded.updated_at").run(event.thread_id,event.event_id,event.recorded_at);
+    this.db.prepare("INSERT INTO threads(id,status,last_event_id,updated_at) VALUES(?,'open',?,?) ON CONFLICT(id) DO UPDATE SET last_event_id=excluded.last_event_id,updated_at=excluded.updated_at WHERE (excluded.updated_at,excluded.last_event_id)>=(threads.updated_at,coalesce(threads.last_event_id,''))").run(event.thread_id,event.event_id,event.recorded_at);
   }
   recordUser(event: UserMessage): void {
     this.touchThread(event);
@@ -55,8 +56,8 @@ export class Ledger {
   private addInbound(event: UserMessage): void {
     const channel = event.channel ?? '';
     const schedule = channel.startsWith('schedule:') ? channel.slice('schedule:'.length) : null;
-    this.db.prepare('INSERT OR IGNORE INTO inbound (id, source, thread_id, body, created_at, via, schedule_name) VALUES (?, ?, ?, ?, ?, ?, ?)')
-      .run(event.event_id, schedule === null ? 'chat' : 'schedule', event.thread_id, event.text, event.recorded_at, isVia(channel) ? channel : 'web', schedule);
+    this.db.prepare('INSERT OR IGNORE INTO inbound (id, source, thread_id, body, created_at, via, schedule_name, platform_msg_id) VALUES (?, ?, ?, ?, ?, ?, ?, ?)')
+      .run(event.event_id, schedule === null ? 'chat' : 'schedule', event.thread_id, event.text, event.recorded_at, isVia(channel) ? channel : 'web', schedule, event.platform_msg_id ?? null);
   }
   /** 主动消息发往哪：主人在设置里排过渠道先后的，发他排第一的（没连着时发送那头换下一个）；没排过发他最近说话的渠道。 */
   lastVia(): Via {

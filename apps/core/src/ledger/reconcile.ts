@@ -8,7 +8,8 @@ import { Tickets } from './tickets.ts';
 import { processGroupExists, terminateProcessGroupSync } from '../workers/process-group.ts';
 export const MAX_RESUMES = 2;
 export type ExitCheck = (assignment: Assignment, terminate: boolean) => boolean;
-// pid 相同不等于同一个工人：命令行必须逐字匹配，未知时保留停止请求。
+// pid 相同不等于同一个工人：命令行要对得上，未知时保留停止请求。脚本入口的工人起来后，系统在记下的命令前面加了解释器（node /path/auggie …）。
+const sameCommand = (current: string, recorded: string): boolean => current === recorded || current.endsWith(` ${recorded}`);
 export function processExitCheck(inspect: (pid: number) => string | null, terminateProcess?: (pid: number) => void): ExitCheck {
   return (a, terminate) => {
     if (!a.pid) return true;
@@ -23,12 +24,12 @@ export function processExitCheck(inspect: (pid: number) => string | null, termin
       return gone();
     }
     if (current === null || !a.process_command) return false;
-    if (current !== a.process_command) return true;
+    if (!sameCommand(current, a.process_command)) return true;
     if (!terminate) return false;
     try { if (terminateProcess) terminateProcess(a.pid); else if (group) terminateProcessGroupSync(group); else process.kill(a.pid, 'SIGKILL'); } catch { return command() === '' && gone(); }
     const end = Date.now() + 1000;
     while (Date.now() < end) {
-      const next = command(); if ((next === '' && gone()) || (next !== null && next !== '' && next !== a.process_command)) return true;
+      const next = command(); if ((next === '' && gone()) || (next !== null && next !== '' && !sameCommand(next, a.process_command))) return true;
       Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 10);
     }
     return false;

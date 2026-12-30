@@ -1,7 +1,7 @@
 import { EditorState, Text } from '@codemirror/state';
 import { expect, it, test } from 'vitest';
-import { parseMemory } from '../../../core/src/memory/format.ts';
-import { shapes, tidy } from '../../src/doc-edit.ts';
+import { itemLine, parseMemory } from '../../../core/src/memory/format.ts';
+import { list, shapes, tidy, unpad } from '../../src/doc-edit.ts';
 import { everyOne, forAll, type Draw } from '../../../core/test/prop/kit.ts';
 
 const seen = (doc: Text) => shapes(doc, 'memory').flatMap((s, line) => s.kind === 'li' ? [{ line, status: s.status }] : []);
@@ -99,12 +99,57 @@ it('新写的字和旧文件哪一行都不重样时，收拾之后都认得', a
   expect(n).toBeGreaterThan(500);
 });
 
-test.fails('主人新写的行不因为和旧行重样就漏掉', async () => {
+test('主人新写的行不因为和旧行重样就漏掉', async () => {
   await forAll((d) => ({ before: d.list((x) => x.pick(['手写说明', '- 早睡', '- ']), 1, 3).join('\n'), lines: d.list((x) => x.pick(['手写说明', '- ']), 1, 3) }), ({ before, lines }) => {
     expect(added(before, lines)).toEqual([]);
   });
 });
 
-test.fails('主人又写了一行和旧裸段落一样的字，收拾后也算一条', () => {
+test('主人又写了一行和旧裸段落一样的字，收拾后也算一条', () => {
   expect(added('手写说明', ['手写说明'])).toEqual([]);
+});
+
+const STATE_HEAD = /^\\*\[(stated|superseded→[0-9A-Z]+)\] /; const BARE_STATE = /^\[(stated|superseded→[0-9A-Z]+)\]$/;
+const NOTED = '<!-- m:01AB src:e at:2026-12-01 by:yuan -->';
+/** 编辑器里主人看得见的字，和元读出来的字。 */
+const visible = (doc: Text) => shapes(doc, 'memory').flatMap((s, i) => s.kind === 'li' ? [doc.line(i + 1).text.slice(s.lead, s.tail)] : []);
+const meant = (doc: Text) => parseMemory(doc.toString()).items.map((i) => i.text);
+/** 改一下，像编辑器里那样顺手去掉多出来的反斜线，再离手收拾。 */
+const edited = (line: string, change: { from: number; to?: number; insert?: string }) => {
+  const tr = EditorState.create({ doc: line }).update({ changes: change });
+  const live = tr.state.update({ changes: unpad(tr) }).state.doc;
+  return { live, saved: tidied(line, live.toString()) };
+};
+
+it('正文以「[状态]」开头的条目：不露反斜线，改几个字、改几次都和元读的一样，不多垫也不少垫', async () => {
+  let padded = 0; let loosened = 0;
+  await forAll((d) => ({ status: d.pick([undefined, undefined, 'proposed'] as const), text: d.pick(['', '', '\\']) + d.pick(['[stated] ', '[superseded→01AB] ', '[随便] ', '']) + word(d),
+    edits: d.list(() => ({ at: d.int(0, 14), cut: d.int(0, 3), insert: d.pick(['', '新', 'x', ' ']) }), 1, 4) }), ({ status, text, edits }) => {
+    let line = itemLine(status, text, NOTED);
+    expect(visible(Text.of([line]))).toEqual([text]);
+    if (line.startsWith('- \\[')) padded++;
+    for (const { at, cut, insert } of edits) {
+      const shape = shapes(Text.of([line]), 'memory')[0];
+      if (!shape || shape.kind !== 'li') break;
+      const seen = line.slice(shape.lead, shape.tail);
+      const from = Math.min(at, seen.length); const to = Math.min(from + cut, seen.length);
+      const want = seen.slice(0, from) + insert + seen.slice(to);
+      // 改完自己又成了「[状态]」开头的，照旧当成状态，只剩状态没有字的是空条目；头上是空格的收拾时去掉。
+      if (want.trim() !== want || want === '' || (!shape.padded && STATE_HEAD.test(want)) || BARE_STATE.test(want)) break;
+      const { live, saved } = edited(line, { from: shape.lead + from, to: shape.lead + to, insert });
+      if (shape.padded && !shapes(live, 'memory')[0]?.padded) loosened++;
+      expect(visible(live)).toEqual([want]);
+      expect(meant(saved)).toEqual([want]); expect(visible(saved)).toEqual([want]);
+      line = saved.toString();
+    }
+  }, { runs: 2000 });
+  expect(padded).toBeGreaterThan(200); expect(loosened).toBeGreaterThan(50);
+});
+
+it('正文以「[状态]」开头的条目换成编号再离手，正文不变', () => {
+  const line = itemLine(undefined, '[stated] 早睡', NOTED);
+  let doc = Text.empty;
+  list('memory', true)({ state: EditorState.create({ doc: line, selection: { anchor: 5 } }), dispatch: (tr) => { doc = tr.state.doc; } });
+  expect(visible(doc)).toEqual(['[stated] 早睡']);
+  expect(tidied(line, doc.toString()).toString()).toBe(line);
 });

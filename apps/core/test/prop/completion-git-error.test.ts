@@ -50,7 +50,7 @@ it('核实中任何一次 git 出错，没过的原因里都带着原始错误�
   expect(caught).toBeGreaterThan(5);
 });
 
-it.fails('git 出错时记下的原因里有 git 自己报的那句 fatal（现状只剩 Command failed: git …）', async () => {
+it('git 出错时记下的原因里有 git 自己报的那句 fatal', async () => {
   const r = repo();
   const evidence = await judge({ cwd: r.cwd, baseline: 'deadbeef' }, ['new_commit'], () => ({ result: 'pass', outputTail: '' }));
   expect(evidence.verification[0]?.reason).toContain('fatal');

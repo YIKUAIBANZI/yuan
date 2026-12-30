@@ -20,7 +20,6 @@ svg { position: relative; display: block; width: 100%; height: 100%; overflow: v
 .look-screen { fill: var(--look-screen); transition: fill .28s var(--ease); }
 [data-screen-dim] .look-screen { fill: var(--splash-dim); }
 .look-ink { fill: var(--look-ink); }
-.look-blush { fill: var(--look-blush); }
 .look-line { fill: none; }
 .look-line, .look-shell, .look-screen { stroke: var(--look-ink); stroke-width: var(--look-w-l); stroke-linecap: round; stroke-linejoin: round; }
 .look-fine { stroke-width: 2.2; }
@@ -65,7 +64,6 @@ stop { stop-color: var(--look-ink); }
                 <g transform="translate(10.5 0)"><g data-p="eye"><rect class="look-ink" x="-3.2" y="-7.5" width="6.4" height="15" rx="3.2" /></g></g>
               </g>
               <g data-f="shy">
-                <ellipse class="look-blush" cx="-18" cy="7.5" rx="4.5" ry="2.4" /><ellipse class="look-blush" cx="18" cy="7.5" rx="4.5" ry="2.4" />
                 <path class="look-line" d="M-15.5-5-7 0-15.5 5M15.5-5 7 0 15.5 5" />
               </g>
               <g data-f="wink">
@@ -73,10 +71,8 @@ stop { stop-color: var(--look-ink); }
                 <path class="look-line" d="M14.5-5.5 7 0 14.5 5.5" />
               </g>
               <g data-f="dizzy">
-                <ellipse class="look-blush" cx="-18" cy="7.5" rx="4.5" ry="2.4" /><ellipse class="look-blush" cx="18" cy="7.5" rx="4.5" ry="2.4" />
                 <g transform="translate(-10.5 0)"><path data-p="swirl" class="look-line look-fine" d="M0 0C.4 0 .6 .7 0 1.1C-.6 1.4-1.8 1.1-2.1 0C-2.5-1.1-1.7-2.9 0-3.2C1.7-3.6 3.9-2.2 4.3 0C4.6 2.2 2.8 5 0 5.4C-2.8 5.7-6.1 3.4-6.4 0C-6.8-3.4-3.9-7.1 0-7.5" /></g>
                 <g transform="translate(10.5 0) scale(-1 1)"><path data-p="swirl" class="look-line look-fine" d="M0 0C.4 0 .6 .7 0 1.1C-.6 1.4-1.8 1.1-2.1 0C-2.5-1.1-1.7-2.9 0-3.2C1.7-3.6 3.9-2.2 4.3 0C4.6 2.2 2.8 5 0 5.4C-2.8 5.7-6.1 3.4-6.4 0C-6.8-3.4-3.9-7.1 0-7.5" /></g>
-                <path class="look-line" d="M-4 10Q-2 8 0 10Q2 12 4 10" />
               </g>
             </g>
           </g>

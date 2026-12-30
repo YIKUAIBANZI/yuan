@@ -76,3 +76,39 @@ test('元在输入：模型回之前有三点，回了就没了', async ({ page,
   await expect(page.locator('article.msg-yuan').filter({ hasText: '慢慢想完了' })).toBeVisible({ timeout: 15000 });
   await expect(typing).toHaveCount(0);
 });
+
+test('两页各自发话：一页没发成的那句，另一页发成了也不会把它抹掉', async ({ page, yuan, context }) => {
+  await yuan.open(page);
+  const other = await context.newPage();
+  await yuan.open(other);
+  await blockPost(page);
+  await yuan.send(page, '甲页没发成');
+  const failed = (at: Page) => banz(at).filter({ hasText: '甲页没发成' }).getByRole('button', { name: '重发', exact: true });
+  await expect(failed(page)).toBeVisible();
+  await page.reload();
+  await expect(failed(page)).toBeVisible();
+  // 关掉甲页：它不会再把自己那句写回去了，乙页发话不能把它带走。
+  await page.close();
+  yuan.llm.plan.push({ text: '乙页的收到了' });
+  await yuan.send(other, '乙页发成了');
+  await expect(other.locator('article.msg-yuan').filter({ hasText: '乙页的收到了' })).toBeVisible();
+  await other.reload();
+  await expect(banz(other).filter({ hasText: '乙页发成了' })).toBeVisible();
+  await expect(failed(other)).toBeVisible();
+  expect(saved(yuan, '甲页没发成')).toBe(0);
+});
+
+test('升级前没发成的话还在，能重发出去', async ({ page, yuan }) => {
+  await yuan.open(page);
+  await page.evaluate(() => localStorage.setItem('yuan.outbox', JSON.stringify([{ localId: 'old-1', text: '升级前没发成的', state: 'unconfirmed' }])));
+  await page.reload();
+  const item = banz(page).filter({ hasText: '升级前没发成的' });
+  await expect(item.getByRole('button', { name: '重发', exact: true })).toBeVisible();
+  await page.reload();
+  await expect(item).toHaveCount(1);
+  yuan.llm.plan.push({ text: '旧的也收到了' });
+  await item.getByRole('button', { name: '重发', exact: true }).click();
+  await expect(page.locator('article.msg-yuan').filter({ hasText: '旧的也收到了' })).toBeVisible();
+  await expect(item).toHaveCount(1);
+  expect(saved(yuan, '升级前没发成的')).toBe(1);
+});

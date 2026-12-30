@@ -4,8 +4,8 @@ import type { YuanTool } from '../types.ts';
 const FRONT_CALLS = 3;
 const FRONT_MS = 60_000;
 const HANDS = new Set(['bash', 'read_file', 'write_file', 'web_search', 'web_fetch']);
-// 主人自己的 Chrome 工人拿不到，催它交出去也没人能接。
-const counted = (name: string) => HANDS.has(name) || (name.startsWith('mcp__') && !name.startsWith('mcp__chrome__'));
+// 主人的 Chrome 和他选的 Profile 工人拿不到，催它交出去也没人能接。
+const counted = (name: string) => HANDS.has(name) || (name.startsWith('mcp__') && !/^mcp__(chrome|profile)__/.test(name));
 
 /** 前台一轮一份：过线后每次结果末尾提醒交出去，交不交由模型判。 */
 export function frontBudget(tools: YuanTool[]): YuanTool[] {

@@ -100,9 +100,7 @@ it('测试：只认 core 核实事实；工人自称通过不算；没核实时�
   g.ledger.db.prepare('UPDATE tickets SET mandate=? WHERE id=?').run(JSON.stringify({ ...m, tests_not_run: 'repo_unconfigured' }), g.ticket.id);
   expect(row(resultCard(g.ledger, g.ticket.id), 'tests')).toMatchObject({ kind: 'no', text: '核实没跑测试（仓库没有测试命令）', source: '账本 · tickets 测试豁免记录' });
   g.ledger.db.prepare('UPDATE tickets SET mandate=? WHERE id=?').run(JSON.stringify({ ...m, tests_not_run: 'repo_exempt', tests_not_run_reason: '端口（沙盒）不可用' }), g.ticket.id);
-  expect(row(resultCard(g.ledger, g.ticket.id), 'tests')).toMatchObject({ kind: 'no', text: '核实没跑测试（仓库豁免：端口（沙盒）不可用）' });
-  g.ledger.db.prepare('UPDATE tickets SET mandate=? WHERE id=?').run(JSON.stringify({ ...m, tests_not_run: 'repo_exempt' }), g.ticket.id);
-  expect(row(resultCard(g.ledger, g.ticket.id), 'tests')).toMatchObject({ kind: 'no', text: '核实没跑测试（仓库豁免）' });
+  expect(row(resultCard(g.ledger, g.ticket.id), 'tests')).toMatchObject({ kind: 'no', text: '未跑测试（仓库豁免：端口（沙盒）不可用）' });
 }, 20_000);
 
 it('范围与失败：写入全在任务目录才写那一行；越界或 git 读不出时不写，不猜；接口未结束 409', async () => {

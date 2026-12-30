@@ -49,7 +49,7 @@ function setup() {
   return { f, episode, say, reply, ctx };
 }
 
-test.fails('一晚归纳里一条口味至多变一次状态', async () => {
+test('一晚归纳里一条口味至多变一次状态', async () => {
   const { f, episode, say, reply, ctx } = setup();
   const old = ['01', '02', '03'].map((day): TasteEvidence => {
     episode(`old-${day}`); const at = `2026-11-${day}T08:00:00.000Z`;
@@ -71,14 +71,18 @@ test.fails('一晚归纳里一条口味至多变一次状态', async () => {
   expect(lines.length).toBeLessThanOrEqual(1);
 });
 
-test.fails('积压超过一批时，每句主人的话仍被归纳看过一次', async () => {
-  const { f, reply, ctx } = setup();
-  // 一句句落盘要几百次 fsync：照 Writer 写出的第一行抄出其余的。
+/** 一句句落盘要几百次 fsync：照 Writer 写出的第一行抄出其余的。 */
+function backlog(f: ReturnType<typeof setup>['f']): string[] {
   const one = f.writer.user('第 1 句');
   const all = Array.from({ length: 320 }, (_, i) => ({ ...one, event_id: `evt-${one.device_id}-${String(i + 1).padStart(6, '0')}`, device_seq: i + 1, text: `第 ${i + 1} 句` }));
   const day = one.occurred_at.slice(0, 10);
   writeFileSync(join(f.dataDir, 'archive', day.slice(0, 4), day.slice(5, 7), `${day}.${encodeURIComponent(one.device_id)}.jsonl`), all.map((e) => `${JSON.stringify(e)}\n`).join(''));
-  const ids = all.map((e) => e.event_id);
+  return all.map((e) => e.event_id);
+}
+
+test('积压超过一批时，每句主人的话仍被归纳看过一次', async () => {
+  const { f, reply, ctx } = setup();
+  const ids = backlog(f);
   const run = () => runDream(['taste'], ctx(), { taste: tasteJob }, { day: '2026-12-02', interrupted: () => false });
   reply([]); reply([]);
   await run();
@@ -89,7 +93,23 @@ test.fails('积压超过一批时，每句主人的话仍被归纳看过一次',
   expect(ids.filter((id) => !prompts.includes(id))).toEqual([]);
 });
 
-test.fails('归纳写完规则、还没记下这次运行就崩溃，重跑不产生重复的规则', async () => {
+test('积压分几批看，后一批没跑成：前一批学到的留着，下次只接着看后一批', async () => {
+  const { f, reply, ctx } = setup();
+  const ids = backlog(f);
+  const run = () => runDream(['taste'], ctx(), { taste: tasteJob }, { day: '2026-12-02', interrupted: () => false });
+  reply([{ domain: 'work', rule: '改完先跑测试', support: [{ ref: ids[0] }] }]);
+  for (let i = 0; i < 6; i++) f.fake.plan.push({ text: '读不出' });
+  expect((await run())[0]?.status).toBe('failed');
+  expect(listTaste(f.ledger)).toHaveLength(1);
+  f.fake.plan.length = 0; reply([]);
+  const from = f.fake.requests.length;
+  expect((await run())[0]?.status).toBe('noop');
+  const again = f.fake.requests.slice(from).map((r) => r.body).join('');
+  expect(ids.filter((id) => again.includes(id))).toEqual(ids.slice(300));
+  expect(listTaste(f.ledger)).toHaveLength(1);
+});
+
+test('归纳写完规则、还没记下这次运行就崩溃，重跑不产生重复的规则', async () => {
   const { f, say, reply, ctx } = setup();
   const u = say('先跑测试', 'ep-a');
   const rule = { domain: 'work', rule: '改完先跑测试', support: [{ ref: u.event_id }] };

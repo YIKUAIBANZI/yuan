@@ -1,6 +1,6 @@
 import { expect, it } from 'vitest';
 import type { BrainResponse, BrainView, InboxItem, TaskView, WorkerEvent } from '@yuan/shared';
-import { applyTheme, awaitingDone, convHeadStatus, elapsed, floatState, floatView, frontBrain, groupOf, groupTasks, latestLine, markSegments, progressOf, readTheme, statusOf, steerLabel, ticketOf, timeDivider, writeTheme } from '../src/ui-state.ts';
+import { applyColor, applyTheme, awaitingDone, convHeadStatus, elapsed, floatState, floatView, frontBrain, groupOf, groupTasks, latestLine, markSegments, progressOf, readColor, readTheme, statusOf, steerLabel, ticketOf, timeDivider, writeColor, writeTheme } from '../src/ui-state.ts';
 
 const task = (over: Partial<TaskView> = {}): TaskView => ({ id: 't', rev: 1, report_mode: 'phase', assignment_ids: ['a'], title: '导出 PDF', worker: 'fake', branch: null, baseline: null,
   status: 'running', ticket_status: 'running', outcome: null, accepted_at: null, branch_discarded_at: null, steers: [], delegations: [], events: [],
@@ -86,6 +86,25 @@ it('主题：跟随系统时不写 data-theme；存取失败当跟随系统', ()
   const root = { dataset: {} as DOMStringMap };
   applyTheme('light', root); expect(root.dataset.theme).toBe('light');
   applyTheme('system', root); expect(root.dataset.theme).toBeUndefined();
+});
+
+it('颜色：默认淡紫不存键、不写 data-color；垃圾值和存取失败当淡紫', () => {
+  const map = new Map<string, string>();
+  const storage = { getItem: (k: string) => map.get(k) ?? null, setItem: (k: string, v: string) => { map.set(k, v); }, removeItem: (k: string) => { map.delete(k); } };
+  expect(readColor(storage)).toBe('lilac');
+  for (const color of ['mono', 'blue', 'cyan', 'pink'] as const) {
+    writeColor(color, storage);
+    expect(map.get('yuan.color')).toBe(color);
+    expect(readColor(storage)).toBe(color);
+  }
+  writeColor('lilac', storage); expect(map.has('yuan.color')).toBe(false);
+  map.set('yuan.color', 'rainbow'); expect(readColor(storage)).toBe('lilac');
+  const blocked = () => { throw new Error('blocked'); };
+  expect(readColor({ getItem: blocked })).toBe('lilac');
+  expect(() => writeColor('blue', { setItem: blocked, removeItem: blocked })).not.toThrow();
+  const root = { dataset: {} as DOMStringMap };
+  applyColor('mono', root); expect(root.dataset.color).toBe('mono');
+  applyColor('lilac', root); expect('color' in root.dataset).toBe(false);
 });
 
 it('排队/启动中说账本里已发生的那步；额度用完说账本原话', () => {

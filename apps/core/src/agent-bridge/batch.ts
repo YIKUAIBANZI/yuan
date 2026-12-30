@@ -12,7 +12,8 @@ type Job = { id: string; provider: string; task: string; criteria: string; state
 type Pair = { scope: string; turn: string; body: string | null };
 type Deps = {
   timezone: string;
-  ready(scope: string, turn: string): boolean;
+  /** stopped：派活的那一轮被主人停了，以后也不会好。 */
+  ready(scope: string, turn: string): boolean | 'stopped';
   publish(scope: string, turn: string, body: string, files: string[]): void;
   model(system: string, prompt: string): Promise<string>;
   search(query: string): Promise<string[]>;
@@ -71,7 +72,11 @@ export async function reviewPair(dir: string, deps: Deps) {
       LEFT JOIN bridge_reports r USING(scope,turn) WHERE r.published_at IS NULL AND NOT EXISTS (
         SELECT 1 FROM bridge_sources s JOIN bridge_jobs j USING(message_id) JOIN bridge_messages m USING(message_id)
         WHERE s.turn=p.turn AND j.scope=p.scope AND m.state NOT IN ('done','failed','cancelled'))`).all() as Pair[];
-    const pair = pairs.find(p => deps.ready(p.scope,p.turn));
+    const states = pairs.map(p => ({ ...p, ready: deps.ready(p.scope,p.turn) }));
+    // 停了的那一轮不再往原对话汇总：拆开这一对，两封回信各自单独验收。
+    for (const p of states) if (p.ready === 'stopped') db.prepare(`DELETE FROM bridge_sources WHERE turn=?
+      AND message_id IN (SELECT message_id FROM bridge_jobs WHERE scope=?)`).run(p.turn,p.scope);
+    const pair = states.find(p => p.ready === true);
     if (!pair) return;
     const { scope, turn } = pair;
     let body = pair.body;
@@ -90,7 +95,7 @@ export async function reviewPair(dir: string, deps: Deps) {
         }
       }).immediate();
     }
-    if (!deps.ready(scope,turn)) return;
+    if (deps.ready(scope,turn) !== true) return;
     const answers = db.prepare(`SELECT u.text FROM bridge_sources s JOIN bridge_jobs j USING(message_id) JOIN bridge_updates u USING(message_id)
       WHERE j.scope=? AND s.turn=? AND u.status='done' ORDER BY u.seq`).pluck().all(scope,turn) as string[];
     const mark = fileLine('');

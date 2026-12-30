@@ -129,7 +129,7 @@ function stuck(options: { lock: boolean }) {
   return { ticket, unlock: () => { if (existsSync(join(dir, 'locked'))) chmodSync(join(dir, 'locked'), 0o755); } };
 }
 
-test.fails('任务目录里有读不了的子目录，开工失败五次后这条动作仍落下结果、不停在进行中', async () => {
+test('任务目录里有读不了的子目录，开工失败五次后这条动作仍落下结果、不停在进行中', async () => {
   const f = fixture();
   const s = stuck({ lock: true });
   try {
@@ -153,10 +153,13 @@ test('目录都读得了时，同样的开工失败正常落账出卡', async ()
   expect(w.all('SELECT 1 FROM inbox_items')).toHaveLength(1);
 });
 
-test.fails('工作区目录被清掉以后，同一张票再开工能把原分支接回来', () => {
+test('工作区目录被清掉以后，同一张票再开工能把原分支接回来', () => {
   const f = fixture();
   const first = ensureWorktree(f.d, f.ticket.id, 'task', f.repo);
-  rmSync(first.cwd, { recursive: true, force: true });
-  git(f.repo, ['worktree', 'prune']);
-  expect(ensureWorktree(f.d, f.ticket.id, 'task', f.repo, { baseline: first.baseline, branch: first.branch })).toEqual(first);
+  // git 那边的登记销没销掉都要接得回来。
+  for (const prune of [true, false]) {
+    rmSync(first.cwd, { recursive: true, force: true });
+    if (prune) git(f.repo, ['worktree', 'prune']);
+    expect(ensureWorktree(f.d, f.ticket.id, 'task', f.repo, { baseline: first.baseline, branch: first.branch })).toEqual(first);
+  }
 });

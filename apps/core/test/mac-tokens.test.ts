@@ -31,7 +31,7 @@ it('壳的常量和离线页样式来自当前的 tokens.css', () => {
   // 壳里不再手抄色值：剩下的两个紫看板没有。
   const shell = readFileSync(at('apps/mac/Yuan.swift'), 'utf8');
   expect(shell.match(/#[0-9A-Fa-f]{6}\b|0x[0-9A-Fa-f]{6}\b|rgba\(/g)).toEqual(['0x5C62D6', '0x6066DC']);
-  expect(() => generate(css.replace('--page:', '--paper:'))).toThrow('--page');
+  expect(() => generate(css.replaceAll('--page:', '--paper:'))).toThrow('--page');
 });
 
 it('Mac 壳离线就能播 wink，重试不重画，起不来仍能复制启动命令', () => {

@@ -8,6 +8,7 @@ import { settleLearned } from '../../src/dream/learned.ts';
 import { saveRun } from '../../src/dream/runs.ts';
 import { signal } from '../../src/feedback/index.ts';
 import { findTargets, improveJob, syncImprovePrompt } from '../../src/rsi/index.ts';
+import { propose } from '../../src/versions/index.ts';
 import { memoryFixture } from '../memory-fixture.ts';
 import { everyOne, forAll, product, type Draw } from './kit.ts';
 
@@ -97,7 +98,7 @@ test('任意纠正、补记、改批注和跑夜班的先后：每条纠正恰�
   expect(idle).toBeGreaterThan(8);
 });
 
-test.fails('撤掉批注以后补记的旧时间纠正，也会在下一晚处理（写批注→跑夜班→清批注→补记→跑夜班）', async () => {
+test('撤掉批注以后补记的旧时间纠正，也会在下一晚处理（写批注→跑夜班→清批注→补记→跑夜班）', async () => {
   const f = setup(); f.live('周报');
   const turn = f.used('周报', 'ep-1');
   tick(); setNote(f.ledger, turn, '不太对');
@@ -107,12 +108,14 @@ test.fails('撤掉批注以后补记的旧时间纠正，也会在下一晚处�
   expect(await f.night(['周报'])).toEqual(['周报']);
 });
 
-test.fails('主人写的技能有一条提议没批时来的纠正，批掉提议后下一晚还会处理', async () => {
+test('主人写的技能有一条提议没批时来的纠正，批掉提议后下一晚还会处理', async () => {
   const f = setup(); f.live('周报', false); f.used('周报', 'ep-1');
   const correct = (id: string) => signal(f.ledger, { episodeId: 'ep-1', targetKind: 'reply', targetId: id, signal: 'restate', at: tick() });
   correct('r1');
   f.fake.plan.length = 0;
-  f.ledger.db.prepare("INSERT INTO learned (kind,artifact,version,line,action,at) VALUES ('skill_revise','skill:周报',1,'想改','approve',?)").run(tick());
+  // 提议是另一版，不是在用的那版：拒了作废的是它。
+  const version = propose(f.ledger, { artifact: 'skill:周报', body: '新步骤', author: 'rsi', reason: '想改' });
+  f.ledger.db.prepare("INSERT INTO learned (kind,artifact,version,line,action,at) VALUES ('skill_revise','skill:周报',?,'想改','approve',?)").run(version, tick());
   correct('r2');
   expect(await f.night(['周报'])).toEqual([]);
   const { id } = f.ledger.db.prepare("SELECT id FROM learned WHERE kind='skill_revise'").get() as { id: number };

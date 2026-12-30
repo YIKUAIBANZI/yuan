@@ -1,18 +1,18 @@
 import { useState } from 'react';
 import type { SkillCard, SkillCardState } from '@yuan/shared';
 import { Markdown } from './markdown.tsx';
+import { tryWrite } from './settings/use-settings.ts';
 import type { BoardRead } from './task-thread.tsx';
 
 /** 元照别人写的东西存的技能：话下面一张卡，把那几步摆出来，主人点「学」才生效；定了以后收成一行。 */
 export function SkillCardView({ card, state, read, onSettled }: { card: SkillCard; state: SkillCardState['state']; read: BoardRead; onSettled: () => void }) {
   const [busy, setBusy] = useState(false);
-  const [error, setError] = useState('');
+  const [error, setError] = useState<string | null>(null);
   const root = { 'data-skill-card': card.id, 'data-state': state };
   if (state !== 'open') return <article {...root}><p className="taskline-pending">{state === 'learned' ? `已启用技能「${card.name}」` : `已忽略技能「${card.name}」`}</p></article>;
   const decide = async (verb: 'approve' | 'reject') => {
-    setBusy(true); setError('');
-    const r = await read(`/api/skills/pending/${encodeURIComponent(card.name)}/${verb}`, { method: 'POST', body: '{}' });
-    if (!r.ok) setError((await r.json() as { error: string }).error);
+    setBusy(true); setError(null);
+    setError(await tryWrite(read, `/api/skills/pending/${encodeURIComponent(card.name)}/${verb}`, 'POST'));
     setBusy(false); onSettled();
   };
   return <article className="bot-proposal-card skill-card" {...root} aria-busy={busy || undefined}>

@@ -30,14 +30,14 @@ it('diff 超长时截断，末尾注明', () => {
   expect(long.length).toBeLessThan(24_200); expect(long).toMatch(/后面已截断）$/);
 });
 
-it('ownerWords：任务书原话和主人补的话都带上，元代答和卡片重试那句不带', () => {
+it('ownerWords：任务书原话、主人补的话和他对提问的回答都带上，core 拼的句子不带', () => {
   const f = fixture();
   f.ledger.db.prepare('UPDATE tickets SET brief=? WHERE id=?').run(JSON.stringify({ owner: ['把 days 换成 weekdays'], context: '', preferences: '', taste: '', repoNotes: '', sops: [] }), f.ticket.id);
   const steer = (op: string, text: string) => f.ledger.db.prepare("INSERT INTO steers (id,ticket_id,source,text,status,created_at,op_id) VALUES (?,?,'card',?,'recorded','2026-11-30T00:00:00Z',?)").run(`s-${op}`, f.ticket.id, text, op);
-  steer('card:1', '主人后来补的话'); steer('delegate:1', '元代答的那句'); steer('delegate-overturn:1', '推翻代答的那句'); steer('inbox-retry:1', '卡片重试的那句');
+  steer('steer-http-1', '主人后来补的话'); steer('question-answer:q1', '他对提问的回答'); steer('review:1', '核对意见那句'); steer('plan-resume:1', '续做拼的那句'); steer('delegate:1', '元代答的那句'); steer('delegate-overturn:1', '推翻代答的那句'); steer('inbox-retry:1', '卡片重试的那句');
   const words = ownerWords(f.ledger, f.ticket.id);
-  expect(words).toContain('把 days 换成 weekdays'); expect(words).toContain('主人后来补的话');
-  for (const no of ['元代答的那句', '推翻代答的那句', '卡片重试的那句']) expect(words).not.toContain(no);
+  expect(words).toContain('把 days 换成 weekdays'); expect(words).toContain('主人后来补的话'); expect(words).toContain('他对提问的回答');
+  for (const no of ['元代答的那句', '推翻代答的那句', '卡片重试的那句', '核对意见那句', '续做拼的那句']) expect(words).not.toContain(no);
 });
 
 const task = { id: 't', title: '加减法', status: 'ended' as const, outcome: 'done' as const, report_mode: 'phase' as const };

@@ -59,7 +59,7 @@ test('没过到期时间的，或者已过期收走的，恢复后都还在且�
   expect(n).toBe(36);
 });
 
-test.fails('办完或不要了的背景事，过了到期时间再恢复也看得见', () => {
+test('办完或不要了的背景事，过了到期时间再恢复也看得见', () => {
   const n = everyOne(product(['done', 'dropped'] as const, [false, true]), ([status, undo]) => {
     expect(restored('context', status, true, undo)).toEqual({ live: true, seen: true });
   });

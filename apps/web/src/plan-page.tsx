@@ -1,7 +1,8 @@
 import { useEffect, useState } from 'react';
 import type { FormEvent } from 'react';
 import type { CSSProperties, ReactNode } from 'react';
-import { MAX_TEXT_LENGTH, type FilesResponse, type OutputFile, type PlanStepView, type PlanView } from '@yuan/shared';
+import { type FilesResponse, type OutputFile, type PlanStepView, type PlanView } from '@yuan/shared';
+import { getJson } from './get-json.ts';
 import { Avatar } from './avatar.tsx';
 import { Icon } from './icon.tsx';
 import { isRelay, RelayLog } from './relay.tsx';
@@ -9,6 +10,7 @@ import { StatusMark } from './status-mark.tsx';
 import { command, type BoardRead } from './task-thread.tsx';
 import { ThreadBody } from './thread-body.tsx';
 import { formatThreadTime } from './thread-state.ts';
+import { TooLong, overAbout } from './too-long.tsx';
 import { judgingWord, type Mark } from './ui-state.ts';
 import type { WorkerLabel } from './workers.ts';
 
@@ -39,7 +41,8 @@ export function PlanPage({ plan, name, read, onBack, onTask, onFile, onSay, work
   plan: PlanView; name: string; read: BoardRead; onBack: () => void; onTask: (id: string) => void; onFile: (id: string) => void; onSay: (text: string) => void; workerLabel: WorkerLabel;
 }) {
   const [text, setText] = useState('');
-  const say = (event: FormEvent) => { event.preventDefault(); const value = text.trim(); if (!value) return; onSay(value); setText(''); };
+  const over = overAbout('plan', plan.title, text.trim());
+  const say = (event: FormEvent) => { event.preventDefault(); const value = text.trim(); if (!value || over > 0) return; onSay(value); setText(''); };
   const [files, setFiles] = useState<OutputFile[]>([]);
   const [confirm, setConfirm] = useState(false);
   const [error, setError] = useState('');
@@ -48,7 +51,7 @@ export function PlanPage({ plan, name, read, onBack, onTask, onFile, onSay, work
   const wantKey = [...tickets, ...plan.steps.flatMap(s => s.hand?.outputs.map(o => o.path) ?? [])].join('\n');
   const stages = plan.steps.map(s => s.status).join();
   useEffect(() => {
-    void read('/api/files').then(async r => { if (r.ok) setFiles((await r.json() as FilesResponse).files.filter(f => wantKey.split('\n').includes(f.ticket_id ?? '-') || wantKey.split('\n').includes(f.path))); });
+    void getJson<FilesResponse>(read, '/api/files').then(got => { if (got.ok) setFiles(got.value.files.filter(f => wantKey.split('\n').includes(f.ticket_id ?? '-') || wantKey.split('\n').includes(f.path))); });
   }, [read, wantKey, stages]);
   const count = planCount(plan);
   // 第 1 版是最初那份，不算修订。
@@ -124,9 +127,10 @@ export function PlanPage({ plan, name, read, onBack, onTask, onFile, onSay, work
         <button type="button" className="link-btn" data-danger={confirm ? '' : undefined} onClick={cancel}>{confirm ? '确认停止' : '停止清单'}</button>
       </div>}
     </Body>
+    <TooLong className="thread-error" over={over} />
     <form className="bar thread-input" onSubmit={say}>
-      <input className="bar-input" aria-label="给元发消息" placeholder="给元发消息" value={text} maxLength={MAX_TEXT_LENGTH} onChange={event => setText(event.target.value)} />
-      {text.trim() !== '' && <button className="bar-go" type="submit" aria-label="发送" title="发送"><Icon name="send" /></button>}
+      <input className="bar-input" aria-label="给元发消息" placeholder="给元发消息" value={text} onChange={event => setText(event.target.value)} />
+      {text.trim() !== '' && <button className="bar-go" type="submit" aria-label="发送" title="发送" disabled={over > 0}><Icon name="send" /></button>}
     </form>
   </section>;
 }

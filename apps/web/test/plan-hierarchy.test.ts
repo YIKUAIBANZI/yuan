@@ -170,7 +170,7 @@ describe('多步计划与子票层级投影', () => {
     expect(all.some(e => e.props.className === 'plan-live-steps')).toBe(false);
   });
 
-  it('计划全部做完后作为整体进入「今天」：终点待勾留在外且勾选验收终点票，其余归入「已完成」且不散落子票', () => {
+  it('计划全部做完后作为整体进入「今天」：终点待勾留在外且勾选验收终点票，其余归入「已结束」且不散落子票', () => {
     const donePlan = plan({
       id: 'plan-done',
       status: 'done',
@@ -195,14 +195,14 @@ describe('多步计划与子票层级投影', () => {
     // 散落子票不存在
     expect(unaccepted.all.some(e => e.props.attrs && (e.props.attrs as Record<string, string>)['data-row-task'] === 'tk-1')).toBe(false);
 
-    // 终点已验收：整份计划折进「已完成」
+    // 终点已验收：整份计划折进「已结束」
     const t2Accepted = { ...t2PendingAccept, accepted_at: '2026-12-09T09:55:00Z' };
     const settled = renderPane({ tasks: [t1, t2Accepted], plans: [donePlan] });
-    expect(text(settled.all.find(e => e.props['data-fold'] === 'settled'))).toBe('已完成1');
+    expect(text(settled.all.find(e => e.props['data-fold'] === 'settled'))).toBe('已结束1');
     expect(settled.all.some(e => e.props.attrs && (e.props.attrs as Record<string, string>)['data-row-plan'] === donePlan.id)).toBe(false);
   });
 
-  it('已停下与已取消的计划区分是否折叠：异常停下留在外层，主动取消收进「已完成」', () => {
+  it('已停下与已取消的计划区分是否折叠：异常停下留在外层，主动取消收进「已结束」', () => {
     const halted = plan({ id: 'p-halt', title: '异常停下的计划', status: 'stopped', stop_reason: 'stopped' });
     const cancelled = plan({ id: 'p-cancel', title: '主动取消的计划', status: 'stopped', stop_reason: 'cancelled' });
     const projected = projectTaskLists(groupTasks([], []), [halted, cancelled], () => []);

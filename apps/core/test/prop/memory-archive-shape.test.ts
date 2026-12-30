@@ -4,7 +4,7 @@ import { join } from 'node:path';
 import { afterAll, expect, test } from 'vitest';
 import { Ledger } from '../../src/ledger/db.ts';
 import { readArchiveLines } from '../../src/memory/archive.ts';
-import { clearArchiveIndex, syncArchiveIndex } from '../../src/memory/search-index.ts';
+import { clearArchiveIndex, searchArchive, syncArchiveIndex } from '../../src/memory/search-index.ts';
 import { MemoryWriter } from '../../src/memory/writer.ts';
 import { forgetFixture } from '../forget-fixture.ts';
 import { forAll, type Draw } from './kit.ts';
@@ -26,10 +26,10 @@ const fresh = () => {
   return { writer, nextDay: () => { day++; } };
 };
 
-const STEPS = ['append', 'append', 'append', 'day', 'drop-line', 'edit-line', 'drop-file'] as const;
+const STEPS = ['append', 'append', 'append', 'day', 'drop-line', 'edit-line', 'edit-in-place', 'drop-file'] as const;
 
 test('追加、换天、整文件改写、删文件之后，缓存读出和索引都等于从盘上重来', async () => {
-  const hit = { 'drop-line': 0, 'edit-line': 0, 'drop-file': 0 };
+  const hit = { 'drop-line': 0, 'edit-line': 0, 'edit-in-place': 0, 'drop-file': 0 };
   await forAll((d) => d.list((x) => ({ step: x.pick(STEPS), at: x.int(0, 9), look: x.bool() }), 1, 14), (steps) => {
     const w = fresh();
     let n = 0;
@@ -44,10 +44,11 @@ test('追加、换天、整文件改写、删文件之后，缓存读出和索�
         else {
           const lines = readFileSync(file, 'utf8').split('\n').filter(Boolean);
           const i = at % Math.max(1, lines.length);
-          // 照忘掉流程那样写旁边再改名；改一行时长度不变。
+          // 照忘掉流程那样写旁边再改名；编辑器里手改是就地写。改一行时长度不变。
           const next = step === 'drop-line' ? lines.toSpliced(i, 1) : lines.map((l, k) => k === i ? l.replace('话', '画') : l);
-          writeFileSync(`${file}.tmp`, next.map((l) => `${l}\n`).join(''));
-          renameSync(`${file}.tmp`, file);
+          const out = step === 'edit-in-place' ? file : `${file}.tmp`;
+          writeFileSync(out, next.map((l) => `${l}\n`).join(''));
+          if (out !== file) renameSync(out, file);
         }
       }
       // 只有时读时不读，缓存和索引才会落后几步。
@@ -100,12 +101,16 @@ test('忘掉之后写下的墓碑行也读得回', async () => {
   expect(readArchiveLines(f.dataDir).filter((e) => e.type === 'tombstone' && e.tombstone_id === tombstone_id)).toHaveLength(1);
 });
 
-test.fails('流水里某一行被手改过，读取时发现得了', () => {
+test('流水里某一行被就地手改过，读出来和搜得到的都是改后的那句', () => {
   const { writer } = fresh();
   for (const t of ['第一句', '第二句', '第三句']) writer.user(t);
+  const find = (word: string) => searchArchive(ledger, word, 9).map((e) => e.text);
+  expect(find('第二句')).toEqual(['第二句']);
   const file = jsonl()[0] as string;
   writeFileSync(file, readFileSync(file, 'utf8').replace('第二句', '被改过'));
-  const read = readArchiveLines(dir);
-  expect(read.map((e) => e.text)).toEqual(['第一句', '被改过', '第三句']);
-  expect(Object.keys(read[1] as object).filter((k) => /hash|digest|sha/i.test(k))).not.toEqual([]);
+  writer.user('第四句');
+  expect(readArchiveLines(dir).map((e) => e.text)).toEqual(['第一句', '被改过', '第三句', '第四句']);
+  expect(find('第二句')).toEqual([]);
+  expect(find('被改过')).toEqual(['被改过']);
+  expect(find('第四句')).toEqual(['第四句']);
 });

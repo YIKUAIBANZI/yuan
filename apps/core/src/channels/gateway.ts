@@ -34,6 +34,8 @@ export function createGateway(d: GatewayDeps): (msg: Incoming) => Promise<void> 
   const db = ledger.db;
   // 正在处理的平台消息号：查重和落盘之间隔着转写的 await，同号并发重推靠它挡掉。core 只有一个进程，内存里记就够。
   const landing = new Set<string>();
+  // 前面收到的话全落完盘才轮到后面的：语音转写慢，后打的字先到也得等它。
+  let tail: Promise<void> = Promise.resolve();
   return async (msg) => {
     const via = msg.channel;
     const binding = manager.binding(via);
@@ -52,16 +54,23 @@ export function createGateway(d: GatewayDeps): (msg: Incoming) => Promise<void> 
     if (landing.has(key) || db.prepare('SELECT 1 FROM inbound WHERE via=? AND platform_msg_id=?').get(via, msg.platformMsgId)) return;
     landing.add(key);
     // 没落成盘就放开，适配器重推时还能再来一次。
-    try { await land(msg, binding); } finally { landing.delete(key); }
+    const turn = Promise.all([hear(msg), tail]);
+    tail = turn.then(() => {});
+    try { await land(msg, binding, (await turn)[0]); } finally { landing.delete(key); }
   };
 
-  async function land(msg: Incoming, binding: Binding): Promise<void> {
-    const via = msg.channel;
-    // 语音条先在本机转成字，写在原话位置；文件行照留，元要原声还能找到。转写要零点几秒，期间平台不推进，重推靠上面去重。
+  // 语音条先在本机转成字，写在原话位置；文件行照留，元要原声还能找到。转写要零点几秒，期间平台不推进，重推靠上面去重。
+  // 转不了也回一句，从不抛：后面的话排着队等它。
+  async function hear(msg: Incoming): Promise<string[]> {
     const transcribe = d.transcribe;
-    const heard = transcribe ? await Promise.all(msg.files.filter(isAudio).map(path => transcribe(path).then(
+    return transcribe ? Promise.all(msg.files.filter(isAudio).map(path => transcribe(path).then(
       said => said ? `[语音] ${said}` : '[语音，没听出字]',
       (error: unknown) => `[语音没转成字：${error instanceof Error ? error.message : String(error)}]`))) : [];
+  }
+
+  /** 到落盘为止不能有 await：排好的先后靠它一口气做完。 */
+  async function land(msg: Incoming, binding: Binding, heard: string[]): Promise<void> {
+    const via = msg.channel;
     // 适配器给空话的语音条填了「[语音]」占位，转出字后就不要它了。
     const said = heard.length && msg.text.trim() === '[语音]' ? '' : msg.text;
     const text = [said, ...heard].filter(Boolean).join('\n');
@@ -70,7 +79,6 @@ export function createGateway(d: GatewayDeps): (msg: Incoming) => Promise<void> 
       .run(msg.chatId, msg.contextToken ?? binding.context_token, new Date().toISOString(), via);
     // 微信要主人先开口：开过口了，看板上那句提示收掉。
     manager.refresh(via);
-    const tag = (eventId: string) => db.prepare('UPDATE inbound SET platform_msg_id=? WHERE id=?').run(msg.platformMsgId, eventId);
 
     const decide = DECIDE.exec(msg.text);
     if (decide && !msg.files.length) {
@@ -81,8 +89,7 @@ export function createGateway(d: GatewayDeps): (msg: Incoming) => Promise<void> 
         answer = decideByCode(ledger, d.permits, via, decide[1] === '批' ? 'approve' : 'reject', decide[2]?.toUpperCase());
         // 批的是工人的卡就算那个任务那件事；前台的卡挂在正在跑的那一轮上。
         episodeId = (answer.ticketId ? ticketEpisode(ledger, answer.ticketId) : null) ?? turnEpisode(ledger, runningTurnId(ledger, MAIN_CONV));
-        user = answerByCode(d, { via, text, reply: null, episodeId }).user;
-        tag(user.event_id);
+        user = answerByCode(d, { via, text, platformMsgId: msg.platformMsgId, reply: null, episodeId }).user;
         recordAttention(ledger, { episodeId, kind: 'confirm', units: 1, via, ref: user.event_id, at: user.recorded_at });
       })();
       if (answer.ticketId) d.onDecided(answer.ticketId);
@@ -96,8 +103,7 @@ export function createGateway(d: GatewayDeps): (msg: Incoming) => Promise<void> 
     if (msg.text.trim() === '停' && !msg.files.length) {
       const running = d.yuan.agentStatus().turn_id !== null;
       const episodeId = turnEpisode(ledger, runningTurnId(ledger, MAIN_CONV));
-      const user = answerByCode(d, { via, text, reply: null, episodeId }).user;
-      tag(user.event_id);
+      const user = answerByCode(d, { via, text, platformMsgId: msg.platformMsgId, reply: null, episodeId }).user;
       if (running) { void d.yuan.stop(via); return; }
       const fact = idleText(tasksRunning(ledger));
       const reply = d.yuan.voice ? await d.yuan.voice({ prompt: gatewayPrompt({ userText: msg.text, fact }), fallback: fact, turnId: `turn-${user.event_id}`, episodeId }) : fact;

@@ -8,6 +8,9 @@ import type { Hands } from '../types.ts';
 // 文档的版式跟着代码走，不在数据目录里；元和不带仓库的工人都要读得到。
 export const TEMPLATES_DIR = fileURLToPath(new URL('../../../templates', import.meta.url));
 
+/** canRead 那张白名单说给模型听的样子：发文件、填交接单只认这几处，沙盒关着也一样，比 read_file 窄。 */
+export const SHARE_DIRS = '桌面、文稿、下载、工作目录和主人另外放开的文件夹';
+
 const expand = (p: string, home: string) => (p === '~' ? home : p.startsWith('~/') ? join(home, p.slice(2)) : p);
 
 // 不存在的路径取最近的已存在祖先做 realpath，再接回尾巴；这样符号链接逃逸和"写一个还没建的子目录"都判得对。

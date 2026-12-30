@@ -1,6 +1,7 @@
 import { z } from 'zod';
 import { dataBlock } from '../agent/data.ts';
 import type { Ledger } from '../ledger/db.ts';
+import { forgetsSoFar } from '../memory/forget.ts';
 import { clock, localDate } from '../scheduler/timing.ts';
 import { applyJot, jotSchema } from './jot.ts';
 import { liveRecents, WEEKDAYS } from './store.ts';
@@ -35,6 +36,7 @@ export async function fillRecents(o: {
   complete: (system: string, prompt: string) => Promise<string>;
 }): Promise<{ proposed: number; applied: number }> {
   const { ledger, timezone, now } = o;
+  const forgets = forgetsSoFar(ledger);
   const today = localDate(now, timezone);
   const remind = (iso: string | null) => iso && `${localDate(new Date(iso), timezone)} ${clock(new Date(iso), timezone)}`;
   const live = liveRecents(ledger).filter(r => !r.archived_at && r.kind!=='legacy' &&
@@ -46,6 +48,7 @@ export async function fillRecents(o: {
     '已经记着的：', dataBlock('recents', live.join('\n')),
   ].join('\n');
   const { ops } = reply.parse(json(await o.complete(SYSTEM, prompt)));
+  if (forgetsSoFar(ledger) !== forgets) return { proposed: ops.length, applied: 0 };
   const schema = jotSchema(timezone);
   const srcEventIds = o.owner.map((m) => m.id);
   let applied = 0;

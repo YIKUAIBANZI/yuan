@@ -1,4 +1,5 @@
 import { LEDGER_ONLY_EVENT_KINDS } from '@yuan/shared';
+import { pruneResults } from '../agent/clip.ts';
 import { backedUpToday } from '../ops/backup.ts';
 import { zonedTimestamp } from '../memory/archive.ts';
 import type { Ledger } from './db.ts';
@@ -45,7 +46,7 @@ export function dailyRetention(o: { ledger: Ledger; dataDir: string; timezone: s
   return () => {
     const at = o.now(); const today = zonedTimestamp(at, o.timezone).slice(0, 10);
     if (today === doneFor || !backedUpToday(o.dataDir, o.timezone, at)) return;
-    for (const [table, removed] of Object.entries(pruneLedger(o.ledger, at))) if (removed) o.log({ type: 'retention', table, removed });
+    for (const [table, removed] of Object.entries({ ...pruneLedger(o.ledger, at), results: pruneResults(o.dataDir, at) })) if (removed) o.log({ type: 'retention', table, removed });
     doneFor = today;
   };
 }

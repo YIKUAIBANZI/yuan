@@ -1,6 +1,6 @@
 // 动态命令与参与者目录：合并控制面快捷指令、技能（SKILL.md）、ACP 声明命令，以及在岗 bot 与已配置 worker。
 import type { CommandItem, CommandsResponse, ParticipantItem } from '@yuan/shared';
-import { REPORT_MODES } from '@yuan/shared';
+import { REPORT_MODES, REPORT_MODE_LABELS } from '@yuan/shared';
 import { agentOf } from '../agent/brain/catalog.ts';
 import type { BrainChain } from '../agent/brain/chain.ts';
 import type { BrainProvider } from '../agent/brain/types.ts';
@@ -33,8 +33,8 @@ export function builtinCommands(brainOptions: { value: string; label?: string }[
     { name: 'stop', label: '停止', description: '立即停掉当前这一轮', kind: 'action' },
     { name: 'pulse', label: '主动开关', description: '打开或关闭元的主动先做与提醒', kind: 'action', hint: 'on | off', options: [{ value: 'on', label: '开启' }, { value: 'off', label: '关闭' }] },
     { name: 'awake', label: '防休眠', description: '开关干活时不让电脑休眠', kind: 'action', hint: 'on | off', options: [{ value: 'on', label: '开启' }, { value: 'off', label: '关闭' }] },
-    { name: 'report', label: '汇报方式', description: '切换任务汇报频率', kind: 'action', hint: 'phase | all_done | mute',
-      options: REPORT_MODES.map((m) => ({ value: m, label: m === 'phase' ? '每阶段说一声' : m === 'all_done' ? '全做完再说' : '静默' })) },
+    { name: 'report', label: '汇报方式', description: '切换任务汇报频率', kind: 'action', hint: 'phase | mute | all_done',
+      options: REPORT_MODES.map((m) => ({ value: m, label: REPORT_MODE_LABELS[m] })) },
     { name: 'brain', label: '切换大脑', description: '切换前台接话的模型或档位', kind: 'action', hint: '提供方 [型号] [档位]', ...(brainOptions.length ? { options: brainOptions } : {}) },
     { name: 'undo', label: '撤销设置', description: '撤回最近一次设置改动', kind: 'action' },
     { name: 'status', label: '查看状态', description: '查看当前大脑、运行任务与快捷开关状态', kind: 'action' },

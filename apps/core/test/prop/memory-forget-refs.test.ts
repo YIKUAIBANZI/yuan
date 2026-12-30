@@ -23,9 +23,18 @@ function history() {
   return cases.map(([before, behind], i) => ({ before, behind, history: after[i] === '[已忘掉]', scope: ref(lines[i] as string) }));
 }
 
-test.fails('流水范围和历史改写对同一行算不算引用了事件，结论一样', () => {
+test('流水范围和历史改写对同一行算不算引用了事件，结论一样', () => {
   const rows = history();
   expect(rows).toHaveLength(100);
   expect(rows.filter(r => r.history).length).toBeGreaterThan(0);
   expect(rows.filter(r => r.history !== r.scope)).toEqual([]);
+});
+
+test('忘掉一个仓库的一条经验，别的仓库同编号的那条还在', () => {
+  const f = forgetRig(); const other = '# /b\n- 先装依赖 <!-- m:rn1 tkt:t2 at:2026-11-01 -->\n';
+  f.writer.writeRepoNotes('repos/a.md', '# /a\n- 暗号甲要先跑 <!-- m:rn1 tkt:t1 at:2026-11-01 -->\n', []);
+  f.writer.writeRepoNotes('repos/b.md', other, []);
+  f.forget(['暗号甲']);
+  expect(f.writer.readMemory('repos/a.md').text).not.toContain('暗号甲');
+  expect(f.writer.readMemory('repos/b.md').text).toBe(other);
 });

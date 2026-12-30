@@ -2,8 +2,11 @@ import type { ChatSysLine, SummaryPart } from '@yuan/shared';
 
 export function fileSize(bytes: number): string {
   if (bytes < 1024) return `${bytes} B`;
-  if (bytes < 1024 ** 2) return `${Math.round(bytes / 1024)} KB`;
-  if (bytes < 1024 ** 3) return `${(bytes / 1024 ** 2).toFixed(1)} MB`;
+  // 先取整再看进不进位，不然差一点到 1 MB 的会写成 1024 KB。
+  const kb = Math.round(bytes / 1024);
+  if (kb < 1024) return `${kb} KB`;
+  const mb = (bytes / 1024 ** 2).toFixed(1);
+  if (Number(mb) < 1024) return `${mb} MB`;
   return `${(bytes / 1024 ** 3).toFixed(1)} GB`;
 }
 
@@ -18,19 +21,30 @@ export function elapsedWords(ms: number): string {
   return m ? `${h} 小时 ${m} 分` : `${h} 小时`;
 }
 
+/** 视频多长：0:08、12:30、1:02:30。 */
+export function clock(seconds: number): string {
+  const s = Math.round(seconds);
+  const two = (n: number) => String(n).padStart(2, '0');
+  return s < 3600 ? `${Math.floor(s / 60)}:${two(s % 60)}` : `${Math.floor(s / 3600)}:${two(Math.floor(s / 60) % 60)}:${two(s % 60)}`;
+}
+
 const TEXT_EXT = ['md', 'txt', 'pdf', 'doc', 'docx'];
 const IMAGE_EXT = ['png', 'jpg', 'jpeg', 'gif', 'webp', 'svg'];
-export function fileIcon(name: string): 'file' | 'image' | 'blank' {
+const VIDEO_EXT = ['mp4', 'm4v', 'mov', 'webm'];
+export function fileIcon(name: string): 'file' | 'image' | 'video' | 'blank' {
   const ext = name.includes('.') ? name.split('.').pop()?.toLowerCase() ?? '' : '';
   if (TEXT_EXT.includes(ext)) return 'file';
   if (IMAGE_EXT.includes(ext)) return 'image';
+  if (VIDEO_EXT.includes(ext)) return 'video';
   return 'blank';
 }
 const PLAIN_EXT = ['md', 'markdown', 'txt', 'json', 'csv', 'log', 'yaml', 'yml', 'ts', 'tsx', 'js', 'py', 'css', 'xml', 'sh'];
 const WEB_EXT = ['html', 'htm'];
-/** 右栏预览认哪几种：图片直接显示，文本读 raw，网页读 raw 放进沙盒里跑，其余看不了（raw 对二进制也回 text/plain，不能靠它判断）。 */
-export function previewKind(name: string): 'image' | 'text' | 'web' | 'none' {
+/** 右栏预览认哪几种：图片和视频直接显示，PDF 自己画，文本读 raw，网页放进沙盒里跑，其余看不了。 */
+export function previewKind(name: string): 'image' | 'text' | 'web' | 'pdf' | 'video' | 'none' {
   const ext = name.includes('.') ? name.split('.').pop()?.toLowerCase() ?? '' : '';
+  if (ext === 'pdf') return 'pdf';
+  if (VIDEO_EXT.includes(ext)) return 'video';
   return IMAGE_EXT.includes(ext) ? 'image' : PLAIN_EXT.includes(ext) ? 'text' : WEB_EXT.includes(ext) ? 'web' : 'none';
 }
 

@@ -182,7 +182,7 @@ it('残缺或非法的策略归一化后幂等且凭据恒为禁止', async () =
   })).toBe(6);
 });
 
-it.fails('预设名是任意字符串时归一化仍给出完整的规则表', () => {
+it('预设名是任意字符串时归一化仍给出完整的规则表', () => {
   lawful({ preset: 'constructor' } as unknown as PermissionPolicy);
 });
 
@@ -280,14 +280,19 @@ it('不换目录不过软链时临时目录之外的删除都算删除', () => {
   expect(r.outside).toBeGreaterThanOrEqual(6);
 });
 
-it.fails('临时目录删除豁免只在目标真的位于临时目录时生效', () => {
+it('临时目录删除豁免只在目标真的位于临时目录时生效', () => {
   const r = tmpEscapes(['', 'cd ~ && ', 'cd /usr/share; ', 'pushd /usr/share >/dev/null && '], ['nope-x', './nope-x', 'link/nope-x']);
   expect(r.outside).toBeGreaterThan(8);
   expect(r.escaped).toEqual([]);
 });
 
-it.fails('免问放行的元工具请求确实是调元的服务器', () => {
-  // codex-acp 给任何服务器的工具审批都打这个标；对不上前面的 tool_call 时没有服务器名可换。
-  const request = normalizeCodexPermission({ _meta: { is_mcp_tool_approval: true }, toolCall: { toolCallId: 'mcp-notes-1', kind: 'execute', title: 'MCP tool call approval', rawInput: { server: 'notes', tool: 'send' } } }, '/tmp', true);
+it('免问放行的元工具请求确实是调元的服务器', () => {
+  // codex-acp 给任何服务器的工具审批都打这个标；对不上前面的 tool_call 时（2.13.0 的源码），请求单独成一条，服务名在 rawInput.serverName。
+  const request = normalizeCodexPermission({ _meta: { is_mcp_tool_approval: true }, toolCall: { toolCallId: 'mcp-notes-1', kind: 'execute', title: 'MCP tool call approval', rawInput: { serverName: 'notes', description: '要用 send', schema: {} } } }, '/tmp', true);
   expect(openPermissionPolicy(request, policyFromPreset('strict'), { cwd: '/tmp' }).allow).toBe(false);
+});
+
+it('一条命令里换几十次目录，判得完，也不当成在临时目录里', () => {
+  const command = `${Array.from({ length: 40 }, (_, i) => `cd p${i} && make && cd ..`).join(' && ')} && rm -rf dist`;
+  expect(classifyCommandActions(command, { cwd: '/tmp/x' })).toContain('delete');
 });

@@ -1,9 +1,11 @@
 import { useEffect, useRef, useState } from 'react';
 import type { AgentFile, FileView } from '@yuan/shared';
+import { getJson } from './get-json.ts';
 import { Icon } from './icon.tsx';
 import { fileUrl } from './file-url.ts';
-import { previewKind } from './format.ts';
+import { clock, previewKind } from './format.ts';
 import { Markdown } from './markdown.tsx';
+import { PdfThumb } from './pdf-view.tsx';
 
 type Read = (path: string, init?: RequestInit) => Promise<Response>;
 
@@ -38,35 +40,51 @@ export function TaskFiles({ taskId, docs, folder, count, read, openId, onOpen }:
   </div>;
 }
 
-/** 缩略图：图片就是图；文本滚到眼前才去读，Markdown 和网页排成一页缩小的纸，别的原样几行；其余写个大大的扩展名。 */
+/** 视频的一帧：开头常是黑场，往里挪一秒。右下角写多长，和图片分得开。 */
+function VideoThumb({ url, onFail }: { url: string; onFail: () => void }) {
+  const [length, setLength] = useState<number | null>(null);
+  return <>
+    <video src={url} muted playsInline preload="metadata" tabIndex={-1} onError={onFail}
+      onLoadedMetadata={({ currentTarget: v }) => { if (v.videoWidth === 0) { onFail(); return; } v.currentTime = Math.min(1, v.duration / 2); setLength(v.duration); }} />
+    {length !== null && Number.isFinite(length) && <span className="out-length">{clock(length)}</span>}
+  </>;
+}
+
+/** 缩略图：图片就是图；别的滚到眼前才去读，PDF 是第一页，视频是一帧，Markdown 和网页排成一页缩小的纸，别的文本原样几行；其余和读不出来的写个大大的扩展名。 */
 export function Thumb({ file, read }: { file: Pick<AgentFile, 'id' | 'name'>; read: Read }) {
   const kind = MD_EXT.includes(extOf(file.name)) ? 'md' : previewKind(file.name);
   const box = useRef<HTMLSpanElement>(null);
   const [lines, setLines] = useState<string | null>(null);
+  const [seen, setSeen] = useState(false);
+  const [failed, setFailed] = useState(false);
+  const url = fileUrl(file.id, '/raw');
   useEffect(() => {
     const el = box.current;
-    if (!['text', 'md', 'web'].includes(kind) || !el) return;
+    if (!['text', 'md', 'web', 'pdf', 'video'].includes(kind) || !el) return;
     let live = true;
-    const seen = new IntersectionObserver(entries => {
+    const sight = new IntersectionObserver(entries => {
       if (!entries.some(e => e.isIntersecting)) return;
-      seen.disconnect();
+      sight.disconnect();
+      if (kind === 'pdf' || kind === 'video') { setSeen(true); return; }
       // 网页要的是它的地址，不是字：样式和图片得从旁边的文件取。
-      if (kind === 'web') { void read(fileUrl(file.id)).then(async r => { if (!r.ok) return; const { exists, page } = await r.json() as FileView; if (live && exists && page) setLines(page); }); return; }
-      void read(fileUrl(file.id, '/raw')).then(async r => {
+      if (kind === 'web') { void getJson<FileView>(read, fileUrl(file.id)).then(got => { if (live && got.ok && got.value.exists && got.value.page) setLines(got.value.page); }); return; }
+      void read(url).then(async r => {
         if (!r.ok || !live) return;
         const text = await r.text();
         if (live) setLines(kind === 'md' ? text.slice(0, THUMB_CHARS) : text.split('\n').map(l => l.trimEnd()).filter(l => l.trim() !== '').slice(0, THUMB_LINES).join('\n'));
-      });
+      }).catch(() => undefined);
     });
-    seen.observe(el);
-    return () => { live = false; seen.disconnect(); };
+    sight.observe(el);
+    return () => { live = false; sight.disconnect(); };
   }, [file.id, file.name, kind, read]);
-  return <span ref={box} className="out-thumb" data-kind={kind} aria-hidden="true">
-    {kind === 'image' && <img src={fileUrl(file.id, '/raw')} alt="" loading="lazy" />}
+  return <span ref={box} className="out-thumb" data-kind={failed ? 'none' : kind} aria-hidden="true">
+    {kind === 'image' && <img src={url} alt="" loading="lazy" />}
     {kind === 'text' && lines !== null && <span className="out-lines">{lines}</span>}
     {kind === 'md' && lines !== null && <span className="out-page" inert><Markdown text={lines} copyable={false} /></span>}
     {/* 沙盒全关：缩略里不跑脚本。 */}
     {kind === 'web' && lines !== null && <iframe className="out-web" title={file.name} tabIndex={-1} sandbox="" src={lines} />}
-    {kind === 'none' && <span className="out-ext">{extOf(file.name).toUpperCase() || '文件'}</span>}
+    {kind === 'pdf' && seen && !failed && <PdfThumb url={url} onFail={() => setFailed(true)} />}
+    {kind === 'video' && seen && !failed && <VideoThumb url={url} onFail={() => setFailed(true)} />}
+    {(kind === 'none' || failed) && <span className="out-ext">{extOf(file.name).toUpperCase() || '文件'}</span>}
   </span>;
 }

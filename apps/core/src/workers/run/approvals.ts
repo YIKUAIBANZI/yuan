@@ -9,7 +9,7 @@ import { settlePermissionApproved } from '../pending-permissions.ts';
 import { ApprovalExpired, ApprovalNotSent, executorFor, type ExecResult } from '../../ledger/approval-executors.ts';
 import { EffectDeferred } from '../../ledger/effects.ts';
 import { criteriaOf } from '../completion.ts';
-import { passed, savedEvidence } from './completion-gate.ts';
+import { passed, pushDenied, savedEvidence } from './completion-gate.ts';
 import { report } from './report.ts';
 import type { RunnerState } from './state.ts';
 export const APPROVED_REASON = '已批准，由元在你停下后执行';
@@ -78,8 +78,11 @@ export async function executeApproval(run: RunnerState, effect: Effect): Promise
         || latest?.status === 'stopped' || latest?.cancel_kind !== a?.cancel_kind;
     },
   };
-  try { text = await executor({ approval: row, signal, detail, ticket, dataDir: run.options.dataDir, session, verified, record }); }
-  catch (error) {
+  try {
+    // 批准（或自动批）之后主人才改成「禁止」的也不推；按作废收，任务照常结算。
+    if (detail.action === 'push' && pushDenied(run)) throw new ApprovalExpired('推送在权限里设成了「禁止」，没推');
+    text = await executor({ approval: row, signal, detail, ticket, dataDir: run.options.dataDir, session, verified, record });
+  } catch (error) {
     if (error instanceof ApprovalExpired) {
       db.transaction(() => {
         db.prepare("UPDATE approvals SET status='expired',exec_result=? WHERE id=? AND status='approved'").run(JSON.stringify({ ok: false, expired: true, reason: error.message }), approvalId);

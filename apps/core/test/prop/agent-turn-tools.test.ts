@@ -61,7 +61,7 @@ it('任意来源交替的轮：同一段会话手里的工具名一直一样，�
   expect(Math.min(...Object.values(seen)), JSON.stringify(seen)).toBeGreaterThan(2);
 });
 
-it.fails('接力里被下一步问一句的那轮和做活那轮是同一段会话，手里少了 bash、write_file、send_file', async () => {
+it('接力里被下一步问一句的那轮和做活那轮是同一段会话，工具清单一样；改东西的在答话那轮由拦截挡下', async () => {
   const codex = new ScriptedBrain('codex', () => '好');
   const f = yuanFixture({ brains: { codex }, ackJudge: null, voiceModel: null });
   f.yuan.chain.setChain(['codex']);
@@ -74,4 +74,6 @@ it.fails('接力里被下一步问一句的那轮和做活那轮是同一段会�
   const work = codex.inputs.filter((i) => i.channel.endsWith(`-work-${id}`));
   expect(work.map((i) => i.turnId)).toEqual([`turn-assign:${id}`, 'turn-ask:next']);
   expect(work[1]?.tools.map((t) => t.name).sort()).toEqual(work[0]?.tools.map((t) => t.name).sort());
+  for (const name of ['bash', 'write_file', 'send_file']) expect([work[0]?.blockTool(name), work[1]?.blockTool(name)]).toEqual([undefined, expect.stringContaining('只是答下一步')]);
+  for (const name of ['read_file', 'web_search', 'ask_yuan']) expect(work[1]?.blockTool(name)).toBeUndefined();
 });

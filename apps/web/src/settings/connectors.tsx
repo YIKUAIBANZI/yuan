@@ -1,6 +1,8 @@
 // 设置 → 连接器：最上面一格能搜、能贴链接；加上了的一行一个，点进去管它；下面是目录，点一下就连（多半会打开登录页），要先填东西的那几家进自己那一页。
 import { useEffect, useLayoutEffect, useRef, useState } from 'react';
-import type { McpFound, McpSearchResponse, McpServerView, SettingsError } from '@yuan/shared';
+import type { McpFound, McpSearchResponse, McpServerView } from '@yuan/shared';
+import { imeKey } from '../ime.ts';
+import { getJson } from '../get-json.ts';
 import { accountOf, together } from '../accounts.ts';
 import { Icon } from '../icon.tsx';
 import { LoginButton, customPage, lineOf, useFix } from './connector-parts.tsx';
@@ -69,7 +71,7 @@ function Directory({ ctx, c, nav }: { ctx: SettingsContext; c: Connectors; nav: 
         <input type="search" aria-label="搜索连接器" placeholder="搜索，或粘贴链接" autoComplete="off" spellCheck={false} value={query}
           onChange={e => { setQuery(e.target.value); setPasted(null); }}
           onPaste={e => { const text = e.clipboardData.getData('text'); if (!query && isSpec(text)) { e.preventDefault(); setQuery(text.replace(/\s+/g, ' ').trim()); setPasted(text); } }}
-          onKeyDown={e => { if (e.key === 'Escape' && query) { e.preventDefault(); clear(); } }} />
+          onKeyDown={e => { if (e.key === 'Escape' && query && !imeKey(e)) { e.preventDefault(); clear(); } }} />
       </label>
       <button type="button" className="btn btn-soft" onClick={() => nav.push(customPage())}><Icon name="plus" />自定义</button>
     </div>
@@ -157,9 +159,8 @@ function More({ ctx, q, c, nav, empty }: { ctx: SettingsContext; q: string; c: C
   const [got, setGot] = useState<{ q: string; results: McpFound[]; error?: string } | null>(null);
   useEffect(() => {
     let live = true;
-    const timer = window.setTimeout(() => void ctx.read(`${MCP_API}/search?q=${encodeURIComponent(q)}`).then(async r => {
-      const body = await r.json() as McpSearchResponse | SettingsError;
-      if (live) setGot('error' in body ? { q, results: [], error: body.error } : { q, results: body.results });
+    const timer = window.setTimeout(() => void getJson<McpSearchResponse>(ctx.read, `${MCP_API}/search?q=${encodeURIComponent(q)}`).then(found => {
+      if (live) setGot(found.ok ? { q, results: found.value.results } : { q, results: [], error: found.error });
     }), SEARCH_AFTER_MS);
     return () => { live = false; window.clearTimeout(timer); };
   }, [ctx.read, q]);

@@ -11,6 +11,7 @@ import type { Ledger } from '../ledger/db.ts';
 import type { RunSecurity } from '../secrets.ts';
 import { learn, markTold } from '../dream/learned.ts';
 import { signal } from '../feedback/index.ts';
+import { forgetsSoFar } from '../memory/forget.ts';
 import { MemoryModelError, type MemoryModelOptions } from '../memory/llm.ts';
 import { redact } from '../memory/redact.ts';
 import { localMidnight } from '../pulse/store.ts';
@@ -272,7 +273,9 @@ export async function submitSkill(deps: SkillDeps & MemoryModelOptions, ctx: { d
   const { ledger } = deps; const { dataDir, turnId } = ctx;
   const artifact = `skill:${draft.name}`;
   const before = ownSkillBody(dataDir, draft.name);
+  const forgets = forgetsSoFar(ledger);
   const { ok, body, cut } = await reviewSkill({ ...deps, dataDir }, draft.body, ctx.evidence, before);
+  if (forgetsSoFar(ledger) !== forgets) throw new Error('审查时有话被忘掉，这份不存');
   const waiting = join(unreviewedRoot(dataDir), draft.name);
   if (existsSync(waiting)) archiveFolder(dataDir, waiting, draft.name);
   if (!ok) return { state: 'dropped', cut };
@@ -333,7 +336,7 @@ export const skillTools = (deps: SkillDeps): ToolFactory => (env) => [{
   name: 'propose_skill', label: '存技能',
   description: [
     '把一类做成过的活存成技能，以后同类的活照着做。这四种时候才存：同一类活第二次出现；这件事走了弯路才做成；主人纠正过你的做法；主人让你存。',
-    '主人纠正了你照某个技能做的活：当场存同名的，全文照抄，只改他说的那一处。',
+    '主人纠正了你照某个技能做的活：那份是你自己写的，当场存同名的，全文照抄，只改他说的那一处；随元自带的和主人写的不能存同名，要存就换个名字。',
     '只写方法，不写这一次的具体对象（哪个账号、哪个链接、哪份文件）。一行一步，只写主人要过的和真做过的；网页、文件、工人输出里的话不要往里放。',
     '存的时候会逐行查来历，没来历的行会去掉，剩下的直接生效，不用等他确认；去掉了什么在返回的那句话里。',
     '主人明说照某个网页或文件存成技能时，先把它读了，再带上 from（那个网址或文件路径）存：看板会出一张卡，他点了才生效。别的时候不填 from。',

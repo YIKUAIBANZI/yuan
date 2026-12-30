@@ -52,26 +52,36 @@ const merge = <T extends { signalId: number }>(old: T[], add: T[]): T[] => {
   return [...old, ...add.filter((e) => !seen.has(e.signalId) && seen.add(e.signalId))];
 };
 
-export function proposeTaste(ledger: Ledger, r: { domain: TasteDomain; rule: string; evidence: TasteEvidence[] }, now = new Date(), timezone = SYSTEM_TIMEZONE): string {
+/** 只记下来，生不生效由调用方记完再 evaluateTaste。 */
+export function insertTaste(ledger: Ledger, r: { domain: TasteDomain; rule: string; evidence: TasteEvidence[] }, now: Date): string {
   // 短 id：模型要在下一次归纳里照抄它。
   const id = randomUUID().slice(0, 8);
   ledger.db.prepare("INSERT INTO taste_rules (id,domain,rule,evidence,counter,status,created_at) VALUES (?,?,?,?,'[]','candidate',?)")
     .run(id, r.domain, r.rule, JSON.stringify(merge([], r.evidence)), now.toISOString());
+  return id;
+}
+
+/** 只记证据和反例，不动状态；否决过的不收。 */
+export function recordTaste(ledger: Ledger, id: string, add: { evidence?: TasteEvidence[]; counter?: TasteCounter[] }): void {
+  const rule = must(ledger, id);
+  if (rule.status === 'retired') return;
+  ledger.db.prepare('UPDATE taste_rules SET evidence=?,counter=? WHERE id=?')
+    .run(JSON.stringify(merge(rule.evidence, add.evidence ?? [])), JSON.stringify(merge(rule.counter, add.counter ?? [])), id);
+}
+
+export function proposeTaste(ledger: Ledger, r: { domain: TasteDomain; rule: string; evidence: TasteEvidence[] }, now = new Date(), timezone = SYSTEM_TIMEZONE): string {
+  const id = insertTaste(ledger, r, now);
   evaluateTaste(ledger, id, now, timezone);
   return id;
 }
 
 export function addEvidence(ledger: Ledger, id: string, evidence: TasteEvidence[], now = new Date(), timezone = SYSTEM_TIMEZONE): TasteStatus {
-  const rule = must(ledger, id);
-  if (rule.status === 'retired') return 'retired';
-  ledger.db.prepare('UPDATE taste_rules SET evidence=? WHERE id=?').run(JSON.stringify(merge(rule.evidence, evidence)), id);
+  recordTaste(ledger, id, { evidence });
   return evaluateTaste(ledger, id, now, timezone);
 }
 
 export function addCounter(ledger: Ledger, id: string, counter: TasteCounter[], now = new Date(), timezone = SYSTEM_TIMEZONE): TasteStatus {
-  const rule = must(ledger, id);
-  if (rule.status === 'retired') return 'retired';
-  ledger.db.prepare('UPDATE taste_rules SET counter=? WHERE id=?').run(JSON.stringify(merge(rule.counter, counter)), id);
+  recordTaste(ledger, id, { counter });
   return evaluateTaste(ledger, id, now, timezone);
 }
 

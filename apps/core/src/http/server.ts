@@ -23,7 +23,7 @@ import type { AgentStopResponse, ArchiveEvent, BootstrapResponse, Look, MessageS
 import type { Config } from '../config.ts';
 import { listThreads } from '../ledger/threads.ts';
 import { Tickets } from '../ledger/tickets.ts';
-import { reportTickets } from '../ledger/accept.ts';
+import { reportAbout, reportTickets } from '../ledger/accept.ts';
 import type { Ledger } from '../ledger/db.ts';
 import { archiveView } from '../memory/archive.ts';
 import { excerpt, searchArchive } from '../memory/search-index.ts';
@@ -250,8 +250,9 @@ export function createHttpApp({ dataDir, config, ledger, writer, yuan, hub, port
         const clientId = clientIdOf.get(m.event_id) as string | null | undefined;
         const attachments = inboundFiles(ledger, m.event_id);
         const lines = (attachments.length ? withoutFileLines(m.text, attachments) : m.text).split('\n');
-        const folders = lines.flatMap((l) => folderOfLine(l) ?? []).map((p) => folderRef(p));
-        const text = withoutAbout(lines.filter((l) => folderOfLine(l) === null).join('\n'), m.about);
+        const isFolder = (l: string, i: number) => folderOfLine(l) !== null && (m.folder_lines === undefined || i >= lines.length - m.folder_lines);
+        const folders = lines.filter(isFolder).map((l) => folderRef(folderOfLine(l) as string));
+        const text = withoutAbout(lines.filter((l, i) => !isFolder(l, i)).join('\n'), m.about);
         const prefixLength = m.text.startsWith(text) ? 0 : m.text.endsWith(text) ? m.text.length - text.length : m.about ? m.text.indexOf(text) : 0;
         const entities = m.entities?.flatMap(entity => {
           const value = m.text.slice(entity.offset, entity.offset + entity.length);
@@ -265,8 +266,9 @@ export function createHttpApp({ dataDir, config, ledger, writer, yuan, hub, port
       const via = sentVia(ledger, m.turn_id);
       const feedback = rating(ledger, 'reply', m.turn_id);
       const reported = reportTickets(ledger, m.inbound_ids);
+      const about = reportAbout(ledger, m);
       const reactions = reactionsOf(ledger, m);
-      return { ...m, ...(isVia(via) && { via }), episode_id: turnEpisode(ledger, m.turn_id), ...(feedback && { feedback }), ...(reactions.length && { reactions }), ...(reported.length && { report_tickets: reported }) };
+      return { ...m, ...(isVia(via) && { via }), episode_id: turnEpisode(ledger, m.turn_id), ...(feedback && { feedback }), ...(reactions.length && { reactions }), ...(reported.length && { report_tickets: reported }), ...(about.length && { report_about: about }) };
     });
     if (conv !== MAIN_CONV) {
       // 别的对话没有渠道灰字，失败只有那一句。

@@ -175,7 +175,7 @@ export function projectTaskLists(
   return { runningPlans, standaloneRunning, ended };
 }
 
-/** 刚停下的留在外面，好让主人看见它、随时能重新执行；隔天才收进「已完成」。 */
+/** 刚停下的留在外面，好让主人看见它、随时能重新执行；隔天才收进「已结束」。 */
 const justStopped = (task: TaskView): boolean => (task.controls?.includes('switch') ?? false) && task.outcome === 'cancelled' && Date.now() - Date.parse(task.ended_at ?? task.events.at(-1)?.at ?? '') < 86_400_000;
 
 export type Tone = 'run' | 'wait' | 'done' | 'bad';
@@ -442,6 +442,22 @@ export function applyTheme(choice: ThemeChoice, root: { dataset: DOMStringMap } 
   if (choice === 'system') delete root.dataset.theme; else root.dataset.theme = choice;
 }
 
+/** 看板的颜色，和日夜各管各的；淡紫是默认，不写不存。 */
+export const COLORS = ['lilac', 'mono', 'blue', 'cyan', 'pink'] as const;
+export type ColorChoice = typeof COLORS[number];
+const COLOR_KEY = 'yuan.color';
+
+export function readColor(storage: Pick<Storage, 'getItem'> | undefined = globalThis.localStorage): ColorChoice {
+  try { return COLORS.find(c => c === storage?.getItem(COLOR_KEY)) ?? 'lilac'; } catch { return 'lilac'; }
+}
+export function writeColor(choice: ColorChoice, storage: Pick<Storage, 'setItem' | 'removeItem'> | undefined = globalThis.localStorage): void {
+  try { if (choice === 'lilac') storage?.removeItem(COLOR_KEY); else storage?.setItem(COLOR_KEY, choice); } catch { /* 存不了就只在本页生效。 */ }
+}
+export function applyColor(choice: ColorChoice, root: { dataset: DOMStringMap } | undefined = globalThis.document?.documentElement): void {
+  if (!root) return;
+  if (choice === 'lilac') delete root.dataset.color; else root.dataset.color = choice;
+}
+
 /** 对话里可以收起来的两样：回话下面的来源模型、步骤行。没关过就是显示。 */
 const SHOWN_KEYS = { brain: 'yuan.show-brain', steps: 'yuan.show-steps' } as const;
 export type ChatPart = keyof typeof SHOWN_KEYS;
@@ -454,12 +470,17 @@ export function writeShown(part: ChatPart, shown: boolean, storage: Pick<Storage
 }
 
 /** 浏览器本地记的小偏好：工作区开合、已看过的进度。读写失败都当没有。 */
-export function readLocal<T>(key: string, fallback: T, valid: (v: unknown) => v is T): T {
-  try { const raw = globalThis.localStorage?.getItem(key); if (raw === null || raw === undefined) return fallback; const v: unknown = JSON.parse(raw); return valid(v) ? v : fallback; } catch { return fallback; }
+export function readLocal<T>(key: string, fallback: T, valid: (v: unknown) => v is T, storage: Pick<Storage, 'getItem'> | undefined = globalThis.localStorage): T {
+  try { const raw = storage?.getItem(key); if (raw === null || raw === undefined) return fallback; const v: unknown = JSON.parse(raw); return valid(v) ? v : fallback; } catch { return fallback; }
 }
-export function writeLocal(key: string, value: unknown): void {
-  try { globalThis.localStorage?.setItem(key, JSON.stringify(value)); } catch { /* 同上。 */ }
+/** 回写没写进去：要先写新的再删旧的那种，没写进去就别删。 */
+export function writeLocal(key: string, value: unknown, storage: Pick<Storage, 'setItem'> | undefined = globalThis.localStorage): boolean {
+  try { storage?.setItem(key, JSON.stringify(value)); return storage !== undefined; } catch { return false; }
+}
+/** 这个前缀下面现在有哪些键。 */
+export function localKeys(prefix: string): string[] {
+  try { return Array.from({ length: globalThis.localStorage?.length ?? 0 }, (_, i) => globalThis.localStorage.key(i) ?? '').filter(key => key.startsWith(prefix)); } catch { return []; }
 }
 export function removeLocal(key: string): void {
-  try { globalThis.localStorage?.removeItem(key); } catch { /* 同上。 */ }
+  try { globalThis.localStorage?.removeItem(key); } catch { /* 读写失败都当没有。 */ }
 }

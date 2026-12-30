@@ -1,3 +1,4 @@
+import { randomBytes } from 'node:crypto';
 import { mkdirSync, mkdtempSync, symlinkSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
@@ -92,6 +93,29 @@ it('文件：html 超过 1MB 也整份给，同样大的非 html 仍截断', asy
   expect((await cut.text()).length).toBe(200 * 1024);
 });
 
+it('文件：PDF 和视频认后缀不分大小写，超过 1MB 也整份给，Range 只回那一段', async () => {
+  const { app, addFile } = setup();
+  // 内容里没有 NUL：认成 PDF、视频靠的只是后缀。
+  const data = '0123456789'.padEnd(1024 * 1024 + 5, 'a');
+  for (const [name, type] of [['a.pdf', 'application/pdf'], ['B.PDF', 'application/pdf'], ['c.mp4', 'video/mp4'], ['d.M4V', 'video/mp4'], ['e.mov', 'video/quicktime'], ['f.WebM', 'video/webm']] as const) {
+    addFile(name, name, data);
+    const whole = await app.request(`/api/files/${name}/raw`);
+    expect([whole.status, whole.headers.get('content-type'), whole.headers.get('x-content-type-options'), whole.headers.get('x-truncated')], name).toEqual([200, type, 'nosniff', null]);
+    expect(await whole.text() === data, name).toBe(true);
+    const part = await app.request(`/api/files/${name}/raw`, { headers: { Range: 'bytes=2-5' } });
+    expect([part.status, part.headers.get('content-type'), part.headers.get('content-range'), await part.text()], name).toEqual([206, type, `bytes 2-5/${data.length}`, '2345']);
+  }
+});
+
+it('文件：超过 1MB 的 docx 这类二进制整份给，一个字节不差', async () => {
+  const { app, addFile } = setup();
+  const data = Buffer.concat([Buffer.from('PK\x03\x04\x14\x00'), randomBytes(1024 * 1024 + 5)]);
+  addFile('d1', 'a.docx', data);
+  const r = await app.request('/api/files/d1/raw');
+  expect([r.status, r.headers.get('content-type'), r.headers.get('x-truncated')]).toEqual([200, 'application/octet-stream', null]);
+  expect(Buffer.from(await r.arrayBuffer()).equals(data)).toBe(true);
+});
+
 it('产出库：新的在前；带任务的给任务标题，没任务的是 null', async () => {
   const { app, addFile, db } = setup();
   db.prepare("INSERT INTO tickets (id,title,goal,status,mandate,created_at,updated_at) VALUES ('t1','整理调研','g','ended','{}','x','x')").run();
@@ -112,7 +136,7 @@ it('文件：svg 原文带沙盒 CSP 和 nosniff，内容和类型不变；png �
   const r = await app.request('/api/files/s1/raw');
   expect(r.headers.get('content-type')).toBe('image/svg+xml');
   expect(await r.text()).toBe(svg);
-  expect(r.headers.get('content-security-policy')).toBe("default-src 'none'; img-src data:; style-src 'unsafe-inline'; sandbox");
+  expect(r.headers.get('content-security-policy')).toBe("default-src 'none'; img-src data:; font-src data:; style-src 'unsafe-inline'; sandbox");
   expect(r.headers.get('x-content-type-options')).toBe('nosniff');
 });
 

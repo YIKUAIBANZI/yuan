@@ -1,20 +1,14 @@
-// 主人自己的 Chrome：认得他开着哪些标签页，接手他点名的那页，自己开的页在后台收进一个以这件事命名的标签组。
+// 经扩展用主人的浏览器：认得他开着哪些标签页，接手他点名的那页，自己开的页在后台收进一个以这件事命名的标签组。
 // 一轮说完话就收拾：自己开的关掉（点名留着的除外），他的页放开、原样留在原处。
 // 一次只给一轮用：两轮各开各的会抢同一个「当前页」。
-import type { EventEmitter } from 'node:events';
-import type { IncomingMessage } from 'node:http';
-import type { Duplex } from 'node:stream';
+// 有两台：「你的 Chrome」用先连上的那条线，断了换下一条；「元的浏览器」选了 Profile 时只用那个 Profile 的线（profiles.ts）。
 import { fileURLToPath } from 'node:url';
-import { WebSocketServer } from 'ws';
 import { Hand } from './hand.ts';
-import { Link } from './link.ts';
+import { Lines, type Link } from './link.ts';
 import { Relay } from './relay.ts';
 
 /** 扩展在仓库里的位置，主人把这个文件夹拖进 Chrome。 */
 export const EXTENSION_DIR = fileURLToPath(new URL('../../../chrome', import.meta.url));
-// 由 manifest.json 里的 key 定死，换 key 要一起改。
-export const EXTENSION_ID = 'iehahilfmkjiblionnimnffllcjcladf';
-const PATH = '/chrome';
 const COLOR = 'purple';
 
 type Tab = { id: number; windowId: number; groupId: number; active: boolean; title?: string; url?: string; pendingUrl?: string; discarded?: boolean; lastAccessed?: number; width?: number; height?: number };
@@ -24,11 +18,28 @@ type Task = { turn: string; title: string; group?: number; mine: Set<number>; ke
 /** 说给模型听的「这一步没做成」：原样给它，不当成网页出错。 */
 export class Refusal extends Error {}
 
+export type DeskOptions = {
+  /** 是不是「你的 Chrome」那台。 */
+  yours: boolean;
+  /** 用哪条线；没有合适的就算没连上。 */
+  pick: (links: Link[]) => Link | undefined;
+  /** 没连上时说给模型听的那句。 */
+  absent: () => string;
+  /** 没连上时先试着连一次；连不上也照常返回。 */
+  wake?: () => Promise<void>;
+};
+const YOURS: DeskOptions = { yours: true, pick: (links) => links[0],
+  absent: () => '主人的 Chrome 没开着，或者没装元的扩展（设置 → 浏览器与电脑）。主人没点名用它就换元的浏览器；点了名的，有 list_browsers 就改用那套，没有就照实告诉他' };
+
 export class ChromeDesk {
-  private readonly link: Link;
+  readonly lines: Lines;
+  readonly yours: boolean;
   readonly relay: Relay;
-  private readonly sockets = new WebSocketServer({ noServer: true });
+  private readonly o: DeskOptions;
+  private line: Link | undefined;
+  private readonly link: Pick<Link, 'call'> = { call: (...args) => this.line?.call(...args) ?? Promise.reject(new Error('Chrome 那头没连上')) };
   private readonly changed = new Set<() => void>();
+  private readonly tasked = new Set<() => void>();
   private task: Task | undefined;
   /** 上次列出来的：编号 → 网址。只认列过的，页面变了也看得出来。 */
   private listed = new Map<number, string>();
@@ -38,31 +49,37 @@ export class ChromeDesk {
   private popped: number[] | undefined;
   private opening = 0;
 
-  constructor() {
-    this.link = new Link({ event: (method, params) => this.event(method, params), changed: () => {
-      if (!this.link.connected) { this.relay.forget(); this.task = undefined; this.listed.clear(); }
-      else void this.link.call<Tab[]>('tabs.query', { active: true }).then((tabs) => { for (const t of tabs) this.looking.set(t.windowId, t.id); }, () => undefined);
-      for (const fn of this.changed) fn();
-    } });
+  constructor(lines = new Lines(), o: DeskOptions = YOURS) {
+    this.lines = lines;
+    this.o = o;
+    this.yours = o.yours;
     this.relay = new Relay(this.link, new Hand(this.link));
+    lines.listen({ event: (link, method, params) => { if (link === this.line) this.event(method, params); }, changed: () => this.repick() });
   }
 
-  get connected(): boolean { return this.link.connected; }
+  get connected(): boolean { return this.line !== undefined; }
+  /** 正在用这台的那件事的名字。 */
+  get using(): string | undefined { return this.task?.title; }
+  /** 连上、断开、换了一条线。 */
   onChange(fn: () => void): void { this.changed.add(fn); }
+  /** 有一轮开始用、用完了。 */
+  onTask(fn: () => void): void { this.tasked.add(fn); }
 
-  /** 扩展从 core 的端口连进来。只认它：网页也能往本机端口连，但改不了自己的 Origin。 */
-  mount(server: EventEmitter): void {
-    server.on('upgrade', (req: IncomingMessage, socket: Duplex, head: Buffer) => {
-      if (req.url !== PATH || req.headers.origin !== `chrome-extension://${EXTENSION_ID}`) { socket.destroy(); return; }
-      this.sockets.handleUpgrade(req, socket, head, (ws) => this.link.accept(ws));
-    });
+  /** 线有变化，或该用哪条变了：重新挑。换了线，那边接着的页、列过的编号都作废。 */
+  repick(): void {
+    const line = this.o.pick([...this.lines.all]);
+    if (line === this.line) return;
+    if (this.line) { void this.relay.drop(); this.task = undefined; this.listed.clear(); this.looking.clear(); }
+    this.line = line;
+    if (line) void line.call<Tab[]>('tabs.query', { active: true }).then((tabs) => { for (const t of tabs) this.looking.set(t.windowId, t.id); }, () => undefined);
+    for (const fn of this.changed) fn();
   }
 
   urlOf(id: number): string | undefined { return this.listed.get(id); }
 
   /** 只列网页：设置页、扩展页接不了。最近看过的在前。 */
   async tabs(): Promise<OpenTab[]> {
-    this.ready();
+    await this.ready();
     const tabs = await this.link.call<Tab[]>('tabs.query', {});
     // 一扇窗都没开时，后面这两问 Chrome 直接报错。
     const [groups, front] = tabs.length ? await Promise.all([this.link.call<{ id: number; title?: string }[]>('tabGroups.query', {}),
@@ -78,6 +95,7 @@ export class ChromeDesk {
 
   /** 后台新开一页空白页并接上，收进这件事的组；网址由调用方接着打开。 */
   async open(turn: string, title: string): Promise<number> {
+    await this.ready();
     const task = this.take(turn, title);
     // 一扇窗都没有时 Chrome 不肯直接开标签页。
     const windows = await this.link.call<{ id: number }[]>('windows.getAll', { windowTypes: ['normal'] });
@@ -91,6 +109,7 @@ export class ChromeDesk {
 
   /** 接手一页：他的页不挪位置；这件事里自己开过的也从这里切回去。 */
   async use(turn: string, title: string, id: number): Promise<void> {
+    await this.ready();
     const task = this.take(turn, title);
     const tab = await this.link.call<Tab>('tabs.get', id).catch(() => undefined);
     if (!tab || (!task.mine.has(id) && tab.url !== this.listed.get(id))) throw new Refusal('这一页关了或者换了网址，重新 tabs 列一遍');
@@ -114,7 +133,7 @@ export class ChromeDesk {
 
   /** 做一步页面操作；当中弹出来的新页一起回，收进组、不抢主人正看着的那页。 */
   async act<T>(turn: string, step: () => Promise<T>): Promise<{ result: T; popped: number[] }> {
-    this.ready();
+    await this.ready();
     if (this.task?.stopped && this.task.turn === turn) throw new Refusal(STOPPED);
     if (this.task?.turn !== turn || this.relay.tabId === undefined) throw new Refusal('还没接着哪一页：先 tabs 看看，再 use_tab 或 open_tab');
     const popped: number[] = this.popped = [];
@@ -127,20 +146,28 @@ export class ChromeDesk {
     const task = this.task;
     if (task?.turn !== turn) return;
     this.task = undefined;
+    this.tell();
     await this.relay.drop();
     const close = [...task.mine].filter((id) => !task.keep.has(id));
     if (close.length && this.connected) await this.link.call('tabs.remove', close);
   }
 
-  close(): void { this.link.close(); this.relay.close(); this.sockets.close(); }
+  close(): void { this.lines.close(); this.relay.close(); }
 
-  private ready(): void { if (!this.connected) throw new Refusal('主人的 Chrome 没开着，或者没装元的扩展（设置 → 浏览器与电脑）。有 list_browsers 就改用那套，没有就照实告诉他'); }
+  private async ready(): Promise<void> {
+    if (!this.connected) await this.o.wake?.();
+    if (!this.connected) throw new Refusal(this.o.absent());
+  }
+
+  private tell(): void { for (const fn of this.tasked) fn(); }
 
   private take(turn: string, title: string): Task {
-    this.ready();
-    if (this.task && this.task.turn !== turn) throw new Refusal(`另一段对话正在用主人的 Chrome（${this.task.title}），等它做完再来`);
+    if (this.task && this.task.turn !== turn) throw new Refusal(`另一段对话正在用${this.yours ? '主人的 Chrome' : '元的浏览器'}（${this.task.title}），等它做完再来`);
     if (this.task?.stopped) throw new Refusal(STOPPED);
-    return this.task ??= { turn, title, mine: new Set(), keep: new Set() };
+    if (this.task) return this.task;
+    this.task = { turn, title, mine: new Set(), keep: new Set() };
+    this.tell();
+    return this.task;
   }
 
   // 主人中途拆了组，编号就作废了：重新建一个。
@@ -153,7 +180,7 @@ export class ChromeDesk {
   private event(method: string, params: unknown[]): void {
     if (method === 'debugger.onEvent') {
       // 不转给 Playwright：它会等那个新页出现，可它只看得见当前这一页，白等到超时。
-      if (params[1] === 'Page.windowOpen') { this.opening++; return; }
+      if (params[1] === 'Page.windowOpen') { if ((params[0] as { tabId?: number }).tabId === this.relay.tabId) this.opening++; return; }
       this.relay.event(...params as Parameters<Relay['event']>);
       return;
     }

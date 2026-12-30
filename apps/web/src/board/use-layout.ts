@@ -5,8 +5,8 @@ import { ROUTE_KEY, isRoute } from '../route.ts';
 import type { Route } from '../route.ts';
 import type { SettingsAt } from '../settings/sheet.tsx';
 import { isSideWidth, type SideMode } from '../sidebar.tsx';
-import { applyTheme, readLocal, readShown, readTheme, writeLocal, writeShown, writeTheme } from '../ui-state.ts';
-import type { ThemeChoice } from '../ui-state.ts';
+import { applyColor, applyTheme, readColor, readLocal, readShown, readTheme, writeColor, writeLocal, writeShown, writeTheme } from '../ui-state.ts';
+import type { ColorChoice, ThemeChoice } from '../ui-state.ts';
 import { NARROW, useWindowEvents } from '../use-window.ts';
 import { useMoving } from '../use-moving.ts';
 import { CHAT_MIN, WS_MIN, isWidth } from '../workspace.tsx';
@@ -22,13 +22,13 @@ export const HOME: Route = { panel: 'tasks', tab: 'today', stack: [] };
 const isBool = (v: unknown): v is boolean => typeof v === 'boolean';
 export const narrowScreen = () => typeof window !== 'undefined' && typeof window.matchMedia === 'function' && window.matchMedia(NARROW).matches;
 const wideScreen = () => typeof window === 'undefined' || typeof window.matchMedia !== 'function' || window.matchMedia('(min-width: 900px)').matches;
-/** 左栏只能滑出：窄屏，或者右栏开着时三栏并排、右栏压到最窄也会把对话挤到 CHAT_MIN 以下。按窗口宽度算、不按对话栏实测宽度，免得来回抖；宽度和右栏外边距（--s2）从 CSS 变量读。 */
+/** 左栏只能滑出：窄屏，或者并排着会把对话挤到 CHAT_MIN 以下（右栏开着时按压到最窄算）。按窗口宽度算、不按对话栏实测宽度，免得来回抖；宽度和右栏外边距（--s2）从 CSS 变量读。 */
 const cramped = (board: HTMLElement | null, wsOpen: boolean) => {
   if (narrowScreen()) return true;
-  if (!wsOpen || board === null) return false;
+  if (board === null) return false;
   const css = getComputedStyle(board);
   const px = (name: string) => parseFloat(css.getPropertyValue(name));
-  return window.innerWidth < px('--side-width') + WS_MIN + 2 * px('--s2') + CHAT_MIN;
+  return window.innerWidth < px('--side-width') + CHAT_MIN + (wsOpen ? WS_MIN + 2 * px('--s2') : 0);
 };
 /** 左栏最宽能到多少：对话留够 CHAT_MIN；右栏开着时再给它留出最窄那一截和两边外边距。 */
 export const sideRoom = (board: HTMLElement | null, wsOpen: boolean) => {
@@ -39,13 +39,14 @@ export const sideRoom = (board: HTMLElement | null, wsOpen: boolean) => {
 
 export type Layout = ReturnType<typeof useLayout>;
 
-/** 看板怎么摆：左右栏开合和宽度、右栏停在哪页、开着哪张卡、快捷键，还有主题、对话里显示什么。 */
+/** 看板怎么摆：左右栏开合和宽度、右栏停在哪页、开着哪张卡、快捷键，还有日夜、颜色、对话里显示什么。 */
 export function useLayout({ boardRef, logRef, pinnedRef, composerRef }: {
   boardRef: RefObject<HTMLElement | null>; logRef: RefObject<HTMLDivElement | null>; pinnedRef: RefObject<boolean>; composerRef: RefObject<HTMLTextAreaElement | null>;
 }) {
   const [workspaceOpen, setWorkspaceOpen] = useState<boolean>(() => readLocal(WORKSPACE_KEY, wideScreen(), isBool));
   const [route, setRoute] = useState<Route>(() => readLocal(ROUTE_KEY, HOME, isRoute));
   const [theme, setTheme] = useState<ThemeChoice>(() => readTheme());
+  const [color, setColor] = useState<ColorChoice>(() => readColor());
   const [showBrain, setShowBrain] = useState<boolean>(() => readShown('brain'));
   const [showSteps, setShowSteps] = useState<boolean>(() => readShown('steps'));
   const [sheetOpen, setSheetOpen] = useState(false);
@@ -79,6 +80,7 @@ export function useLayout({ boardRef, logRef, pinnedRef, composerRef }: {
   useEffect(() => { writeLocal(WORKSPACE_KEY, workspaceOpen); }, [workspaceOpen]);
   useEffect(() => { writeLocal(ROUTE_KEY, route); }, [route]);
   useEffect(() => { applyTheme(theme); writeTheme(theme); }, [theme]);
+  useEffect(() => { applyColor(color); writeColor(color); }, [color]);
   useEffect(() => { writeShown('brain', showBrain); }, [showBrain]);
   useEffect(() => { writeShown('steps', showSteps); }, [showSteps]);
   useEffect(() => { writeLocal(WIDTH_KEY, wsWidth); }, [wsWidth]);
@@ -99,7 +101,7 @@ export function useLayout({ boardRef, logRef, pinnedRef, composerRef }: {
   const sideToggle = narrow ? null : () => { setSideOpen(sideMode === 'peek'); setPeek(false); };
 
   return {
-    workspaceOpen, setWorkspaceOpen, route, setRoute, theme, setTheme, showBrain, setShowBrain, showSteps, setShowSteps,
+    workspaceOpen, setWorkspaceOpen, route, setRoute, theme, setTheme, color, setColor, showBrain, setShowBrain, showSteps, setShowSteps,
     sheetOpen, setSheetOpen, settingsAt, openSettingsAt, openSettings, newConv, setNewConv, newBot, setNewBot, bridge, setBridge,
     wsWidth, setWsWidth, setSideOpen, sideWidth, setSideWidth, peek, setPeek, peekSoon, peekCancel, sideMode, expandSide, sideToggle,
     searchAsk, askSearch: () => setSearchAsk(n => n + 1), backRef, commandRef,

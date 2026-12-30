@@ -2,7 +2,8 @@
 import { createServer } from 'node:http';
 import type { AddressInfo } from 'node:net';
 import { WebSocket } from 'ws';
-import { ChromeDesk, EXTENSION_ID } from '../../src/chrome/desk.ts';
+import { ChromeDesk } from '../../src/chrome/desk.ts';
+import { EXTENSION_ID } from '../../src/chrome/link.ts';
 import { present, waitFor } from '../helpers.ts';
 
 export type FakeTab = { id: number; windowId: number; groupId: number; active: boolean; title: string; url: string; discarded?: boolean; lastAccessed: number; width: number; height: number };
@@ -153,7 +154,7 @@ export class FakeChrome {
 export async function startDesk(cleanups: (() => unknown)[], connect = true) {
   const desk = new ChromeDesk();
   const server = createServer();
-  desk.mount(server);
+  desk.lines.mount(server);
   await new Promise<void>((resolve) => server.listen(0, '127.0.0.1', resolve));
   const url = `ws://127.0.0.1:${(server.address() as AddressInfo).port}/chrome`;
   const chrome = new FakeChrome();

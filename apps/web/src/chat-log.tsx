@@ -1,7 +1,7 @@
 import { Receipt } from './notebook.tsx';
 import { Fragment } from 'react';
 import type { Dispatch, RefObject } from 'react';
-import type { ChatSysLine, ConversationView, FailureAction, MessageAbout, PlanView, ReportTicket, ScheduleView, SettingChangeView, SkillCardState, TaskView, ThreadView, WorkerEvent } from '@yuan/shared';
+import type { ChatSysLine, ConversationView, FailureAction, InboxItem, MessageAbout, PlanView, ReportTicket, ScheduleView, SettingChangeView, SkillCardState, TaskView, ThreadView, WorkerEvent } from '@yuan/shared';
 import { choices } from '@yuan/shared/choices';
 import { Cmd } from './cmd.tsx';
 import { ChannelMark } from './channel-mark.tsx';
@@ -9,7 +9,7 @@ import { AboutTag, Evidence, Outgoing, SideLine, StreamText, TaskLine, Typing } 
 import { convTitle } from './conversations.ts';
 import { noteLine, placeOutbox, placeStream, replyPieces } from './chat-state.ts';
 import type { Action, ChatMessage, ChatState, LocalMessage } from './chat-state.ts';
-import { reportSentence, splitReport } from './conclusion.ts';
+import { ASKING, reportSentence, reportWords, splitReport, titleLead } from './conclusion.ts';
 import { BotLine, BotProposalCard } from './bot-proposal.tsx';
 import { RoutineCard } from './routine-card.tsx';
 import { SkillCardView } from './skill-card.tsx';
@@ -23,6 +23,8 @@ import { placeSys } from './format.ts';
 import { QuotedText } from './quoted-text.tsx';
 import { SentFiles } from './msg-files.tsx';
 import { MessageMenu, msgBar, reactionChips, type OnReact, type OnReply } from './msg-actions.tsx';
+import { PastLine } from './past-line.tsx';
+import { liveReports, openChoices, pastRuns, runLabel, runTime, sameAsk } from './past-reports.ts';
 import { ReceiptLines, type Receipts } from './receipts.tsx';
 import { SettingChanges } from './settings/changes.tsx';
 import { StepsLine } from './steps-line.tsx';
@@ -41,7 +43,7 @@ type Props = {
   brainLabel: (id: NonNullable<ChatState['messages'][number]['brain']>) => string | null;
   /** 主人点在元各句上的表情：点了还没等到快照的先照这里画。 */
   reactions: Record<string, string[]>; onReact: OnReact;
-  changes: SettingChangeView[]; onUndo: (id: number) => void; receipts: Receipts;
+  changes: SettingChangeView[]; onUndo: (id: number) => Promise<string | null>; receipts: Receipts;
   onRetry: (item: LocalMessage) => void; onReply: OnReply; onJump: (eventId: string) => void;
   onFile: (id: string) => void; onTask: (id: string) => void; onSteer: (id: string) => void;
   /** 主人那句说的那件事还在就给打开它的办法，不在了给 null（只剩一行字）。 */
@@ -60,8 +62,10 @@ type Props = {
   plans: PlanView[]; onPlan: (id: string) => void; workerLabel: WorkerLabel;
   /** 元照别人写的存的技能：各张卡走到哪；点完重取。 */
   skillCards: SkillCardState[]; onSkill: () => void;
-  /** 点了元末尾给的一个选项：照输入框发一句一样发出去。 */
-  onChoice: (text: string) => void;
+  /** 输入框上方的卡开着的那一张。 */
+  asking?: InboxItem | undefined;
+  /** 点了元末尾给的一个选项：照输入框发一句一样发出去；to 是明着回哪一句，和手动回复它一样。 */
+  onChoice: (text: string, to?: ChatMessage) => void;
   failed: boolean; typing: boolean;
   /** 设置「通用」里的两个开关：回话下面的来源模型、步骤行。 */
   showBrain?: boolean; showSteps?: boolean;
@@ -73,7 +77,7 @@ type Props = {
 
 /** 主对话的一列：不用 hook，Board 每次重画都整列跟着画。 */
 export function ChatLog({ state, dispatch, name, read, tasks, threads, grouped, eventsOf, fresh, viewingId, previewId, known, arrived, brainLabel,
-  reactions, onReact, changes, onUndo, receipts, onRetry, onReply, onJump, onFile, onTask, onAbout, onSteer, onConv, convOf, taskConvs, plans, onPlan, workerLabel, bots, schedules, onSchedule, skillCards, onSkill, onChoice, failed, typing, showBrain = true, showSteps = true, onReload, onFix }: Props) {
+  reactions, onReact, changes, onUndo, receipts, onRetry, onReply, onJump, onFile, onTask, onAbout, onSteer, onConv, convOf, taskConvs, plans, onPlan, workerLabel, bots, schedules, onSchedule, skillCards, onSkill, asking, onChoice, failed, typing, showBrain = true, showSteps = true, onReload, onFix }: Props) {
   // 关了就整行不画，在跑的、失败的也一样：在忙看三个点和头像下的小字，这一轮失败和等批准的各有自己的卡。
   const steps = showSteps ? state.steps : {};
   const placed = placeOutbox(state.messages, state.outbox);
@@ -96,16 +100,26 @@ export function ChatLog({ state, dispatch, name, read, tasks, threads, grouped, 
   const isNew = (id: string) => { if (known.current !== null && !known.current.has(id)) arrived.current.add(id); return arrived.current.has(id); };
   // 元点在主人某句上的表情：不成一条，挂在那句下面。
   const reactionOn = new Map(state.messages.flatMap(m => m.reaction_to ? [[m.reaction_to, m] as const] : []));
-  // 一轮里既回了话又点了表情：步骤行跟着那句话走，表情那条不再画一遍。
-  const spokenTurns = new Set(state.messages.flatMap(m => m.actor === 'yuan' && !m.reaction_to && m.turn_id ? [m.turn_id] : []));
+  // 一轮可能落好几条（一句回话、几个表情），步骤、文件、派出的活这些是整轮的，只挂一处：有回话挂回话，只点了表情就挂第一个。
+  const homes = new Map<string, ChatMessage>();
+  for (const m of state.messages) {
+    if (!m.turn_id) continue;
+    const held = homes.get(m.turn_id);
+    if (!held || (held.reaction_to && !m.reaction_to)) homes.set(m.turn_id, m);
+  }
+  const isHome = (m: ChatMessage) => !m.turn_id || homes.get(m.turn_id) === m;
   // 元说到一半主人插了话：前面说的摆在那句上面，回复本身（评分、时间、文件）跟着最后一段。
   const loaded = new Set(state.messages.map(m => m.event_id));
   // 交给 bot 的同一件活，元派出、答它、转述结果时各记一次；只在最后那句下面留一行。
-  const botLineAt = new Map(state.messages.flatMap(m => (state.notes[m.event_id] ?? []).flatMap(n => n.kind === 'dispatch_receipt' ? [[n.ticket_id, m.event_id] as const] : [])));
+  const botLineAt = new Map(state.messages.filter(isHome).flatMap(m => (state.notes[m.event_id] ?? []).flatMap(n => n.kind === 'dispatch_receipt' ? [[n.ticket_id, m.event_id] as const] : [])));
   // 同一条定时提议会跟在好几句话下面（提的那句、先跑一次的那句）；只在最后那句下面画。
   const routineAt = new Map(state.messages.flatMap(m => m.routine_proposal ? [[m.routine_proposal.id, m.event_id] as const] : []));
+  // 任务没结束时的中途汇报：还作数的是气泡，过去了的整句折进一行里，不再切开。
+  const inForce = liveReports(state.messages, tasks, grouped.pending);
+  const choosing = openChoices(state.messages, tasks, state.outbox);
+  const isPast = (m: ChatMessage) => m.report_about !== undefined && !inForce.has(m.event_id);
   const cuts = new Map(state.messages.flatMap(m => {
-    if (!m.splits) return [];
+    if (!m.splits || isPast(m)) return [];
     // 切点是原文里的位置：先切再摘选项。
     const pieces = replyPieces(m.text, m.splits, id => loaded.has(id)).map(p => ({ ...p, text: choices(p.text).text }));
     const filled = pieces.flatMap((p, n) => p.text !== '' ? [n] : []);
@@ -147,10 +161,14 @@ export function ChatLog({ state, dispatch, name, read, tasks, threads, grouped, 
     </button>;
   };
   // 汇报的气泡上面一行一张票：票名和它现在走到哪，点了打开那件活。
-  const ticketWord = (r: ReportTicket) => {
+  const ticketWord = (r: Pick<ReportTicket, 'id'>) => {
     const task = tasks.find(t => t.id === r.id);
     return task ? statusOf(task, grouped.itemsOf(r.id)).text : null;
   };
+  // 中途汇报只带票号，票名从手上的任务里取。
+  const ticketsOf = (m: ChatMessage): Pick<ReportTicket, 'id' | 'title'>[] => m.report_tickets ?? tasks.filter(t => m.report_about?.some(a => a.id === t.id));
+  // 工人先做了再说一声的，改法一直挂在它自己下面，点了算回这一句；别的只挂在最后一句。
+  const optionsOf = (m: ChatMessage): string[] => m.report_about?.some(a => a.kind === 'choice') ? choosing.get(m.event_id) ?? [] : m === latest ? offered : [];
 
   const article = (message: ChatMessage, text: string, report: ReturnType<typeof reportSentence>, said: string[], tag = false) => {
     const mine = message.actor === 'banz';
@@ -158,12 +176,21 @@ export function ChatLog({ state, dispatch, name, read, tasks, threads, grouped, 
     const turn = message.turn_id ?? '';
     const reaction = mine ? reactionOn.get(message.event_id) : undefined;
     const replyTo = message.reply_to;
+    const tickets = mine ? [] : ticketsOf(message);
+    // 原话和选法都在输入框上方那张卡里了，这里不再说一遍；卡收了就恢复。
+    const asked = !mine && sameAsk(message, asking, grouped.itemsOf(asking?.context?.ticket_id ?? ''));
+    const options = asked ? [] : optionsOf(message);
+    const words = report ? report.text : text;
+    const lead = tickets.length === 1 && tickets[0] ? titleLead(words, tickets[0].title) : '';
+    const cover = message.report_tickets?.find(r => r.cover)?.cover;
     // data-acts：这句能右键、能挂回应和回复（交接卡也带 data-message-id，但没有这些）。
-    return <article id={`message-${message.event_id}`} data-message-id={message.event_id} data-acts="" tabIndex={-1} className={`msg msg-${message.actor}`} data-new={isNew(message.event_id) ? '' : undefined} data-view-turn={!mine && turn ? turn : undefined}>
+    return <article id={`message-${message.event_id}`} data-message-id={message.event_id} data-acts="" tabIndex={-1} className={`msg msg-${message.actor}`} data-new={isNew(message.event_id) ? '' : undefined} data-view-turn={!mine && turn ? turn : undefined}
+      data-lead={lead || undefined} data-whole={asked ? reportWords(text, titles) : undefined}>
       <span className="visually-hidden">{mine ? '你：' : `${name}：`}</span>
       {!mine && (message.proactive || message.via) && <ChannelMark via={message.via} dir="to" />}
-      {!mine && message.report_tickets && <div className="msg-tickets">{message.report_tickets.map(r => {
-        const word = ticketWord(r);
+      {tickets.length > 0 && <div className="msg-tickets">{tickets.map(r => {
+        // 先做了再说一声的说的是当时那一处，和任务此刻走到哪没关系。
+        const word = message.report_about?.some(a => a.kind === 'choice') ? null : ticketWord(r);
         return <button key={r.id} type="button" className="msg-ticket" data-ticket={r.id} onClick={() => onTask(r.id)}>
           <span className="msg-ticket-title">{r.title}</span>{word && <><span aria-hidden="true">·</span><span>{word}</span></>}
         </button>;
@@ -173,7 +200,7 @@ export function ChatLog({ state, dispatch, name, read, tasks, threads, grouped, 
         {mine && (message.attachments?.length || message.folders?.length) ? <SentFiles files={message.attachments ?? []} folders={message.folders ?? []} read={read} openId={previewId} onOpen={onFile} /> : null}
         {mine
           ? message.text !== '' && <p className="msg-text" data-message-text><QuotedText text={message.text} entities={message.entities} {...(replyTo && { onQuote: () => onJump(replyTo) })} /><ChannelMark via={message.channel} dir="from" /></p>
-          : <BubbleText text={report ? report.text : text} tagged />}
+          : <BubbleText text={asked ? ASKING : words.slice(lead.length)} tagged />}
         {msgBar(message, onReply)}
       </div>
       {!mine && reactionChips(message, reactionsOf(message), onReact)}
@@ -181,8 +208,9 @@ export function ChatLog({ state, dispatch, name, read, tasks, threads, grouped, 
       {reaction && <span className="msg-reaction" aria-label={`${name}回应 ${reaction.text}`} data-new={isNew(reaction.event_id) ? '' : undefined}>{reaction.text}</span>}
       {report && said.length > 0 && <ul className="msg-said">{said.map(line => <li key={line}>{line}</li>)}</ul>}
       {report && report.evidence.length > 0 && <Evidence lines={report.evidence} />}
-      {message === latest && offered.length > 0 && <div className="msg-choices" role="group" aria-label="选一个回">
-        {offered.map((o, n) => <button key={n} type="button" className="pill msg-choice" onClick={() => onChoice(o)}>{o}</button>)}
+      {cover && <div className="msg-cover"><FileCards files={[cover]} read={read} openId={previewId} onOpen={onFile} /></div>}
+      {options.length > 0 && <div className="msg-choices" role="group" aria-label="选一个回">
+        {[...new Set(options)].map(o => <button key={o} type="button" className="pill msg-choice" onClick={() => choosing.has(message.event_id) ? onChoice(o, message) : onChoice(o)}>{o}</button>)}
       </div>}
       <div className="msg-meta">
         {showBrain && message.brain && brainLabel(message.brain) && <span className="msg-brain" aria-label="回这句的大脑">{brainLabel(message.brain)}</span>}
@@ -190,6 +218,9 @@ export function ChatLog({ state, dispatch, name, read, tasks, threads, grouped, 
       </div>
     </article>;
   };
+  // 元的汇报句按任务切开换成结论句（和任务行同一个生成器），括号解释进「依据」；不是这个形状的话 report 是 null。
+  const titles = tasks.map(t => t.title);
+  const reportOf = (m: ChatMessage) => { const { sentence, said } = splitReport(shown(m)); return { report: reportSentence(sentence, titles), said }; };
   // 开好的旁聊、建好的 bot 在这句话下面有小签，步骤行不再说一遍。
   const stepsOf = (message: ChatMessage) => (steps[message.turn_id ?? ''] ?? []).filter(s =>
     s.status !== 'done' || !(s.tool === 'open_side' && message.opened || s.tool === 'create_bot' && message.bot));
@@ -206,7 +237,16 @@ export function ChatLog({ state, dispatch, name, read, tasks, threads, grouped, 
         </article>}
     </Fragment>;
   };
-  const titles = tasks.map(t => t.title);
+  const past = pastRuns(state.messages, inForce,
+    m => stepsOf(m).length > 0 || sysAt.before.has(m.event_id) || cardsBefore.has(m.event_id),
+    m => {
+      const turn = m.turn_id ?? '';
+      return !!(m.bot ?? m.opened ?? m.bot_proposal ?? m.routine_proposal ?? m.skill_card ?? receipts[turn]) || !!state.files[turn]?.length || !!state.notes[m.event_id]?.length
+        || placed.at.has(m.event_id) || plans.some(p => p.turn_id === turn && isRelay(p)) || changes.some(c => c.turn_id === turn);
+    });
+  const pastLine = (run: ChatMessage[]) => <PastLine {...runLabel(run, tasks)} items={run.map(m => ({
+    id: m.event_id, turn: m.turn_id, at: m.occurred_at, text: reportOf(m).report?.text ?? shown(m), reactions: reactionsOf(m), time: m.occurred_at ? runTime(m.occurred_at, run[0]?.occurred_at ?? m.occurred_at) : null,
+  }))} />;
   return <>
     {state.unreached && state.messages.length === 0 && <div className="chat-failure" role="alert">
       <p>连接失败</p>
@@ -215,32 +255,36 @@ export function ChatLog({ state, dispatch, name, read, tasks, threads, grouped, 
     {state.older && <p className="chat-more" role="status" aria-label="正在读更早的对话"><span className="pulse-ring" aria-hidden="true" /></p>}
     {state.messages.map((message, index) => {
       const previous = state.messages[index - 1];
-      const divider = timeDivider(previous?.occurred_at, message.occurred_at);
+      const folded = isPast(message);
+      const run = past.get(message.event_id);
+      // 折在一行里的只在这一行上面隔时间，里面各句自己带着时间。
+      const divider = folded && !run ? null : timeDivider(previous?.occurred_at, message.occurred_at);
       const mine = message.actor === 'banz';
       // 元交给 bot 的票和回答：一张卡，不是谁说的话，不评分、不挂文件。
       const handoff = message.handoff;
       const cut = cuts.get(message.event_id);
-      // 元的汇报句按任务切开换成结论句（和任务行同一个生成器），括号解释进"依据"。切开的是前台回答，不是汇报。
-      const { sentence, said } = splitReport(shown(message));
-      const report = mine || cut || handoff ? null : reportSentence(sentence, titles);
-      // core 会把同一句汇报连发两遍；界面上相邻且原文相同的只显示第一条（账本不动）。
-      const repeated = report !== null && previous?.actor === 'yuan' && previous.text === message.text && !state.notes[previous.event_id]?.length;
+      // 主人的话、切开的前台回答、交接卡不是汇报。
+      const { report, said } = mine || cut || handoff ? { report: null, said: [] } : reportOf(message);
+      // core 会把同一句汇报连发两遍；界面上相邻且原文相同的只显示第一条（账本不动）。前一条折起来了就不算显示过。
+      const repeated = report !== null && previous && !isPast(previous) && previous.actor === 'yuan' && previous.text === message.text && !state.notes[previous.event_id]?.length;
       const turn = message.turn_id ?? '';
+      const home = isHome(message);
       return <Fragment key={state.keyByEvent[message.event_id] ?? message.event_id}>
         {above.get(message.event_id)?.map(([reply, n]) => piece(reply, n))}
         {streamAbove(`m:${message.event_id}`)}
         {sysAt.before.get(message.event_id)?.map(sysLine)}
         {divider && <p className="chat-time">{divider}</p>}
-        {!mine && !handoff && !cut && !(message.reaction_to && spokenTurns.has(turn)) && <StepsLine steps={stepsOf(message)} />}
+        {!mine && !handoff && !cut && home && <StepsLine steps={stepsOf(message)} />}
         {cardsBefore.get(message.event_id)?.map(taskCard)}
-        {/* 旁聊带回来的结论不是一句话，是一行灰字；任务做完带回来的是一张卡。 */}
+        {/* 旁聊带回来的结论不是一句话，是一行灰字；任务归档带回来的是一张卡，成没成看正文。 */}
         {message.side && (message.side.task
-          ? <div id={`message-${message.event_id}`} className="chat-task" data-side-task={message.side.conv} data-tone="done">
-            <span className="chat-task-head"><Icon name="channels" /><span className="chat-task-title">{message.side.title}</span><span aria-hidden="true">·</span><span className="chat-task-state">已交付</span></span>
+          ? <div id={`message-${message.event_id}`} className="chat-task" data-side-task={message.side.conv}>
+            <span className="chat-task-head"><Icon name="channels" /><span className="chat-task-title">{message.side.title}</span><span aria-hidden="true">·</span><span className="chat-task-state">已归档</span></span>
             <span className="chat-task-body">{message.text}</span>
           </div>
           : <p id={`message-${message.event_id}`} className="chat-sys">旁聊「{message.side.title || '新旁聊'}」 {message.text}</p>)}
-        {handoff ? <HandoffCard eventId={message.event_id} handoff={handoff} task={tasks.find(t => t.id === handoff.ticket_id)} items={grouped.itemsOf(handoff.ticket_id)} from={name} fresh={isNew(message.event_id)} />
+        {folded ? run && pastLine(run)
+          : handoff ? <HandoffCard eventId={message.event_id} handoff={handoff} task={tasks.find(t => t.id === handoff.ticket_id)} items={grouped.itemsOf(handoff.ticket_id)} from={name} fresh={isNew(message.event_id)} />
           : cut ? piece(message, cut.pieces.length - 1)
           : !repeated && !message.reaction_to && !message.side && article(message, shown(message), report, said, !sameAbout(previous, message))}
         {!mine && message.bot && <BotLine bot={message.bot} onOpen={onConv} />}
@@ -248,11 +292,11 @@ export function ChatLog({ state, dispatch, name, read, tasks, threads, grouped, 
         {!mine && message.bot_proposal && <BotProposalCard proposal={message.bot_proposal} bots={bots} onOpen={onConv} />}
         {!mine && message.routine_proposal && routineAt.get(message.routine_proposal.id) === message.event_id && <RoutineCard proposal={message.routine_proposal} bots={bots} schedules={schedules} onSchedule={onSchedule} />}
         {!mine && message.skill_card && <SkillCardView card={message.skill_card} state={skillCards.find(c => c.id === message.skill_card?.id)?.state ?? 'open'} read={read} onSettled={onSkill} />}
-        {!mine && !handoff && <FileCards files={state.files[turn] ?? []} read={read} openId={previewId} onOpen={onFile} />}
+        {!mine && !handoff && home && <FileCards files={state.files[turn] ?? []} read={read} openId={previewId} onOpen={onFile} />}
         {!mine && turn && !message.reaction_to && plans.filter(p => p.turn_id === turn && isRelay(p)).map(p => <RelayLine key={p.id} plan={p} name={name} workerLabel={workerLabel} onOpen={() => onPlan(p.id)} />)}
-        {!mine && turn && <SettingChanges changes={changes.filter(c => c.turn_id === turn)} onUndo={onUndo} />}
-        {!mine && turn && receipts[turn] && <ReceiptLines receipts={receipts[turn]} />}
-        {state.notes[message.event_id]?.map((note) => {
+        {!mine && turn && home && <SettingChanges changes={changes.filter(c => c.turn_id === turn)} onUndo={onUndo} />}
+        {!mine && turn && home && receipts[turn] && <ReceiptLines receipts={receipts[turn]} />}
+        {home && state.notes[message.event_id]?.map((note) => {
           if (note.kind === 'dispatch_receipt') {
             const task = tasks.find(t => t.id === note.ticket_id);
             if (task?.bot) { const { bot } = task; if (botLineAt.get(task.id) !== message.event_id) return null; return <BotTaskLine key={note.ticket_id} task={task} bot={bot} items={grouped.itemsOf(task.id)} onOpen={() => onTask(task.id)} />; }
@@ -279,6 +323,6 @@ export function ChatLog({ state, dispatch, name, read, tasks, threads, grouped, 
         {fix !== null && <button type="button" className="btn btn-primary" onClick={() => onFix(fix)}>{fix === 'usage' ? '调整上限' : '配置模型'}</button>}
       </div>
     )}
-    <MessageMenu messages={state.messages} reactionsOf={reactionsOf} onReact={onReact} onReply={onReply} />
+    <MessageMenu messages={state.messages} titles={titles} reactionsOf={reactionsOf} onReact={onReact} onReply={onReply} />
   </>;
 }

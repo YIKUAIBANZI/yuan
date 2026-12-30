@@ -1,8 +1,8 @@
 import { MAIN_CONV } from '@yuan/shared';
-import type { AgentFile, AgentStep, ArchiveEvent, MessageEntity, AssistantMessage, BrainId, ChatDelta, ChatDone, ChatSysLine, FailureAction, FolderRef, Handoff, InboundFile, MessageAbout, MessagesResponse, ReplyNote, ReplySplit, ReportTicket, TaskView, Via, Rating } from '@yuan/shared';
+import type { AgentFile, AgentStep, ArchiveEvent, MessageEntity, AssistantMessage, BrainId, ChatDelta, ChatDone, ChatSysLine, FailureAction, FolderRef, Handoff, InboundFile, MessageAbout, MessagesResponse, ReplyNote, ReplySplit, ReportAbout, ReportTicket, TaskView, Via, Rating } from '@yuan/shared';
 
 // 聊天栏状态：服务端快照是唯一事实，流式文本和本地发送队列只是快照到来之前的过渡。
-export type ChatMessage = Pick<ArchiveEvent, 'event_id' | 'actor' | 'text'> & {thread_id?: string; device_seq?: number; occurred_at?: string; channel?: string; via?: Via; proactive?: boolean; turn_id?: string; brain?: BrainId; feedback?: Rating; attachments?: InboundFile[]; folders?: FolderRef[]; reaction_to?: string; client_id?: string; report_tickets?: ReportTicket[]; side?: AssistantMessage['side']; bot?: AssistantMessage['bot']; opened?: AssistantMessage['opened']; bot_proposal?: AssistantMessage['bot_proposal']; routine_proposal?: AssistantMessage['routine_proposal']; skill_card?: AssistantMessage['skill_card']; splits?: ReplySplit[]; handoff?: Handoff; reactions?: string[]; reply_to?: string; about?: MessageAbout; entities?: MessageEntity[]};
+export type ChatMessage = Pick<ArchiveEvent, 'event_id' | 'actor' | 'text'> & {thread_id?: string; device_seq?: number; occurred_at?: string; channel?: string; via?: Via; proactive?: boolean; turn_id?: string; brain?: BrainId; feedback?: Rating; attachments?: InboundFile[]; folders?: FolderRef[]; reaction_to?: string; client_id?: string; report_tickets?: ReportTicket[]; report_about?: ReportAbout[]; side?: AssistantMessage['side']; bot?: AssistantMessage['bot']; opened?: AssistantMessage['opened']; bot_proposal?: AssistantMessage['bot_proposal']; routine_proposal?: AssistantMessage['routine_proposal']; skill_card?: AssistantMessage['skill_card']; splits?: ReplySplit[]; handoff?: Handoff; reactions?: string[]; reply_to?: string; about?: MessageAbout; entities?: MessageEntity[]};
 export type ChatStatus = MessagesResponse['status'];
 export type Snapshot = Omit<MessagesResponse, 'messages'> & { messages: ChatMessage[] };
 
@@ -73,8 +73,8 @@ export const initialState: ChatState = {
 };
 
 export type Action =
-  /** 接在眼前这一段前面或后面的一页。 */
-  | { type: 'page'; dir: 'older' | 'newer'; snapshot: Snapshot }
+  /** 接在眼前这一段前面或后面的一页；edge 是从哪条（device_seq）往外翻的。 */
+  | { type: 'page'; dir: 'older' | 'newer'; edge: number; snapshot: Snapshot }
   /** 整段换掉：跳到某一句周围（window），或回到最新（latest）。 */
   | { type: 'window'; snapshot: Snapshot }
   | { type: 'latest'; snapshot: Snapshot }
@@ -125,11 +125,14 @@ function landedOut(state: ChatState, messages: ChatMessage[]): Pick<ChatState, '
   };
 }
 
-/** 最近一段读回来之后，和消息排法无关的那几样。 */
-/** 说完的那条流，正式的那句到了就换下来。 */
-const landed = (stream: Stream | null, messages: readonly ChatMessage[]): Stream | null =>
-  stream?.landing !== undefined && messages.some((m) => m.event_id === stream.landing) ? null : stream;
+/** 这一轮的回话已经落盘、在这一段里：一轮只落一句，之前流的字都在里面了。 */
+const replied = (messages: readonly ChatMessage[], turnId: string) => messages.some((m) => m.turn_id === turnId && !m.reaction_to);
 
+/** 正式的那句到了，流就换下来：快照可能比 done 先到，所以也按这一轮认。 */
+const landed = (stream: Stream | null, messages: readonly ChatMessage[]): Stream | null =>
+  stream !== null && (messages.some((m) => m.event_id === stream.landing) || replied(messages, stream.turnId)) ? null : stream;
+
+/** 最近一段读回来之后，和消息排法无关的那几样。 */
 function settledBy(state: ChatState, { messages, pending, status, failure_text: text, failure_hint: hint, failure_command: command, failure_action: act }: Snapshot) {
   return {
     pending, status, failureText: text ?? null, failureHint: hint ?? null, failureCommand: command ?? null, failureAction: act ?? null,
@@ -169,6 +172,8 @@ export function chatReducer(state: ChatState, action: Action): ChatState {
     case 'reset': return { ...initialState, outbox: state.outbox, ...(state.stopping !== undefined && { stopping: state.stopping }) };
     case 'page': {
       const { snapshot } = action;
+      // 翻的路上整段换过（跳到了别处、断线重连），这一页就接不上了：拼上去中间缺一段，还看不出来。
+      if ((action.dir === 'older' ? state.messages[0] : state.messages.at(-1))?.device_seq !== action.edge) return state;
       const ids = new Set(snapshot.messages.map(m => m.event_id));
       return { ...state, ...landedOut(state, snapshot.messages), stream: landed(state.stream, snapshot.messages), messages: arrivalOrder([...state.messages.filter(m => !ids.has(m.event_id)), ...snapshot.messages]),
         notes: { ...state.notes, ...snapshot.notes }, steps: { ...state.steps, ...snapshot.steps }, files: { ...state.files, ...snapshot.files }, sys: mergeSys(state.sys, snapshot.sys),
@@ -200,9 +205,10 @@ export function chatReducer(state: ChatState, action: Action): ChatState {
       const known = new Set(messages.map((message) => message.event_id));
       const common = { ...settledBy(state, action.snapshot), ...(action.afterReconnect && status !== 'running' && { stream: null }) };
       if (!state.live) return { ...state, ...common };
-      // 快照只有最近一段：已经在眼前的更早的消息留着。断线重连后中间可能有缺口，那时整段换成新的。
+      // 快照只有最近一段：已经在眼前的更早的消息留着。断线重连后，或眼前最后一条比这一段还早（中间可能缺着），整段换成新的。
       const first = messages[0]?.device_seq ?? Infinity;
-      const kept = action.afterReconnect ? [] : state.messages.filter((m) => (m.device_seq ?? 0) < first && !known.has(m.event_id));
+      const apart = messages.length > 0 && (state.messages.at(-1)?.device_seq ?? 0) < first;
+      const kept = action.afterReconnect || apart ? [] : state.messages.filter((m) => (m.device_seq ?? 0) < first && !known.has(m.event_id));
       const keep = kept.length > 0;
       return {
         ...state, ...common,
@@ -215,6 +221,8 @@ export function chatReducer(state: ChatState, action: Action): ChatState {
       };
     }
     case 'delta': {
+      // 重连补发的旧字：那句已经在眼前了。
+      if (replied(state.messages, action.delta.turn_id)) return state;
       // 翻在更早的一段时末尾不在眼前：不认新来的，流照旧排在最后。
       const since = { seq: state.live ? state.messages.at(-1)?.device_seq ?? 0 : Infinity, local: state.outbox.map((item) => item.localId) };
       return { ...state, stream: applyDelta(state.stream, action.delta, since), status: 'running', failureText: null, failureHint: null, failureCommand: null, failureAction: null };
@@ -224,7 +232,7 @@ export function chatReducer(state: ChatState, action: Action): ChatState {
       const kept = done.ok && done.event_id !== null && !done.reaction_to ? done.event_id : null;
       const stream = state.stream?.turnId !== done.turn_id ? state.stream : kept === null ? null : landed({ ...state.stream, landing: kept }, state.messages);
       // 流过的回复和表情不在快照到之前再占位；没流过的那句跟快照一起换上来。
-      const ended = { turnId: done.turn_id, reply: done.ok && done.event_id !== null && !done.reaction_to && state.stream?.turnId !== done.turn_id, synced: false };
+      const ended = { turnId: done.turn_id, reply: done.ok && done.event_id !== null && !done.reaction_to && state.stream?.turnId !== done.turn_id && !state.messages.some((m) => m.event_id === done.event_id), synced: false };
       const settled = { ...state, stream, ended, ...(state.stopping === (done.conv ?? MAIN_CONV) && { stopping: undefined }) };
       // 主人点停的那一轮没有回复，不是没办成。
       if (!done.ok || (done.event_id === null && !done.stopped)) return { ...settled, status: 'failed', failureText: done.text, failureHint: done.hint ?? null, failureCommand: done.command ?? null, failureAction: done.action ?? null };

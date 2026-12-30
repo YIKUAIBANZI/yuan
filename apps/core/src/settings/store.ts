@@ -54,6 +54,10 @@ export type SettingValues = {
   'brain.agents': AddedAgent[];
   /** 自带浏览器按网站定的档；没设过是全都直接用。 */
   'browser.sites': BrowserSites;
+  /** 元的浏览器用本机哪个 Profile（`<浏览器>/<目录名>`）；null 或没设过是独立环境。 */
+  'browser.profile': string | null;
+  /** 每个 Profile 里装的扩展是哪一份（扩展自己起的编号），认过一次就记住。 */
+  'browser.links': Record<string, string>;
   /** 电脑操控里先问我的应用：进去时问一次，别的直接用。没设过是「密码」和「钥匙串访问」。 */
   'computer.ask': ComputerApp[];
   /** 元每小时自己看一眼：先做他说了要做的、看到他要看的就说。没设过算开。 */

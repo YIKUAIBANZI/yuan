@@ -113,18 +113,31 @@ test('左栏开着收着、右栏刚换页、帧来得多晚，⌘K 后打的字
   expect(hidden).toBeGreaterThanOrEqual(3);
 });
 
-test.fail('点开任务页的过渡还没落地就按 ⌘K：焦点留在搜索框（现在被换页落焦抢走）', async ({ page, yuan }) => {
+test('点开任务页、从详情返回列表的过渡还没落地就按 ⌘K：焦点留在搜索框；没按就落在新那一页上', async ({ page, yuan }) => {
   await yuan.open(page);
   await yuan.dispatch(page, '长活');
   await expect(page.locator('article.msg-yuan', { hasText: '任务已经记下' })).toBeVisible();
-  // 同一个任务里点完紧接着按：过渡的回调还没跑。
-  await page.evaluate(() => {
-    (document.querySelector('[aria-label="工人任务：长活"]') as HTMLElement).click();
+  const row = '[aria-label="工人任务：长活"]';
+  const back = '#workspace [aria-label="返回任务列表"]';
+  const head = page.locator('.ws-page .thread-head .icon-btn').first();
+  /** 同一个任务里点完紧接着按：过渡的回调还没跑。 */
+  const clickThenSearch = (selector: string) => page.evaluate(s => {
+    (document.activeElement as HTMLElement).blur();
+    (document.querySelector(s) as HTMLElement).click();
     window.dispatchEvent(new KeyboardEvent('keydown', { key: 'k', ctrlKey: true, bubbles: true }));
-  });
+  }, selector);
+  const staysInSearch = async () => {
+    await page.waitForTimeout(500);
+    await expect(page.locator('#side-search')).toBeFocused({ timeout: 1000 });
+  };
+  await page.locator(row).first().click();
+  await expect(head).toBeFocused();
+  await clickThenSearch(back);
+  await expect(page.locator('#workspace .ws-tabs')).toBeVisible();
+  await staysInSearch();
+  await clickThenSearch(row);
   await expect(page.locator('#workspace .thread-title')).toBeVisible();
-  await page.waitForTimeout(500);
-  await expect(page.locator('#side-search')).toBeFocused({ timeout: 1000 });
+  await staysInSearch();
 });
 
 const chatWidth = (page: Page) => page.locator('.board-chat').evaluate(n => n.getBoundingClientRect().width);
@@ -142,10 +155,7 @@ test('窗口宽过窄屏、右栏开合怎么换，对话栏不小于 360 且存
   await forAll((d) => ({
     width: d.int(761, 1600), open: d.bool(), ws: d.pick([null, 300, 520, 900, 1400]), side: d.pick([null, 200, 280, 400, 480]),
     then: d.list(() => ({ width: d.int(761, 1600), toggle: d.bool() }), 0, 3),
-  }), async ({ width, open, ws, side: wanted, then }) => {
-    // 存下的左栏宽过「窗口减 360」的那些在下面单独一条。
-    const narrowest = Math.min(width, ...then.map(t => t.width));
-    const side = wanted !== null && wanted > narrowest - 360 ? 280 : wanted;
+  }), async ({ width, open, ws, side, then }) => {
     await page.setViewportSize({ width, height: 800 });
     await page.evaluate(([o, w, s]) => {
       localStorage.clear(); localStorage.setItem('yuan.workspace', o as string);
@@ -171,14 +181,25 @@ test('窗口宽过窄屏、右栏开合怎么换，对话栏不小于 360 且存
   expect(squeezed).toBeGreaterThanOrEqual(3);
 });
 
-test.fail('右栏关着、存的左栏 480、窗口收到 780：对话栏还有 360（现在只剩 300）', async ({ page, yuan }) => {
+test('右栏关着、存的左栏 480、窗口收到 780：对话栏还有 360，偏好不动，拉宽了左栏自己回来', async ({ page, yuan }) => {
   await yuan.open(page);
   await page.setViewportSize({ width: 780, height: 800 });
-  await page.evaluate(() => { localStorage.clear(); localStorage.setItem('yuan.workspace', 'false'); localStorage.setItem('yuan.side-width', '480'); });
+  await page.evaluate(() => { localStorage.clear(); localStorage.setItem('yuan.workspace', 'false'); localStorage.setItem('yuan.side', 'true'); localStorage.setItem('yuan.side-width', '480'); });
   await page.reload();
   await expect(box(page)).toBeVisible();
+  const kept = async () => expect((await stored(page)).slice(0, 2)).toEqual(['true', '480']);
   await still(page);
   expect(await chatWidth(page)).toBeGreaterThanOrEqual(359.5);
+  await kept();
+  // 840 刚好放得下 480 加 360。
+  for (const [width, side] of [[1200, 'open'], [839, 'collapsed'], [840, 'open']] as const) {
+    await page.setViewportSize({ width, height: 800 });
+    await expect(board(page), `窗口 ${width}`).toHaveAttribute('data-side', side);
+    await still(page);
+    expect(await chatWidth(page), `窗口 ${width}`).toBeGreaterThanOrEqual(359.5);
+    if (side === 'open') await expect.poll(() => page.locator('nav.side').evaluate(n => (n as HTMLElement).offsetWidth), { message: `窗口 ${width}` }).toBe(480);
+    await kept();
+  }
 });
 
 test('左栏收着时，指针怎么经过左缘、出窗、掠过侧栏钮，左栏都不滑出', async ({ page, yuan }) => {

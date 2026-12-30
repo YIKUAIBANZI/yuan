@@ -437,3 +437,65 @@ test.describe('11 bot 派工人', () => {
     await shot(page, '26-工人做完-交回元');
   });
 });
+
+test('12 元给在做的票补一句：bot 对话里多一张「元补充」的卡，在交来的卡下面，做完还是一张', async ({ page, yuan }) => {
+  const R = await setup(page, yuan);
+  const hold = createGate();
+  const steerBot = () => call('steer_bot', { ticket: lastTicket(yuan), text: '价格要含税的' });
+  R.main.push(call('assign_bot', job()), { text: '交出去了。' }, steerBot, { text: '补给研究员了。' }, { text: '研究员交回来了。' });
+  R.bot().push({ text: '先开始查。', pauseAfterChars: 1, gate: hold }, { text: '收到，按含税价查完了。' });
+  try {
+    await say(page, '让研究员查一下三家春茶的价格');
+    await expect(lineOf(page)).toHaveAttribute('data-bot-state', 'running');
+    await say(page, '跟研究员说，价格要含税的');
+    await expect(log(page)).toContainText('补给研究员了。');
+    await botRow(page, '研究员').click();
+    const steer = log(page).locator('article.handoff[data-handoff="steer"]');
+    await expect(steer).toHaveCount(1);
+    await expect(steer.locator('.handoff-head')).toContainText('元补充');
+    await expect(steer).toContainText('价格要含税的');
+    expect(await topOf(steer)).toBeGreaterThan(await topOf(cards(page)));
+    hold.release();
+    await expect(log(page)).toContainText('收到，按含税价查完了。');
+    await expect(cards(page).locator('.handoff-state')).toHaveText('已完成');
+    await expect(steer).toHaveCount(1);
+  } finally { hold.release(); }
+});
+
+test('13 主人停在研究员的对话里，元补一句：不刷新，卡在这一轮还没收时就出现，正在出的字不丢不重', async ({ page, yuan, browser }) => {
+  const R = await setup(page, yuan);
+  await botRow(page, '研究员').click();
+  const hold = createGate();
+  const steerBot = () => call('steer_bot', { ticket: lastTicket(yuan), text: '价格要含税的' });
+  R.main.push(call('assign_bot', job()), { text: '交出去了。' }, steerBot, { text: '补给研究员了。' }, { text: '研究员交回来了。' });
+  const head = '先开始查三家的价格';
+  const tail = '，一家一家地看。';
+  R.bot().push({ text: head + tail, pauseAfterChars: head.length, gate: hold }, { text: '收到，按含税价查完了。' });
+  const steer = log(page).locator('article.handoff[data-handoff="steer"]');
+  // 整栏文字里这一段出现几次
+  const times = async (part: string) => (await log(page).innerText()).split(part).length - 1;
+  const other = await browser.newPage({ viewport: { width: 1440, height: 900 } });
+  try {
+    await yuan.open(other);
+    await say(other, '让研究员查一下三家春茶的价格');
+    await expect(cards(page).locator('.handoff-state')).toHaveText('进行中');
+    await expect.poll(() => times(head)).toBe(1);
+    await say(other, '跟研究员说，价格要含税的');
+    await expect(log(other)).toContainText('补给研究员了。');
+    await expect(steer).toHaveCount(1);
+    await expect(steer).toContainText('价格要含税的');
+    await expect(cards(page).locator('.handoff-state')).toHaveText('进行中');
+    expect(await topOf(steer)).toBeGreaterThan(await topOf(cards(page)));
+    expect(await times(head)).toBe(1);
+    expect(await times(tail)).toBe(0);
+    hold.release();
+    await expect(cards(page).locator('.handoff-state')).toHaveText('已完成');
+    await expect(log(page)).toContainText('收到，按含税价查完了。');
+    await expect(steer).toHaveCount(1);
+    for (const part of [head + tail, '收到，按含税价查完了。']) expect(await times(part)).toBe(1);
+    expect(await times(head)).toBe(1);
+    const y = [];
+    for (const l of [cards(page), log(page).getByText(head + tail), steer, log(page).getByText('收到，按含税价查完了。')]) y.push(await topOf(l));
+    expect(y).toEqual([...y].sort((a, b) => a - b));
+  } finally { hold.release(); await other.close(); }
+});

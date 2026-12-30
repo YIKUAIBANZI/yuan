@@ -2,6 +2,7 @@
 import { useEffect, useRef, useState } from 'react';
 import type { DragEvent, ReactNode } from 'react';
 import type { McpForm, McpResponse, McpServerView, McpToolMode, McpToolView } from '@yuan/shared';
+import { imeKey } from '../ime.ts';
 import { accountOf, siblings } from '../accounts.ts';
 import { useCopied } from '../copied.ts';
 import { Icon, type IconName } from '../icon.tsx';
@@ -162,7 +163,7 @@ function ToolGroup({ id, label, tools, modes, unfold, onMode }: { id: string; la
     {open && <ul className="tools-list">
       {tools.map(t => <li key={t.name} className="tool" data-tool={t.name} data-mode={t.mode}>
         <span className="tool-text"><span className="tool-name" title={t.name}>{t.title}</span>{t.description && <span className="tool-line" title={t.description}>{t.description}</span>}</span>
-        {t.locked && <span className="tool-lock" title="对外发送或付款，每次都要确认"><Icon name="lock" /></span>}
+        {t.locked && <span className="tool-lock" title="对外发送需要你明确要求或确认，付款每次都要确认"><Icon name="lock" /></span>}
         <Segmented<McpToolMode> iconOnly label={t.title} options={options(t.locked === true)} icons={MODE_ICONS} value={t.mode} onChange={mode => onMode([t.name], mode)} />
       </li>)}
     </ul>}
@@ -288,7 +289,7 @@ function Custom({ draft, c, nav }: { draft: Draft; c: Connectors; nav: SettingsN
   return <form className="conn-custom" aria-label="自定义连接器" onSubmit={e => { e.preventDefault(); void submit(); }}>
     <PageTitle>自定义连接器</PageTitle>
     <textarea className="field conn-spec mono" rows={4} autoFocus={!draft.token} aria-label="链接、命令或配置" placeholder={c.hint} spellCheck={false} value={text} disabled={busy} onChange={e => setText(e.target.value)}
-      onKeyDown={e => { if (e.key === 'Enter' && !e.shiftKey && !e.nativeEvent.isComposing && e.keyCode !== 229) { e.preventDefault(); void submit(); } }} />
+      onKeyDown={e => { if (e.key === 'Enter' && !e.shiftKey && !imeKey(e)) { e.preventDefault(); void submit(); } }} />
     {wantsToken && <input className="field" type="password" autoFocus autoComplete="off" aria-label="访问令牌" placeholder="访问令牌" value={token} disabled={busy} onChange={e => setToken(e.target.value)} />}
     <input className="field" autoComplete="off" aria-label="名称" placeholder="名称（可选）" value={name} disabled={busy} onChange={e => setName(e.target.value)} />
     <Why text={left.length > 0 ? left.map(f => `${f.name}：${f.why}`).join('；') : c.why(key)} />

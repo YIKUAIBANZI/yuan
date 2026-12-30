@@ -2,6 +2,8 @@ import { useEffect, useRef, useState } from 'react';
 import type { KeyboardEvent } from 'react';
 import { ACTIVITY_NOTE_MAX, ACTIVITY_SOURCES, ACTIVITY_WORDS } from '@yuan/shared';
 import type { ActivityDetail, ActivityItem, ActivityRound, ActivityState } from '@yuan/shared';
+import { imeKey } from './ime.ts';
+import { getJson } from './get-json.ts';
 import { useActivitiesChanged } from './activities.ts';
 import { SaveState, useAutosave } from './autosave.tsx';
 import { FileCards } from './file-card.tsx';
@@ -13,6 +15,7 @@ import { useNow } from './schedules-pane.tsx';
 import { StepsLine } from './steps-line.tsx';
 import type { BoardRead } from './task-thread.tsx';
 import { ThreadBody } from './thread-body.tsx';
+import { TooLong, overLength } from './too-long.tsx';
 
 const TONES: Partial<Record<ActivityState, string>> = { running: 'run', wait: 'wait', failed: 'bad' };
 
@@ -48,14 +51,15 @@ export function RunPage({ id, seed, read, timezone, hasTask, onBack, onFile, onT
   const seq = useRef(0);
   const load = () => {
     const mine = ++seq.current;
-    void read(`/api/activities/${encodeURIComponent(id)}`).catch(() => null).then(async r => {
-      const next = r?.ok ? await r.json() as ActivityDetail : r?.status === 404 ? 'gone' : null;
+    void getJson<ActivityDetail>(read, `/api/activities/${encodeURIComponent(id)}`).then(got => {
+      const next = got.ok ? got.value : got.status === 404 ? 'gone' : null;
       if (mine === seq.current) setDetail(old => next ?? (old === 'loading' ? 'failed' : old));
     });
   };
   useEffect(load, [read, id]);
   useActivitiesChanged(load);
   const save = useAutosave(async note => {
+    if (overLength(note.trim(), ACTIVITY_NOTE_MAX) > 0) return 'conflict';
     const response = await read(`/api/activities/${encodeURIComponent(id)}/note`, { method: 'PUT', body: JSON.stringify({ note }) });
     if (!response.ok) return 'failed';
     onMarked();
@@ -71,7 +75,7 @@ export function RunPage({ id, seed, read, timezone, hasTask, onBack, onFile, onT
   };
   const note = draft ?? known?.note ?? '';
   const onKeyDown = (event: KeyboardEvent) => {
-    if (event.key !== 'Enter' || event.shiftKey || event.nativeEvent.isComposing || event.keyCode === 229) return;
+    if (event.key !== 'Enter' || event.shiftKey || imeKey(event)) return;
     event.preventDefault();
     save.flush();
   };
@@ -105,9 +109,10 @@ export function RunPage({ id, seed, read, timezone, hasTask, onBack, onFile, onT
         {fact && <p className="card-note">{fact}</p>}
       </>}
     </ThreadBody>
+    <TooLong className="thread-error" over={overLength(note.trim(), ACTIVITY_NOTE_MAX)} max={ACTIVITY_NOTE_MAX} />
     {known && <div className="bar thread-input run-note">
       <Rate className="rate" value={known.rating} onRate={next => void rate(known, next)} />
-      <textarea className="bar-input" rows={1} aria-label="补充反馈" placeholder="补充反馈" value={note} maxLength={ACTIVITY_NOTE_MAX}
+      <textarea className="bar-input" rows={1} aria-label="补充反馈" placeholder="补充反馈" value={note}
         onChange={event => { setDraft(event.target.value); save.change(event.target.value); }} onBlur={save.flush} onKeyDown={onKeyDown} />
     </div>}
   </section>;

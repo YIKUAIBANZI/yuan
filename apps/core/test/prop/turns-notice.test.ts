@@ -18,7 +18,7 @@ it('每次开始等模型主人在渠道上都收到一条说明', async () => {
   expect(f.sends()).toHaveLength(2);
 });
 
-it.fails('被停的每一轮的停了都落在同一对话后面的话之前', async () => {
+it('被停的每一轮的停了都落在同一对话后面的话之前', async () => {
   const gate = createGate();
   const f = yuanFixture({ voiceModel: async () => { await gate.wait; return STOPPED_TEXT; } });
   // 同一个专岗的两道各有一轮，一次停先后收掉两轮。

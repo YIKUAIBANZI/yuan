@@ -118,7 +118,7 @@ it('尺子：默认画到整数，用量或上限超了就往上撑到好念的�
 it('每天的上限：过线不再派新活并说明数字；没过线或没设照常派', async () => {
   let turn = 0;
   const taskTool = () => taskTools({ status: { env: {}, apiModels: () => [] }, ledger, writer: new MemoryWriter({ dataDir: dir, deviceId: 'mac', timezone: tz }), workers: live.workers, dataDir: dir, deviceId: 'mac', turnId: `x${++turn}`, threadId: 'thr', timezone: tz, wake: vi.fn(), updated: vi.fn() }).find((t) => t.name === 'dispatch_task');
-  const dispatch = async () => (await taskTool()?.execute('c', { title: '写点东西', goal: '写', worker: Object.keys(live.workers.workers)[0] }))?.details as Record<string, unknown>;
+  const dispatch = async () => (await taskTool()?.execute('c', { title: ['写点东西', '算一笔账', '查明天天气', '画张海报'][turn - 1], goal: '做', worker: Object.keys(live.workers.workers)[0] }))?.details as Record<string, unknown>;
   mkdirSync(join(dir, 'workspace/tasks'), { recursive: true });
   call('local', 'deepseek-flash', 2_000_000, 500_000, 0, at(0));
   expect(usedToday(ledger, tz)).toBe(2_500_000);
@@ -236,6 +236,45 @@ it('明细：模型页并工人的票、不知道的并成未知型号；工人�
   expect(page('role')[0]?.tone).toBeUndefined(); expect(page('role')[1]?.tone).toBe(1);
   expect(page('day').map((r) => [r.key, r.tokens, r.tone])).toEqual([['2026-12-02', 1500, undefined], ['2026-12-01', 70, undefined]]);
   expect(view('7d', 'yuan').breakdown.map((b) => b.id)).toEqual(['model', 'role', 'day']);
+});
+
+const antigravity = () => { live.workers.workers['antigravity'] = { adapter: 'acp', agent: 'antigravity', executable: 'agy' }; };
+// 给某张票的接活记录（默认刚建的那条）记一条开工核对，里面带工人实际报的型号。
+const ran = (model: string, assignment = `a-${n}`) =>
+  ledger.db.prepare("INSERT INTO worker_events (assignment_id, kind, payload, at) VALUES (?, 'init_verified', ?, ?)").run(assignment, JSON.stringify({ model }), D0);
+const models = () => view().breakdown.find((b) => b.id === 'model')?.rows.map((r) => [r.label, r.tokens]);
+
+it('没点名也没挑默认的工人票：按开工报的型号记名、估钱', () => {
+  antigravity();
+  ticket('antigravity', 1_000_000, D0); ran('gemini-4-neon');
+  const u = view();
+  expect(models()).toEqual([['gemini-4-neon', 1_000_000]]);
+  expect(u.total).toMatchObject({ estimated: true, unpriced_tokens: 0 });
+  expect(u.total.usd).toBeCloseTo(3, 9);
+});
+
+it('默认后来换过：票按实际报的型号算，不按现在挑的', () => {
+  antigravity();
+  ticket('antigravity', 1_000_000, D0); ran('gemini-4-neon');
+  pickBrain('antigravity', 'gemini-helium');
+  expect(models()).toEqual([['gemini-4-neon', 1_000_000]]);
+  expect(view().total.usd).toBeCloseTo(3, 9);
+});
+
+it('挑的是别名、报的是全名：和没报型号的票并成一行别名', () => {
+  pickBrain('claude', 'opus');
+  ticket('claude-code', 1000, D0); ran('claude-opus-5-5');
+  ticket('claude-code', 500, D0);
+  expect(models()).toEqual([['opus', 1500]]);
+});
+
+it('同一张票换过工人：用最后接活那个工人报的型号', () => {
+  antigravity();
+  ticket('claude-code', 1_000_000, D0); ran('claude-opus-5-5');
+  ledger.db.prepare("INSERT INTO assignments (id,ticket_id,worker,node_id,status) VALUES ('a-next',?,'antigravity','mac','ended')").run(`tkt-${n}`);
+  ran('gemini-4-neon', 'a-next');
+  expect(models()).toEqual([['gemini-4-neon', 1_000_000]]);
+  expect(view().total.usd).toBeCloseTo(3, 9);
 });
 
 it('订阅额度读数：最新的一条、过期不给、剩多少夹在 0 到 100、走过多少、叫法、归到哪家、短窗口在前', () => {

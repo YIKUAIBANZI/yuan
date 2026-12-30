@@ -2,6 +2,7 @@
 import { fileURLToPath } from 'node:url';
 import { join } from 'node:path';
 import type { Page } from '@playwright/test';
+import { REPORT_MODES, REPORT_MODE_LABELS } from '../../../packages/shared/src/index.ts';
 import { test, expect } from './fixture.ts';
 import type { Yuan } from './fixture.ts';
 import { closeSettings, dropHere, openSettings, sectionOf } from './shared.ts';
@@ -158,16 +159,6 @@ test.describe('权限', () => {
 });
 
 test.describe('渠道', () => {
-  test('长任务汇报怎么汇报：改了刷新后还在', async ({ page, yuan }) => {
-    await yuan.open(page);
-    await openSettings(page, 'channels');
-    const mode = (m: string) => sectionOf(page, 'channels').getByRole('radiogroup', { name: '汇报方式' }).locator(`button.report[data-mode=${m}]`);
-    await mode('all_done').click();
-    await expect(mode('all_done')).toHaveAttribute('aria-checked', 'true');
-    await reopen(page, yuan, 'channels');
-    await expect(mode('all_done')).toHaveAttribute('aria-checked', 'true');
-  });
-
   test('消息发送顺序先走哪个：拖着排或 Alt+↑↓，刷新后次序不变', async ({ page, yuan }) => {
     for (const id of ['telegram', 'feishu'] as const) { yuan.channels[id].setState({ state: 'connected' }); yuan.channels[id].bindOwner('主人'); }
     await yuan.open(page);
@@ -194,6 +185,22 @@ test.describe('渠道', () => {
 });
 
 test.describe('通用', () => {
+  test('任务汇报三档：点哪种存哪种，刷新后还在', async ({ page, yuan }) => {
+    await yuan.open(page);
+    await openSettings(page, 'general');
+    const group = () => sectionOf(page, 'general').getByRole('radiogroup', { name: '任务汇报' });
+    const mode = (name: string) => group().getByRole('radio', { name, exact: true });
+    const stored = () => page.evaluate(async () => ((await (await fetch('/api/settings/notify')).json()) as { report: { mode: string } }).report.mode);
+    await expect(group().getByRole('radio')).toHaveText(REPORT_MODES.map(m => new RegExp(`${REPORT_MODE_LABELS[m]}$`)));
+    for (const id of ['all_done', 'mute'] as const) {
+      await mode(REPORT_MODE_LABELS[id]).click();
+      await expect(mode(REPORT_MODE_LABELS[id])).toHaveAttribute('aria-checked', 'true');
+      await expect.poll(stored).toBe(id);
+      await reopen(page, yuan, 'general');
+      await expect(mode(REPORT_MODE_LABELS[id])).toHaveAttribute('aria-checked', 'true');
+    }
+  });
+
   test('改名字：在元的资料页头上改，聊天头跟着变，刷新后还在；设置里不再有名字框', async ({ page, yuan }) => {
     await yuan.open(page);
     await openSettings(page, 'general');
@@ -217,6 +224,27 @@ test.describe('通用', () => {
     await expect(page.locator('html')).toHaveAttribute('data-theme', 'dark');
     await reopen(page, yuan, 'general');
     await expect(night()).toHaveAttribute('aria-checked', 'true');
+  });
+
+  test('颜色：黑白的底是纯白、夜里纯黑，刷新后还是黑白；选回淡紫就没了', async ({ page, yuan }) => {
+    await yuan.open(page);
+    await openSettings(page, 'general');
+    const pick = (group: string, name: string) => sectionOf(page, 'general').getByRole('radiogroup', { name: group }).getByRole('radio', { name, exact: true });
+    const html = page.locator('html');
+    const body = page.locator('body');
+    await pick('颜色', '黑白').click();
+    await expect(html).toHaveAttribute('data-color', 'mono');
+    await expect(body).toHaveCSS('background-color', 'rgb(255, 255, 255)');
+    await pick('外观', '夜间').click();
+    await expect(body).toHaveCSS('background-color', 'rgb(0, 0, 0)');
+    await expect(pick('颜色', '黑白')).toHaveAttribute('aria-checked', 'true');
+    await reopen(page, yuan, 'general');
+    await expect(html).toHaveAttribute('data-color', 'mono');
+    await expect(body).toHaveCSS('background-color', 'rgb(0, 0, 0)');
+    await expect(pick('颜色', '黑白')).toHaveAttribute('aria-checked', 'true');
+    await pick('颜色', '淡紫').click();
+    await expect(html).not.toHaveAttribute('data-color');
+    await expect(html).toHaveAttribute('data-theme', 'dark');
   });
 
   test('设备列表里有「这台」，且收不回自己', async ({ page, yuan }) => {

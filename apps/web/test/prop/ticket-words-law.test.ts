@@ -1,7 +1,7 @@
 // 一张票、一个工人，在看板各处得是同一个说法、同一个名字。
 import { createElement, type FunctionComponent } from 'react';
 import { renderToStaticMarkup } from 'react-dom/server';
-import { expect, it, test } from 'vitest';
+import { expect, it } from 'vitest';
 import type { BotView, CommandsResponse, InboxItem, PlanView, ReportTask, TaskView, WorkerView } from '@yuan/shared';
 import { detectTrigger } from '@yuan/shared';
 import { statusText } from '../../../core/src/ledger/reports.ts';
@@ -39,7 +39,7 @@ it('不在清单里的票：折叠行、线程头、验收钮对「是否等验�
   expect(seen.n).toBe(8);
 });
 
-test.fails('清单里压着等整单验收的票，折叠行和线程头说法也一致（反例：折叠行说已交付，线程头说已结束）', () => {
+it('清单里压着等整单验收的票，折叠行和线程头说法也一致', () => {
   everyOne(ends(true), (row) => {
     const [ticket, outcome, accepted, discarded, used, status] = row;
     const view = task({ ticket_status: ticket, outcome: outcome as TaskView['outcome'], accepted_at: accepted, branch_discarded_at: discarded, status, ...(used && { used_by: used }), plan: { id: 'p', key: 'a', held: true } });
@@ -74,13 +74,13 @@ it('core 汇报里能出的状态句（暂停、卡在核实、额度除外）�
   expect(ended).toBeGreaterThan(20);
 });
 
-test.fails('core 能出的每一种状态句看板都认得（反例：已暂停、正在暂停、停在核实、额度提示认不出）', () => {
+it('core 能出的每一种状态句看板都认得', () => {
   everyOne([report({ paused: true }), report({ pausing: true }), report({ status: 'waiting_user', stuck: ['测试没过', '工作区不干净'] }), report({ status: 'waiting_user', worker_quota: { message: 'codex 额度用完，5 点恢复' } as never })], (t) => {
     expect(parseClause(statusText(t)).conclusion).not.toBeNull();
   });
 });
 
-test.fails('卡在两条核实上的汇报句还说得出「等你处理」（反例：第二条起连同「等你处理」都被收进依据）', () => {
+it('卡在两条核实上的汇报句还说得出「等你处理」', () => {
   const clause = statusText(report({ status: 'waiting_user', stuck: ['测试没过', '工作区不干净'] }));
   expect(reportSentence(`1 个任务：整理资料 ${clause}。`, ['整理资料'])?.text).toContain('等你处理');
 });
@@ -122,7 +122,7 @@ it('@ 补全里每个自定义工人都带着它的名字，提交用的还是�
   }, { runs: 40 });
 });
 
-test.fails('待处理卡的读屏标题里也只露名字（反例：「整理资料 · api-1a2b9c 请求推送代码」）', () => {
+it('待处理卡的读屏标题里也只露名字', () => {
   const item = { id: 'i', kind: 'approval', ref_id: 'a', body: {}, status: 'open', created_at: '', context: { task_title: '整理资料', worker: 'api-1a2b9c', worktree: null, branch: null },
     approval: { id: 'a', ticket_id: 't', action: 'worker_permission', status: 'pending', decided_at: null, detail: { action: 'push' } } } as unknown as InboxItem;
   const out = el(InboxCard, { item, read: async () => new Response('{}'), changed: noop, workerLabel: () => 'qwen4-max' });

@@ -5,7 +5,7 @@ import { afterAll, expect, test } from 'vitest';
 import { Ledger } from '../../src/ledger/db.ts';
 import { addCounter, addEvidence, listTaste, proposeTaste, vetoTaste, type TasteEvidence } from '../../src/taste/store.ts';
 import { activate, live, propose, rollback, syncRelease } from '../../src/versions/index.ts';
-import { applySkillVersion } from '../../src/versions/rollback.ts';
+import { applySkillVersion, rollbackArtifact } from '../../src/versions/rollback.ts';
 import { explore } from './kit.ts';
 
 const dir = mkdtempSync(join(tmpdir(), 'yuan-prop-versions-'));
@@ -56,14 +56,21 @@ test('每个对象至多一版在用；生效的口味恰好有一版在用且�
   expect(Math.min(hit.active, hit.back, hit.vetoed)).toBeGreaterThan(5);
 });
 
-test.fails('换版时技能文件写不进去，账本里在用的正文仍和盘上一致', () => {
-  const file = join(dir, 'skills', 'weekly', 'SKILL.md');
+test('换版时技能文件写不进去，账本里在用的正文仍和盘上一致', () => {
+  const folder = join(dir, 'skills', 'weekly');
+  const file = join(folder, 'SKILL.md');
   const version = (body: string) => propose(ledger, { artifact: 'skill:weekly', body, author: 'rsi', reason: '改进' });
   applySkillVersion(ledger, dir, 'weekly', version('第一版'));
   expect(readFileSync(file, 'utf8')).toBe(live(ledger, 'skill:weekly')?.body);
   const second = version('第二版');
-  chmodSync(file, 0o400);
-  try { expect(() => applySkillVersion(ledger, dir, 'weekly', second)).toThrow('EACCES'); }
-  finally { chmodSync(file, 0o600); }
-  expect(readFileSync(file, 'utf8')).toBe(live(ledger, 'skill:weekly')?.body);
+  // 换文件靠旁边写好再改名，写不进去指的是这个目录。
+  chmodSync(folder, 0o500);
+  try {
+    expect(() => applySkillVersion(ledger, dir, 'weekly', second)).toThrow('EACCES');
+    expect(() => rollbackArtifact(ledger, dir, 'skill:weekly', 1)).toThrow('EACCES');
+  } finally { chmodSync(folder, 0o700); }
+  expect(readFileSync(file, 'utf8')).toBe('第一版');
+  expect(live(ledger, 'skill:weekly')?.body).toBe('第一版');
+  applySkillVersion(ledger, dir, 'weekly', second);
+  expect(readFileSync(file, 'utf8')).toBe('第二版');
 });

@@ -2,6 +2,8 @@ import { useEffect, useRef, useState } from 'react';
 import type { ReactElement, ReactNode } from 'react';
 import type { ProfileResponse, TextFileResponse, TextName } from '@yuan/shared';
 import type { MemoryListResponse } from '@yuan/shared/memory';
+import { imeKey } from './ime.ts';
+import { getJson } from './get-json.ts';
 import { excerpt } from './format.ts';
 import { Icon, type IconName } from './icon.tsx';
 import { LookButton } from './look-page.tsx';
@@ -29,13 +31,9 @@ export function useProfile(read: Read, stamp: string, wanted: boolean): Profile 
   useEffect(() => {
     if (!wanted) return;
     let live = true;
-    read('/api/profile').then(async r => { if (!r.ok) throw new Error(); const body = await r.json() as ProfileResponse; if (live) setProfile(body); }).catch(() => { if (live) setProfile(p => p === 'loading' ? 'failed' : p); });
+    void getJson<ProfileResponse>(read, '/api/profile').then(got => { if (live) setProfile(p => got.ok ? got.value : p === 'loading' ? 'failed' : p); });
     const look = (key: keyof Profile['peek'], path: string, text: (body: unknown) => string) => {
-      read(path).then(async r => {
-        if (!r.ok) return;
-        const next = text(await r.json());
-        if (live) setPeek(p => ({ ...p, [key]: next }));
-      }).catch(() => { /* 卡上少一段摘要 */ });
+      void getJson<unknown>(read, path).then(got => { if (got.ok && live) setPeek(p => ({ ...p, [key]: text(got.value) })); });
     };
     for (const name of TEXTS) look(name, `/api/texts/${name}`, body => excerpt((body as TextFileResponse).content));
     look('memory', '/api/memory/items', body => {
@@ -84,7 +82,8 @@ export function NameEdit({ name, onRename }: { name: string; onRename: (name: st
   const commit = () => { const next = text.trim(); if (!next) setText(name); else if (next !== name) void Promise.resolve(onRename(next)).catch(() => setText(name)); };
   return <input ref={input} className="profile-name-input" aria-label="名字" value={text} maxLength={20} onChange={e => setText(e.target.value)} onBlur={commit}
     onKeyDown={e => {
-      if (e.key === 'Enter' && !e.nativeEvent.isComposing && e.keyCode !== 229) input.current?.blur();
+      if (imeKey(e)) return;
+      if (e.key === 'Enter') input.current?.blur();
       if (e.key === 'Escape') { e.stopPropagation(); setText(name); requestAnimationFrame(() => input.current?.blur()); }
     }} />;
 }

@@ -1,13 +1,15 @@
 import { useEffect, useRef, useState } from 'react';
 import type { KeyboardEvent, ReactNode, RefObject } from 'react';
 import type { ArchiveResponse, ChannelView } from '@yuan/shared';
+import { imeKey } from '../ime.ts';
+import { getJson } from '../get-json.ts';
 import type { useProfile } from '../agent-pane.tsx';
 import { DUTIES, type useBrain } from '../brain.tsx';
 import { Icon, type IconName } from '../icon.tsx';
 import { channelPage } from '../channel-text.ts';
 import { navigate } from '../nav.ts';
 import { Sheet, SheetHead } from '../sheet.tsx';
-import { readLocal, writeLocal, type ThemeChoice } from '../ui-state.ts';
+import { readLocal, writeLocal, type ColorChoice, type ThemeChoice } from '../ui-state.ts';
 import { ACCESS_ITEMS, AccessSection } from './access.tsx';
 import { ArchiveSection } from './archive.tsx';
 import { CHANNEL_ITEMS, ChannelPage, ChannelsSection } from './channels.tsx';
@@ -27,6 +29,7 @@ const FOUND_KEY = 'yuan.settings.found';
 /** 各分区拿得到的东西。加分区时往这里加字段，别让分区自己去摸看板的状态。 */
 export type SettingsContext = {
   theme: ThemeChoice; setTheme: (theme: ThemeChoice) => void;
+  color: ColorChoice; setColor: (color: ColorChoice) => void;
   showBrain: boolean; setShowBrain: (show: boolean) => void;
   showSteps: boolean; setShowSteps: (show: boolean) => void;
   read: (path: string, init?: RequestInit) => Promise<Response>;
@@ -62,7 +65,7 @@ const BLOCKS: Section[][] = [
   [
     { id: 'connectors', label: '连接器', icon: 'connectors', render: (ctx, nav) => <ConnectorsSection ctx={ctx} nav={nav} />, page: (ctx, page, nav) => <ConnectorPage ctx={ctx} page={page} nav={nav} /> },
     { id: 'desktop', label: '浏览器与电脑', icon: 'computer', render: ctx => <DesktopSection ctx={ctx} />, items: () => listed(DESKTOP_ITEMS),
-      probe: async read => (await Promise.all(DESKTOP_APIS.map(api => read(api)))).some(r => r.ok) },
+      probe: async read => (await Promise.all(DESKTOP_APIS.map(api => getJson(read, api)))).some(got => got.ok) },
     { id: 'skills', label: '技能', icon: 'skills', render: ctx => <SkillsSection ctx={ctx} /> },
     { id: 'access', label: '权限', icon: 'access', render: (ctx, _nav, item) => <AccessSection ctx={ctx} item={item} />, items: () => listed(ACCESS_ITEMS) },
   ],
@@ -70,9 +73,9 @@ const BLOCKS: Section[][] = [
     { id: 'channels', label: '渠道', icon: 'channels', render: (ctx, nav) => <ChannelsSection ctx={ctx} nav={nav} />, page: (ctx, page, nav) => <ChannelPage ctx={ctx} page={page} nav={nav} />,
       items: ({ channels }) => [...channels.map(c => ({ id: c.id, label: c.label, page: channelPage(c.id) })),
         // 连着不止一个，才有先发哪个好排。
-        ...listed(channels.filter(c => c.state === 'connected').length > 1 ? CHANNEL_ITEMS : { report: CHANNEL_ITEMS.report })] },
+        ...listed(channels.filter(c => c.state === 'connected').length > 1 ? CHANNEL_ITEMS : {})] },
     { id: 'archive', label: '归档', icon: 'archive', render: ctx => <ArchiveSection ctx={ctx} />,
-      probe: async read => { const r = await read('/api/archive'); return r.ok && (await r.json() as ArchiveResponse).groups.length > 0; } },
+      probe: async read => { const got = await getJson<ArchiveResponse>(read, '/api/archive'); return got.ok && got.value.groups.length > 0; } },
   ],
 ];
 export const SECTIONS: Section[] = BLOCKS.flat();
@@ -162,7 +165,7 @@ function SettingsBody({ at, ctx, onClose }: { at: SettingsAt; ctx: SettingsConte
     const onKey = (e: globalThis.KeyboardEvent) => {
       const dialog = page.current?.closest('dialog');
       // 刚点的那颗按钮换掉了，焦点会落在 body 上：也算在卡里。
-      if (e.key !== 'Escape' || e.defaultPrevented || !dialog?.open || !(e.target instanceof Node) || (e.target !== document.body && !dialog.contains(e.target))) return;
+      if (e.key !== 'Escape' || imeKey(e) || e.defaultPrevented || !dialog?.open || !(e.target instanceof Node) || (e.target !== document.body && !dialog.contains(e.target))) return;
       // 菜单开着时这一下归菜单，不顺手退页。
       if (document.querySelector(':popover-open')) return;
       e.preventDefault();
@@ -198,7 +201,7 @@ function SettingsMenu({ current, has, find, onGo }: { current: string; has: (s: 
   const hits = q ? find(text => text.toLowerCase().includes(q)) : [];
   const pick = (hit: SettingHit) => { setQuery(''); onGo(hit.at); };
   const onKeyDown = (e: KeyboardEvent) => {
-    if (e.nativeEvent.isComposing || e.keyCode === 229) return;
+    if (imeKey(e)) return;
     const step = e.key === 'ArrowDown' ? 1 : e.key === 'ArrowUp' ? -1 : 0;
     if (step && hits.length > 0) { e.preventDefault(); setAt((at + step + hits.length) % hits.length); }
     const hit = hits[at];

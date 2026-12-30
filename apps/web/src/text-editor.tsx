@@ -4,6 +4,7 @@ import type { ReactNode, RefObject } from 'react';
 import { createPortal } from 'react-dom';
 import type { TextConflictResponse, TextFileResponse, TextName } from '@yuan/shared';
 import type { MemoryFileResponse } from '@yuan/shared/memory';
+import { getJson } from './get-json.ts';
 import { TEXT_TITLES } from './agent-pane.tsx';
 import { SaveState, useAutosave, type SaveStatus } from './autosave.tsx';
 import { DocPage, useDocTools, type DocTools } from './doc-page.tsx';
@@ -30,10 +31,8 @@ function textSource(read: Read, name: TextName): Source<number> {
   return {
     eager: true,
     load: async () => {
-      const response = await read(`/api/texts/${name}`);
-      if (!response.ok) return null;
-      const body = await response.json() as TextFileResponse;
-      return { text: body.content, version: body.mtime_ms };
+      const got = await getJson<TextFileResponse>(read, `/api/texts/${name}`);
+      return got.ok ? { text: got.value.content, version: got.value.mtime_ms } : null;
     },
     save: async (content, base, force) => {
       const response = await read(`/api/texts/${name}`, { method: 'PUT', body: JSON.stringify({ content, base_mtime_ms: base, ...(force ? { force } : {}) }) });
@@ -46,10 +45,8 @@ function textSource(read: Read, name: TextName): Source<number> {
 
 function memorySource(read: Read, file: MemFileName, onSaved: () => void): Source<string> {
   const load = async () => {
-    const response = await read(`/api/memory/file?file=${file}`);
-    if (!response.ok) return null;
-    const body = await response.json() as MemoryFileResponse;
-    return { text: body.text, version: body.hash };
+    const got = await getJson<MemoryFileResponse>(read, `/api/memory/file?file=${file}`);
+    return got.ok ? { text: got.value.text, version: got.value.hash } : null;
   };
   return {
     // 每存一次 core 就提交一次 git，停手就存会刷出一串提交。

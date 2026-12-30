@@ -44,6 +44,13 @@ it('没按模板写：取最后一条消息；按模板写：只有做了什么�
   expect(workerSaid('## 1. 做了什么\n改了页面\n\n- **没做什么**：略\n**怎么验的：** 看了\n3、要主人知道的:\n有个坑')).toBe('改了页面 有个坑');
 });
 
+it('工人标了没验的：排在结论后面，话很长截短时也留得住', () => {
+  const said = workerSaid(`首页改好了\n\n${'改了很多处样式。'.repeat(60)}\n- [x] 跑了单测\n- [ ] 支付按钮没测，要账号`);
+  expect(said).toMatch(/^首页改好了 没验：支付按钮没测，要账号 /);
+  expect(said).not.toContain('跑了单测');
+  expect(said.length).toBeLessThanOrEqual(300);
+});
+
 it('没结束的状态变化不带这一段', () => {
   const f = fixture(); say(f, f.ticket.id, '做到一半');
   f.ledger.db.prepare("UPDATE tickets SET status='waiting_user' WHERE id=?").run(f.ticket.id);

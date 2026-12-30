@@ -2,7 +2,7 @@ import { Cron } from 'croner';
 import { z } from 'zod';
 import type { Schedule } from '@yuan/shared';
 import { settleByName } from '../../bots/routines.ts';
-import { botOfConv, liveBots } from '../../bots/store.ts';
+import { botOfConv, liveBots, named } from '../../bots/store.ts';
 import type { Config } from '../../config.ts';
 import type { Ledger } from '../../ledger/db.ts';
 import type { Scheduler } from '../../scheduler/scheduler.ts';
@@ -56,7 +56,7 @@ export const scheduleTools = (deps: { ledger: Ledger; config: Pick<Config, 'time
       }
       if (!a.prompt) return say('缺 prompt。');
       if (!a.cron === !a.at) return say('cron 和 at 要给一个，不能都给也不能都不给。');
-      const target = a.bot === undefined ? undefined : liveBots(db).find((b) => b.name === a.bot);
+      const target = a.bot === undefined ? undefined : named(liveBots(db), a.bot);
       if (a.bot !== undefined && !target) return say(`没有叫 ${a.bot} 的专岗。`);
       if (findByName(deps.ledger, a.name)) return say(`已经有叫 ${a.name} 的日程了。`);
       const now = new Date();

@@ -9,7 +9,11 @@ const SEND = new Set(['send', 'post', 'publish', 'reply', 'comment', 'tweet', 's
 
 // 名词说明不了在做什么（createPosts 是发，payments_list 是看），名字里一个读动词都没有才算。payment 不进 SPEND：那个还拿去判网页上的字，「付款记录」会多问。
 // retrieve 只在判名词时算读动词：放进 READ，原来要问的 retrieve_order 就不问了。
-const single = (w: string) => w.replace(/s$/, '');
+const VERB_OF = new Map([['invitation', 'invite'], ['submission', 'submit'], ['publication', 'publish'], ['notification', 'notify'], ['subscription', 'subscribe'], ['donation', 'donate'], ['deployment', 'deploy']]);
+function single(w: string): string {
+  const one = w.replace(/ies$/, 'y').replace(/(sh|ch|ss|x)es$/, '$1').replace(/(?<!s)s$/, '');
+  return VERB_OF.get(one) ?? one;
+}
 const spendNoun = (w: string) => SPEND.has(single(w)) || ['payment', 'payout'].includes(single(w));
 const sendNoun = (w: string) => SEND.has(single(w));
 
@@ -39,6 +43,10 @@ export function gateOf(tool: { name: string; readOnly: boolean; forced: boolean 
   if (tool.forced || sensitive || claimedReadWrite || sends || (acts && w.some((x) => SEND.has(x))) || (nouns && w.some(sendNoun))) return 'external_send';
   return null;
 }
+
+/** 直接在远端分支上落提交的工具：就是推送，只是不经过 git。名字和参数照 GitHub 官方 MCP；delete_file 别家也有，带 branch 的才算。 */
+export const pushesCode = (tool: string, args: unknown): boolean =>
+  ['push_files', 'create_or_update_file'].includes(tool) || (tool === 'delete_file' && typeof (args as { branch?: unknown } | undefined)?.branch === 'string');
 
 // 全选、复制、粘贴、剪切、撤销、重做、查找、保存、放大：只动本机，发不出去。
 const EDIT_KEYS = /^(cmd|command|control|ctrl|meta|controlormeta)\+(a|c|v|x|z|shift\+z|f|s|\+)$/;
@@ -74,11 +82,11 @@ export function gateOfTarget(text: string): GateCategory | null {
   return null;
 }
 
-// 点击、提交、上传和对话框需要接受主人原话；截图、悬停不算。
+// 点击、提交、上传、拖、选菜单和对话框需要接受主人原话；截图、悬停不算。
 export function mayGate(tool: { name: string; gate: GateCategory | null }): boolean {
   if (tool.gate) return true;
   const w = words(tool.name);
-  return ['browser_file_upload', 'browser_handle_dialog'].includes(tool.name) || w.includes('click') || w.includes('type') || w.includes('key');
+  return ['browser_file_upload', 'browser_handle_dialog', 'drag', 'pick_menu'].includes(tool.name) || w.includes('click') || w.includes('type') || w.includes('key');
 }
 
 // 这次调用要不要主人点头：工具本身要批的照旧；否则看这次动的页面元素。
@@ -94,7 +102,7 @@ function dynamicFloor(tool: { name: string; gate: GateCategory | null }, args: u
   if (tool.name === 'browser_handle_dialog') return input.accept === true
     ? actionFloor({ submit: true, effect, label: snapshot?.split('### Modal state')[1]?.split('###')[0] }) : null;
   if (tool.name === 'browser_press_key') {
-    const focused = snapshot?.split('\n').find((l) => l.includes('[active]') || l.includes('[focused]'));
+    const focused = snapshot?.split('\n').find((l) => l.includes('[active]') || l.includes('[focused]'))?.trim();
     const combo = String(input.key);
     return actionFloor({ combo, label: focused, effect });
   }

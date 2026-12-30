@@ -29,9 +29,11 @@ function fixture(paid = false) {
   // 临时目录当 home，放一份 Codex 登录凭据：两个工人都算能派。
   mkdirSync(codexHome(d), { recursive: true }); writeFileSync(join(codexHome(d), 'auth.json'), '{}');
   let turns = 0;
+  // 每单换一件不相像的事：标题像旧单会先被退回问是不是同一件。
+  const jobs = ['调研', '对账', '翻译说明书', '整理照片', '画海报', '订行程', '清邮件', '剪视频'];
   let pinned: string | undefined;
   const tool = () => present(taskTools({ status: { env: { HOME: d }, apiModels }, ledger, writer, workers, dataDir: d, deviceId: 'mac', turnId: `turn-${++turns}`, threadId: 'thr-main', wake() {}, updated() {}, pin: () => pinned === undefined ? undefined : { worker: pinned } }).find((t) => t.name === 'dispatch_task'));
-  const dispatch = async (args: Record<string, unknown> = {}) => (await tool().execute('call', { title: '调研', goal: '写成文档', ...args })).details as Dispatched;
+  const dispatch = async (args: Record<string, unknown> = {}) => (await tool().execute('call', { title: present(jobs[turns - 1]), goal: '写成文档', ...args })).details as Dispatched;
   const assigned = (ticketId: string) => present(ledger.db.prepare('SELECT id,worker FROM assignments WHERE ticket_id=?').get(ticketId) as { id: string; worker: string } | undefined);
   // 给某个工人记一条额度事件：挂在它名下的一张票上，时间由测试定。
   const hitQuota = async (worker: string, q: WorkerQuota, when: Date, ran?: string) => {

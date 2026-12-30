@@ -3,10 +3,11 @@
 import { existsSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { LEDGER_ONLY_EVENT_KINDS, taskTranscript, type Steer, type TakeoverResponse, type Ticket, type Via, type WorkerEvent } from '@yuan/shared';
-import type { Config } from '../config.ts';
+import { SYSTEM_TIMEZONE, type Config } from '../config.ts';
+import { logFailure } from '../log.ts';
 import type { Ledger } from '../ledger/db.ts';
-import { Tickets, type ContinueFrom, type InputProduct } from '../ledger/tickets.ts';
-import { workerSteerText } from '../ledger/steers.ts';
+import { Tickets, type ContinueFrom, type InputProduct, type RefProduct } from '../ledger/tickets.ts';
+import { ownerSteers, workerSteerText } from '../ledger/steers.ts';
 import { isLive, isPaused, isPausing, parked } from '../ledger/pause.ts';
 import { setSwitchModel, switchWorker, type ModelFor } from '../ledger/worker-quota.ts';
 import { resultDigest } from '../ledger/worker-results.ts';
@@ -17,6 +18,7 @@ import { adoptTakeover } from '../agent/plans.ts';
 import type { WorkersRegistry } from './registry.ts';
 import { peersOf, usedModel } from './peers.ts';
 import { namedOn, outOfMoney, workerViews, type WorkerContext } from './status.ts';
+import type { BriefPack } from './brief.ts';
 import { listArtifacts, workerName } from './task-dir.ts';
 import { branchTip, git } from './worktree.ts';
 
@@ -63,7 +65,8 @@ const transcriptEvents = (ledger: Ledger, id: string) => ledger.db.prepare(`SELE
 /**
  * 交给接手工人的交接包：上一个工人是谁、为什么没做完、最后的汇报、分支上的提交和改动摘要、它写的 handoff.md、目录里已有的文件、最后说的话。
  * 只带这几样，不灌完整对话：接手的人从它停下的地方接着做。
- * sameTicket：同一张票里换人，接着用同一个工作目录；主人中途补的话只进过前一个工人的会话，这里带上。
+ * 主人中途补的话只进过前一个工人的会话，这里带上；另开一张票时只带他自己说的，批过的权限只算在原票上。
+ * sameTicket：同一张票里换人，接着用同一个工作目录。
  */
 export function handoffText(ledger: Ledger, from: Ticket, sameTicket = false): string {
   const a = new Tickets(ledger).latest(from.id);
@@ -71,7 +74,7 @@ export function handoffText(ledger: Ledger, from: Ticket, sameTicket = false): s
   const parts = [`上一个工人：${a ? workerName(ledger, a.worker) : '没开工'}`, `没做完的原因：${failReason(ledger, from)}`];
   const body = lastReport(ledger, from.id);
   if (body) parts.push(`它最后的汇报（core 整理的；「工人说」那段没核实）：\n${resultDigest(body, { status: from.status, outcome: from.outcome, title: from.title, paused: isPaused(from, a) })}`);
-  const steers = sameTicket ? ledger.db.prepare("SELECT * FROM steers WHERE ticket_id=? AND status IN ('delivered','adopted') ORDER BY rowid").all(from.id) as Steer[] : [];
+  const steers = sameTicket ? ledger.db.prepare("SELECT * FROM steers WHERE ticket_id=? AND status IN ('delivered','adopted') ORDER BY rowid").all(from.id) as Steer[] : ownerSteers(ledger, from.id);
   if (steers.length) parts.push(`开工后补充过的话（接着照做）：\n${tail(steers.map(workerSteerText).join('\n\n'), NOTE_TOKENS)}`);
   const m = JSON.parse(from.mandate) as { repo?: string | null; task_dir?: string };
   if (m.repo && s?.branch && s.baseline && branchTip(m.repo, s.branch) !== null) {
@@ -86,7 +89,7 @@ export function handoffText(ledger: Ledger, from: Ticket, sameTicket = false): s
     if (dirty) parts.push(`它没提交的改动（${sameTicket ? '就在你的工作目录里' : `留在 ${s.cwd}，不在你的分支里`}）：\n${dirty}`);
   }
   if (m.repo === null && m.task_dir !== undefined && existsSync(m.task_dir)) {
-    const files = listArtifacts(m.task_dir).map(f => f.path);
+    const files = listArtifacts(m.task_dir, { unreadable: (path, error) => logFailure(ledger.dataDir, SYSTEM_TIMEZONE, 'artifact_dir_unreadable', error, { ticket_id: from.id, path }) }).map(f => f.path);
     parts.push(files.length ? `它留下的文件：\n${files.slice(0, FILE_LINES).join('\n')}` : `它的目录 ${m.task_dir} 里还没有文件。`);
     const note = join(m.task_dir, 'handoff.md');
     if (existsSync(note)) parts.push(`它写的 handoff.md：\n${tail(readFileSync(note, 'utf8'), NOTE_TOKENS)}`);
@@ -152,7 +155,7 @@ export function takeoverChoices(ledger: Ledger, ctx: WorkerContext, workers: Wor
 
 // 账本里票的这几列 shared 的 Ticket 没列。
 type TicketRow = Ticket & { brief: string | null; acceptance: string | null; origin_via: Via | null };
-type FromMandate = { repo?: string | null; paths?: string[]; completion?: string[]; declared_actions?: string[]; tools?: string[]; asked?: string; allow_test_edits?: boolean; verify_level?: number; src_event_ids?: string[]; inputs?: InputProduct[] };
+type FromMandate = { repo?: string | null; paths?: string[]; completion?: string[]; declared_actions?: string[]; tools?: string[]; asked?: string; allow_test_edits?: boolean; verify_level?: number; src_event_ids?: string[]; inputs?: InputProduct[]; refs?: RefProduct[] };
 export type Takeover = { ok: true; ticket_id: string; worker: string; text: string } | { ok: false; code: string; text: string };
 
 /**
@@ -202,9 +205,11 @@ export function takeOver(o: { ledger: Ledger; report?: Config['report']; prepare
   const r = o.prepare(args, { inputs: (m.inputs ?? []).map(i => i.ticket_id), continueFrom: from.id, srcEventIds: m.src_event_ids ?? [], threadId: from.origin_thread_id ?? 'thr-main' });
   if (!r.ok) return { ok: false, code: r.code, text: r.text };
   const handoff = r.input.brief ? (JSON.parse(r.input.brief) as { handoff?: string }).handoff : undefined;
-  const brief = from.brief ? JSON.stringify({ ...JSON.parse(from.brief) as object, switched: undefined, ...handoff !== undefined && { handoff } }) : r.input.brief;
+  // 他中途补的话跟着原话走：接手这张票的代答和交付检查只看得到这一份。
+  const old = from.brief ? JSON.parse(from.brief) as BriefPack : undefined;
+  const brief = old ? JSON.stringify({ ...old, owner: [...old.owner, ...ownerSteers(o.ledger, from.id).map(s => s.text)], switched: undefined, ...handoff !== undefined && { handoff } }) : r.input.brief;
   const ticket = o.ledger.db.transaction(() => {
-    const ticket = t.dispatch(`takeover:${from.id}`, { ...r.input, ...brief !== undefined && { brief }, ...from.origin_via && { originVia: from.origin_via } });
+    const ticket = t.dispatch(`takeover:${from.id}`, { ...r.input, ...m.refs && { refs: m.refs }, ...brief !== undefined && { brief }, ...from.origin_via && { originVia: from.origin_via } });
     adoptTakeover(o.ledger, from.id, ticket.id);
     return ticket;
   })();

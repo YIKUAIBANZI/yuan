@@ -3,6 +3,7 @@ import { join } from 'node:path';
 import { expect, it, vi } from 'vitest';
 import type { ReportFact, ReportTask, ReportCategory, ReportMode } from '@yuan/shared';
 import { fixture } from './m3-fixture.ts';
+import { planned } from './plan-step.ts';
 import { readArchive } from '../src/memory/archive.ts';
 import { Yuan } from '../src/agent/yuan.ts';
 import { testConfig } from './helpers.ts';
@@ -64,7 +65,10 @@ it('15分钟边界、无进展不发、milestone不单独开口只搭车、all_d
 it('多任务合成一句，不引用自述；取消请求和end不能说完成/已停止', async () => {
   const { planReport } = await import('../src/ledger/reports.ts');
   const tasks: ReportTask[] = [task(), { ...task('phase', 'b'), approval: 'push' }, { ...task('phase', 'c'), status: 'ended', outcome: 'done' }];
-  expect(planReport(tasks, [fact('needs_approval', 'b')], 0, 1)?.text).toBe('3 个任务：A 在执行，B 等你处理 推送代码（现在只能拒绝，批准还没开放），C 完成了。');
+  const news = [fact('progress', 'a'), fact('needs_approval', 'b', 2), fact('done', 'c', 3)];
+  expect(planReport(tasks, news, 0, REPORT_INTERVAL_MS)?.text).toBe('3 个任务：A 在执行，B 等你处理 推送代码（现在只能拒绝，批准还没开放），C 完成了。');
+  // 只有一张有新情况，就只说那一张。
+  expect(planReport(tasks, [fact('needs_approval', 'b')], 0, 1)?.text).toBe('1 个任务：B 等你处理 推送代码（现在只能拒绝，批准还没开放）。');
   expect(planReport([{ ...task(), stopping: true }], [fact('blocked')], 0, 1)?.text).toContain('停止请求已记录，尚未确认');
   expect(planReport([{ ...task(), status: 'ended', outcome: 'end' }], [fact('milestone')], 0, 1)?.text).not.toContain('完成');
 });
@@ -189,19 +193,20 @@ it('F1：phase票提前done后消费旧progress，15分钟不能重复报完成'
   expect(f.ledger.db.prepare("SELECT * FROM report_facts WHERE category='progress' AND reported_at IS NULL").all()).toEqual([]);
 });
 
-it.each(['mute', 'all_done'])('F2：%s进展立即消费，切回phase只从新progress开始计时', mode => {
+it.each(['mute', 'all_done'])('F2：%s进展立即消费，切回phase不补发旧的，新做完一步按头一条进展起算的间隔到点才说', mode => {
   const f = fixture();
   f.ledger.db.prepare("UPDATE tickets SET status='running',report_mode=? WHERE id=?").run(mode, f.ticket.id);
-  recordReport(f.ledger, 'progress:muted', f.ticket.id, 'progress', 0);
-  stageReports(f.ledger, 1);
-  expect(f.ledger.db.prepare("SELECT reported_at FROM report_facts WHERE op_id='progress:muted'").get()).toEqual({ reported_at: 1 });
+  planned(f, f.ticket.id, ['甲'], { at: 1000, next: '乙' });
+  stageReports(f.ledger, 1001);
+  expect(f.ledger.db.prepare("SELECT reported_at FROM report_facts WHERE category='progress'").get()).toEqual({ reported_at: 1001 });
   f.ledger.db.prepare("UPDATE tickets SET report_mode='phase' WHERE id=?").run(f.ticket.id);
-  recordReport(f.ledger, 'progress:new', f.ticket.id, 'progress', REPORT_INTERVAL_MS);
-  stageReports(f.ledger, REPORT_INTERVAL_MS);
-  stageReports(f.ledger, 2 * REPORT_INTERVAL_MS - 1);
+  stageReports(f.ledger, 2000);
   expect(reportTexts(f)).toEqual([]);
-  stageReports(f.ledger, 2 * REPORT_INTERVAL_MS);
-  expect(reportTexts(f)).toEqual(['1 个任务：task 在执行。']);
+  planned(f, f.ticket.id, ['甲', '乙'], { at: REPORT_INTERVAL_MS / 3 });
+  stageReports(f.ledger, 1000 + REPORT_INTERVAL_MS - 1);
+  expect(reportTexts(f)).toEqual([]);
+  stageReports(f.ledger, 1000 + REPORT_INTERVAL_MS);
+  expect(reportTexts(f)).toEqual(['1 个任务：task 在执行；刚做完「甲」「乙」（2/2）。']);
 });
 
 it('F2：all_done消费progress后仍由终态事实合报全部任务，之后无进展不发', () => {
@@ -229,11 +234,11 @@ it('F2：等待全跑完的终态不提前另一票progress的15分钟边界', (
   const running = f.tickets.dispatch('dispatch:other', { title: 'other', goal: 'goal', repo: f.repo, worker: 'fake', threadId: 'thr-main', nodeId: 'mac', completion: [] });
   f.ledger.db.prepare("UPDATE tickets SET status='running' WHERE id=?").run(running.id);
   stageReports(f.ledger, 0);
-  recordReport(f.ledger, 'progress:later', running.id, 'progress', 10 * 60_000);
+  planned(f, running.id, ['甲'], { at: 10 * 60_000, next: '乙' });
   stageReports(f.ledger, REPORT_INTERVAL_MS);
   expect(reportTexts(f)).toEqual([]);
   stageReports(f.ledger, 25 * 60_000);
-  expect(reportTexts(f)).toEqual(['1 个任务：other 在执行。']);
+  expect(reportTexts(f)).toEqual(['1 个任务：other 在执行；刚做完「甲」，接着「乙」（1/2）。']);
 });
 
 it.each(['denied', 'pending'])('F3a：waiting_user区分已尝试被拒和未尝试，%s审批不遮掉动作说明', status => {
@@ -324,7 +329,7 @@ it('一轮对话处理失败：主人看到那句话，日志留下原因和对�
 });
 
 it('F7：共享汇报模式必须与SPEC一致', () => {
-  expect(REPORT_MODES).toEqual(['phase', 'all_done', 'mute']);
+  expect(REPORT_MODES).toEqual(['phase', 'mute', 'all_done']);
 });
 it('没仓库的票做完，汇报只说「交付了」，不说完成', async () => {
   const { planReport } = await import('../src/ledger/reports.ts');

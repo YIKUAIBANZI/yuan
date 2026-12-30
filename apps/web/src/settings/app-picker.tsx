@@ -2,6 +2,8 @@
 import { useEffect, useId, useRef, useState } from 'react';
 import type { CSSProperties, KeyboardEvent } from 'react';
 import type { ComputerApp, ComputerAppsResponse } from '@yuan/shared';
+import { imeKey } from '../ime.ts';
+import { getJson } from '../get-json.ts';
 import { Icon } from '../icon.tsx';
 import { COMPUTER_API } from './computer.tsx';
 import type { SettingsContext } from './sheet.tsx';
@@ -24,7 +26,7 @@ export function AppPicker({ read, picked, onToggle }: { read: SettingsContext['r
   useEffect(() => {
     if (!open) return;
     let live = true;
-    void read(`${COMPUTER_API}/apps`).then(async r => { const v = await r.json() as ComputerAppsResponse & { error?: string }; if (live) setApps(r.ok ? v.apps : v.error ?? '应用列表读取失败'); });
+    void getJson<ComputerAppsResponse>(read, `${COMPUTER_API}/apps`).then(got => { if (live) setApps(got.ok ? got.value.apps : got.error); });
     return () => { live = false; };
   }, [open, read]);
   const q = query.trim().toLowerCase();
@@ -33,7 +35,7 @@ export function AppPicker({ read, picked, onToggle }: { read: SettingsContext['r
   const shown = Array.isArray(apps) ? apps.filter(a => !q || a.name.toLowerCase().includes(q) || a.bundle.toLowerCase().includes(q)).sort((a, b) => Number(b.running) - Number(a.running)) : [];
   useEffect(() => { list.current?.children[at]?.scrollIntoView({ block: 'nearest' }); }, [at]);
   const onKeyDown = (event: KeyboardEvent) => {
-    if (event.nativeEvent.isComposing || event.keyCode === 229) return;
+    if (imeKey(event)) return;
     const step = event.key === 'ArrowDown' ? 1 : event.key === 'ArrowUp' ? -1 : 0;
     if (step) { event.preventDefault(); if (shown.length) setAt((at + step + shown.length) % shown.length); return; }
     const app = shown[at];

@@ -12,13 +12,15 @@ import './styles/side.css';
 import './styles/sheet.css';
 import './styles/settings.css';
 import './styles/connectors.css';
+import './styles/browser-profile.css';
 import './styles/providers.css';
 import './styles/usage.css';
 import './styles/quota.css';
-import { applyTheme, readTheme } from './ui-state.ts';
+import { applyColor, applyTheme, readColor, readTheme } from './ui-state.ts';
 
-// 手动选过主题的，首帧前就套上，避免先闪一下系统色。
+// 手动选过日夜和颜色的，首帧前就套上，避免先闪一下默认的。
 applyTheme(readTheme());
+applyColor(readColor());
 
 const root = document.getElementById('root');
 if (root === null) throw new Error('缺少 #root');

@@ -3,8 +3,7 @@ import { present } from '../helpers.ts';
 import { forAll } from './kit.ts';
 import { takeoverRig } from './workers3-takeover-rig.ts';
 
-// 现在还不成立：没做成的单另开新票时，交接包只带进度，不带主人中途补的话。
-it.fails('失败的单换人接手（开工 → 补一句 → 失败 → 接手），新工人也看得到那句补话', async () => {
+it('失败的单换人接手（开工 → 补一句 → 失败 → 接手），新工人也看得到那句补话', async () => {
   const r = takeoverRig(); const { f } = r; const id = f.ticket.id;
   await r.run(id, 'start_assignment');
   await r.tool('steer_task', { ticket_id: id, text: '主人补话零号。' });
@@ -28,7 +27,7 @@ it('接手票照抄原票的完成标准、核实下限和路径', async () => {
     ...g.bool() && { allow_test_edits: true },
     same: g.bool(),
   }), async ({ same, ...fields }) => {
-    const first = await r.tool('dispatch_task', { title: `m${seen.taken}`, goal: 'g', repo: f.repo, worker: 'fake', ...fields });
+    const first = await r.tool('dispatch_task', { title: String.fromCodePoint(0x4e00 + seen.taken), goal: 'g', repo: f.repo, worker: 'fake', ...fields });
     expect(first.ok, first.reason).toBe(true);
     const a = present(f.tickets.latest(first.ticket_id));
     f.ledger.db.prepare("UPDATE assignments SET status='failed',error='坏了' WHERE id=?").run(a.id);

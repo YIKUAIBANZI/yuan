@@ -39,7 +39,7 @@ const TOPIC_HEAD = '近况（聊到相关的顺口接上，不相关不硬提）
 
 const toRecent = (r: Row): Recent => ({ ...r, src_event_ids: JSON.parse(r.src_event_ids) as string[] });
 const oneLine = (s: string) => s.replace(/\s+/g, ' ').trim();
-const addDays = (date: string, n: number) => new Date(Date.parse(`${date}T00:00:00Z`) + n * DAY).toISOString().slice(0, 10);
+export const addDays = (date: string, n: number) => new Date(Date.parse(`${date}T00:00:00Z`) + n * DAY).toISOString().slice(0, 10);
 const daysBetween = (from: string, to: string) => Math.round((Date.parse(`${to}T00:00:00Z`) - Date.parse(`${from}T00:00:00Z`)) / DAY);
 const dayLabel = (date: string) => `${date.slice(5)} ${WEEKDAYS[new Date(`${date}T00:00:00Z`).getUTCDay()]}`;
 const stamp = (iso: string, tz: string) => { const d = new Date(iso); return `${localDate(d, tz).slice(5)} ${clock(d, tz)}`; };
@@ -118,7 +118,8 @@ export function closeRecent(ledger: Ledger, id: string, how: 'done' | 'dropped',
 
 export function cancelNotifications(ledger: Ledger, id: string, now: Date) {
   const at = now.toISOString();
-  ledger.db.prepare(`UPDATE schedules SET deleted_at=?,enabled=0,next_at=NULL,updated_at=?
+  // enabled 不动：撤销时要知道它原来是开着还是主人停了的。
+  ledger.db.prepare(`UPDATE schedules SET deleted_at=?,next_at=NULL,updated_at=?
     WHERE recent_id=? AND deleted_at IS NULL AND purpose='reminder' AND (kind='cron' OR
     NOT EXISTS(SELECT 1 FROM schedule_runs WHERE schedule_id=schedules.id))`).run(at, at, id);
   ledger.db.prepare(`UPDATE recents SET reminder_cancelled_at=? WHERE id=? AND remind_at IS NOT NULL
@@ -128,7 +129,7 @@ export function cancelNotifications(ledger: Ledger, id: string, now: Date) {
 /** 撤销刚才那次关掉：当时一并撤下的提醒，没过点的放回去。 */
 export function reviveNotifications(ledger: Ledger, id: string, closedAt: string, now: Date) {
   const at = now.toISOString();
-  ledger.db.prepare(`UPDATE schedules SET deleted_at=NULL,enabled=1,next_at=at,updated_at=?
+  ledger.db.prepare(`UPDATE schedules SET deleted_at=NULL,next_at=at,updated_at=?
     WHERE recent_id=? AND purpose='reminder' AND kind='once' AND deleted_at=? AND at>?`).run(at, id, closedAt, at);
   ledger.db.prepare('UPDATE recents SET reminder_cancelled_at=NULL WHERE id=? AND reminder_cancelled_at=? AND remind_at>?').run(id, closedAt, at);
 }

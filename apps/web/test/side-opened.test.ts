@@ -127,7 +127,7 @@ describe('话下面那一行', () => {
   it('快照、翻页里带着开的旁聊，ChatMessage 也带着', () => {
     const state = snap([said()]);
     expect(state.messages[0]?.opened).toEqual(opened);
-    const older = chatReducer(state, { type: 'page', dir: 'older', snapshot: { messages: [said({ event_id: 'y0', device_seq: 0, opened: { conv: 'cv-s0', title: 'a' } })], notes: {}, pending: [], status: 'idle' } });
+    const older = chatReducer(state, { type: 'page', dir: 'older', edge: state.messages[0]?.device_seq as number, snapshot: { messages: [said({ event_id: 'y0', device_seq: 0, opened: { conv: 'cv-s0', title: 'a' } })], notes: {}, pending: [], status: 'idle' } });
     expect(older.messages.map(m => m.opened?.conv)).toEqual(['cv-s0', 'cv-s1']);
   });
 

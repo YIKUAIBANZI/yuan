@@ -5,8 +5,10 @@ import { afterAll, expect, it } from 'vitest';
 import type { Via } from '@yuan/shared';
 import { reconcile } from '../../src/agent/reconcile.ts';
 import { attachFile, openTurn, relayTurnId } from '../../src/agent/turns.ts';
+import { insertBot } from '../../src/bots/store.ts';
 import { Ledger } from '../../src/ledger/db.ts';
 import { MemoryWriter } from '../../src/memory/writer.ts';
+import { yuanFixture } from '../agent-helpers.ts';
 import { forAll, type Draw } from './kit.ts';
 
 type Turn = { via: Via; relay: Via | undefined; files: number; told: number; inLedger: boolean; published: boolean };
@@ -87,22 +89,40 @@ it('任意归档在任意一次写账本时断电：账本要么原样、要么�
   expect(Math.min(...Object.values(seen)), JSON.stringify(seen)).toBeGreaterThan(5);
 });
 
-// 现在就坏着：另署名转到主线的那句还没写进流水就断电，重启只补了看板那句，渠道上什么都收不到。
-it.fails('专岗定时结果（看板一句加 telegram 一句）断在两句流水之间，重启后 telegram 也收得到', () => {
-  const w = world([]);
+it('专岗定时结果（看板一句加 telegram 一句）断在两句流水之间，重启后 telegram 也收得到，文件跟着、只发一次', async () => {
+  const f = yuanFixture();
+  const at = new Date().toISOString();
+  const bot = insertBot(f.ledger.db, { name: '晨报岗', role: '晨报', skills: [], at });
+  f.ledger.recordUser(f.writer.user('在吗', 'thr-main', 'telegram'));
+  f.ledger.db.prepare('UPDATE inbound SET processed=1').run();
+  const ask = f.writer.user('到点了', 'thr-main', 'schedule:晨间', bot.conv); f.ledger.recordUser(ask);
+  const turnId = `turn-${ask.event_id}`;
+  openTurn(f.ledger, { id: turnId, via: 'web', source: 'schedule', at });
+  f.ledger.db.prepare('UPDATE turns SET conv=? WHERE id=?').run(bot.conv, turnId);
+  f.ledger.db.prepare('UPDATE inbound SET turn_id=?,conv=? WHERE id=?').run(turnId, bot.conv, ask.event_id);
+  const file = join(f.dataDir, '晨报.txt'); writeFileSync(file, 'x'); attachFile(f.ledger, turnId, file, at);
+  f.writer.assistant('岗的结果', turnId, [ask.event_id], 'thr-main', 'web', true, undefined, undefined, { conv: bot.conv });
+  for (let i = 0; i < 2; i++) {
+    reconcile(f.dataDir, f.config.agent.device_id, f.ledger);
+    await f.open().recoverInterrupted();
+    expect(f.sends()).toMatchObject([{ op: `send:${turnId}`, via: 'telegram', text: '晨报岗：岗的结果', files: [file] }]);
+    expect(f.replies().map((r) => r.text)).toEqual(['岗的结果', '晨报岗：岗的结果']);
+    expect(f.turns()).toMatchObject([{ status: 'replied' }]);
+  }
+});
+
+it('发布完的一问一答重启后线程的最后时间不往回退', () => {
+  const w = world([{ via: 'web', relay: undefined, files: 0, told: 1, inLedger: true, published: true }]);
   try {
-    const user = new MemoryWriter({ dataDir: w.dir, deviceId: 'mac', timezone: 'Asia/Shanghai' });
-    const ask = user.user('到点了', 'thr-main', 'schedule:晨间');
-    openTurn(ledger, { id: 'turn-s', via: 'web', source: 'schedule', at: new Date().toISOString() });
-    user.assistant('岗的结果', 'turn-s', [ask.event_id], 'thr-main', 'web');
+    const last = () => ledger.db.prepare("SELECT last_event_id FROM threads WHERE id='thr-main'").pluck().get();
+    const before = last();
     w.run();
-    expect(w.sends()).toHaveLength(1);
+    expect(last()).toBe(before);
   } finally { w.done(); }
 });
 
-// 现在就坏着：重放先把每句来话再记一遍，发布过的回复又跳过，线程停回主人那句。
-it.fails('发布完的一问一答重启后线程的最后时间不往回退', () => {
-  const w = world([{ via: 'web', relay: undefined, files: 0, told: 1, inLedger: true, published: true }]);
+it('重启补记一句早先的回复：后面又来了新话的，最后一句仍是新话', () => {
+  const w = world([{ via: 'web', relay: undefined, files: 0, told: 1, inLedger: true, published: false }, { via: 'web', relay: undefined, files: 0, told: 1, inLedger: true, published: true }]);
   try {
     const last = () => ledger.db.prepare("SELECT last_event_id FROM threads WHERE id='thr-main'").pluck().get();
     const before = last();

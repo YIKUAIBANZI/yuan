@@ -24,6 +24,8 @@ export const KEYED: Partial<Record<ChannelId, { fields: [SecretField, ...SecretF
 /** 持有四个适配器：起停、连接状态、绑定码、看板上的 ChannelView。 */
 export class ChannelManager {
   private readonly adapters = new Map<ChannelId, ChannelAdapter>();
+  /** 每个渠道最近一次「停掉旧实例」；没停完不起新的，两个一起收会抢消息。 */
+  private readonly closing = new Map<ChannelId, Promise<void>>();
   private readonly raw = new Map<ChannelId, StatePatch>();
   private readonly shown = new Map<ChannelId, ChannelView>();
   private readonly codes = new Map<ChannelId, { code: string; timer: NodeJS.Timeout }>();
@@ -43,7 +45,8 @@ export class ChannelManager {
   }
   async stop(): Promise<void> {
     for (const { timer } of this.codes.values()) clearTimeout(timer);
-    await Promise.all([...this.adapters.values()].map(a => a.stop()));
+    // 连正在重连的一起作废，不然它等完又起一个没人停的。
+    await Promise.all([...this.factoryOf.keys()].map(id => this.retire(id)));
     this.stopped = true;
   }
   adapter(id: ChannelId): ChannelAdapter | undefined { return this.adapters.get(id); }
@@ -91,35 +94,45 @@ export class ChannelManager {
   }
   /** 主人断开：扫码的登出；靠密钥的停掉适配器、记下不再连，密钥留着。 */
   async disconnect(id: ChannelId): Promise<void> {
-    const adapter = this.adapters.get(id);
     const unbind = () => this.o.ledger.db.prepare('DELETE FROM channel_bindings WHERE channel=?').run(id);
     if (!KEYED[id]) {
-      await adapter?.logout?.();
+      // 正在重连的等新实例起来再登出，不然登录态还在，它又连上了。
+      await this.closing.get(id);
+      await this.adapters.get(id)?.logout?.();
       unbind();
       this.refresh(id);
       return;
     }
-    // 先移掉再停：旧适配器收尾时报的状态不算，看板也不用等它停完。
-    this.adapters.delete(id);
+    const stopped = this.retire(id);
     unbind();
     this.setOff(id, true);
     this.setState(id, { state: 'off' });
-    await adapter?.stop();
+    await stopped;
   }
   reconnect(id: ChannelId): Promise<void> { return this.renew(id, false); }
   /** 重连，或存了新密钥换上：换一个新实例，适配器 stop 以后不保证还能再 start。other：换成了另一个机器人，旧主人、旧游标和旧消息号都不作数（飞书的 open_id 按应用给，Telegram 的 update_id、message_id 按机器人排），重新发码绑定。 */
   async renew(id: ChannelId, other: boolean): Promise<void> {
     this.setOff(id, false);
-    await this.adapters.get(id)?.stop();
+    const stopped = this.retire(id);
+    this.setState(id, { state: 'connecting' });
+    await stopped;
     if (other) {
       for (const table of ['channel_bindings', 'channel_cursors']) this.o.ledger.db.prepare(`DELETE FROM ${table} WHERE channel=?`).run(id);
       // 留着的话，新机器人撞上同号的消息会被当成重推丢掉。
       this.o.ledger.db.prepare('UPDATE inbound SET platform_msg_id=NULL WHERE via=?').run(id);
     }
     const factory = this.factoryOf.get(id);
-    // 等旧的停下时主人又点了断开，就不连了。
-    if (!factory || this.isOff(id)) return;
+    // 等旧的停下时主人又点了断开或重连：断开就不连，重连由最后那次来起。
+    if (!factory || this.isOff(id) || this.closing.get(id) !== stopped) return;
     this.launch(factory());
+  }
+  /** 先移掉再停：旧实例收尾时报的状态不算，看板也不用等它停完。 */
+  private retire(id: ChannelId): Promise<void> {
+    const adapter = this.adapters.get(id);
+    this.adapters.delete(id);
+    const done = Promise.all([this.closing.get(id), adapter?.stop()]).then(() => {});
+    this.closing.set(id, done);
+    return done;
   }
   async login(id: ChannelId): Promise<boolean> {
     const adapter = this.adapters.get(id);

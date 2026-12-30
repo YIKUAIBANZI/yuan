@@ -45,8 +45,9 @@ export function insertConv(db: Database.Database, o: { kind: ConvRow['kind']; pa
 export function setSession(db: Database.Database, id: string, sessionId: string | null): void {
   db.prepare('UPDATE conversations SET session_id=? WHERE id=?').run(sessionId, id);
 }
-export function archiveRow(db: Database.Database, id: string, at: string): void {
-  db.prepare('UPDATE conversations SET archived_at=? WHERE id=? AND archived_at IS NULL').run(at, id);
+/** 收起这条和它下面还开着的旁聊，返回收起的几条。一次写完再去停在跑的轮：停要等，等的时候不能再开进新的旁聊。同一刻是给恢复认一批用的。 */
+export function archiveTree(db: Database.Database, id: string, at: string): string[] {
+  return db.prepare('UPDATE conversations SET archived_at=? WHERE (id=? OR parent_id=?) AND archived_at IS NULL RETURNING id').pluck().all(at, id, id) as string[];
 }
 /** 归档了的，新归档的在前。 */
 export function archivedConvs(db: Database.Database): ConvRow[] {

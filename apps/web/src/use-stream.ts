@@ -9,6 +9,7 @@ import type { Action } from './chat-state.ts';
 import { mergeEvents, type EventStore } from './event-state.ts';
 import type { Schedules } from './schedules-pane.tsx';
 import { mergeTask } from './task-state.ts';
+import { synced } from './synced.ts';
 import { MAIN_THREAD } from './thread-state.ts';
 import type { BoardRead } from './task-thread.tsx';
 import { planFinished, taskFinished } from './ui-state.ts';
@@ -77,6 +78,7 @@ export function useStream(read: BoardRead, sinks: StreamSinks) {
     let timer: ReturnType<typeof setTimeout> | undefined;
     let retryTimer: ReturnType<typeof setTimeout> | undefined;
     let statusTimer: ReturnType<typeof setTimeout> | undefined;
+    let messagesTimer: ReturnType<typeof setTimeout> | undefined;
     let watchdog: ReturnType<typeof setTimeout> | undefined;
     let recovery: AbortController | undefined;
     let statusRecovery: AbortController | undefined;
@@ -85,11 +87,16 @@ export function useStream(read: BoardRead, sinks: StreamSinks) {
     let liveConnected = false;
     let statusSynced = false;
     let stopped = false;
-    const readSchedules = () => { void read('/api/schedules').then(async r => { setSchedules(r.ok ? (await r.json() as { schedules: ScheduleView[] }).schedules : 'failed'); }); };
+    const agent = synced(setAgent);
+    const channels = synced(setChannels);
+    const schedules = synced(setSchedules);
+    const pulse = synced(setPulse);
+    const suggestions = synced(setSuggestions);
+    const readSchedules = () => { void schedules.pull(async () => { const r = await read('/api/schedules'); return r.ok ? (await r.json() as { schedules: ScheduleView[] }).schedules : 'failed'; }); };
     let opened = false;
     let quietUntil = 0;
     const clearTimers = () => {
-      clearTimeout(timer); clearTimeout(retryTimer); clearTimeout(statusTimer); clearTimeout(watchdog);
+      clearTimeout(timer); clearTimeout(retryTimer); clearTimeout(statusTimer); clearTimeout(messagesTimer); clearTimeout(watchdog);
       recovery?.abort(); statusRecovery?.abort();
     };
     const scheduleReconnect = () => {
@@ -102,7 +109,7 @@ export function useStream(read: BoardRead, sinks: StreamSinks) {
       setConnected(false);
       ++generation;
       recovery?.abort(); statusRecovery?.abort();
-      clearTimeout(retryTimer); clearTimeout(statusTimer); clearTimeout(watchdog);
+      clearTimeout(retryTimer); clearTimeout(statusTimer); clearTimeout(messagesTimer); clearTimeout(watchdog);
       source?.close(); source = null;
       notifyShell('down');
       // EventSource 看不到状态码，401 只能另问一次，否则会一直刷 401。
@@ -131,7 +138,6 @@ export function useStream(read: BoardRead, sinks: StreamSinks) {
         if (lastEventIdRef.current) quietUntil = Date.now() + REPLAY_QUIET_MS;
         setConnected(true);
         if (opened) boot?.end(); else boot?.load(read);
-        void refresh(opened);
         void refreshMeta();
         void refreshInbox();
         void refreshThreads();
@@ -140,27 +146,36 @@ export function useStream(read: BoardRead, sinks: StreamSinks) {
         refreshWorkers();
         void refreshConversations();
         refreshBots();
-        void read('/api/channels').then(async r => { if (r.ok) setChannels((await r.json() as ChannelsResponse).channels); });
+        void channels.pull(async () => { const r = await read('/api/channels'); return r.ok ? (await r.json() as ChannelsResponse).channels : null; });
         readSchedules();
-        void read('/api/pulse').then(async r => { if (r.ok) setPulse(await r.json() as PulseView); });
+        void pulse.pull(async () => { const r = await read('/api/pulse'); return r.ok ? await r.json() as PulseView : null; });
         setIntroRev(n => n + 1);
-        void read('/api/suggestions').then(async r => { if (r.ok) setSuggestions((await r.json() as SuggestionsResponse).suggestions); });
+        void suggestions.pull(async () => { const r = await read('/api/suggestions'); return r.ok ? (await r.json() as SuggestionsResponse).suggestions : null; });
         taskPanelUpdated();
         activitiesChanged('unknown');
+        const again = opened;
         opened = true;
         const epoch = ++generation;
-        recovery?.abort(); statusRecovery?.abort(); clearTimeout(retryTimer); clearTimeout(statusTimer);
+        recovery?.abort(); statusRecovery?.abort(); clearTimeout(retryTimer); clearTimeout(statusTimer); clearTimeout(messagesTimer);
         const active = () => !stopped && source === current && generation === epoch && current.readyState === EventSource.OPEN;
+        // 断线时没收尾的半截回复只有这份快照清得掉：没读到就接着读。中途换了对话不算，那边自己会读。
+        const readMessages = async () => {
+          const asked = conv.current;
+          if (await refresh(again) === null && active() && asked === conv.current) messagesTimer = setTimeout(() => { void readMessages(); }, RECONNECT_DELAY_MS);
+        };
+        void readMessages();
         // 头像要靠 /api/agent/status 才知道空闲还是在跑：单次拉取失败必须纳入对账重试，不能永久卡在连接中。
         const reconcileStatus = async () => {
           if (!active() || statusSynced) return;
           const controller = new AbortController(); statusRecovery = controller;
           try {
-            const r = await read('/api/agent/status', { signal: controller.signal });
-            if (!active() || statusSynced) return;
-            if (!r.ok) throw new Error('状态快照拉取失败');
-            statusSynced = true;
-            setAgent(await r.json() as AgentStatus);
+            await agent.pull(async () => {
+              const r = await read('/api/agent/status', { signal: controller.signal });
+              if (!active()) return null;
+              if (!r.ok) throw new Error('状态快照拉取失败');
+              statusSynced = true;
+              return await r.json() as AgentStatus;
+            });
           } catch {
             if (!active() || statusSynced) return;
             statusTimer = setTimeout(() => { void reconcileStatus(); }, RECONNECT_DELAY_MS);
@@ -254,8 +269,8 @@ export function useStream(read: BoardRead, sinks: StreamSinks) {
         setTasks((list) => mergeTask(list, task));
         // 新开的票带着一条新线索。
         if (!before) void refreshThreads();
-        // 交给 bot 的票开工、收工时，「元交来」那张卡刚落进它的对话：正看着这条就重读。
-        if (task.bot && task.bot.conv === conv.current && before?.ticket_status !== task.ticket_status) void catchUp();
+        // 交给 bot 的票开工、收工、元补了一句时，那张卡刚落进它的对话：正看着这条就重读。
+        if (task.bot && task.bot.conv === conv.current) void catchUp();
       });
       listen('forgets.changed', () => { activitiesChanged('forgotten'); void refreshForgets(); void refreshTasks(); void refreshThreads(); });
       listen('plan.updated', (event) => {
@@ -268,7 +283,7 @@ export function useStream(read: BoardRead, sinks: StreamSinks) {
       // 头像和停止钮看的是元主线的状态；别的对话在不在跑看左栏的列表。
       listen('agent.status', (event) => {
         const status = JSON.parse(event.data) as AgentStatus;
-        if ((status.conv ?? MAIN_CONV) === MAIN_CONV) { statusSynced = true; clearTimeout(statusTimer); setAgent(status); }
+        if ((status.conv ?? MAIN_CONV) === MAIN_CONV) { statusSynced = true; clearTimeout(statusTimer); agent.push(status); }
       });
       listen('chat.sys', (event) => { if (conv.current === MAIN_CONV) dispatch({ type: 'sys', line: JSON.parse(event.data) as ChatSysLine }); });
       listen('conversations.changed', () => { void refreshConversations(); });
@@ -277,16 +292,16 @@ export function useStream(read: BoardRead, sinks: StreamSinks) {
       listen('activities.changed', (event) => { activitiesChanged(JSON.parse(event.data) as ActivityStreamEvent['data']); });
       listen('channel.updated', (event) => {
         const view = JSON.parse(event.data) as ChannelView;
-        setChannels((list) => list.some((c) => c.id === view.id) ? list.map((c) => (c.id === view.id ? view : c)) : [...list, view]);
+        channels.push((list) => list.some((c) => c.id === view.id) ? list.map((c) => (c.id === view.id ? view : c)) : [...list, view]);
       });
       listen('schedule.updated', (event) => {
         const view = JSON.parse(event.data) as ScheduleView;
-        setSchedules((list) => Array.isArray(list) ? (list.some((x) => x.id === view.id) ? list.map((x) => (x.id === view.id ? view : x)) : [...list, view]) : list);
+        schedules.push((list) => Array.isArray(list) ? (list.some((x) => x.id === view.id) ? list.map((x) => (x.id === view.id ? view : x)) : [...list, view]) : list);
       });
-      listen('pulse.updated', (event) => { setPulse(JSON.parse(event.data) as PulseView); });
+      listen('pulse.updated', (event) => { pulse.push(JSON.parse(event.data) as PulseView); });
       listen('intro.updated', () => { setIntroRev(n => n + 1); });
       // 推荐每次换都带整组：重新想过、点了去做、点了不要，一律整组替换。
-      listen('suggestions.updated', (event) => { setSuggestions((JSON.parse(event.data) as SuggestionsResponse).suggestions); });
+      listen('suggestions.updated', (event) => { suggestions.push((JSON.parse(event.data) as SuggestionsResponse).suggestions); });
       listen('brain.changed', () => { refreshBrain(); refreshWorkers(); });
       listen('settings.changed', () => { setSettingsRev(n => n + 1); void refreshMeta(); });
       listen('inbox.added', () => { void refreshInbox(); });
@@ -300,12 +315,13 @@ export function useStream(read: BoardRead, sinks: StreamSinks) {
       if (stopped) return;
       if (!liveConnected) { attempt = 0; connect(); return; }
       const current = source;
-      void read('/api/agent/status').then(async r => {
-        if (stopped || source !== current) return;
-        if (!r.ok) { drop(true); return; }
+      void agent.pull(async () => {
+        const r = await read('/api/agent/status').catch(() => null);
+        if (stopped || source !== current) return null;
+        if (!r?.ok) { drop(true); return null; }
         statusSynced = true; clearTimeout(statusTimer);
-        setAgent(await r.json() as AgentStatus);
-      }, () => { if (!stopped && source === current) drop(true); });
+        return await r.json() as AgentStatus;
+      });
     };
     const onVisible = () => { if (document.visibilityState === 'visible') wake(); };
     const hasWin = typeof window !== 'undefined' && typeof window.addEventListener === 'function';

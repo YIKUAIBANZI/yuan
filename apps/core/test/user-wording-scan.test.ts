@@ -20,6 +20,7 @@ const WORKER_ONLY: readonly [file: string, marker: string][] = [
   ['agent/tools/recents.ts', 'close 要带 how（done 或 dropped）'], // jot 参数不对时回给模型的话，done 是参数值
   ['agent/tools/recents.ts', 'close 的 how 为 done 或 dropped'], // jot 的工具说明，只给模型看
   ['recents/notifications.ts', 'SELECT s.id,s.recent_id'], // SQL
+  ['memory/ranked-search.ts', 'SELECT id,title,goal,status'], // SQL
   ['computer/server.ts', 'home end pageup pagedown'], // key 的工具说明，只给模型看，end 是键名
 ];
 const SRC = join(import.meta.dirname, '../src');

@@ -67,7 +67,7 @@ it('本地那条和落盘那条在任何先后下不同时出现，转正后沿�
     清: { type: 'reset' },
     快照含: { type: 'snapshot', snapshot: snap(has) }, 快照不含: { type: 'snapshot', snapshot: snap([older]) }, 重连含: { type: 'snapshot', snapshot: snap(has), afterReconnect: true },
     尾含: { type: 'tail', snapshot: snap([mine]), after: 1 }, 最新含: { type: 'latest', snapshot: snap(has) }, 跳走: { type: 'window', snapshot: { ...snap([older]), newer: true } },
-    往后翻含: { type: 'page', dir: 'newer', snapshot: snap([mine]) },
+    往后翻含: { type: 'page', dir: 'newer', edge: 1, snapshot: snap([mine]) },
   };
   const seen = new Set<string>(); let landedWithBoth = 0; let steps = 0;
   let frontier: { state: ChatState; sent: boolean }[] = [{ state: initialState, sent: false }];
@@ -94,7 +94,7 @@ it('本地那条和落盘那条在任何先后下不同时出现，转正后沿�
   }
   expect(landedWithBoth).toBeGreaterThan(50);
   // 走到没有新状态为止，不是被层数截断的。
-  expect(frontier).toEqual([]); expect(seen.size).toBe(61); expect(steps).toBe(630);
+  expect(frontier).toEqual([]); expect(seen.size).toBe(59); expect(steps).toBe(610);
 });
 
 const view = (id: string, rev: number, ended: boolean) => ({ id, rev, ticket_status: ended ? 'ended' : 'running' }) as unknown as TaskView;
@@ -109,6 +109,8 @@ it('任务视图任意合并次序下每张票只有一份且版本是见过的�
     let held: TaskView[] = []; const max = new Map<string, number>();
     for (const op of ops) {
       const views = op.rows.map((r) => view(r.id, r.rev, r.ended));
+      // core 的快照里没结束的一张不落：不在里面、号又更旧的已经结束在后面几页，不该还留着装在办。
+      if (op.kind === 'snapshot') for (const t of held) if (t.ticket_status !== 'ended' && !op.rows.some((r) => r.id === t.id) && t.rev < Math.max(...op.rows.map((r) => r.rev))) max.delete(t.id);
       for (const v of views) { if ((max.get(v.id) ?? 0) > v.rev) stale++; max.set(v.id, Math.max(max.get(v.id) ?? 0, v.rev)); }
       held = op.kind === 'one' ? mergeTask(held, must(views[0])) : op.kind === 'snapshot' ? mergeSnapshot(held, views) : addOlder(held, views);
       expect(held.map((t) => t.id).sort()).toEqual([...max.keys()].sort());

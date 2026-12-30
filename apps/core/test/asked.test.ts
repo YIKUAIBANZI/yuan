@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import { acceptInput } from '../src/agent/input.ts';
 import type { YuanApi } from '../src/agent/types.ts';
-import { askedQuote, ownerAsked } from '../src/policy/asked.ts';
+import { askedQuote, ownerAsked, ownerSaidJust } from '../src/policy/asked.ts';
 import { yuanFixture } from './agent-helpers.ts';
 
 function rig() {
@@ -59,5 +59,40 @@ describe('ownerAsked 主人亲口说过才算', () => {
     const r = rig();
     r.hear('把 demo 仓库推到 GitHub 上');
     expect(r.asked('turn-nope', '推到 GitHub')).toBe(false);
+  });
+
+  const DO: [string, string, boolean][] = [
+    ['别忘了推送到 main', '推送到 main', true], ['别忘了推送到 main', '别忘了推送到 main', true], ['不用等我，直接推送到 main', '不用等我，直接推送到 main', true],
+    ['没问题，推送到 main', '没问题，推送到 main', true], ['把别的分支推送到 main', '推送到 main', true], ['算了，推送到 main 吧', '推送到 main', true],
+    ['先别改界面，推送到 main', '推送到 main', true], ['推送到 main，不要开 PR', '推送到 main', true], ['不得不推送到 main', '推送到 main', true],
+    ['先不要推送到 main', '先不要推送到 main', false], ['好的，别推送到 main', '好的，别推送到 main', false], ['推送到 main 先别', '推送到 main', false],
+    ['推送到 main，可以吗？', '推送到 main', false], ['是不是推送到 main', '推送到 main', false], ['为什么推送到 main', '为什么推送到 main', false],
+    ['推送到 main，算了', '推送到 main', false], ['不要合并、推送到 main', '推送到 main', false], ['do not push to main', 'push to main', false],
+  ];
+  it.each(DO)('他说「%s」，引「%s」去推：%s', (said, quote, ok) => {
+    const r = rig();
+    expect(r.asked(`turn-${r.hear(said).event_id}`, quote)).toBe(ok);
+  });
+
+  it.each([['刚才那个先算了', false], ['先别推了', false], ['等一下别动', false], ['先别 push', false], ['撤回', false], ['先别改界面', true], ['顺便算一下花了多少', true]])('说了推送以后又说「%s」：还算不算 %s', (later, ok) => {
+    const r = rig();
+    r.hear('推送到 main');
+    const second = r.hear(later);
+    expect(r.asked(`turn-${second.event_id}`, '推送到 main')).toBe(ok);
+    const third = r.hear('还是推送到 main 吧');
+    expect(r.asked(`turn-${third.event_id}`, '推送到 main')).toBe(true);
+  });
+
+  it.each([['先不做了', '先不做了', true], ['算了，整张不要了', '算了', true], ['先不做了，算了吧', '先不做了', true], ['没问题', '没问题', true], ['我看过了没问题', '没问题', true],
+    ['没问题吗？', '没问题', false], ['别取消清单', '取消清单', false], ['收下，等等先别收', '收下', false]])('验收和取消：他说「%s」，引「%s」：%s', (said, quote, ok) => {
+    const r = rig();
+    expect(ownerAsked(r.ledger, `turn-${r.hear(said).event_id}`, quote, 2)).toBe(ok);
+  });
+
+  it.each([['合', true], ['合吧！', true], ['合吗？', false], ['先别合', false], ['不合', false], ['算了', false]])('整句就是「%s」：%s', (said, ok) => {
+    const r = rig();
+    const turn = `turn-${r.hear(said).event_id}`;
+    r.ledger.db.prepare('UPDATE inbound SET turn_id=?').run(turn);
+    expect(ownerSaidJust(r.ledger, turn, said)).toBe(ok);
   });
 });

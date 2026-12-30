@@ -90,7 +90,7 @@ it('斜杠后面还有斜杠时，补全框不弹命令', () => {
   expect(names.length).toBeGreaterThanOrEqual(8);
 });
 
-test.fails('像路径一样带第二个斜杠的话永远不当命令', () => {
+test('像路径一样带第二个斜杠的话永远不当命令', () => {
   everyOne(names, (name) => expect(parseCommandInput(`/${name}/health 这个接口挂了`, real).directives).toEqual([]));
 });
 
@@ -100,17 +100,17 @@ const passes = (draft: string) => {
 };
 const piece = ['@claude ', '/write ', '好', ' ', '\n', '😀', '`', '/help '];
 
-it('不超过二十个指派、参数不超过两千字的草稿实体都收', async () => {
+it('混着指派、技能、代码的草稿实体都收', async () => {
   let withEntity = 0;
   await forAll((d) => d.text(piece, 18), (draft) => { if (composeSubmission(draft, catalog).entities.length) withEntity++; expect(passes(draft)).toBe(true); });
   expect(withEntity).toBeGreaterThan(100);
 });
 
-test.fails('两万字以内的命令参数再长也不会因为实体被拒', async () => {
+test('两万字以内的命令参数再长也不会因为实体被拒', async () => {
   await forAll((d) => d.int(1, 19_000), (n) => expect(passes(`/help ${'好'.repeat(n)}`)).toBe(true), { runs: 40 });
 });
 
-test.fails('两万字以内指派写得再多也不会因为实体被拒', async () => {
+test('两万字以内指派写得再多也不会因为实体被拒', async () => {
   await forAll((d) => d.int(1, 100), (n) => expect(passes('@claude '.repeat(n))).toBe(true), { runs: 40 });
 });
 
@@ -124,6 +124,6 @@ it('单位边界附近，文件大小换回字节随实际大小只增不减', (
   expect(n).toBeGreaterThan(6000);
 });
 
-test.fails('文件大小的数字永远小于一千零二十四', () => {
+test('文件大小的数字永远小于一千零二十四', () => {
   everyOne(sizes, (bytes) => expect(read(bytes).num).toBeLessThan(1024));
 });

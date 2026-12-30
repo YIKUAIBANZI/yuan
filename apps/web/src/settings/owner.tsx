@@ -2,6 +2,7 @@
 import { useState } from 'react';
 import type { KeyboardEvent } from 'react';
 import type { OwnerResponse } from '@yuan/shared';
+import { imeKey } from '../ime.ts';
 import { Row, Why } from './parts.tsx';
 import type { SettingsContext } from './sheet.tsx';
 import { useFlash, useSettings } from './use-settings.ts';
@@ -22,8 +23,9 @@ export function OwnerRow({ ctx }: { ctx: SettingsContext }) {
     if (why === null) setDraft(null);
   };
   const onKeyDown = (e: KeyboardEvent<HTMLInputElement>) => {
+    if (imeKey(e)) return;
     const box = e.currentTarget;
-    if (e.key === 'Enter' && !e.nativeEvent.isComposing && e.keyCode !== 229) { e.preventDefault(); box.blur(); }
+    if (e.key === 'Enter') { e.preventDefault(); box.blur(); }
     // Esc 只还原这一格，不顺手关掉整张卡。
     if (e.key === 'Escape') { e.preventDefault(); setDraft(null); requestAnimationFrame(() => box.blur()); }
   };

@@ -24,7 +24,7 @@ it('微信发不了文件：回复里附路径（文件仍记到这一轮）', a
 it('范围外和目录都不发', async () => {
   const { dataDir, env, attached } = handsEnv();
   mkdirSync(join(dataDir, 'workspace', 'd'));
-  await expect(call([sendFileTool(env)], 'send_file', { path: join(dataDir, 'secrets', 'k') })).rejects.toThrow('不在能读的范围');
+  await expect(call([sendFileTool(env)], 'send_file', { path: join(dataDir, 'secrets', 'k') })).rejects.toThrow('先复制到工作目录再发');
   await expect(call([sendFileTool(env)], 'send_file', { path: 'd' })).rejects.toThrow('不是文件');
   expect(attached).toEqual([]);
 });

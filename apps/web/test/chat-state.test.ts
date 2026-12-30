@@ -52,11 +52,11 @@ describe('chat.done', () => {
     ['tail', { type: 'tail', after: 1, snapshot: snap([reply]) }],
     ['latest', { type: 'latest', snapshot: snap([reply]) }],
     ['window', { type: 'window', snapshot: snap([reply]) }],
-    ['page', { type: 'page', dir: 'newer', snapshot: snap([reply]) }],
+    ['page', { type: 'page', dir: 'newer', edge: 1, snapshot: snap([reply]) }],
   ])('%s 带回这一句也换下来', (_, arrived) => {
-    const state = run([delta(0, '好'), done, arrived]);
+    const state = run([{ type: 'latest', snapshot: snap([{ ...reply, event_id: 'e1', device_seq: 1 }]) }, delta(0, '好'), done, arrived]);
     expect(state.stream).toBeNull();
-    expect(state.messages).toHaveLength(1);
+    expect(state.messages.filter(m => m.event_id === reply.event_id)).toHaveLength(1);
   });
 
   it('done 时这一句已在眼前：立刻收，不出现两份', () => {
@@ -103,7 +103,7 @@ describe('快照', () => {
   it('往上翻一页：接在前面，按 device_seq 排，更早的标记跟着这一页走', () => {
     const state = run([
       { type: 'snapshot', snapshot: snap([6, 7], { older: true }) },
-      { type: 'page', dir: 'older', snapshot: snap([4, 5, 6], { older: false }) },
+      { type: 'page', dir: 'older', edge: 6, snapshot: snap([4, 5, 6], { older: false }) },
     ]);
     expect(state.messages.map(m => m.device_seq)).toEqual([4, 5, 6, 7]);
     expect(state.older).toBe(false);
@@ -113,7 +113,7 @@ describe('快照', () => {
     const jumped = run([{ type: 'window', snapshot: snap([3, 4, 5], { older: true, newer: true }) }]);
     expect(jumped.live).toBe(false);
     expect(jumped.newer).toBe(true);
-    const bottom = run([{ type: 'page', dir: 'newer', snapshot: snap([5, 6, 7], { newer: false }) }], jumped);
+    const bottom = run([{ type: 'page', dir: 'newer', edge: 5, snapshot: snap([5, 6, 7], { newer: false }) }], jumped);
     expect(bottom.messages.map(m => m.device_seq)).toEqual([3, 4, 5, 6, 7]);
     expect(bottom.live).toBe(true);
   });
@@ -136,7 +136,7 @@ describe('快照', () => {
   it('贴着最新时，新快照保留已翻出来的更早消息；断线重连则整段换掉', () => {
     const scrolled = run([
       { type: 'snapshot', snapshot: snap([6, 7], { older: true }) },
-      { type: 'page', dir: 'older', snapshot: snap([3, 4, 5], { older: true }) },
+      { type: 'page', dir: 'older', edge: 6, snapshot: snap([3, 4, 5], { older: true }) },
     ]);
     const next = run([{ type: 'snapshot', snapshot: snap([6, 7, 8], { older: true }) }], scrolled);
     expect(next.messages.map(m => m.device_seq)).toEqual([3, 4, 5, 6, 7, 8]);

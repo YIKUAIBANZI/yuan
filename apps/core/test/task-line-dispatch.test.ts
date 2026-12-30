@@ -47,8 +47,8 @@ it('目录名按标题清洗：非法字符换成横线、去首尾点和空格�
   await f.dispatch({ title: ' a/b:c*d?.  ', goal: 'g' }, 't1');
   await f.dispatch({ title: '...', goal: 'g' }, 't2');
   await f.dispatch({ title: '长'.repeat(50), goal: 'g' }, 't3');
-  await f.dispatch({ title: '插话机制调研', goal: 'g' }, 't4');
-  await f.dispatch({ title: '插话机制调研', goal: 'g' }, 't5');
+  const first = await f.dispatch({ title: '插话机制调研', goal: 'g' }, 't4');
+  await f.dispatch({ title: '插话机制调研', goal: 'g', apart_from: [first.ticket_id] }, 't5');
   expect(f.dirs()).toEqual(['a-b-c-d-', '任务', '插话机制调研', '插话机制调研-2', '长'.repeat(40)].sort());
 });
 

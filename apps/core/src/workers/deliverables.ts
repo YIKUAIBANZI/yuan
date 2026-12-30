@@ -5,6 +5,8 @@ const CODE = new Set(['.ts', '.tsx', '.js', '.jsx', '.py', '.css', '.sh', '.go',
 const SUPPORT = /(?:^|\/)(?:src|source|sources|repo|repos|vendor|node_modules|assets|materials|素材|源码|tmp|temp|intermediate|cache)(?:\/|$)/i;
 const REPO_DOC = /^(?:readme|changelog|license|contributing|agents|claude)(?:\.|$)/i;
 
+export const IMAGE = /\.(?:png|jpe?g|gif|webp|svg)$/i;
+
 type File = { path: string; name?: string; rel?: string; rel_path?: string | null };
 /** 标记只选择本单已有的产物；无标记时仅把文档作为交付物。 */
 export function selectDeliverables<T extends File>(files: readonly T[], marked?: readonly string[], root?: string): T[] {
@@ -26,7 +28,8 @@ const NOTE_CHARS = 200;
 export function workerNotes(message: string): string[] {
   return (markedList(message, 'YUAN_NOTES:') ?? []).map(n => [...n.trim()].slice(0, NOTE_CHARS).join('')).filter(Boolean).slice(0, NOTES_MAX);
 }
-export const withoutNotes = (message: string): string => message.replace(/^YUAN_NOTES:.*(?:\n|$)/gm, '').trimEnd();
+/** 去掉不给主人看的两种行：做法小结，和当场已经转告过的选择。 */
+export const withoutNotes = (message: string): string => message.replace(/^YUAN_(?:NOTES|CHOICE):.*(?:\n|$)/gm, '').trimEnd();
 
 function markedList(message: string, mark: string): string[] | undefined {
   const line = message.split('\n').findLast(l => l.startsWith(mark));

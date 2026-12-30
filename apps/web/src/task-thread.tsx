@@ -2,8 +2,9 @@ import { PanelMore } from './task-panel.tsx';
 import { elapsedWords } from './format.ts';
 import { Fragment, useEffect, useLayoutEffect, useRef, useState } from 'react';
 import type { FormEvent, ReactNode } from 'react';
-import type { ChangesResponse, DelegationView, DeliveryCheck, DeliveryNote, InboxItem, ReportMode, ResultCardResponse, ReviewFile, SteerView, TakeoverResponse, TaskHandover, TaskThreadResponse, TaskTranscriptEntry, TaskTranscriptResponse, TaskView, WorkerEvent } from '@yuan/shared';
-import { MAX_TEXT_LENGTH, REPORT_MODES, bodyField, describeApproval, grantRows, inboxSentence, questionPills, type TaskGrantDetail } from '@yuan/shared';
+import type { ChangesResponse, DelegationView, DeliveryCheck, DeliveryNote, InboxItem, ResultCardResponse, ReviewFile, SteerView, TakeoverResponse, TaskHandover, TaskThreadResponse, TaskTranscriptEntry, TaskTranscriptResponse, TaskView, WorkerEvent } from '@yuan/shared';
+import { REPORT_MODE_LABELS, REPORT_MODES, bodyField, describeApproval, grantRows, inboxSentence, questionPills, type TaskGrantDetail } from '@yuan/shared';
+import { getJson } from './get-json.ts';
 import { splitEvidence } from './conclusion.ts';
 import { AttachButton, encodeFile, FileChips, pastedFiles, useAttached, useFileDrop } from './attach.tsx';
 import { DiffView } from './diff.tsx';
@@ -20,6 +21,7 @@ import { ResultRate } from './rate.tsx';
 import { formatThreadTime } from './thread-state.ts';
 import { NodeDetail, Report, Trail } from './task-trail.tsx';
 import { ThreadBody } from './thread-body.tsx';
+import { TooLong, overAbout, overText } from './too-long.tsx';
 import { flowBlocks, type FlowBlock } from './trail-blocks.ts';
 import { useZoom } from './use-zoom.ts';
 import { awaitingDone, canAcceptPending, elapsed, latestEventId, markSegments, statusOf, steerLabel, workLine } from './ui-state.ts';
@@ -35,7 +37,7 @@ export const taskText = (text: string, title: string, worktree?: string | null):
   return short.replace(/(?:\/[^\s"'<>]*)?\/worktrees\/tkt[-_][0-9A-Za-z_-]+/g, '任务工作区').replace(/\btkt[-_][0-9A-Za-z_-]+/g, title);
 };
 
-class HttpError extends Error {
+export class HttpError extends Error {
   readonly status: number;
   constructor(status: number, message: string) {
     super(message);
@@ -56,11 +58,11 @@ export async function privilegedCommand(read: BoardRead, kind: string, id: strin
 }
 
 /** 待你处理项的标题：任务名 · 一句谁要做什么。 */
-export function inboxHeading(item: InboxItem): string {
+export function inboxHeading(item: InboxItem, workerLabel: WorkerLabel = workerIdLabel): string {
   const title = item.context?.task_title;
   // 关联不到任务的卡只说那一句。
-  if (title === undefined) return taskText(inboxSentence(item), '任务', item.context?.worktree);
-  return taskText(`${title} · ${inboxSentence(item)}`, title, item.context?.worktree);
+  if (title === undefined) return taskText(inboxSentence(item, workerLabel), '任务', item.context?.worktree);
+  return taskText(`${title} · ${inboxSentence(item, workerLabel)}`, title, item.context?.worktree);
 }
 /** 待你确认行右侧的小字：批准或回答，其余告警不标。 */
 export const waitWord = (item: InboxItem | undefined): string | null => item?.kind === 'approval' ? '待批准' : item?.kind === 'question' ? '待回答' : null;
@@ -70,6 +72,8 @@ const approvalVerb = (item: InboxItem): string | null => {
   return ({ push: '请求推送代码', merge: '请求合并分支', publish: '请求发布', deploy: '请求部署' } as Record<string, string>)[String(action)] ?? null;
 };
 
+/** 拒绝理由的上限，core 超了整条不收。 */
+const REASON_MAX = 500;
 export function InboxCard({ item, read, changed, bare = false, workerLabel = workerIdLabel }: {
   item: InboxItem; read: BoardRead; changed: () => void; bare?: boolean;
   workerLabel?: WorkerLabel;
@@ -80,6 +84,8 @@ export function InboxCard({ item, read, changed, bare = false, workerLabel = wor
   const [reason, setReason] = useState('');
   const [gone, setGone] = useState('');
   const [quotaWorker, setQuotaWorker] = useState(item.quota?.workers[0] ?? '');
+  const answerOver = overText(answer);
+  const reasonOver = overText(reason.trim(), REASON_MAX);
   const act = async (action: string, said?: string) => {
     if (busy) return;
     setBusy(true); setError('');
@@ -101,22 +107,23 @@ export function InboxCard({ item, read, changed, bare = false, workerLabel = wor
     }
     finally { setBusy(false); }
   };
-  const approval = item.approval ? describeApproval(item) : null;
-  const heading = inboxHeading(item);
+  const approval = item.approval ? describeApproval(item, workerLabel) : null;
+  const heading = inboxHeading(item, workerLabel);
   const display = (text: string) => taskText(text, item.context?.task_title ?? '任务', item.context?.worktree);
   const failure = error && <p className="form-error" role="alert">{error}</p>;
   if (item.kind === 'question' && !item.quota) {
     const asked = bodyField(item, 'question');
     return <article className="ask" aria-label={heading} data-inbox-id={item.id} data-inbox-kind={item.kind}>
-      <p className="ask-bubble">{display(typeof asked === 'string' && asked.trim() ? asked : inboxSentence(item))}</p>
+      <p className="ask-bubble">{display(typeof asked === 'string' && asked.trim() ? asked : inboxSentence(item, workerLabel))}</p>
       <div className="ask-pills" role="group" aria-label="快捷回答">
         {questionPills(item).map(pill => <button key={pill} type="button" className="pill" disabled={busy} onClick={() => act('answer', pill)}>{pill}</button>)}
         <button type="button" className="pill pill-quiet" disabled={busy} onClick={() => act('resolve')}>已处理</button>
       </div>
-      {!bare && <form className="bar" onSubmit={event => { event.preventDefault(); if (answer.trim()) void act('answer'); }}>
-        <input className="bar-input" aria-label="回答" placeholder="回答" maxLength={MAX_TEXT_LENGTH} value={answer} disabled={busy} onChange={event => setAnswer(event.target.value)} />
-        {answer.trim() !== '' && <button className="bar-go" type="submit" aria-label="发送" title="发送" disabled={busy}><Icon name="send" /></button>}
+      {!bare && <form className="bar" onSubmit={event => { event.preventDefault(); if (answer.trim() && answerOver === 0) void act('answer'); }}>
+        <input className="bar-input" aria-label="回答" placeholder="回答" value={answer} disabled={busy} onChange={event => setAnswer(event.target.value)} />
+        {answer.trim() !== '' && <button className="bar-go" type="submit" aria-label="发送" title="发送" disabled={busy || answerOver > 0}><Icon name="send" /></button>}
       </form>}
+      {!bare && <TooLong over={answerOver} />}
       {failure}
     </article>;
   }
@@ -134,9 +141,10 @@ export function InboxCard({ item, read, changed, bare = false, workerLabel = wor
     <dl className="grant">
       {[{ label: '任务', value: item.context?.task_title ?? '' }, ...grantRows(grant)].map(row => <div key={row.label} className="grant-row"><dt>{row.label}</dt><dd>{row.value}</dd></div>)}
     </dl>
-    <input className="grant-reason" aria-label="拒绝理由" placeholder="拒绝理由（选填）" maxLength={500} value={reason} disabled={busy} onChange={event => setReason(event.target.value)} />
+    <input className="grant-reason" aria-label="拒绝理由" placeholder="拒绝理由（选填）" value={reason} disabled={busy} onChange={event => setReason(event.target.value)} />
+    <TooLong over={reasonOver} max={REASON_MAX} />
     <div className="card-actions">
-      <button className="btn btn-danger" disabled={busy} onClick={() => act('resolve')}>拒绝</button>
+      <button className="btn btn-danger" disabled={busy || reasonOver > 0} onClick={() => act('resolve')}>拒绝</button>
       {item.approvable && <button className="btn btn-primary" disabled={busy} onClick={() => act('approve')}>批准</button>}
     </div>
     {failure}
@@ -170,9 +178,7 @@ function loadResultCard(read: BoardRead, task: TaskView): Promise<ResultCardResp
   const filesRev = currentFilesRev();
   const hit = resultCache.get(task.id);
   if (hit && hit.rev === task.rev && hit.files === filesRev) return hit.card;
-  const card = read(`/api/ui/tasks/${encodeURIComponent(task.id)}/result`)
-    .then(async response => response.ok ? await response.json() as ResultCardResponse : null)
-    .catch(() => null);
+  const card = getJson<ResultCardResponse>(read, `/api/ui/tasks/${encodeURIComponent(task.id)}/result`).then(got => got.ok ? got.value : null);
   // 读失败不缓存，下次重试。
   void card.then(value => { if (value === null && resultCache.get(task.id)?.card === card) resultCache.delete(task.id); });
   resultCache.set(task.id, { rev: task.rev, files: filesRev, card });
@@ -289,8 +295,6 @@ function statSummary(stat?: string): string | null {
   const m = stat?.match(/(\d+) files? changed(?:, (\d+) insertions?\(\+\))?(?:, (\d+) deletions?\(-\))?/);
   return m ? `${m[1]} 个文件 +${m[2] ?? 0} −${m[3] ?? 0}` : null;
 }
-const MODE_NAMES: Record<ReportMode, string> = { phase: '每个阶段', all_done: '仅完成时', mute: '不通知' };
-const MODES = REPORT_MODES.map(mode => [mode, MODE_NAMES[mode]] as const);
 // 离底不到这么多像素就算还在底下。
 const END_SLACK = 40;
 
@@ -306,11 +310,7 @@ function useTranscript(read: BoardRead, id: string, version: string): { entries:
     let live = true;
     const timer = setTimeout(() => {
       fetchedAt.current = Date.now();
-      void read(`/api/ui/tasks/${encodeURIComponent(id)}/transcript`).then(async response => {
-        if (!live || !response.ok) return;
-        const value = await response.json() as TaskTranscriptResponse;
-        if (live) { setEntries(value.entries); setHandovers(value.handovers ?? []); }
-      });
+      void getJson<TaskTranscriptResponse>(read, `/api/ui/tasks/${encodeURIComponent(id)}/transcript`).then(got => { if (live && got.ok) { setEntries(got.value.entries); setHandovers(got.value.handovers ?? []); } });
     }, Math.max(0, TRANSCRIPT_EVERY - (Date.now() - fetchedAt.current)));
     return () => { live = false; clearTimeout(timer); };
   }, [read, id, version]);
@@ -335,10 +335,7 @@ export function TakeoverCard({ task, read, label, onTask }: { task: TaskView; re
   const [error, setError] = useState('');
   useEffect(() => {
     let live = true;
-    void read(`/api/tasks/${encodeURIComponent(task.id)}/takeover`).then(async response => {
-      const value = await response.json() as TakeoverResponse & { error?: string };
-      if (live) { if (response.ok) setChoices(value); else setError(value.error ?? `读不到能接手的工人（${response.status}）`); }
-    });
+    void getJson<TakeoverResponse>(read, `/api/tasks/${encodeURIComponent(task.id)}/takeover`).then(got => { if (live) { if (got.ok) setChoices(got.value); else setError(got.error); } });
     return () => { live = false; };
   }, [read, task.id]);
   const go = async (worker: string) => {
@@ -444,9 +441,8 @@ export function TaskStrip({ task, events, read, changed, items = [], previewId =
   // 目标句、意图帧、起止时间只读账本；状态变了重取一次（起止时间会变）。
   useEffect(() => {
     let live = true;
-    void read(`/api/ui/tasks/${encodeURIComponent(task.id)}/thread`).then(async response => {
-      if (live && response.ok) setDetail(await response.json() as TaskThreadResponse);
-    }).catch(() => { /* 读不到就只显示任务名，不猜目标。 */ });
+    // 读不到就只显示任务名，不猜目标。
+    void getJson<TaskThreadResponse>(read, `/api/ui/tasks/${encodeURIComponent(task.id)}/thread`).then(got => { if (live && got.ok) setDetail(got.value); });
     return () => { live = false; };
   }, [read, task.id, task.status, task.ticket_status]);
   // 结束后先读一次改动：喂结果卡的权限文件格和产物卡的统计。
@@ -501,13 +497,14 @@ export function TaskStrip({ task, events, read, changed, items = [], previewId =
   const attached = useAttached(setError);
   const drop = useFileDrop(files => void attached.add(files), () => setError('任务补充说明不支持文件夹'), true);
   const filled = text.trim() !== '' || attached.files.length > 0;
+  const over = ended ? overAbout('task', task.title, text.trim()) : overText(text.trim());
   const sent = () => { setText(''); attached.clear(); };
   // 文件转码要一会儿：和发送算同一下，中途不能再按第二次。
   const speak = (path: string, value: string) => act(async () => { await command(read, path, { text: value, files: await Promise.all(attached.files.map(encodeFile)) }); sent(); });
   const submit = (event: FormEvent) => {
     event.preventDefault();
     const value = text.trim();
-    if (!filled) return;
+    if (!filled || over > 0) return;
     if (ended) { onSay?.(value, attached.files); sent(); return; }
     // 有没答的问题时，输入框就是回答（和点胶囊同一个接口）。
     void speak(question ? `/api/inbox/${question.id}/answer` : `/api/tasks/${task.id}/steer`, value);
@@ -532,8 +529,8 @@ export function TaskStrip({ task, events, read, changed, items = [], previewId =
   // 页头露着的两颗（暂停或继续、标记完成）菜单里不重复；「补充说明」就是底下的输入框。
   const menu: PanelAction[] = [
     ...taskActions(task, { ...ops, say: () => inputRef.current?.focus() }, accept).filter(a => a.id !== control?.id && a.id !== 'accept' && a.id !== 'say'),
-    ...task.bot ? [] : [{ id: 'report', label: '通知方式', icon: task.report_mode === 'mute' ? 'bellOff' as const : 'bell' as const, group: 'keep' as const,
-      more: () => MODES.map(([mode, label]) => ({ id: mode, label, checked: task.report_mode === mode, run: async () => { await command(read, `/api/tasks/${task.id}/report-mode`, { report_mode: mode }); changed(); } })) }],
+    ...task.bot ? [] : [{ id: 'report', label: '汇报方式', icon: 'bell' as const, group: 'keep' as const,
+      more: () => REPORT_MODES.map(mode => ({ id: mode, label: REPORT_MODE_LABELS[mode], checked: task.report_mode === mode, run: async () => { await command(read, `/api/tasks/${task.id}/report-mode`, { report_mode: mode }); changed(); } })) }],
   ];
   return (<section className="thread task-page" data-zoom={big || undefined} aria-label={`任务详情：${task.title}`} data-thread-id={task.id} data-task-detail={task.id} data-status={task.status} data-bad={isBad(task)} {...((!ended || onSay) && drop.handlers)}>
     <header className="thread-head">
@@ -614,12 +611,13 @@ export function TaskStrip({ task, events, read, changed, items = [], previewId =
       </div>}
     </div>
     {error && <p className="form-error thread-error" role="alert">{error}</p>}
+    {(!ended || onSay) && <TooLong className="thread-error" over={over} />}
     {(!ended || onSay) && <form className="bar thread-input" data-drop={drop.over ? '' : undefined} onSubmit={submit}>
       <FileChips files={attached.files} folders={[]} onRemove={attached.remove} onRemoveFolder={() => undefined} />
       <AttachButton onFiles={files => void attached.add(files)} />
-      <input ref={inputRef} className="bar-input" aria-label={place} placeholder={place} value={text} maxLength={MAX_TEXT_LENGTH} onChange={event => setText(event.target.value)} disabled={busy}
+      <input ref={inputRef} className="bar-input" aria-label={place} placeholder={place} value={text} onChange={event => setText(event.target.value)} disabled={busy}
         onPaste={event => { const pasted = pastedFiles(event); if (pasted.length === 0) return; event.preventDefault(); void attached.add(pasted); }} />
-      {filled && <button className="bar-go" type="submit" aria-label="发送" title="发送" disabled={busy}><Icon name="send" /></button>}
+      {filled && <button className="bar-go" type="submit" aria-label="发送" title="发送" disabled={busy || over > 0}><Icon name="send" /></button>}
     </form>}
     </div>
     </div>

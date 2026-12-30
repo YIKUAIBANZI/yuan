@@ -65,6 +65,14 @@
 {"c":"gh api repos/a/b -X POST","shim":""}
 {"c":"gh release create v1","shim":"publish"}
 {"c":"gh -R a/b pr create","shim":"external_send"}
+{"c":"gh pr new","shim":"external_send"}
+{"c":"gh issue new","shim":"external_send"}
+{"c":"gh release new v1","shim":"publish"}
+{"c":"gh repo new x --source . --push","shim":"push"}
+{"c":"gh repo create x --push=true","shim":"push"}
+{"c":"gh repo create x -s./x --push","shim":"push"}
+{"c":"git --config-env a=B push","shim":"push"}
+{"c":"git --attr-source HEAD push","shim":"push"}
 {"c":"npm -C x publish","shim":"publish"}
 {"c":"npm --prefix=x publish","shim":"publish"}
 {"c":"npm -w p publish","shim":"publish"}

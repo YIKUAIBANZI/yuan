@@ -2,7 +2,7 @@ import type { CoreEvent } from '@yuan/shared';
 import type { YuanApi, TurnOutcome } from '../agent/types.ts';
 import type { Config } from '../config.ts';
 import type { Ledger } from '../ledger/db.ts';
-import { dueSchedules, getSchedule, insertRun, runsForInbound, seedFactory, updateSchedule, view } from './store.ts';
+import { dueSchedules, failUnstarted, getSchedule, insertRun, runsForInbound, seedFactory, updateSchedule, view } from './store.ts';
 import type { Schedule } from '@yuan/shared';
 import { dueDecision, lateNote } from './timing.ts';
 import { dueReminders, markReminded, recentLine, REMIND_LATE_MAX_MS } from '../recents/store.ts';
@@ -61,6 +61,8 @@ export function startScheduler(deps: {
 
   function tick() {
     const now = clock();
+    // 起一次是同步做完的：到下一拍还没有来话，就是上次断在中间。
+    for (const id of failUnstarted(ledger, now)) changed(id);
     remind(now);
     for (const s of dueSchedules(ledger, now)) {
       const d = dueDecision({ ...s, next_at: s.next_at }, now, tz);

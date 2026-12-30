@@ -1,6 +1,3 @@
-import { mkdtempSync } from 'node:fs';
-import { tmpdir } from 'node:os';
-import { join } from 'node:path';
 import { randomUUID } from 'node:crypto';
 import { Hono } from 'hono';
 import { expect, test } from 'vitest';
@@ -8,20 +5,11 @@ import { Client } from '@modelcontextprotocol/sdk/client/index.js';
 import { StdioClientTransport } from '@modelcontextprotocol/sdk/client/stdio.js';
 import { bridgePath,bridgeTools,mountBridge,reviewNext } from '../src/agent-bridge/desk.ts';
 import { openMailbox } from '../src/agent-bridge/mailbox.ts';
-import { dispatchMail, notification, transport, type Transport } from '../src/agent-bridge/transport.ts';
+import { dispatchMail, notification, relayAnswer, type Transport } from '../src/agent-bridge/transport.ts';
 import { type Delivery,packet } from '../src/agent-bridge/delivery.ts';
 import { fileURLToPath } from 'node:url';
+import { dir, dots, mailRig, muse, post, quiet, required, say, state, task } from './bridge-mail-rig.ts';
 
-function required<T>(value:T|undefined):T {
-  if(value===undefined)throw Error('missing test fixture');
-  return value;
-}
-const quiet={files:async()=>[],warn:()=>undefined};
-const dir=()=>mkdtempSync(join(tmpdir(),'yuan-mail-'));
-const post=(app:Hono,suffix:string,data:unknown)=>app.request('/api/bridge'+suffix,{method:'POST',body:JSON.stringify(data)});
-const task={text:'新任务',criteria:'只输出结论',reason:'只在本地保留',provider:'muse'};
-const dots={provider:'dots',address:'bot@dotmail.com'} as const;
-const muse={provider:'muse',address:'bot@muse.ai',automatic:true} as const;
 test('两端配对、直聊、派活确认和自主投递、回执验收互相独立',async()=>{
   const root=dir();
   const app=new Hono();
@@ -155,37 +143,6 @@ test('重启后只恢复发信之前的准备工作，已开始发送的消息�
   }finally{store.close();}
 });
 
-// 真的发信通道接假连接器；中继不走 ssh。
-function mailRig(provider:'muse'|'dots'){
-  const root=dir();
-  const store=openMailbox(bridgePath(root));
-  const q=store.delivery;
-  q.start(provider==='muse'?muse:dots);
-  const probe=required(q.active(provider));
-  q.phase(probe.message_id,'queued','sent');
-  q.finish(provider,probe.token,probe.text);
-  // 配对那封不参与下面的中继记录。
-  q.revoked(probe.message_id);
-  store.bind(provider).send({kind:'message',channel:'default',text:'带个话',idempotency_key:'k'});
-  const ops:string[]=[],warns:string[]=[],tokens:string[]=[];
-  const gmail={on:true,answer:async():Promise<{text:string;isError:boolean;unsent?:true}>=>({text:'ok',isError:false})};
-  const mcp={
-    servers:()=>[{name:'gmail',state:gmail.on?'on':'auth',spec:{url:'https://gmailmcp.googleapis.com/mcp/v1',ask:[]},tools:[{info:{name:'send_message'}}]}],
-    call:async(_server:string,_tool:string,args:{body:string})=>{
-      tokens.push(required(/message_id = (\w+)/.exec(args.body)?.[1]));
-      return gmail.answer();
-    },
-  };
-  const io:Transport={...transport(mcp as unknown as Parameters<typeof transport>[0],root,text=>{warns.push(text);}),
-    relay:async op=>{ops.push(op);return {};},files:async()=>[]};
-  const unsent=()=>{
-    gmail.answer=async()=>{gmail.on=false;return {text:'这台连接器要重新连接',isError:true,unsent:true};};
-  };
-  const recovered=()=>{gmail.on=true;gmail.answer=async()=>({text:'ok',isError:false});};
-  const phase=()=>(required(store.history(provider)[0]) as {phase?:string}).phase;
-  return {root,store,q,gmail,io,ops,warns,tokens,unsent,recovered,phase};
-}
-
 test.each(['muse','dots'] as const)('%s 邮件明确没发出去：看板显示排队中，Gmail 就绪后用同一编号再发',async provider=>{
   const r=mailRig(provider);
   try{
@@ -240,4 +197,54 @@ test.each(['muse','dots'] as const)('%s 邮件没发出去后重启：仍用同�
     expect(r.tokens[1]).toBe(r.tokens[0]);
     expect(r.phase()).toBe('sent');
   }finally{r.store.close();}
+});
+
+test('排在后面的不算时间：前一条到期让位后，它还有完整的一小时',()=>{
+  let time=1000;
+  const store=openMailbox(':memory:',()=>time);
+  const q=store.delivery;
+  try{
+    q.start(muse);
+    const probe=required(q.active('muse'));
+    q.phase(probe.message_id,'queued','sent');
+    q.finish('muse',probe.token,probe.text);
+    say({store},'前一条');
+    const head=required(q.active('muse'));
+    q.phase(head.message_id,'queued','sent');
+    time+=60_000;
+    const next=say({store},'后一条');
+    time=head.expires;
+    q.expire();
+    expect(state({store},head.message_id)).toBe('failed');
+    expect(q.active('muse')).toMatchObject({message_id:next,expires:time+3600_000});
+    // 轮到它以后照常计时。
+    time+=3600_000;
+    q.expire();
+    expect(state({store},next)).toBe('failed');
+  }finally{store.close();}
+});
+
+test('Muse 这一拍没走完：原因进日志，一样的只记一次，好了再坏重新记',async()=>{
+  const r=mailRig('muse');
+  let broken=true;
+  const run=()=>dispatchMail(r.root,{...r.io,relay:async()=>{
+    if(broken)throw Error('relay_unavailable',{cause:Error('ssh: timeout')});
+    return {};
+  }});
+  try{
+    await run();await run();
+    expect(r.phase()).toBe('queued');
+    expect(r.warns).toEqual(['Muse 收发卡住，稍后再试：relay_unavailable：ssh: timeout']);
+    broken=false;await run();
+    broken=true;await run();
+    expect(r.warns).toHaveLength(2);
+  }finally{r.store.close();}
+});
+
+test('中继的回话：只有 poll 说没有这条才算丢了，别的拒绝和看不懂的都带原话报错',()=>{
+  const gone='{"error":"unavailable"}';
+  expect(relayAnswer('poll','{"ok":true,"reply":null}')).toMatchObject({reply:null});
+  expect(relayAnswer('poll',gone)).toEqual({lost:true});
+  expect(()=>relayAnswer('publish',gone)).toThrow('relay_refused');
+  expect(()=>relayAnswer('poll','')).toThrow('relay_invalid');
 });

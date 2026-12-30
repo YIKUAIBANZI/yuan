@@ -54,7 +54,7 @@ const READ_FAILS = {
 } satisfies Record<string, () => Promise<Response>>;
 const FAILS = Object.keys(READ_FAILS) as (keyof typeof READ_FAILS)[];
 const ctx = (read: Read): SettingsContext => ({
-  theme: 'system', setTheme() {}, showBrain: false, setShowBrain() {}, showSteps: false, setShowSteps() {}, read, channels: [], mergeChannel() {}, onProfileChanged() {}, stamp: 0,
+  theme: 'system', setTheme() {}, color: 'lilac', setColor() {}, showBrain: false, setShowBrain() {}, showSteps: false, setShowSteps() {}, read, channels: [], mergeChannel() {}, onProfileChanged() {}, stamp: 0,
   brain: { data: null } as never, profile: { profile: 'loading', peek: {} } as never,
 });
 const nav = { push() {}, swap() {}, back() {}, land() {} };
@@ -126,6 +126,8 @@ async function memoryWith(kind: keyof typeof READ_FAILS) {
   const read: Read = () => READ_FAILS[kind]();
   const page = mount(MemoryPage as never, { stamp: '0', introStamp: '0', read, threads: [], name: '元', forgets: [], onBack() {}, onJump() {}, onForget() {}, onIntro() {}, onSaved() {} } as never, { opaque: [DocPage] });
   await turns(); await page.settle();
+  // 档案和偏好两份文档读不到要说，不能留一片空白。
+  expect(text(page.tree).split('读取失败').length - 1, kind).toBe(2);
   page.unmount();
 }
 
@@ -134,7 +136,7 @@ it('记忆页被拒绝访问时只是少画几块', async () => {
   expect(loose).toEqual([]);
 });
 
-test.fails('记忆页断网或回的不是 JSON 时没有漏掉的异常（现状：memory-pane 的读没有接住拒绝）', async () => {
+test('记忆页断网或回的不是 JSON 时没有漏掉的异常', async () => {
   for (const kind of ['拒绝', '非JSON'] as const) await memoryWith(kind);
   expect(loose).toEqual([]);
 });
@@ -151,7 +153,7 @@ it('模型页读取断网或被拒时停止转圈并给出原因', async () => {
   expect(loose).toEqual([]);
 });
 
-test.fails('模型页读到的不是 JSON 时也停止转圈（现状：回 200 非 JSON 会一直在读）', async () => {
+test('模型页读到的不是 JSON 时也停止转圈', async () => {
   const brain = renderHook(() => useBrain(() => READ_FAILS['非JSON']()));
   brain.result.refresh(); await turns();
   expect(brain.result.loading).toBe(false);

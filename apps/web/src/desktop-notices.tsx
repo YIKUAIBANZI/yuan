@@ -3,20 +3,21 @@ import { useEffect, useRef, useState } from 'react';
 import type { ConversationView, InboxItem, NoticeTarget, PlanView, TaskView } from '@yuan/shared';
 import { findNotices, noticeBridge, noticesOn, readTold, settle, writeTold } from './notices.ts';
 import type { Grouped } from './ui-state.ts';
+import type { WorkerLabel } from './workers.ts';
 
 // 一件事往往几条推送前后脚到（票结束、清单走完、卡片出来），等它们落定再说。
 const SETTLE_MS = 1000;
 const inFront = () => !document.hidden && document.hasFocus();
 
 /** count：待处理清单有几件，角标写的就是它。 */
-export function DesktopNotices({ tasks, inbox, plans, grouped, taskConvs, count, onOpen }: {
-  tasks: TaskView[]; inbox: InboxItem[]; plans: PlanView[]; grouped: Grouped; taskConvs: ConversationView[]; count: number; onOpen: (target: NoticeTarget) => void;
+export function DesktopNotices({ tasks, inbox, plans, grouped, taskConvs, workerLabel, count, onOpen }: {
+  tasks: TaskView[]; inbox: InboxItem[]; plans: PlanView[]; grouped: Grouped; taskConvs: ConversationView[]; workerLabel: WorkerLabel; count: number; onOpen: (target: NoticeTarget) => void;
 }) {
   const [bridge] = useState(noticeBridge);
   // 两张表都从空的换成读回来的，才算读到；没读到时算出来的 0 件不能拿去清角标、记账。
   const blank = useRef({ tasks, inbox });
   const loaded = tasks !== blank.current.tasks && inbox !== blank.current.inbox;
-  const found = findNotices({ grouped, plans, taskConvs });
+  const found = findNotices({ grouped, plans, taskConvs, workerLabel });
   const now = useRef({ found, onOpen });
   // 上次记账以后跑起来过的：有的活不到一秒就做完，等落定时已经看不到它在跑了。
   const ran = useRef(new Set<string>());

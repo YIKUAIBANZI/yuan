@@ -43,7 +43,7 @@ it('三套预设两两不同，用预设生成等于按预设归一化，反认�
   })).toBe(6);
 });
 
-test.fails('预设名写成对象自带的属性名时归一化仍然补齐每一项', () => {
+test('预设名写成对象自带的属性名时归一化仍然补齐每一项', () => {
   const once = normalizePermissionPolicy({ preset: 'toString' as 'turbo' });
   expect(Object.keys(once.rules).sort()).toEqual([...POLICY_ACTIONS].sort());
 });

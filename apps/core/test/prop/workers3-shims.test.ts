@@ -65,11 +65,15 @@ it('放开登录后，只写 Claude Code 条目的输入原样到真命令，夹
   expect(seen.blocked).toBeGreaterThan(20);
 });
 
-// 现在还不成立：按整行找子串，同一行后面跟一个像样的 -s 就混过去了（真 security 认哪个 -s 没核实）。
-it.fails('别的条目和 -s "Claude Code 写在同一行（-s "yuan" -j \' -s "Claude Code\'）也拦下', async () => {
+// 切词照真 security -i 实测：引号只在词首算数，引号里反斜杠也转义；写了几个 -s 就得个个都是它。
+it('别的条目和 -s "Claude Code 写在同一行（-s "yuan" -j \' -s "Claude Code\'）也拦下', async () => {
   const e = env([shims, fake, bare], { YUAN_FLOOR_LOGIN: 'claude' });
   const r = await sh(join(shims, 'security'), ['-i'], e.env, { cwd: d, input: 'delete-generic-password -s "yuan" -j \' -s "Claude Code\'\n' });
   expect(r.status).toBe(1);
+  for (const input of ['delete-generic-password -s "Claude Code" -s yuan', "delete-generic-password -j ' -s \"Claude Code\"' -s yuan", 'delete-generic-password -s"Claude Code" -s yuan', 'delete-generic-password -syuan -s "Claude Code"', 'delete-generic-password -a x -s'])
+    expect((await sh(join(shims, 'security'), ['-i'], e.env, { cwd: d, input: `${input}\n` })).status, input).toBe(1);
+  expect((await sh(join(shims, 'security'), ['delete-generic-password', '-s', 'Claude Code', '-s', 'yuan'], e.env, { cwd: d })).status).toBe(1);
+  expect((await sh(join(shims, 'security'), ['-i'], e.env, { cwd: d, input: "find-generic-password -a me -s 'Claude Code-credentials' -w\n" })).status).toBe(0);
 });
 
 it('探 Claude Code 自己的登录，不管命令怎么排都不出记录', async () => {

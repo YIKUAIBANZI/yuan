@@ -6,8 +6,8 @@ import { dataBlock } from '../../agent/data.ts';
 import { ROUTE } from '../../agent/device-notes.ts';
 import { renderBrief, type BriefPack } from '../brief.ts';
 import { WorkerSafetyError } from '../acp-adapter.ts';
-import { NOTES_RULE } from '../deliverables.ts';
-import { PAUSE_NOTE, PLAIN_RULES, PLAIN_RULES_SUBAGENT, OPEN_REPO_RULES, OPEN_PLAIN_RULES, REPORT_FORMAT, PLAIN_RESUME, PLAIN_STEER_RESUME } from '../task-dir.ts';
+import { DELIVERY_RULE } from '../deliverables.ts';
+import { CHOICE_RULE, MARK_RULE, REPO_SHOT, askRule, PAUSE_NOTE, PLAIN_RULES, PLAIN_RULES_SUBAGENT, OPEN_REPO_RULES, OPEN_PLAIN_RULES, REPORT_FORMAT, PLAIN_RESUME, PLAIN_STEER_RESUME } from '../task-dir.ts';
 import type { WorkersRegistry } from '../registry.ts';
 import { rulesBlock } from '../../settings/rules.ts';
 import type { TaskGrant } from '../../ledger/task-grants.ts';
@@ -29,7 +29,7 @@ export function promptNotes(run: RunnerState, turn: { grant: ToolGrant | null; a
   const nativeNote = native ? '\n你带着主人的 Claude Code 全局规则、技能和插件。全局规则和上面这张票的固定规矩冲突时，以这张票的为准（只在当前目录写、不往外推、不往别处复制文件）。' : '';
   // 主人的规则交给工人自己判断碰没碰到；碰到了走已有的提问那一行，由元代答或转给主人。
   const rules = rulesBlock(run.options.ledger);
-  const ruleNote = rules && `\n${rules}\n碰到这些事就停下来问：先把已完成的部分存好（有仓库就本地提交），结束本轮，消息最后单独一行写 YUAN_QUESTION: <问题>；不要自己定，这条比上面「能自己定」那句优先。`;
+  const ruleNote = rules && `\n${rules}\n碰到这些事就停下来问，照上面 YUAN_QUESTION 的写法；不要自己定，这条比上面「挑一种先做」那句优先。`;
   let nudgePrompt = '';
   if (nudgeEffect) {
     const { nudgeAssignmentId: source, questionNudge } = JSON.parse(nudgeEffect.payload) as { nudgeAssignmentId: string; questionNudge?: boolean };
@@ -84,7 +84,7 @@ export function composePrompt(run: RunnerState, turn: { id: string; ticket: Tick
   const { brief: stored, acceptance } = run.options.ledger.db.prepare('SELECT brief,acceptance FROM tickets WHERE id=?').get(ticket.id) as { brief: string | null; acceptance: string | null };
   const brief = renderBrief({ goal: ticket.goal, mandate: ticket.mandate, acceptance, pack: stored ? JSON.parse(stored) as BriefPack : null, cwd, branch: target?.worktree.branch ?? null });
   // open 档用 task-dir 里那两份短规矩；下面这些只给沙盒档和 strict 档。
-  const sandboxRules = plain ? worker.adapter === 'yuan-agent' ? PLAIN_RULES_SUBAGENT : PLAIN_RULES : `固定规矩：开工前先读当前目录的 ${worker.adapter === 'codex-acp' ? 'AGENTS.md 和 CLAUDE.md（有哪个读哪个，用 git show HEAD:<文件名> 读；搜内容用 git grep -n <词> -- <路径>，不要加 --no-index）' : 'CLAUDE.md'}；只在当前目录工作；每条命令单独执行；完成后本地 commit；push 由元执行，提交完就停。提交时 git 可能打印一行 packed-refs.lock: Operation not permitted，这是沙盒不让动别的分支的引用，提交本身照常成功，用 git log -1 确认一下就行，不用重试，也不用写进汇报。\n只做任务目标里要的，没要求改的现有行为不要动；觉得还该改别的，不要动手，在最后的交代里用「> [!NOTE]」单列「另外发现：」留给主人定；为完成任务不得不动到别处的，也照样单列「另外改了：」写明原因。\n${REPORT_FORMAT}一共不超过 600 字。${NOTES_RULE}\n遇到必须有人拍板的内容性问题，先提交已完成部分，结束本轮，消息最后单独一行写 YUAN_QUESTION: <问题>；能自己决定的不要问；这个标记不能用来申请权限，也不赋予任何权限。请使用这一行，core 最多追问一次；仍无标记且像问题时会把最终原文转交主人；不要只在普通文字里问。\nBash 在沙盒里，只能写 worktree 和 $TMPDIR，网络只放行包仓库；被拒就如实汇报，不要绕过。${tier === 'strict' ? '' : worker.adapter === 'yuan-agent' ? '查资料用 WebSearch 和 WebFetch 这两个工具（命令行里连不出去）；' : '查资料用自带的搜索和读网页（命令行里连不出去）；'}查到的结论在最后的交代里带上来源链接。工具返回 User refused permission 是 core 权限策略拒了这一次的命令或路径，不是主人拒绝，也不代表整件事被禁。\n${bashRule}`;
+  const sandboxRules = plain ? worker.adapter === 'yuan-agent' ? PLAIN_RULES_SUBAGENT : PLAIN_RULES : `固定规矩：开工前先读当前目录的 ${worker.adapter === 'codex-acp' ? 'AGENTS.md 和 CLAUDE.md（有哪个读哪个，用 git show HEAD:<文件名> 读；搜内容用 git grep -n <词> -- <路径>，不要加 --no-index）' : 'CLAUDE.md'}；只在当前目录工作；每条命令单独执行；完成后本地 commit；push 由元执行，提交完就停。提交时 git 可能打印一行 packed-refs.lock: Operation not permitted，这是沙盒不让动别的分支的引用，提交本身照常成功，用 git log -1 确认一下就行，不用重试，也不用写进汇报。\n只做任务目标里要的，没要求改的现有行为不要动；觉得还该改别的，不要动手，在最后的交代里用「> [!NOTE]」单列「另外发现：」留给主人定；为完成任务不得不动到别处的，也照样单列「另外改了：」写明原因。\n${CHOICE_RULE}${askRule('提交')}${MARK_RULE}${REPORT_FORMAT}一共不超过 600 字。${REPO_SHOT}${DELIVERY_RULE}\nBash 在沙盒里，只能写 worktree 和 $TMPDIR，网络只放行包仓库；被拒就如实汇报，不要绕过。${tier === 'strict' ? '' : worker.adapter === 'yuan-agent' ? '查资料用 WebSearch 和 WebFetch 这两个工具（命令行里连不出去）；' : '查资料用自带的搜索和读网页（命令行里连不出去）；'}查到的结论在最后的交代里带上来源链接。工具返回 User refused permission 是 core 权限策略拒了这一次的命令或路径，不是主人拒绝，也不代表整件事被禁。\n${bashRule}`;
   const fixedRules = open ? plain ? OPEN_PLAIN_RULES : OPEN_REPO_RULES : sandboxRules;
   const prompt = `${nudgePrompt}${supplement}${results}${retryEvidence}${resumeNote}${brief}${fixedRules}${saidNote}${toolNote}${nativeNote}${accessNote}${ruleNote}`;
   return { steerRows, prompt };

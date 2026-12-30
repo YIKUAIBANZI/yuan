@@ -33,7 +33,6 @@ ${place}
 ${fullScreen}
 }
 _ = NSApplication.shared
-func settle() { for _ in 0..<3 { RunLoop.main.run(until: Date().addingTimeInterval(0.001)) } }
 var keep: [Host] = []
 ${swiftIO}
 for r in requests() {
@@ -48,14 +47,24 @@ for r in requests() {
   let gap = (r["gap"] as? NSNumber).map { CGFloat($0.doubleValue) } ?? native
   for i in 1..<3 { buttons[i].setFrameOrigin(NSPoint(x: buttons[0].frame.minX + CGFloat(i) * gap, y: buttons[i].frame.minY)) }
   let original = buttons.map { $0.frame.origin }, originalBand = band.frame
-  lightsGap = 20
+  lightsGap = 20; lightsZoom = 1
   host.measure()
   window.delegate = host
   func read() -> [String: Any] {
     ["bandHeight": band.frame.height, "bandTop": band.frame.maxY, "winHeight": window.frame.height,
      "x": buttons.map { $0.frame.minX }, "midY": buttons.map { $0.frame.midY }]
   }
-  host.placeLights(); settle()
+  // 机器忙时几毫秒内不一定轮到它摆，等到摆好或满 2 秒再读；没摆回去的读到的就是错位置。
+  func settle() {
+    let end = Date().addingTimeInterval(2)
+    let tall = tokenHeadHeight * lightsZoom
+    repeat { for _ in 0..<3 { RunLoop.main.run(until: Date().addingTimeInterval(0.001)) } }
+    while (abs(band.frame.height - tall) > 0.01 || band.frame.maxY != window.frame.height || buttons[0].frame.minX != 19 || buttons.contains { abs($0.frame.midY - tall / 2) > 0.01 }) && Date() < end
+  }
+  host.placeLights()
+  // 和壳里 ⌘+ ⌘- 一样：改倍数，再摆一次。
+  if let zoom = r["zoom"] as? NSNumber { lightsZoom = CGFloat(zoom.doubleValue); host.placeLights() }
+  settle()
   var seen: [[String: Any]] = [read()]
   for op in r["ops"] as! [[Any]] {
     let a = (op[1] as! NSNumber).doubleValue, b = (op[2] as! NSNumber).doubleValue
@@ -80,7 +89,7 @@ for r in requests() {
   window.delegate = nil; window.close()
 }
 `));
-  }, 60_000);
+  }, 180_000);
   afterAll(() => swift?.close());
 
   type Reply = { native: number; gap: number; extra: string; seen: Lights[] };
@@ -97,7 +106,7 @@ for r in requests() {
     }, { runs: 60 });
     expect(checked).toBeGreaterThan(200);
     expect(moved).toBeGreaterThan(150);
-  }, 30_000);
+  });
 
   it('系统的灯距是多少，壳里就照多少摆，看板左上角按差值多让', async () => {
     let cases = 0;
@@ -113,5 +122,22 @@ for r in requests() {
     for (const s of real.seen) expectPlaced(s, real.native);
     expect(real.seen).toHaveLength(1);
     expect(real.native).toBeGreaterThanOrEqual(20);
-  }, 30_000);
+  });
+
+  it('看板缩到几倍，灯那一行就高几倍，灯自己不缩不横移、落在这一行中线上', async () => {
+    let checked = 0;
+    for (let tenth = 6; tenth <= 20; tenth++) {
+      const zoom = tenth / 10;
+      const out = await swift.ask<Reply>({ zoom, ops: [['relayout', 0, 0], ['resize', 700, 560], ['exitFullScreen', 0, 0]] });
+      expect(out.seen).toHaveLength(4);
+      for (const s of out.seen) {
+        expect(s.bandHeight, `缩放 ${zoom}`).toBeCloseTo(head * zoom);
+        expect(s.bandTop, `缩放 ${zoom}`).toBeCloseTo(s.winHeight);
+        expect(s.x, `缩放 ${zoom}`).toEqual([19, 19 + out.native, 19 + 2 * out.native]);
+        for (const y of s.midY) expect(y, `缩放 ${zoom}`).toBeCloseTo(head * zoom / 2);
+        checked++;
+      }
+    }
+    expect(checked).toBe(60);
+  });
 });

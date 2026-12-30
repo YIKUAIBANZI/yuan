@@ -93,8 +93,8 @@ it('任意网络层失败，添加和整组登录报的都带真原因，不归�
   expect(n).toBe(CODES.length * 2);
 });
 
-// 自备客户端、不分组的那家：查元数据全失败时照样拼出一个猜的授权页让主人去开。
-it.fails('连不上对方时单家自备客户端也报错，不给猜的授权页 https://s.test/authorize', async () => {
+// 自备客户端、不分组的那家：查元数据全失败时 SDK 会拼出一个猜的授权页。
+it('连不上对方时单家自备客户端也报错，不给猜的授权页 https://s.test/authorize', async () => {
   const client = { fields: [{ id: 'client_id', label: 'ID' }], link: { label: '开', url: 'https://a.test' } };
   const { hub } = await rig({}, { catalog: [{ id: 's', name: '单', blurb: 's', category: '甲', url: 'https://s.test/mcp', client }] });
   vi.stubGlobal('fetch', async () => { throw new TypeError('fetch failed', { cause: { code: 'ECONNREFUSED' } }); });

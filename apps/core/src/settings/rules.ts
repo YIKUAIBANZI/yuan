@@ -10,7 +10,7 @@ import { getSetting } from './store.ts';
 
 // 意思照 PRD 4.1，地板的硬校验在 policy/pdp.ts、工人权限策略和推送审批，这里只是给主人看。
 const FLOOR: RuleRow[] = [
-  { id: 'floor-1', text: '推送、合并、发布、部署，向他人发送内容，付款：需要确认' },
+  { id: 'floor-1', text: '推送、合并、发布、部署、对外发帖与评论：按「执行权限」；其他对外发送、付款：需要确认' },
   { id: 'floor-2', text: '永久删除记忆和原话：仅可在看板确认' },
   { id: 'floor-3', text: '读取密钥和登录凭据：始终禁止' },
 ];

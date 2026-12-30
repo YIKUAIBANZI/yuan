@@ -1,0 +1,17 @@
+{
+  "name": "动漫形象",
+  "image": { "base": "base.png", "eyes": [[385, 412, 116, 63], [556, 376, 99, 63]], "neck": [530, 560] },
+  "svg": "overlay.svg",
+  "actions": {
+    "idle": { "use": "sway" },
+    "blink": { "use": "blink", "label": "眨眼" },
+    "nod": { "use": "nod", "label": "点头" },
+    "dizzy": { "use": "dizzy", "ms": 2200, "label": "晕", "move": {
+      "eyes.open": [[0, 1], [150, 0.4], [1950, 0.4], [2200, 1]],
+      "head.turn": { "wave": 3, "times": 3 },
+      "star-a.x": { "wave": 20, "times": 2, "phase": 0 }, "star-a.y": { "wave": 4, "times": 2, "phase": 0.25 },
+      "star-b.x": { "wave": 20, "times": 2, "phase": 0.333 }, "star-b.y": { "wave": 4, "times": 2, "phase": 0.583 },
+      "star-c.x": { "wave": 20, "times": 2, "phase": 0.667 }, "star-c.y": { "wave": 4, "times": 2, "phase": 0.917 } } }
+  },
+  "triggers": { "idle": "always", "blink": "every 2.5-6s", "nod": "poke", "dizzy": "poke x3" }
+}

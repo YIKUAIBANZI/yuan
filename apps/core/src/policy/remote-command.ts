@@ -83,8 +83,8 @@ const HOST = /^(?:[^/:[]*\[[^\]]*\]|[^/:]+):/;
 
 /** scp、sftp、rsync 是不是在两台机器之间搬密钥。 */
 export function copiesKeys(tool: string, args: string[]): boolean {
-  const valued = COPY_VALUED[tool];
-  if (valued === undefined) return false;
+  if (!Object.hasOwn(COPY_VALUED, tool)) return false;
+  const valued = COPY_VALUED[tool] as string;
   const operands: string[] = [];
   for (let i = 0; i < args.length; i++) {
     const a = args[i] as string;

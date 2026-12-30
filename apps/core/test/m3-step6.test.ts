@@ -4,8 +4,9 @@ import { expect, it, vi } from 'vitest';
 import type { WorkerEventsResponse } from '@yuan/shared';
 import { present } from './helpers.ts';
 import { fixture } from './m3-fixture.ts';
+import { planned } from './plan-step.ts';
 import { Tickets } from '../src/ledger/tickets.ts';
-import { recordReport, stageReports } from '../src/ledger/reports.ts';
+import { stageReports } from '../src/ledger/reports.ts';
 import { addApproval, listInbox } from '../src/ledger/inbox.ts';
 import { Yuan } from '../src/agent/yuan.ts';
 import { ProgressThrottle } from '../src/workers/progress-throttle.ts';
@@ -31,29 +32,30 @@ it('配置的默认汇报模式用于建票，幂等重放不改旧票；无配�
 it.each([2, 30])('Router通过配置使用%d分钟progress边界，重开Router也沿用账本时钟', async minutes => {
   const f = fixture(); f.config.report.digest_every_min = minutes;
   f.ledger.db.prepare("UPDATE tickets SET status='running'").run();
-  recordReport(f.ledger, 'progress', f.ticket.id, 'progress', 1000);
+  planned(f, f.ticket.id, ['甲'], { at: 1000 });
   let router = new Yuan({ dataDir: f.d, config: f.config, ledger: f.ledger, writer: f.writer, env: {}, emit: () => {} });
   router.report(1000 + minutes * 60_000 - 1);
   expect(f.ledger.db.prepare('SELECT * FROM report_batches').all()).toHaveLength(0);
   router.report(1000 + minutes * 60_000);
   expect(f.ledger.db.prepare('SELECT * FROM report_batches').all()).toHaveLength(1);
   await router.close();
-  recordReport(f.ledger, 'progress:next', f.ticket.id, 'progress', 1000 + minutes * 60_000);
+  planned(f, f.ticket.id, ['甲', '乙'], { at: 1001 + minutes * 60_000 });
   router = new Yuan({ dataDir: f.d, config: f.config, ledger: f.ledger, writer: f.writer, env: {}, emit: () => {} });
-  // 原文没变的进展不再重发（questions 224），这里只看时钟：边界前不收口，到边界才收口。
-  const reportedAt = () => (f.ledger.db.prepare("SELECT reported_at FROM report_facts WHERE op_id='progress:next'").get() as { reported_at: number | null }).reported_at;
+  // 上一次说进展的时刻在账本里：重开后边界前不说，到边界才说，而且只说新做完的那步。
+  const reportedAt = () => (f.ledger.db.prepare("SELECT reported_at FROM report_facts ORDER BY id DESC LIMIT 1").get() as { reported_at: number | null }).reported_at;
   try {
     router.report(1000 + 2 * minutes * 60_000 - 1); expect(reportedAt()).toBeNull();
     router.report(1000 + 2 * minutes * 60_000); expect(reportedAt()).toBe(1000 + 2 * minutes * 60_000);
     expect(f.ledger.db.prepare('SELECT last_progress_at FROM report_clocks').get()).toEqual({ last_progress_at: 1000 + 2 * minutes * 60_000 });
-    expect(f.ledger.db.prepare('SELECT * FROM report_batches').all()).toHaveLength(1);
+    expect((f.ledger.db.prepare('SELECT text FROM report_batches ORDER BY rowid').all() as { text: string }[]).map(b => b.text))
+      .toEqual(['1 个任务：task 在执行；刚做完「甲」（1/1）。', '1 个任务：task 在执行；刚做完「乙」（2/2）。']);
   }
   finally { await router.close(); }
 });
 it('无配置的progress合并仍然15分钟', () => {
-  const f = fixture(); recordReport(f.ledger, 'progress', f.ticket.id, 'progress', 0);
-  stageReports(f.ledger, 899999); expect(f.ledger.pending()).toHaveLength(0);
-  stageReports(f.ledger, 900000); expect(f.ledger.pending()).toHaveLength(1);
+  const f = fixture(); f.ledger.db.prepare("UPDATE tickets SET status='running'").run(); planned(f, f.ticket.id, ['甲'], { at: 1 });
+  stageReports(f.ledger, 900000); expect(f.ledger.pending()).toHaveLength(0);
+  stageReports(f.ledger, 900001); expect(f.ledger.pending()).toHaveLength(1);
 });
 it('FakeLLM工具轮经Router实际传递default_mode，未触及模型服务',async()=>{
   const f=fixture();const fake=startInProcessFakeLLM();

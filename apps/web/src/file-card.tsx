@@ -31,6 +31,9 @@ export function FileCard({ file, open, onOpen, onReveal, revealError }: { file: 
   </div>;
 }
 
+// 比这更长的是整页长截图，手机一屏约 2.17；汇报挂的图据此只露最上面一截（.msg-cover）。
+const LONG = 2.3;
+
 /**
  * 一串文件：图片直接画出来，别的是文件卡，竖着叠；点哪个都进右栏。
  * 挂载时问一次文件还在不在；图不在了或画不出来，退成文件卡：不在了它说「不在了」，在但坏了照样能点开。
@@ -55,7 +58,7 @@ export function FileCards({ files, read, openId, onOpen }: { files: Pick<AgentFi
   const rest = files.filter(f => !images.includes(f));
   return <div className="file-cards">
     {images.length > 0 && <div className="msg-thumbs" data-many={images.length > 1 || undefined}>
-      {images.map(f => <button key={f.id} type="button" className="msg-thumb" aria-label={f.name} title={f.name} data-open={openId === f.id || undefined} onClick={() => onOpen(f.id)}>
+      {images.map(f => <button key={f.id} type="button" className="msg-thumb" aria-label={f.name} title={f.name} data-open={openId === f.id || undefined} data-long={f.width && f.height && f.height > f.width * LONG ? '' : undefined} onClick={() => onOpen(f.id)}>
         {/* 宽高先占好位，图到了不再把下面的话顶下去。 */}
         <img src={fileUrl(f.id, '/raw')} data-sized={f.width && f.height ? '' : undefined} style={{ '--w': f.width, '--h': f.height } as CSSProperties} alt="" loading="lazy" decoding="async" onError={() => setBroken(b => ({ ...b, [f.id]: true }))} />
       </button>)}

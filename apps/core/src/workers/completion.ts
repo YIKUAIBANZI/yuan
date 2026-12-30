@@ -1,7 +1,7 @@
 import { COMPLETION_CRITERIA, type CompletionCriterion } from '@yuan/shared';
 import { existsSync, readFileSync, rmSync } from 'node:fs';
 import { basename, isAbsolute, join, normalize } from 'node:path';
-import { git } from './worktree.ts';
+import { git, noteSwap, undoSwap } from './worktree.ts';
 import { refsDrift, snapshotRefs, type RefChange, type RefsSnapshot } from './refs-snapshot.ts';
 import type { SandboxedTestResult } from './srt.ts';
 import { classify, levelChanges, raiseLevel, verifyLevel, type Floor, type VerifyLevel } from './verify-level.ts';
@@ -32,6 +32,8 @@ export function deniedForNudge(rows: { detail: string }[]): DeniedAction[] {
     } catch { return { tool: '未知', action: '无法解析被拒请求', reason: '未知' }; }
   });
 }
+// Node 把整条命令放在报错的首行，git 自己说的原因在后面的 fatal: 那行。
+const gitReason = (error: unknown): string => error instanceof Error ? /^(?:fatal|error): .*$/m.exec(error.message)?.[0] ?? error.message.split('\n')[0] ?? '' : String(error);
 export function criteriaOf(mandate: string): CompletionCriterion[] { return (JSON.parse(mandate) as { completion?: CompletionCriterion[] }).completion ?? ['new_commit','clean_tree']; }
 // 解析用 -z 保路径原样；证据给人和工人看，换成换行。
 const readableStatus = (status: string): string => status.split('\0').filter(Boolean).join('\n');
@@ -52,7 +54,7 @@ const TEST_DIR = /(^|\/)(__tests__|tests?|specs?)(\/|$)/i;
 const TEST_NAME = /(^|\/)(test_[^/]+|[^/]+[._-](test|spec)\.[^/]+|[^/]+_test\.[^/]+)$/i;
 const isTest = (p: string): boolean => TEST_DIR.test(p) || TEST_NAME.test(p);
 export function testFiles(cwd: string, baseline: string): string[] {
-  return git(cwd,['diff','--no-ext-diff','--no-textconv','--ignore-submodules=all','--name-only','-z',`${baseline}..HEAD`,'--'],Number.MAX_SAFE_INTEGER,false).split('\0').filter((p) => p && isTest(p));
+  return git(cwd,['diff','--no-ext-diff','--no-textconv','--ignore-submodules=all','--no-renames','--name-only','-z',`${baseline}..HEAD`,'--'],Number.MAX_SAFE_INTEGER,false).split('\0').filter((p) => p && isTest(p));
 }
 // 基线到 HEAD 每个改动的路径和状态（A/M/D/T），重命名拆成删旧加新。
 function changes(cwd: string, baseline: string): { status: string; path: string }[] {
@@ -105,12 +107,11 @@ async function atBaseline(cwd: string, baseline: string, swap: { status: string;
   const head = git(cwd,['rev-parse','HEAD']);
   const existedBefore = swap.filter((c) => c.status !== 'A').map((c) => c.path);
   const addedSince = swap.filter((c) => c.status === 'A').map((c) => c.path);
+  noteSwap(cwd,swap);
   if (existedBefore.length) git(cwd,['checkout',baseline,'--',...existedBefore]);
   for (const path of addedSince) rmSync(join(cwd,path),{ force: true });
   const result = await go();
-  const atHeadNow = swap.filter((c) => c.status !== 'D').map((c) => c.path); const deleted = swap.filter((c) => c.status === 'D').map((c) => c.path);
-  if (atHeadNow.length) git(cwd,['checkout','HEAD','--',...atHeadNow]);
-  if (deleted.length) git(cwd,['rm','-q','-f','--',...deleted]);
+  undoSwap(cwd);
   const dirty = git(cwd,['status','--porcelain','-z','--no-renames','--untracked-files=no','--ignore-submodules=all'],Number.MAX_SAFE_INTEGER,false);
   if (dirty) return { result, broken: `改回改动前跑完后没能恢复工作区：${readableStatus(dirty).replaceAll('\n','、')}` };
   if (git(cwd,['rev-parse','HEAD']) !== head) return { result, broken: '改回改动前跑测试时 HEAD 变了' };
@@ -243,7 +244,7 @@ async function affectedTests(input: { cwd: string; baseline: string | null; test
 function levelOf(cwd: string, baseline: string, floors: Floor[], failed: (error: unknown) => void): VerifyLevel | undefined {
   try { return verifyLevel(cwd,baseline,floors); }
   catch (error) {
-    try { return { ...classify(levelChanges(cwd,baseline),null,[...floors,{ level: 2, why: `规则表 verify-levels.yaml 读不出（${error instanceof Error ? error.message.split('\n')[0] : String(error)}），按 L2` }]), sources: [], e2e: [] }; }
+    try { return { ...classify(levelChanges(cwd,baseline),null,[...floors,{ level: 2, why: `规则表 verify-levels.yaml 读不出（${gitReason(error)}），按 L2` }]), sources: [], e2e: [] }; }
     catch (again) { failed(again); return undefined; }
   }
 }
@@ -286,7 +287,7 @@ export async function verifyCompletion(input: { criteria: CompletionCriterion[];
       }
       else outcome = await fullTests({ cwd, baseline, testCommand: input.testCommand, run: input.run }, evidence);
     } catch (error) {
-      const why = !cwd || !baseline || !branch ? '无可验证 worktree/本票分支' : `git 出错：${error instanceof Error ? error.message.split('\n')[0] : String(error)}`;
+      const why = !cwd || !baseline || !branch ? '无可验证 worktree/本票分支' : `git 出错：${gitReason(error)}`;
       outcome = { status: 'fail', reason: `${evidence.test_result ? `${criterion}: ${evidence.test_result}；` : ''}${why}` };
     }
     evidence.verification.push({ criterion, ...outcome }); blocked = outcome.status === 'fail';

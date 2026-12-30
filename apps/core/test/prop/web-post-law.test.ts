@@ -33,7 +33,7 @@ it('普通话用同一个号同时重发几次只记一条，回的都是它', a
   expect(tried).toBeGreaterThanOrEqual(12);
 });
 
-test.fails('同一个号的命令重发两次等于发一次', async () => {
+test('同一个号的命令重发两次等于发一次', async () => {
   const r = await rig(); const before = r.all();
   const body = { text: '/brain codex', client_id: 'c1' };
   const first = r.post(body); await tick();
@@ -64,6 +64,6 @@ it('正文里没有文件夹记号时，读回来的字和文件夹跟发出去�
   await roundTrip(['日志', '有这行：', '[收到] x', ' 缩进', '/tmp/a', ''], 30, 20);
 });
 
-test.fails('主人打的字和指的文件夹读回来原样不变', async () => {
+test('主人打的字和指的文件夹读回来原样不变', async () => {
   await roundTrip(['日志里有这行：', MARK], 40, 1);
 });

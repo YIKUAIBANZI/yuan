@@ -1,6 +1,7 @@
 // 设置 → 归档：收起来的直连对话、bot、旁聊、Space 文件。搜索框、分段、一类一组，一行一个「恢复」。
 import { useState } from 'react';
 import type { ArchiveKind, ArchiveResponse, ArchivedItem } from '@yuan/shared';
+import { imeKey } from '../ime.ts';
 import { Avatar } from '../avatar.tsx';
 import { extOf } from '../task-files.tsx';
 import { filesChanged } from '../file-url.ts';
@@ -31,7 +32,7 @@ export function ArchiveSection({ ctx }: { ctx: SettingsContext }) {
       <label className="set-search">
         <Icon name="search" />
         <input type="search" aria-label="搜索归档" placeholder="搜索" value={query} onChange={e => setQuery(e.target.value)}
-          onKeyDown={e => { if (e.key === 'Escape' && query) { e.preventDefault(); setQuery(''); } }} />
+          onKeyDown={e => { if (e.key === 'Escape' && query && !imeKey(e)) { e.preventDefault(); setQuery(''); } }} />
       </label>
       {tabs && <Segmented label="归档" options={[['all', '全部'], ...data.groups.map(g => [g.kind, g.label] as const)]} value={page} onChange={setTab} />}
     </div>

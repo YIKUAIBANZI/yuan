@@ -1,13 +1,15 @@
-import type { ReportTicket, Ticket } from '@yuan/shared';
+import type { AssistantMessage, ReportAbout, ReportTicket, Ticket } from '@yuan/shared';
 import { actionLabel } from '@yuan/shared';
 import { delegationPending, delegationResuming, questionOpen } from './delegations.ts';
 import { assignmentQuota } from './worker-quota.ts';
 import type { Ledger } from './db.ts';
 import { resolveQuestionCards } from './inbox.ts';
 import { recoveryCard } from './inbox-actions.ts';
+import { coverOf } from './delivered.ts';
 import { isPaused } from './pause.ts';
 import { recordReport } from './reports.ts';
 import { Tickets, planHeld, usedByMany } from './tickets.ts';
+import { isChoice } from './worker-choices.ts';
 export { planHeld };
 import { ticketSignal } from '../feedback/index.ts';
 
@@ -56,7 +58,7 @@ export function acceptanceWaitReason(ledger: Ledger, ticket: Ticket): string | u
   const executing = ledger.db.prepare("SELECT p.detail FROM approvals p JOIN effects e ON e.op_id='approval-exec:'||p.id WHERE p.ticket_id=? AND p.status='approved' AND e.status IN ('pending','inflight') ORDER BY p.rowid").all(ticket.id) as { detail: string }[];
   if (executing.length) waits.push(`已批准的动作等元执行：${executing.map(row => { try { return actionLabel(String((JSON.parse(row.detail) as { action?: string }).action ?? '')); } catch { return '动作'; } }).join('、')}`);
   const a = new Tickets(ledger).latest(ticket.id);
-  if (isPaused(ticket, a)) waits.push('主人暂停了，还没做完');
+  if (isPaused(ticket, a)) waits.push('暂停着，等主人点继续，还没做完');
   const quota = a && assignmentQuota(ledger, a.id);
   if (quota) waits.push(`等待额度：${quota.message}`);
   if (questionOpen(ledger, ticket.id)) waits.push('待答提问：等主人回答工人的问题');
@@ -101,7 +103,7 @@ export function resultRefusal(ledger: Ledger, ticket: Ticket): Refused | undefin
   if (ticket.status === 'open' || ticket.status === 'running') return { ok: false, code: 'running', reason: `「${ticket.title}」还在做，没做完不能验收。` };
   if (ticket.status === 'waiting_user' && !canAcceptTicket(ledger, ticket)) return { ok: false, code: 'waiting', reason: `「${ticket.title}」${acceptanceWaitReason(ledger, ticket) ?? '尚无工人正常完成的回执'}，暂不能验收。先 get_task 看具体情况。` };
   if (ticket.outcome === 'cancelled' || ticket.branch_discarded_at !== null) return { ok: false, code: 'abandoned', reason: `「${ticket.title}」已经放弃了，没有结果可验收。` };
-  if (ticket.outcome === 'failed') return { ok: false, code: 'failed', reason: `「${ticket.title}」失败了，没有结果可验收。要接着做用 steer_task。` };
+  if (ticket.outcome === 'failed') return { ok: false, code: 'failed', reason: `「${ticket.title}」失败了，没有结果可验收。要接着做用 takeover_task。` };
   return undefined;
 }
 
@@ -135,16 +137,35 @@ export function acceptFromChat(ledger: Ledger, input: { ticketId?: string; turnI
   })();
 }
 
-/** 一条汇报里报了做完的票，和它们现在验收到哪。清单叫醒元的那一轮只在清单做完时挂终点票。 */
+// 活交了、停在核实的那条汇报：和做完的一样是交代成果，不算中途。之后又让工人改过的，这条就过去了。
+const HANDED = `r.op_id='ticket:'||r.ticket_id||':'||(SELECT id FROM assignments WHERE ticket_id=r.ticket_id ORDER BY rowid DESC LIMIT 1)||':waiting_user:null'
+  AND EXISTS (SELECT 1 FROM inbox_items WHERE id='completion:'||(SELECT id FROM assignments WHERE ticket_id=r.ticket_id ORDER BY rowid DESC LIMIT 1))`;
+/** 任务没结束时的中途汇报说到的票，各是哪一种；不是中途汇报就是空。搭车收口的开工没写进正文，不算说到。 */
+export function reportAbout(ledger: Ledger, m: AssistantMessage): ReportAbout[] {
+  if (m.inbound_ids.length && m.inbound_ids.every(isChoice))
+    return (ledger.db.prepare('SELECT ticket_id FROM inbound WHERE id IN (SELECT value FROM json_each(?))').pluck().all(JSON.stringify(m.inbound_ids)) as string[]).map(id => ({ id, kind: 'choice' }));
+  if (!m.inbound_ids.length || !m.inbound_ids.every(id => id.startsWith('report:'))) return [];
+  const facts = ledger.db.prepare(`SELECT r.ticket_id,r.category IN ('blocked','needs_approval') AS waiting,(r.op_id LIKE 'ticket:%:ended:%' OR (${HANDED})) AS ended FROM report_batches b, json_each(b.fact_ids) f JOIN report_facts r ON r.id=f.value
+    WHERE b.inbound_id IN (SELECT value FROM json_each(?)) AND (r.category<>'milestone' OR r.op_id LIKE 'ticket:%:ended:%') ORDER BY b.rowid,f.key`).all(JSON.stringify(m.inbound_ids)) as { ticket_id: string; waiting: number; ended: number }[];
+  if (facts.some(f => f.ended)) return [];
+  const waiting = new Set(facts.filter(f => f.waiting).map(f => f.ticket_id));
+  return [...new Set(facts.map(f => f.ticket_id))].map(id => ({ id, kind: waiting.has(id) ? 'waiting' : 'progress' }));
+}
+/** 一条汇报里交代了成果的票（做完的、停在核实等他收不收的），和它们现在验收到哪。清单叫醒元的那一轮只在清单做完时挂终点票。 */
 export function reportTickets(ledger: Ledger, inboundIds: readonly string[]): ReportTicket[] {
   const reports = inboundIds.filter(id => id.startsWith('report:'));
   const plans = inboundIds.filter(id => id.startsWith('plan:'));
   const rows = [
     ...reports.length ? ledger.db.prepare(`SELECT DISTINCT t.* FROM report_batches b, json_each(b.fact_ids) f JOIN report_facts r ON r.id=f.value JOIN tickets t ON t.id=r.ticket_id
-      WHERE b.inbound_id IN (${reports.map(() => '?').join(',')}) AND (r.op_id LIKE 'ticket:%:ended:done' OR r.op_id LIKE 'ticket:%:ended:end') ORDER BY t.rowid`).all(...reports) as Ticket[] : [],
+      WHERE b.inbound_id IN (${reports.map(() => '?').join(',')}) AND (r.op_id LIKE 'ticket:%:ended:done' OR r.op_id LIKE 'ticket:%:ended:end' OR (${HANDED})) ORDER BY t.rowid`).all(...reports) as Ticket[] : [],
     ...plans.length ? ledger.db.prepare(`SELECT DISTINCT t.* FROM inbound i JOIN plan_steps s ON s.ticket_id=i.ticket_id JOIN plans p ON p.id=s.plan_id JOIN tickets t ON t.id=s.ticket_id
       WHERE i.id IN (${plans.map(() => '?').join(',')}) AND p.status='done' AND t.bot_id IS NULL AND NOT EXISTS (SELECT 1 FROM plan_steps o, json_each(o.after) a WHERE o.plan_id=s.plan_id AND a.value=s.key) ORDER BY t.rowid`).all(...plans) as Ticket[] : [],
   ];
   const used = usedOf(ledger, rows);
-  return rows.map(t => ({ id: t.id, title: t.title, state: t.accepted_at !== null ? 'accepted' : awaiting(ledger, t, used) ? 'awaiting' : 'other' }));
+  // 一条汇报最多一张图：头一张有图的票的。
+  let cover: ReportTicket['cover'];
+  return rows.map((t) => {
+    const own = cover ? undefined : cover = coverOf(ledger, t.id);
+    return { id: t.id, title: t.title, state: t.accepted_at !== null ? 'accepted' : t.status === 'waiting_user' ? 'doubt' : awaiting(ledger, t, used) ? 'awaiting' : 'other', ...(own && { cover: own }) };
+  });
 }

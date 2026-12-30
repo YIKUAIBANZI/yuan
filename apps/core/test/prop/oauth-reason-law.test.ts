@@ -63,8 +63,7 @@ it('登录那几步对方回什么错都读得出来：日志里有对方的话�
   expect(seen.refused).toBeGreaterThan(3);
 });
 
-// 现行缺陷：5xx 带规范的 OAuth 错误体，被说成「只接受已登记的应用」。
-it.fails('对方 5xx 带 JSON 错误体时原因要带状态码或对方的话（反例：500 server_error 被说成只接受已登记的应用）', async () => {
+it('对方 5xx 带 JSON 错误体时原因要带状态码或对方的话', async () => {
   await forAll(answers([500, 502, 503], ['json', 'code']), async (a) => {
     const { shown } = await connect(a);
     expect([a.said, a.code, `HTTP ${a.status}`].some((part) => shown.includes(part))).toBe(true);

@@ -1,18 +1,20 @@
 import { isVia, MAIN_CONV } from '@yuan/shared';
 import type { Inbound } from '../../ledger/db.ts';
 import { settleRun, type TicketEnd } from '../../bots/assign.ts';
+import { botOfConv } from '../../bots/store.ts';
 import { reportWork } from '../../bots/work.ts';
 import { inRelay } from '../../bots/relay.ts';
 import { replayStates } from '../replay-tools.ts';
 import { endTurn, failRunningSteps, interruptedText } from '../turns.ts';
 import { interruptedPrompt } from '../voice.ts';
 import type { TurnEnd, TurnOutcome, TurnSource } from '../types.ts';
-import type { ReplayState } from './turn.ts';
+import { dueReminder, lateReminder } from './reminder.ts';
+import { relayOf, type ReplayState } from './turn.ts';
 import type { RunState } from './state.ts';
 import type { Publisher } from './publish.ts';
 
 // 断了多久以内自动重跑：重启、换包几分钟就回来；隔了几个钟头的早报、过了点的事不补，只说一声。
-// 重跑不改 started_at，所以一轮要是每次都把 core 弄崩，最多也只折腾这么久。
+// 主人没再开口的重跑不改 started_at，所以一轮要是每次都把 core 弄崩，最多也只折腾这么久。
 const REDO_MS = 60 * 60_000;
 
 /** 启动时收拾上次没收尾的轮。 */
@@ -28,9 +30,8 @@ export class Recovery {
   async run(): Promise<void> {
     const { ledger } = this.state.options;
     const at = this.state.now().toISOString();
-    // 启动时定时器、看板来话可能已经开了新轮：本进程在跑的不是遗留，由它自己收尾。
-    const live = new Set([...this.state.turns.values()].map((t) => t.id));
-    const rows = (ledger.db.prepare("SELECT id,source,conv,via,started_at FROM turns WHERE status='running' ORDER BY rowid").all() as { id: string; source: TurnSource; conv: string | null; via: string; started_at: string }[]).filter((r) => !live.has(r.id));
+    const rows = (ledger.db.prepare("SELECT id,source,conv,via,started_at FROM turns WHERE status='running' ORDER BY rowid").all() as { id: string; source: TurnSource; conv: string | null; via: string; started_at: string }[]);
+    const running = ledger.db.prepare("SELECT 1 FROM turns WHERE id=? AND status='running'");
     // 清单叫醒那一轮被打断、这一步还没判：叫醒放回去，pump 再叫一次；判过的不再叫。
     const rewake = ledger.db.prepare("UPDATE inbound SET processed=0,turn_id=NULL WHERE turn_id=? AND source='plan' AND EXISTS (SELECT 1 FROM plan_steps s WHERE s.status='judging' AND s.ticket_id=inbound.ticket_id)");
     // 大脑说汇报、专岗到岗那一轮被打断，还没说出口：放回去，pump 再说一次，不能丢。
@@ -39,7 +40,8 @@ export class Recovery {
     // 主人的话留着轮号：重开时靠它认出不是新来的，回执才接着算数。
     const redo = ledger.db.prepare("UPDATE inbound SET processed=0,turn_id=CASE WHEN source='chat' THEN turn_id END WHERE turn_id=?");
     for (const row of rows) {
-      if (this.recovering.has(row.id)) continue;
+      // 定时器、看板来话可能已经用这个轮号开了新的一轮，启动时有，等前面那条措辞时也有：本进程在跑的、已经收了的不是遗留。
+      if (this.recovering.has(row.id) || !running.get(row.id) || [...this.state.turns.values()].some((t) => t.id === row.id)) continue;
       this.recovering.add(row.id);
       try {
         failRunningSteps(ledger, row.id, at);
@@ -105,12 +107,26 @@ export class Recovery {
           closed('interrupted', null);
           continue;
         }
-        const text = saved ? saved.text : interrupt ? await this.state.voice({ prompt: interruptedPrompt(interrupt), fallback: interruptedText(interrupt), turnId: row.id }) : '';
-        if (ledger.hasReply(row.id)) { replied(); continue; }
         const conv = row.conv ?? undefined;
-        this.publisher.publishReply({ turnId: row.id, text, inboundIds: inbound.map((b) => b.id), threadId: inbound[0]?.thread_id ?? 'thr-main', via: this.state.proactiveVia(conv), proactive: true, files: [], status: saved ? 'replied' : 'interrupted', conv,
+        // 断得太久不再重跑的提醒，把主人的原文说出来；中途插进来的话没人答过，放回去另开一轮。
+        const due = saved ? undefined : dueReminder(ledger, inbound);
+        if (due) {
+          this.state.logError('reminder_fallback', 'core 中断太久，不再重跑', { turn_id: row.id });
+          ledger.db.prepare("UPDATE inbound SET turn_id=NULL WHERE turn_id=? AND source='chat'").run(row.id);
+          const batch = inbound.filter((b) => b.source !== 'chat');
+          const said = lateReminder(due, this.state.now(), this.state.options.config.timezone);
+          this.publisher.publishReply({ turnId: row.id, text: said, inboundIds: batch.map((b) => b.id), threadId: batch[0]?.thread_id ?? 'thr-main', via: this.state.proactiveVia(conv), proactive: true, files, conv,
+            relay: relayOf(ledger, { source: 'schedule', bot: conv === undefined ? undefined : botOfConv(ledger.db, conv), batch }) });
+          ended('replied', said);
+          continue;
+        }
+        // 先把这几句认下来再等措辞：不然这时来的新话会和它们并成同一轮，那句「被打断了」就占了新话回答的位置。轮还没收，崩在这里下次照样说。
+        ledger.db.prepare('UPDATE inbound SET processed=1 WHERE turn_id=?').run(row.id);
+        const text = saved ? saved.text : interrupt ? await this.state.voice({ prompt: interruptedPrompt(interrupt), fallback: interruptedText(interrupt), turnId: row.id }) : '';
+        this.publisher.publishReply({ turnId: row.id, text, inboundIds: inbound.map((b) => b.id), threadId: inbound[0]?.thread_id ?? 'thr-main', via: this.state.proactiveVia(conv), proactive: true, files: saved ? files : [], status: saved ? 'replied' : 'interrupted', conv,
+          relay: saved && relayOf(ledger, { source: row.source, bot: conv === undefined ? undefined : botOfConv(ledger.db, conv), batch: inbound }),
           also: () => { settle(saved ? { kind: 'result', text, files, hand } : { kind: 'failed', text: 'core 重启，这件活断了' }); } });
-        ledger.db.transaction(() => { ledger.db.prepare('UPDATE inbound SET processed=1 WHERE turn_id=?').run(row.id); rewake.run(row.id); })();
+        rewake.run(row.id);
         ended(saved ? 'replied' : 'interrupted', text);
       } finally { this.recovering.delete(row.id); }
     }

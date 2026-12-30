@@ -7,7 +7,7 @@ import { createBackup } from '../../src/ops/backup.ts';
 import { forgetRig } from './memory-forget-rig.ts';
 
 vi.setConfig({ testTimeout: 30000 });
-test.fails('删快照删到一半留下的目录，下次忘掉选得中或下次备份清得掉', () => {
+test('删快照删到一半留下的目录，下次忘掉选得中或下次备份清得掉', () => {
   const f = forgetRig();
   f.writer.editMemory('profile.md', () => [{ type: 'add', section: '档案', status: 'proposed', text: '暗号甲的事', src: [f.heard('记一下').event_id], at: '2026-11-07' }], { by: 'yuan', message: 'm', srcEventIds: [] });
   // 真删时先改名再删整个目录；进程死在两步之间就是这个样子。

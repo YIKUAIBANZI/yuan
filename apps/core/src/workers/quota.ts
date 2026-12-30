@@ -1,4 +1,4 @@
-import type { WorkerQuota } from '@yuan/shared';
+import { QUOTA_OUT, type WorkerQuota } from '@yuan/shared';
 
 // Claude Code 的额度提示换过好几种说法，照一句句原文写正则总会漏。开头照抄 claude-agent-sdk 导出的
 // USAGE_LIMIT_ERROR_PREFIXES（m4-quota.test.ts 对着装着的 SDK 核，升级后表变了会红），重置时间单独取、保留原文。
@@ -10,7 +10,7 @@ export function parseWorkerQuota(message: string): WorkerQuota | null {
   // 提示都是独立一行；工人自己写的话碰巧这么开头，也不会只有一行英文。
   if (raw.length > 400 || raw.includes('\n') || !CLAUDE_LIMIT_PREFIXES.some((p) => raw.startsWith(p))) return null;
   const reset_text = /\bresets ([^·]{1,200}?)(?=\.? *(?:·|$)|\. )/u.exec(raw)?.[1] ?? null;
-  return { raw, reset_text, message: reset_text ? `工人额度用完，${reset_text}重置` : needsTopUp({ raw, reset_text }) ? `工人额度用完，要充值或换型号；${raw}` : `工人额度用完；${raw}` };
+  return { raw, reset_text, message: reset_text ? `工人${QUOTA_OUT}，${reset_text}重置` : needsTopUp({ raw, reset_text }) ? `工人${QUOTA_OUT}，要充值或换型号；${raw}` : `工人${QUOTA_OUT}；${raw}` };
 }
 /** 用完的是余额，不是会重置的窗口：到点自动续只会再撞一次，等主人充值或换人。 */
 export const needsTopUp = (quota: Pick<WorkerQuota, 'raw' | 'reset_text'>): boolean => quota.reset_text === null && /credits|extra usage|out of usage|spend (?:limit|cap)|^(?:402|Arrearage)\b/i.test(quota.raw);
@@ -29,7 +29,7 @@ export function parseThirdQuota(message: string, now = new Date()): WorkerQuota 
   const raw = message.trim().split('\n').at(-1)?.replace(/^Internal error[:：] ?/u, '').trim() ?? '';
   const reset_text = /^⚠ (?:Third-party|Individual) quota reached\. .*\bResets in ((?:\d+[dhms])+)\.?$/u.exec(raw)?.[1];
   if (reset_text !== undefined) return { raw, reset_text, message: `工人${quotaWord(quotaUntil({ reset_text }, now), now)}` };
-  return raw.startsWith('Free usage limit reached.') ? { raw, reset_text: null, message: `工人额度用完；${raw}` } : null;
+  return raw.startsWith('Free usage limit reached.') ? { raw, reset_text: null, message: `工人${QUOTA_OUT}；${raw}` } : null;
 }
 // Codex 的额度提示（codex-acp 2.5.0 实测原文）："You’ve hit your usage limit. … try again at Nov 11th, 2026 3:48 PM."
 // 弯引号/直引号都认；重置时间取 try again at 之后的原文。
@@ -37,7 +37,7 @@ export function parseCodexQuota(message: string): WorkerQuota | null {
   const raw = message.trim();
   if (raw.length > 1000 || !/^You[’']ve hit your usage limit\b/u.test(raw)) return null;
   const reset_text = /try again at ([^\r\n]{1,200}?)\.?$/u.exec(raw)?.[1] ?? null;
-  return { raw, reset_text, message: reset_text ? `工人额度用完，${reset_text}重置` : `工人额度用完；${raw}` };
+  return { raw, reset_text, message: reset_text ? `工人${QUOTA_OUT}，${reset_text}重置` : `工人${QUOTA_OUT}；${raw}` };
 }
 // 原话说了是哪个窗口（Claude 的 weekly、5-hour，也叫 session）就给它多长；Codex 不说，是 null。
 export const quotaWindowMins = (quota: WorkerQuota): number | null => {
@@ -72,7 +72,7 @@ export function quotaUntil(quota: Pick<WorkerQuota, 'reset_text'>, at: Date): Da
 const pad = (n: number) => String(n).padStart(2, '0');
 export function quotaWord(until: Date, now: Date): string {
   const day = until.toDateString() !== now.toDateString() ? `${until.getMonth() + 1}月${until.getDate()}日 ` : '';
-  return `额度用完，约 ${day}${pad(until.getHours())}:${pad(until.getMinutes())} 恢复`;
+  return `${QUOTA_OUT}，约 ${day}${pad(until.getHours())}:${pad(until.getMinutes())} 恢复`;
 }
 export class WorkerQuotaError extends Error {
   readonly quota: WorkerQuota;

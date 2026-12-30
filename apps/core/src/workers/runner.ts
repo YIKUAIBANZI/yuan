@@ -1,6 +1,8 @@
 import type { Effect, WorkerHandle } from '@yuan/shared';
 import { DelegationResponder } from '../agent/delegate.ts';
 import { closePermissions } from './pending-permissions.ts';
+import { PastWords } from './past-words.ts';
+import { EffectDeferred } from '../ledger/effects.ts';
 import { discardBranch } from '../ledger/task-files.ts';
 import type { Tickets } from '../ledger/tickets.ts';
 import { resumeDueQuota } from './quota-resume.ts';
@@ -18,6 +20,7 @@ export { STEER_RESUME_PROMPT } from './run/prompt.ts';
 export class WorkerRunner {
   private readonly run: RunnerState;
   private readonly delegate: DelegationResponder;
+  private readonly past: PastWords;
   private readonly dropped = new WeakSet<WorkerHandle>();
   get tickets(): Tickets { return this.run.tickets; }
   get activeCount(): number { return this.run.active.size; }
@@ -27,6 +30,7 @@ export class WorkerRunner {
   constructor(options: RunnerOptions) {
     this.run = new RunnerState(options);
     this.delegate = new DelegationResponder({ ledger: options.ledger, dataDir: options.dataDir, config: options.config, env: options.env, runSecurity: options.runSecurity, timeoutMs: options.delegationTimeoutMs, updated: id => this.update(id), wakeRouter: options.wakeRouter, wakeEffects: options.wakeEffects });
+    this.past = new PastWords({ ledger: options.ledger, dataDir: options.dataDir, config: options.config, env: options.env, runSecurity: options.runSecurity, done: options.wakeEffects });
   }
   /** 给巡检用：verifying 是本轮已结束、正在核实，整条跳过；held 是 runner 还握着句柄，进程退出会经结果或错误那条路收尾，巡检不抢。 */
   settling(assignmentId: string): 'verifying' | 'held' | null {
@@ -82,6 +86,7 @@ export class WorkerRunner {
     const previous = this.run.starting.get(payload.assignmentId);
     if (previous)
       return previous;
+    if (effect.kind === 'start_assignment' && !this.run.closing && this.tickets.assignment(payload.assignmentId).status === 'queued' && this.past.pending(payload.ticketId)) throw new EffectDeferred('先翻主人以前说过的话', 1000);
     const task = start(this.run, payload.assignmentId, effect.kind === 'resume');
     this.run.starting.set(payload.assignmentId, task);
     try {
@@ -97,6 +102,7 @@ export class WorkerRunner {
     this.run.progress.close();
     this.run.closing = true;
     await this.delegate.close();
+    await this.past.close();
     for (const controller of this.run.verifying.values()) controller.abort();
     await Promise.allSettled([...this.run.starting.values()]);
     const stopped = await Promise.allSettled([...this.run.active.values()].map((h) => h.kill()));

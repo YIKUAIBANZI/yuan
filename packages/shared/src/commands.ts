@@ -270,7 +270,7 @@ function inCode(text: string): boolean {
 }
 
 function leadingAction(text: string, catalog: CommandsResponse): { name: string; offset: number } | null {
-  const head = /^(\s*)\/([^\s/]+)/.exec(text);
+  const head = /^(\s*)\/([^\s/]+)(?!\S)/.exec(text);
   const cmd = head && catalog.commands.find((c) => c.kind === 'action' && c.name.toLowerCase() === head[2]?.toLowerCase());
   return cmd ? { name: cmd.name, offset: (head[1] ?? '').length } : null;
 }

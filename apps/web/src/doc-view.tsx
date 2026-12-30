@@ -4,7 +4,7 @@ import { Annotation, EditorState, RangeSetBuilder, StateEffect, StateField, Tran
 import { Decoration, EditorView, WidgetType, drawSelection, keymap, type DecorationSet } from '@codemirror/view';
 import { useEffect, useLayoutEffect, useRef } from 'react';
 import type { ReactNode, RefObject } from 'react';
-import { active, backspace, deleteForward, deleteToStart, emphasis, enter, heading, indent, lineMarks, list, settle, shapes, snug, splitHead, step, tidy, type Active, type DocMode, type Shape } from './doc-edit.ts';
+import { active, backspace, deleteForward, deleteToStart, emphasis, enter, heading, indent, lineMarks, list, settle, shapes, snug, splitHead, step, tidy, unpad, type Active, type DocMode, type Shape } from './doc-edit.ts';
 import { REFOLD } from './hold-place.ts';
 import { Icon } from './icon.tsx';
 
@@ -138,6 +138,10 @@ function extensions(mode: DocMode, label: string, placeholder: string | undefine
     sourceField, drawn, history(), drawSelection(), EditorView.lineWrapping,
     EditorView.contentAttributes.of({ 'aria-label': label, spellcheck: 'false', ...placeholder !== undefined && { 'data-placeholder': placeholder } }),
     EditorView.editorAttributes.of(view => ({ 'data-empty': view.state.doc.length === 0 ? '' : 'no' })),
+    mode === 'memory' ? EditorState.transactionFilter.of(tr => {
+      const changes = tr.docChanged && !tr.annotation(loaded) ? unpad(tr) : [];
+      return changes.length > 0 ? [tr, { changes, sequential: true }] : tr;
+    }) : [],
     // 光标不停在藏着的记号里。
     EditorState.transactionFilter.of(tr => {
       const { main } = tr.newSelection;

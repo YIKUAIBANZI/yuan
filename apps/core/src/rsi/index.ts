@@ -7,10 +7,10 @@ import { reviewSkill } from '../agent/skill-review.ts';
 import { FRONT, listSkills } from '../agent/skills.ts';
 import { learn } from '../dream/learned.ts';
 import { livePrompt, syncPrompt } from '../dream/prompts.ts';
-import { lastRun } from '../dream/runs.ts';
 import type { DreamContext, DreamJobFn } from '../dream/types.ts';
 import { turnEpisode } from '../episodes/episodes.ts';
 import type { Ledger } from '../ledger/db.ts';
+import { forgetsSoFar } from '../memory/forget.ts';
 import { memoryJSON } from '../memory/llm.ts';
 import { redact } from '../memory/redact.ts';
 import { ROLES } from '../metrics/calls.ts';
@@ -27,7 +27,7 @@ export function syncImprovePrompt(ledger: Ledger): void {
 /** 主人对一件事不满意的信号。 */
 export const CORRECTED = ['reject', 'correct', 'restate', 'reopen', 'edit'] as const;
 
-/** 上一次看到哪。编号和时间有一样更新就算没看过：口味那一步补记的纠正，时间是他说话那一刻，会早于上次；改写批注是删了重记，编号可能和原来的一样。 */
+/** 上一次看到哪。编号和时间有一样更新就算没看过：口味那一步补记的纠正，时间是他说话那一刻，会早于上次；跑着的时候改写的批注，编号可能和跑之前的一样。 */
 export type Seen = { id: number; at: string };
 const NOTHING_SEEN: Seen = { id: 0, at: '' };
 
@@ -53,12 +53,13 @@ export type Target = { name: string; mine: boolean; path: string; cases: { episo
 const OWNER_CHARS = 2000;
 
 /** 现在这一版上线后用过、用完主人不满意的技能，各带那几件事里第一次出问题的那次使用。只看上次之后的信号：看过没改的不再看。用完之后他一句话没说、也没写批注的（只点了 👎）不算：不知道哪里不对，改就是猜。 */
-export function findTargets(ledger: Ledger, dataDir: string, seen = NOTHING_SEEN): Target[] {
+export function findTargets(ledger: Ledger, dataDir: string, seenOf: (name: string) => Seen = () => NOTHING_SEEN): Target[] {
   const liveAt = ledger.db.prepare("SELECT created_at FROM versions WHERE artifact=? AND state='live'");
   const usesOf = ledger.db.prepare("SELECT turn_id, at FROM skill_events WHERE name=? AND kind='used' AND at>? ORDER BY at, rowid");
   return listSkills(dataDir).filter((s) => !s.builtin).flatMap((s) => {
     const from = (liveAt.get(`skill:${s.name}`) as { created_at: string } | undefined)?.created_at;
     const bad = new Map<string, string>();
+    const seen = seenOf(s.name);
     for (const u of from === undefined ? [] : usesOf.all(s.name, from) as { turn_id: string | null; at: string }[]) {
       const ep = turnEpisode(ledger, u.turn_id);
       const signals = correctionsAfter(ledger, ep, u.at, seen);
@@ -71,6 +72,7 @@ export function findTargets(ledger: Ledger, dataDir: string, seen = NOTHING_SEEN
 async function improve(ctx: DreamContext, target: Target): Promise<string | undefined> {
   const { ledger, dataDir } = ctx;
   const artifact = `skill:${target.name}` as const;
+  const forgets = forgetsSoFar(ledger);
   const current = readFileSync(join(target.path, 'SKILL.md'), 'utf8');
   const cases = target.cases.map(({ episode, at }) => {
     const rows = correctionsAfter(ledger, episode, at);
@@ -87,6 +89,8 @@ async function improve(ctx: DreamContext, target: Target): Promise<string | unde
   const evidence = skillEvidence(ledger, { episodes: target.cases.map((c) => c.episode) });
   const notes = target.cases.flatMap(({ episode, at }) => notesIn(correctionsAfter(ledger, episode, at)));
   const reviewed = await reviewSkill(ctx, value.body, { ...evidence, owner: [evidence.owner, ...notes].join('\n') }, current.slice(front.length));
+  // 抛出去算这晚没做成，看到哪不往前挪，下一晚用擦过的材料重来。
+  if (forgetsSoFar(ledger) !== forgets) throw new Error('等模型时有话被忘掉，这次的改法不要');
   const body = `${front}${front && !front.endsWith('\n') ? '\n' : ''}${reviewed.body.trimEnd()}\n`;
   if (!reviewed.ok || body.trimEnd() === current.trimEnd()) return undefined;
   const diagnosis = clip(value.diagnosis.replace(/\s*\n\s*/g, ' '), 120);
@@ -100,9 +104,11 @@ async function improve(ctx: DreamContext, target: Target): Promise<string | unde
 export const improveJob: DreamJobFn = async (ctx) => {
   const open = ctx.ledger.db.prepare("SELECT 1 FROM learned WHERE kind='skill_revise' AND artifact=? AND settled_at IS NULL");
   const toSeq = (ctx.ledger.db.prepare('SELECT COALESCE(MAX(id), 0) AS n FROM feedback').get() as { n: number }).n;
-  const last = lastRun(ctx.ledger, 'improve');
-  const seen = last && last.to_seq !== null ? { id: last.to_seq, at: last.started_at } : NOTHING_SEEN;
-  const targets = findTargets(ctx.ledger, ctx.dataDir, seen).filter((t) => !open.get(`skill:${t.name}`));
+  // 那晚挂着没了结的提议，这个技能就没看，不算看到那儿了：了结以后从它前一次接着看。
+  const lastLooked = ctx.ledger.db.prepare(`SELECT to_seq AS id, started_at AS at FROM dream_runs r WHERE job='improve' AND status IN ('ok','noop') AND to_seq IS NOT NULL
+    AND NOT EXISTS (SELECT 1 FROM learned l WHERE l.kind='skill_revise' AND l.artifact=? AND l.at<r.started_at AND (l.settled_at IS NULL OR l.settled_at>r.started_at))
+    ORDER BY started_at DESC, rowid DESC LIMIT 1`);
+  const targets = findTargets(ctx.ledger, ctx.dataDir, (name) => lastLooked.get(`skill:${name}`) as Seen | undefined ?? NOTHING_SEEN).filter((t) => !open.get(`skill:${t.name}`));
   const lines: string[] = [];
   for (const target of targets) {
     const line = await improve(ctx, target);

@@ -4,7 +4,6 @@ import { TodoGroup, useTodos } from './notebook.tsx';
 import { PendingDrop, usePanelFolds, useTaskPanel } from './task-panel.tsx';
 import { panelKey, type PanelRef } from '@yuan/shared';
 import type { ReactNode } from 'react';
-import { MAX_TEXT_LENGTH } from '@yuan/shared';
 import type { ChannelId, ConversationView, InboxItem, PlanView, SuggestionView, TaskView, WaitView, WorkerEvent } from '@yuan/shared';
 import { Avatar } from './avatar.tsx';
 import { channelWord } from './channel-text.ts';
@@ -14,8 +13,10 @@ import { StatusMark } from './status-mark.tsx';
 import { dayKey } from './schedule-text.ts';
 import { useNow } from './schedules-pane.tsx';
 import { inboxSentence } from '@yuan/shared';
+import { imeKey } from './ime.ts';
 import { taskText, waitWord } from './task-thread.tsx';
 import { clockTime } from './thread-state.ts';
+import { TooLong, overText } from './too-long.tsx';
 import { canAcceptPending, awaitingDone, judgingWord, markOf, progressOf, projectTaskLists, statusOf, workLine, type EndedEntry, type Grouped, type Mark, type PlanLiveStep } from './ui-state.ts';
 import { refOf, type Waiting, type WaitingEntry } from './waiting.ts';
 import { chainLabel, workerIdLabel, type WorkerLabel } from './workers.ts';
@@ -134,7 +135,7 @@ function SuggestRow({ suggestion, onTake, onDrop }: { suggestion: SuggestionView
 const WAIT_UNDO_MS = 8000;
 type SettledWait = { id: string; verb: 'later' | 'drop'; at: number };
 
-/** 任务页：等你（回话卡在最上）、进行中（计划挂着当前活步，顶层不重复计数）；「今天」只列今天结束的、收了尾的默认折进「已完成」、最底下是推荐，「全部」按天分三组、能折。 */
+/** 任务页：等你（回话卡在最上）、进行中（计划挂着当前活步，顶层不重复计数）；「今天」只列今天结束的、收了尾的默认折进「已结束」、最底下是推荐，「全部」按天分三组、能折。 */
 export function TasksPane({ tab, grouped, waiting, plans, eventsOf, fresh, incomplete, onTask, onPlan, onItem, onChannel, onSkills, taskConvs, onConv, onConvDone, onAnswer, onWait, onDone, ops, onStopPlan, suggestions, onTake, onDrop, name = '元', workerLabel = workerIdLabel, older = null }: {
   tab: Exclude<TaskTab, 'cron'>; grouped: Grouped; /** 等主人处理的那份清单，和角标、标题是同一份。 */ waiting: Waiting; plans: PlanView[]; eventsOf: (task: TaskView) => WorkerEvent[];
   fresh: (task: TaskView) => boolean; incomplete: boolean;
@@ -176,7 +177,7 @@ export function TasksPane({ tab, grouped, waiting, plans, eventsOf, fresh, incom
     try { await onWait(wait.id, verb); setTimeout(gone, WAIT_UNDO_MS); }
     catch (e) { gone(); setWaitError({ id: wait.id, text: e instanceof Error ? e.message : '没有收到确认，请重试' }); }
   };
-  const title = (item: InboxItem) => taskText(item.context?.task_title ?? inboxSentence(item), item.context?.task_title ?? '任务', item.context?.worktree);
+  const title = (item: InboxItem) => taskText(item.context?.task_title ?? inboxSentence(item, workerLabel), item.context?.task_title ?? '任务', item.context?.worktree);
   const { runningPlans, standaloneRunning, ended } = projectTaskLists(grouped, plans, eventsOf);
   const running = runningPlans.length + convsRunning.length + standaloneRunning.length;
   const suggest = tab === 'today' ? suggestions : [];
@@ -342,7 +343,7 @@ export function TasksPane({ tab, grouped, waiting, plans, eventsOf, fresh, incom
   const dateScope = (entry: EndedEntry) => dateOf.get(entry) ?? 'unknown';
 
   // 只有列表底下就是更早的那些时才取：收着的「更早」不该自己把全部历史拉下来。
-  // 最底下那组的「已完成」收着也一样，取来的全进了收起的那一叠，记号一直露着。
+  // 最底下那组的「已结束」收着也一样，取来的全进了收起的那一叠，记号一直露着。
   const last = days.at(-1);
   const shut = last !== undefined && last[2].some(e => e.settled) && !folds[`settled.${tab}.${last[0]}`];
   const atBottom = !shut && (tab === 'all' ? byDay('earlier').length === 0 || (folds['groups.ended'] ?? false)
@@ -363,7 +364,7 @@ export function TasksPane({ tab, grouped, waiting, plans, eventsOf, fresh, incom
         return scopes.map(date => listRows(`ended:${date}:${state}`,entries.filter(e => dateScope(e) === date).map(e => endedRow(e,day))));
       };
       const body = <>{render(unsettled,'open')}{settled.length > 0 && <>
-        <button type="button" className="task-fold task-settled-fold" data-fold="settled" aria-expanded={folds[`settled.${key}`] ?? false} onClick={() => toggle(`settled.${key}`,false)}>已完成<span className="ws-count">{settled.length}</span><Icon name="chevron" /></button>
+        <button type="button" className="task-fold task-settled-fold" data-fold="settled" aria-expanded={folds[`settled.${key}`] ?? false} onClick={() => toggle(`settled.${key}`,false)}>已结束<span className="ws-count">{settled.length}</span><Icon name="chevron" /></button>
         {folds[`settled.${key}`] && render(settled,'settled')}
       </>}</>;
       return <div key={key}>{foldGroup(tab === 'all' && day === 'earlier' ? 'ended' : day,label,older && day === 'earlier' ? `${list.length}+` : list.length,body,tab === 'today' || day !== 'earlier')}</div>;
@@ -400,21 +401,22 @@ export function AddTask({ onAdd }: { onAdd: (text: string) => Promise<void> }) {
   const [text, setText] = useState('');
   const [error, setError] = useState('');
   const [busy, setBusy] = useState(false);
+  const over = overText(text.trim());
   const submit = () => {
     const task = text.trim();
-    if (task === '' || busy) return;
+    if (task === '' || busy || over > 0) return;
     setBusy(true); setError('');
     // 等回音时又写了别的就留着，只清掉刚加进去的那句。
     onAdd(task).then(() => setText(t => t.trim() === task ? '' : t), (e: unknown) => setError(e instanceof Error ? e.message : String(e))).finally(() => setBusy(false));
   };
   return <form className="add-task" onSubmit={event => { event.preventDefault(); submit(); }}>
     <div className="add-task-bar">
-      <input className="add-task-input" aria-label="添加任务" placeholder="添加任务…" value={text} maxLength={MAX_TEXT_LENGTH}
+      <input className="add-task-input" aria-label="添加任务" placeholder="添加任务…" value={text}
         onChange={event => { setText(event.target.value); setError(''); }}
-        // 中文输入法选词的回车不算添加；WebKit 只认得出 keyCode 229。
-        onKeyDown={event => { if (event.key === 'Enter' && (event.nativeEvent.isComposing || event.keyCode === 229)) event.preventDefault(); }} />
-      {text.trim() !== '' && <button type="submit" className="add-task-go" aria-label="添加" title="添加" disabled={busy}><Icon name="send" /></button>}
+        onKeyDown={event => { if (event.key === 'Enter' && imeKey(event)) event.preventDefault(); }} />
+      {text.trim() !== '' && <button type="submit" className="add-task-go" aria-label="添加" title="添加" disabled={busy || over > 0}><Icon name="send" /></button>}
     </div>
+    <TooLong over={over} />
     {error && <p className="form-error" role="alert">{error}</p>}
   </form>;
 }

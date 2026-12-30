@@ -139,10 +139,11 @@ export class Yuan implements YuanApi {
   voice(o: Parameters<RunState['voice']>[0]): Promise<string> { return this.state.voice(o); }
   /** 开旁聊时带走的摘要：主线按它自己的摘要范围，别的对话按 conv:<id>。 */
   summaryOf(conv: string): string | null { return this.background.summaryOf(conv); }
-  externalReady(scope: string, turn: string): boolean {
+  externalReady(scope: string, turn: string): boolean | 'stopped' {
     const db = this.state.options.ledger.db;
-    return (scope === 'main' || !!getConv(db, scope)) &&
-      !!db.prepare("SELECT 1 FROM turns WHERE id=? AND coalesce(conv,'main')=? AND status NOT IN ('running','stopped')").get(turn, scope);
+    if (scope !== 'main' && !getConv(db, scope)) return false;
+    const status = db.prepare("SELECT status FROM turns WHERE id=? AND coalesce(conv,'main')=?").pluck().get(turn, scope) as string | undefined;
+    return status === 'stopped' ? 'stopped' : status !== undefined && status !== 'running';
   }
 
   publishExternal(scope: string, turn: string, text: string, files: string[]): void {

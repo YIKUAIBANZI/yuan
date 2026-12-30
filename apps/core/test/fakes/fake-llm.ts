@@ -13,6 +13,8 @@ export const isActivityRequest = (body: string) => body.includes('你替一个�
 export const isVoiceRequest = (body: string) => body.includes('你要替元给主人发一句');
 /** 交付判官（工人交活后元看一遍，系统提示以「你是元，在看工人交回来的活」开头）：同样不进列表、不吃剧本，回没有提醒。 */
 export const isJudgeRequest = (body: string) => body.includes('你是元，在看工人交回来的活');
+/** 开工前翻主人旧话的两问（写搜索词、挑哪几句）：同样不进列表、不吃剧本，回一条没挑中。 */
+export const isPastWordsRequest = (body: string) => body.includes('你要替一张马上开工的任务') || body.includes('一张任务马上开工');
 /** 到岗那一轮（最后一条 user 消息就是到岗那段话，主人还没插话）：同样不进列表、不吃剧本，回 NO_REPLY。要测到岗的把 openers 设成 true。 */
 export const isOpenerRequest = (body: string) => body.includes(OPENER_HEAD)
   && JSON.stringify((JSON.parse(body) as { messages: { role: string; content: unknown }[] }).messages.findLast((m) => m.role === 'user')?.content ?? '').includes(OPENER_HEAD);
@@ -39,10 +41,10 @@ export async function startFakeLLM() {
     for await (const chunk of req) body.push(Buffer.from(chunk as Uint8Array));
     const text = Buffer.concat(body).toString();
     const opener = !fake.openers && isOpenerRequest(text);
-    if (opener || isFillRequest(text) || isActivityRequest(text) || isVoiceRequest(text) || isJudgeRequest(text)) {
+    if (opener || isFillRequest(text) || isActivityRequest(text) || isVoiceRequest(text) || isJudgeRequest(text) || isPastWordsRequest(text)) {
       const sse = (delta: object, finish: string | null = null) => `data: ${JSON.stringify({ ...chunks[0], choices: [{ index: 0, delta, logprobs: null, finish_reason: finish }], usage: null })}\n\n`;
       res.writeHead(200, { 'content-type': 'text/event-stream' });
-      res.end(sse({ role: 'assistant', content: '' }) + sse({ content: opener ? 'NO_REPLY' : isVoiceRequest(text) ? '' : isJudgeRequest(text) ? '{"notes":[]}' : isActivityRequest(text) ? '{}' : FILL_EMPTY }) + sse({ content: '' }, 'stop') + 'data: [DONE]\n\n');
+      res.end(sse({ role: 'assistant', content: '' }) + sse({ content: opener ? 'NO_REPLY' : isVoiceRequest(text) ? '' : isJudgeRequest(text) ? '{"notes":[]}' : isPastWordsRequest(text) ? '{"queries":["没有"],"picks":[]}' : isActivityRequest(text) ? '{}' : FILL_EMPTY }) + sse({ content: '' }, 'stop') + 'data: [DONE]\n\n');
       return;
     }
     requests.push({ method: req.method ?? '', url: req.url ?? '', headers: req.headers, body: text });

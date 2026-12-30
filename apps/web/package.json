@@ -12,6 +12,7 @@
     "@codemirror/state": "6.7.6",
     "@codemirror/view": "6.44.4",
     "@yuan/shared": "workspace:*",
+    "pdfjs-dist": "6.5.438",
     "qrcode": "1.5.4",
     "react": "19.3.1",
     "react-dom": "19.3.1"

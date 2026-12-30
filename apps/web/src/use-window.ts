@@ -1,5 +1,6 @@
 import { useEffect, useRef } from 'react';
 import type { Dispatch, RefObject, SetStateAction } from 'react';
+import { imeKey } from './ime.ts';
 import { covered } from './use-trap.ts';
 
 // 窄到这里左栏只能收着、悬停滑出，和 chat.css、workspace.css 的断点一致。
@@ -45,7 +46,7 @@ export function useWindowEvents({ setWorkspaceOpen, composerRef, boardRef, peek,
           : null;
         if (run) { event.preventDefault(); run(); return; }
       }
-      if (event.defaultPrevented || event.metaKey || event.ctrlKey || event.altKey || event.isComposing) return;
+      if (event.defaultPrevented || event.metaKey || event.ctrlKey || event.altKey || imeKey(event)) return;
       const target = event.target instanceof HTMLElement ? event.target : null;
       const typing = target !== null && (target.isContentEditable || ['INPUT', 'TEXTAREA', 'SELECT'].includes(target.tagName));
       // 菜单开着时 Esc 先收菜单，大卡开着时先关大卡：那是浏览器和 dialog 自己的事，一下只退一层。

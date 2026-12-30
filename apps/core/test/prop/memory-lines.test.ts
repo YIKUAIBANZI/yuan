@@ -17,9 +17,9 @@ test('没有孤立回车的文本里，条目下标两边一致', () => {
   expect(items).toBeGreaterThan(1000);
 });
 
-test.fails('任何文本里条目下标两边都一致', () => { everyOne(texts(UNITS), agree); });
+test('任何文本里条目下标两边都一致', () => { everyOne(texts(UNITS), agree); });
 
-test.fails('文件里有孤立回车时，按来源忘掉删的仍是那一条派生行', () => {
+test('文件里有孤立回车时，按来源忘掉删的仍是那一条派生行', () => {
   const f = forgetRig(); const gone = f.heard('暗号甲'); const kept = f.heard('别的事');
   const line = (id: string, text: string, src: string) => `- ${text} <!-- m:${id} src:${src} at:2026-11-07 by:yuan -->`;
   f.writer.replaceMemory('profile.md', f.writer.readMemory('profile.md').hash,

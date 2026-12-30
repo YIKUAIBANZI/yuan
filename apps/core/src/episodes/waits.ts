@@ -98,14 +98,15 @@ export function settleWait(ledger: Ledger, o: { id: string; outcome: 'resume' | 
 /** 主人撤回刚点的「先放着」「不做了」：卡回到等他，那一下的反馈不算数。已经不能撤的回 false。 */
 export function restoreWait(ledger: Ledger, id: string): boolean {
   const db = ledger.db;
-  const w = db.prepare(`SELECT w.id,w.episode_id,w.status,w.closed_at FROM waits w JOIN inbox_items i ON i.id=? WHERE w.id=? AND i.status='resolved'
-    AND (w.status='dropped' OR (w.status='open' AND w.snooze_until IS NOT NULL))`).get(card(id), id) as { id: string; episode_id: string; status: string; closed_at: string | null } | undefined;
+  const w = db.prepare(`SELECT w.id,w.episode_id,w.status FROM waits w JOIN inbox_items i ON i.id=? WHERE w.id=? AND i.status='resolved'
+    AND (w.status='dropped' OR (w.status='open' AND w.snooze_until IS NOT NULL))`).get(card(id), id) as { id: string; episode_id: string; status: string } | undefined;
   if (!w) return false;
   db.transaction(() => {
+    // 只重开因为「不做了」收掉的那一段：最后一件说不做了时才收，收的时刻是那一件的，不一定是这一件的。
+    db.prepare(`UPDATE episodes SET status='open',closed_at=NULL WHERE id=? AND status='abandoned'
+      AND closed_at IN (SELECT closed_at FROM waits WHERE episode_id=episodes.id AND status='dropped')`).run(w.episode_id);
     db.prepare("UPDATE waits SET status='open',closed_at=NULL,snooze_until=NULL WHERE id=?").run(id);
     db.prepare("UPDATE inbox_items SET status='open' WHERE id=?").run(card(id));
-    // 只重开被这一下「不做了」顺带收掉的那一段。
-    if (w.closed_at) db.prepare("UPDATE episodes SET status='open',closed_at=NULL WHERE id=? AND status='abandoned' AND closed_at=?").run(w.episode_id, w.closed_at);
     db.prepare("DELETE FROM feedback WHERE id=(SELECT MAX(id) FROM feedback WHERE target_kind='wait' AND target_id=? AND signal=?)").run(id, w.status === 'dropped' ? 'cancel' : 'defer');
   })();
   return true;

@@ -1,7 +1,11 @@
+import { mkdtempSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
 import { describe, expect, it } from 'vitest';
-import { ROTATE_CHARS, ROTATE_TOKENS, stableHash, turnMessage, viewColumns } from '../src/agent/brain/cli.ts';
+import { AGED_CHARS, AGED_MS, AGED_TOKENS, ROTATE_CHARS, ROTATE_TOKENS, SessionStore, rotate, stableHash, turnMessage, viewColumns } from '../src/agent/brain/cli.ts';
 import type { SessionRow } from '../src/agent/brain/cli.ts';
 import type { BrainMessage, BrainPrompt } from '../src/agent/brain/types.ts';
+import { Ledger } from '../src/ledger/db.ts';
 
 const user = (id: string, text: string, seq: number, turnId?: string): BrainMessage => ({ id, role: 'user', text, at: seq, seq, ...(turnId && { turnId }) });
 const reply = (id: string, text: string, seq: number, turnId: string): BrainMessage => ({ id, role: 'assistant', text, at: seq, seq, turnId });
@@ -146,6 +150,47 @@ describe('订阅 CLI 每轮写进去的那条消息', () => {
     expect(row.input_tokens).toBeNull();
     expect(turnMessage({ prompt: prompt(), ...second }, { ...row, injected: ROTATE_CHARS }).fresh).toBe(false);
     expect(turnMessage({ prompt: prompt(), ...second }, { ...row, injected: ROTATE_CHARS + 1 }).fresh).toBe(true);
+  });
+
+  describe('放久了又不小的会话', () => {
+    const ago = (ms: number) => new Date(Date.now() - ms).toISOString();
+    const rows: [string, Partial<SessionRow>, boolean][] = [
+      ['隔了 2 小时多、超过 6 万', { updated_at: ago(AGED_MS + 60_000), input_tokens: AGED_TOKENS + 1 }, true],
+      ['隔了 2 小时多、刚好 6 万', { updated_at: ago(AGED_MS + 60_000), input_tokens: AGED_TOKENS }, false],
+      ['差一分钟到 2 小时、超过 6 万', { updated_at: ago(AGED_MS - 60_000), input_tokens: AGED_TOKENS + 1 }, false],
+      ['不报用量、隔了 2 小时多、超过 18 万字', { updated_at: ago(AGED_MS + 60_000), input_tokens: null, injected: AGED_CHARS + 1 }, true],
+      ['不报用量、隔了 2 小时多、刚好 18 万字', { updated_at: ago(AGED_MS + 60_000), input_tokens: null, injected: AGED_CHARS }, false],
+    ];
+    it.each(rows)('%s', (_name, patch, fresh) => {
+      const row = { ...first().row, ...patch };
+      expect(turnMessage({ prompt: prompt(), ...second }, row).fresh).toBe(fresh);
+      // 预热用 rotate 判，两边要一致。
+      expect(rotate(row, row.stable as string)).toBe(fresh);
+    });
+
+    it('存下再读出来带着上一轮的时间，放了 3 小时就认得出', () => {
+      const ledger = new Ledger(mkdtempSync(join(tmpdir(), 'yuan-aged-')));
+      try {
+        const store = new SessionStore(ledger.db, 'claude');
+        const row = { ...first().row, input_tokens: AGED_TOKENS + 1 };
+        store.save('web', row);
+        expect(rotate(store.get('web'), row.stable as string)).toBe(false);
+        ledger.db.prepare('UPDATE brain_sessions SET updated_at=?').run(ago(3 * 3_600_000));
+        expect(rotate(store.get('web'), row.stable as string)).toBe(true);
+      } finally { ledger.close(); }
+    });
+  });
+
+  it('换新会话时那句回复后面带「这一轮做过」，接着聊不带', () => {
+    const did = '<yuan_data kind="turn_steps">\n（这一轮做过：跑 测试）\n</yuan_data>';
+    const history = [user('u1', '第一问', 1, 't1'), { ...reply('a1', '第一答', 2, 't1'), did }];
+    expect(turnMessage({ prompt: prompt(), history, pending: [user('u2', '第二问', 3)] }, undefined).text).toContain(`元：第一答\n${did}`);
+    // 接着聊时补进来的、会话没见过的回复也不带。
+    const unseen = { ...reply('a9', '别处发的汇报', 9, 't9'), did };
+    const resumed = turnMessage({ prompt: prompt(), history: [...history, unseen], pending: [user('u2', '第二问', 10)] }, first().row);
+    expect(resumed.fresh).toBe(false);
+    expect(resumed.text).toContain('别处发的汇报');
+    expect(resumed.text).not.toContain('这一轮做过');
   });
 
   it('加列之前留下的旧会话没有序号：从头喂一遍', () => {

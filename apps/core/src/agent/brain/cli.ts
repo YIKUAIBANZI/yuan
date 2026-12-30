@@ -19,6 +19,10 @@ export const ROTATE_TOKENS = 100_000;
 export const ROTATE_CHARS = 300_000;
 /** 超线后新会话起步得小于这么多才换：压缩跑不了时新会话一起步就超线，换了也是每轮把全部历史重发一遍，比留在原会话补增量贵。 */
 export const ROTATE_START = 70_000;
+/** 隔了这么久、会话又不小了，也换新会话：模型厂商的缓存最长留 1 小时，过了 2 小时接着旧会话一样要整段重读，不如换新的。 */
+export const AGED_MS = 2 * 3_600_000;
+export const AGED_TOKENS = 60_000;
+export const AGED_CHARS = 180_000;
 
 export const CLI_SYSTEM_PROMPT = [
   '你是元。',
@@ -29,8 +33,8 @@ export const CLI_SYSTEM_PROMPT = [
 
 /** 进程的系统提示：固定那几句，后面接不变段。 */
 export const cliSystem = (stable: string): string => [CLI_SYSTEM_PROMPT, stable].filter(Boolean).join('\n\n');
-// Claude Code 见不到没加载的工具，不说清它会以为没有；全是常驻的时候它没有 ToolSearch，不提。
-export const CLAUDE_SYSTEM_PROMPT = `${CLI_SYSTEM_PROMPT}\n外部服务的工具没有全列出来，要用时先拿 ToolSearch 找到再调；没找过，别说没有这个工具。`;
+// Claude Code 见不到没加载的工具的说明，不说清它会以为没有；全是常驻的时候它没有 ToolSearch，不提。
+export const CLAUDE_SYSTEM_PROMPT = `${CLI_SYSTEM_PROMPT}\n有两类工具没直接带上说明：外部服务的，和你自己少用的（改设置、存技能、翻记忆原文、忘掉、验收、合进来、外部 AI 这些）。要用时先拿 ToolSearch 找到再调；没找过，别说没有这个工具。`;
 export const claudeSystem = (stable: string, tools: readonly Pick<YuanTool, 'name'>[]): string =>
   [tools.some((t) => !alwaysLoad(t.name)) ? CLAUDE_SYSTEM_PROMPT : CLI_SYSTEM_PROMPT, stable].filter(Boolean).join('\n\n');
 /** 不变段的指纹记在会话账上；对不上说明主人改了人设或技能，这个渠道换新会话。记忆块也用它记指纹。 */
@@ -39,13 +43,15 @@ export const stableHash = (stable: string): string => createHash('sha256').updat
 /** 进程手里那份工具清单的指纹，只看名字。Claude、ACP、pi 只在起进程时拉一次清单，连接器接上或断开后要换进程接回原会话，不然新工具一直调不到。 */
 export const toolNames = (tools: readonly Pick<YuanTool, 'name'>[]): string => tools.map((t) => t.name).sort().join('\n');
 
-/** seen_seq：会话见过的最大流水序号；memory_hash：会话里最新那块长期记忆的指纹；input_tokens：上一轮的真实上下文，不报用量的 agent 一直是 null；turn_blocks：会话里最新那几块背景的指纹。 */
+/** seen_seq：会话见过的最大流水序号；memory_hash：会话里最新那块长期记忆的指纹；input_tokens：上一轮的真实上下文，不报用量的 agent 一直是 null；turn_blocks：会话里最新那几块背景的指纹、工具参数的指纹、见过的每条的序号；updated_at：上一轮存账的时间，读出来才有。 */
 export type SessionRow = { session_id: string; seen_id: string | null; seen_turn: string | null; injected: number; pid: number | null; stable: string | null;
-  memory_hash: string | null; input_tokens: number | null; seen_seq: number | null; turn_blocks?: string | null };
+  memory_hash: string | null; input_tokens: number | null; seen_seq: number | null; turn_blocks?: string | null; updated_at?: string };
 
 /** 会话账对不上这一轮：不变段换了，或没记序号的旧账，或 CLI 自己压缩过（存账时序号记空）。只能从头喂，也不看新会话起步多大。 */
 const stale = (row: SessionRow, stable: string): boolean => row.stable !== stable || row.seen_seq === null;
-const overLine = (row: SessionRow): boolean => row.input_tokens === null ? row.injected > ROTATE_CHARS : row.input_tokens > ROTATE_TOKENS;
+const over = (row: SessionRow, tokens: number, chars: number): boolean => row.input_tokens === null ? row.injected > chars : row.input_tokens > tokens;
+const aged = (row: SessionRow): boolean => row.updated_at !== undefined && Date.now() - Date.parse(row.updated_at) > AGED_MS;
+const overLine = (row: SessionRow): boolean => over(row, ROTATE_TOKENS, ROTATE_CHARS) || (aged(row) && over(row, AGED_TOKENS, AGED_CHARS));
 
 /** 该换新会话了没有；stable 是这一轮不变段的指纹。预热拿不到视图只按线判，真到那一轮由 turnMessage 再看新会话起步多大。 */
 export const rotate = (row: SessionRow | undefined, stable: string): boolean => !row || stale(row, stable) || overLine(row);
@@ -55,7 +61,7 @@ export class SessionStore {
   private readonly brain: BrainId | 'claude-acp' | 'codex-acp';
   constructor(db: Database.Database, brain: BrainId | 'claude-acp' | 'codex-acp') { this.db = db; this.brain = brain; }
   get(channel: Via): SessionRow | undefined {
-    return this.db.prepare('SELECT session_id, seen_id, seen_turn, injected, pid, stable, memory_hash, input_tokens, seen_seq, turn_blocks FROM brain_sessions WHERE brain = ? AND channel = ?')
+    return this.db.prepare('SELECT session_id, seen_id, seen_turn, injected, pid, stable, memory_hash, input_tokens, seen_seq, turn_blocks, updated_at FROM brain_sessions WHERE brain = ? AND channel = ?')
       .get(this.brain, channel) as SessionRow | undefined;
   }
   save(channel: Via, row: SessionRow): void {
@@ -80,6 +86,9 @@ export class SessionStore {
 
 const line = (m: BrainMessage) => m.role === 'assistant' ? `元：${m.text}` : m.text.startsWith('<yuan_data') ? m.text : `主人：${m.text}`;
 
+// 只有新会话要带「做过什么」：接着聊的会话里工具结果还在。
+const lineWithDid = (m: BrainMessage) => m.did ? `${line(m)}\n${m.did}` : line(m);
+
 const block = (tag: string, body: string) => body ? `<${tag}>\n${body}\n</${tag}>` : '';
 const MEMORY_UPDATED = '长期记忆有更新，以这一块为准。';
 
@@ -94,6 +103,15 @@ const reshaped = (row: SessionRow, now: Record<string, string>): boolean => {
   if (seen === undefined) return true;
   const was = JSON.parse(seen) as Record<string, string>;
   return Object.entries(now).some(([name, shape]) => was[name] !== undefined && was[name] !== shape);
+};
+
+/** 会话见过的每条的序号，也记在那一格。只记最大的不够：历史会按任务状态藏起一些，任务重开后又露出来，它们的序号早就过了。 */
+const SEEN = '见过的';
+/** 没记过这份的旧账照最大序号判。 */
+const seenBy = (row: SessionRow, blocks: Record<string, string>): ((seq: number) => boolean) => {
+  if (blocks[SEEN] === undefined) return (seq) => seq <= (row.seen_seq ?? 0);
+  const seqs = new Set(JSON.parse(blocks[SEEN]) as number[]);
+  return (seq) => seqs.has(seq);
 };
 
 export type TurnMessage = { text: string; fresh: boolean; seen: string | null; stable: string; seenSeq: number; memoryHash: string; blocks: Record<string, string> };
@@ -111,7 +129,7 @@ function background(prompt: BrainPrompt, seen: Record<string, string>): string {
 }
 
 /** 这一轮要写进 CLI 的那条用户消息。新会话从头喂：记忆、摘要、原文、背景、来话；接着聊只补会话没见过的，记忆和背景里的块变了才重发。
- * 没见过的按落盘序号判；序号比会话记的大、但带着上一轮 turnId 的，是会话自己说的、调的、插进去的话，不再补。
+ * 没见过的按落盘序号判；会话没记着、但带着上一轮 turnId 的，是会话自己说的、调的、插进去的话，不再补。
  * seen：喂完之后会话见过的最后一条；stable：不变段指纹；seenSeq、memoryHash、blocks：发出去之后会话账上要记的。 */
 export function turnMessage(input: Pick<BrainTurnInput, 'prompt' | 'history' | 'pending' | 'historyNote'> & Partial<Pick<BrainTurnInput, 'tools'>>, row: SessionRow | undefined): TurnMessage {
   const { history, pending, prompt } = input;
@@ -120,16 +138,18 @@ export function turnMessage(input: Pick<BrainTurnInput, 'prompt' | 'history' | '
   const said = pending.map((m) => m.text).join('\n\n');
   const now = Object.fromEntries((prompt.standing ?? []).map((s) => [s.name, s.text ? stableHash(s.text) : '']));
   const full = [block('元·长期记忆', prompt.memory), block('更早对话的摘要', prompt.summary),
-    block('之前的对话', [...input.historyNote ? [input.historyNote] : [], ...history.map(line)].join('\n')), block('元·本轮背景', prompt.turn), said].filter(Boolean).join('\n\n');
+    block('之前的对话', [...input.historyNote ? [input.historyNote] : [], ...history.map(lineWithDid)].join('\n')), block('元·本轮背景', prompt.turn), said].filter(Boolean).join('\n\n');
   const shapes = input.tools && shapesOf(input.tools);
   const fresh = !row || stale(row, stable) || (shapes && reshaped(row, shapes)) || (overLine(row) && estimateTokens(full) < ROTATE_START);
   const seenBlocks = !row || fresh ? {} : JSON.parse(row.turn_blocks ?? '{}') as Record<string, string>;
+  const seqs = [...history, ...pending].map((m) => m.seq);
+  const seen = !row || fresh ? () => false : seenBy(row, seenBlocks);
   const text = !row || fresh ? full
     : [row.memory_hash === memoryHash ? '' : block('元·长期记忆', [MEMORY_UPDATED, prompt.memory].filter(Boolean).join('\n')),
-      block('之前的对话', history.filter((m) => m.seq > (row.seen_seq ?? 0) && m.turnId !== row.seen_turn).map(line).join('\n')), block('元·本轮背景', background(prompt, seenBlocks)), said]
+      block('之前的对话', history.filter((m) => !seen(m.seq) && m.turnId !== row.seen_turn).map(line).join('\n')), block('元·本轮背景', background(prompt, seenBlocks)), said]
       .filter(Boolean).join('\n\n');
   return { text, fresh, seen: pending.at(-1)?.id ?? history.at(-1)?.id ?? null, stable,
-    seenSeq: Math.max(0, ...history.map((m) => m.seq), ...pending.map((m) => m.seq)), memoryHash, blocks: { ...seenBlocks, ...now, ...(shapes && { [SHAPES]: JSON.stringify({ ...JSON.parse(seenBlocks[SHAPES] ?? '{}') as Record<string, string>, ...shapes }) }) } };
+    seenSeq: Math.max(0, ...seqs), memoryHash, blocks: { ...seenBlocks, ...now, [SEEN]: JSON.stringify([...new Set([...JSON.parse(seenBlocks[SEEN] ?? '[]') as number[], ...seqs])]), ...(shapes && { [SHAPES]: JSON.stringify({ ...JSON.parse(seenBlocks[SHAPES] ?? '{}') as Record<string, string>, ...shapes }) }) } };
 }
 
 /** 存会话时这三列怎么填。没发出去：新会话什么都没见过，旧会话照旧；这一轮没报真实上下文（失败、被停）就沿用上一轮的。
@@ -151,8 +171,11 @@ export const withBlindNote = (text: string, n: number, standIn?: string): string
 
 export const imageData = (i: BrainImage): string => readFileSync(i.path).toString('base64');
 
-// 连接器的工具说明有近二十万 token，留给 Claude Code 和 Codex 用时再搜；元自带的和浏览器、Chrome、电脑操控常用，一直带着。
-export const alwaysLoad = (name: string): boolean => !name.startsWith('mcp__') || /^mcp__(?:browser|chrome|computer)__/.test(name);
+/** 元自带、但难得用一次的：说明和连接器的一样用到再加载。只管带不带说明，能不能用照旧由各处的闸门定。 */
+const RARE = new Set(['change_setting', 'undo_setting', 'propose_skill', 'read_activity', 'delegate_external_ai', 'track_external_ai', 'intro', 'accept_task', 'land_task',
+  'list_origins', 'consolidate_now', 'propose_forget', 'read_memory', 'list_learned', 'undo_learned', 'cancel_plan', 'list_worker_tools']);
+// 连接器的工具说明有近二十万 token，留给 Claude Code 和 Codex 用时再搜；元自带的常用工具和浏览器、Chrome、电脑操控一直带着。
+export const alwaysLoad = (name: string): boolean => name.startsWith('mcp__') ? /^mcp__(?:browser|chrome|computer)__/.test(name) : !RARE.has(name);
 export const toolSpecs = (tools: readonly Pick<YuanTool, 'name' | 'description' | 'parameters'>[]) => tools.map((t) => ({ name: t.name, description: t.description, inputSchema: t.parameters,
   ...(alwaysLoad(t.name) && { _meta: { 'anthropic/alwaysLoad': true } }) }));
 

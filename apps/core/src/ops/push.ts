@@ -1,5 +1,6 @@
 import { basename } from 'node:path';
 import type { CorePushEvidence, PushReviewSection, PushTarget, Ticket, WorkerSession } from '@yuan/shared';
+import { choices } from '@yuan/shared/choices';
 import type { Ledger } from '../ledger/db.ts';
 import { ApprovalExpired, type ApprovalExecutor } from '../ledger/approval-executors.ts';
 import { redact } from '../memory/redact.ts';
@@ -38,7 +39,7 @@ export function pushTarget(ledger: Ledger, ticket: Ticket, session: WorkerSessio
   const names = (filter: string) => base ? git(session.cwd ?? '', ['diff', '--no-ext-diff', '--no-textconv', '--no-renames', '--name-only', `--diff-filter=${filter}`, base, sha, '--'], 200000).split('\n').filter(Boolean) : [];
   const added = names('A'); const deleted = names('D');
   const delegations = (ledger.db.prepare('SELECT question,answer,status FROM delegations WHERE ticket_id=? ORDER BY created_at,rowid').all(ticket.id) as { question: string; answer: string | null; status: string }[])
-    .map(d => ({ question: redact(d.question).text.slice(0, 500), answer: d.answer === null ? null : redact(d.answer).text.slice(0, 500), status: d.status }));
+    .map(d => ({ question: redact(choices(d.question).text).text.slice(0, 500), answer: d.answer === null ? null : redact(d.answer).text.slice(0, 500), status: d.status }));
   const diffstat = base ? git(session.cwd, ['diff', '--no-ext-diff', '--no-textconv', '--stat', base, sha, '--'], 8000) : '没有基线，diffstat 读不出';
   const review: PushReviewSection[] = [
     { kind: 'sensitive_added', items: added.filter(isSensitivePath).map(p => redact(p).text) },

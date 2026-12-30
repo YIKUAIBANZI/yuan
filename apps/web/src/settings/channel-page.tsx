@@ -1,6 +1,6 @@
 // 设置 → 渠道 → 某一个：没配好的去拿密钥、填进来；靠扫码的从点一下、出码到连上都在同一格里；等绑定给 6 位码；连着的看主人账号、换密钥；断开过的一点就连回来。没断开的，最底下都有断开。
 import { useEffect, useRef, useState } from 'react';
-import type { ChannelId, ChannelView, SettingsError } from '@yuan/shared';
+import type { ChannelId, ChannelView } from '@yuan/shared';
 import { channelLogo } from '../channel-logo.ts';
 import { byScan, groupCode, unlinked, wantsLogin, wordOf } from '../channel-text.ts';
 import { useCopied } from '../copied.ts';
@@ -9,7 +9,7 @@ import { KeyForm } from '../key-form.tsx';
 import { part, reloadForNewBuild } from '../later.tsx';
 import { Disconnect, Fixbar, Hero, PushedPage, Steps, Swap } from './page-parts.tsx';
 import { Group, Row, Why } from './parts.tsx';
-import { UNCONFIRMED, type Read } from './use-settings.ts';
+import { tryWrite, UNCONFIRMED, type Read } from './use-settings.ts';
 
 const qr = part(() => import('qrcode'));
 type Action = 'disconnect' | 'reconnect';
@@ -49,10 +49,10 @@ export function ChannelDetail({ channel, read, merge, onBack }: { channel: Chann
   };
   const save = async (values: Record<string, string>) => {
     setBusy('save');
-    const r = await read(`/api/channels/${id}/secrets`, { method: 'PUT', body: JSON.stringify({ values }) }).catch(() => null);
+    const why = await tryWrite(read, `/api/channels/${id}/secrets`, 'PUT', { values });
     setBusy(null);
     // 回来的视图不合并：core 换上新密钥时已经推过「在连」，等绑定的码可能也推到了，合并会盖回旧的。
-    return r === null ? UNCONFIRMED : r.ok ? null : (await r.json() as SettingsError).error;
+    return why;
   };
   const down = !staged && (state === 'disconnected' || state === 'connecting');
   const reconnecting = busy === 'reconnect';

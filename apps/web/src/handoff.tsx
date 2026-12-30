@@ -5,15 +5,15 @@ import { Markdown } from './markdown.tsx';
 import { botState, statusOf } from './ui-state.ts';
 import { YuanAvatar } from './yuan-avatar.tsx';
 
-/** bot 那条对话里元交来的东西：一张票（做什么、交什么，验收和背景收着），或元答它的一句。 */
+/** bot 那条对话里元交来的东西：一张票（做什么、交什么，验收和背景收着），或元答它、补给它的一句。 */
 export function HandoffCard({ eventId, handoff, task, items, from, fresh }: {
   eventId: string; handoff: Handoff; task: TaskView | undefined; items: InboxItem[]; from: string; fresh: boolean;
 }) {
   const status = task && statusOf(task, items);
-  const peer = handoff.kind === 'ticket' ? undefined : handoff.from;
+  const peer = 'from' in handoff ? handoff.from : undefined;
   const head = <header className="handoff-head">
     {peer ? <Avatar name={peer} size="row" /> : <YuanAvatar state="idle" size="row" animated={false} />}
-    <span className="handoff-from">{handoff.kind === 'ticket' ? `${from}交来` : handoff.kind === 'ask' ? `${handoff.from}问` : `${handoff.from ?? from}答`}</span>
+    <span className="handoff-from">{handoff.kind === 'ticket' ? `${from}交来` : handoff.kind === 'steer' ? `${from}补充` : handoff.kind === 'ask' ? `${handoff.from}问` : `${handoff.from ?? from}答`}</span>
     {handoff.kind === 'ticket' && status && <span className="handoff-state" data-tone={status.tone}>{status.text}</span>}
   </header>;
   const common = { id: `message-${eventId}`, 'data-message-id': eventId, tabIndex: -1, 'data-ticket-id': handoff.ticket_id, 'data-new': fresh ? '' : undefined };

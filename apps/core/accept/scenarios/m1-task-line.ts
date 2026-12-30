@@ -71,7 +71,8 @@ const H6: Scenario = { id: 'H6', async run(ctx) {
   const y = await startYuan(ctx, { scene: 'commit' });
   const before = g(y.repo, ['rev-parse', 'main']);
   const task = await dispatch(y, { title: 'accept repo line', goal: '改一下 work.txt 并提交', repo: y.repo, completion: ['new_commit', 'clean_tree'] });
-  ok(task.branch, '有仓库的任务没有分支');
+  // 开工前先翻一遍主人的旧话，分支要等翻完才有。
+  await until('有仓库的任务有分支', async () => (await y.get<TasksResponse>('/api/tasks')).tasks.find((t) => t.id === task.id)?.branch);
   const done = await ended(y, task.id);
   await step('派工到 worktree', () => {
     const mandate = JSON.parse(query<{ mandate: string }>(y.dir, 'SELECT mandate FROM tickets WHERE id=?', task.id)[0]?.mandate ?? '{}') as { repo?: unknown; task_dir?: unknown; completion?: unknown };

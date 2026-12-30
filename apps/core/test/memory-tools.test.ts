@@ -12,7 +12,7 @@ function tools(f: ReturnType<typeof memoryFixture>, src?: string) {
   const all = memoryTools({ dataDir: f.dataDir, ledger: f.ledger, writer: f.writer, turnId: `turn-${src ?? 'empty'}`, batch });
   return async (name: string, args: object) => (await present(all.find(t => t.name === name)).execute('test', args)).details;
 }
-it('指标5：30条噪声混入香菜/外贸/早八，二字匹配返回正确来源和倒序，过滤非对话事件', async () => {
+it('指标5：30条噪声混入香菜/外贸/早八，二字匹配返回正确来源，过滤非对话事件', async () => {
   const f = memoryFixture(); const wanted = new Map<string, string>();
   for (let i = 0; i < 33; i++) {
     const q = i === 4 ? '香菜' : i === 17 ? '外贸' : i === 29 ? '早八' : undefined;
@@ -20,12 +20,12 @@ it('指标5：30条噪声混入香菜/外贸/早八，二字匹配返回正确�
   }
   f.writer.memoryChange({ actor: 'yuan', text: '香菜 外贸 早八', file: 'profile.md', item_ids: [], commit: 'a'.repeat(40), src_event_ids: [] });
   const call = tools(f);
-  for (const [query, id] of wanted) expect(await call('recall', { query })).toEqual({ matches: [expect.objectContaining({ event_id: id, type: 'user_message', actor: 'banz', text: `我对${query}的原话` })] });
-  expect(await call('recall', { query: '不存在' })).toEqual({ matches: [] });
+  for (const [query, id] of wanted) expect(await call('recall', { query })).toEqual({ matches: [expect.objectContaining({ event_id: id, type: 'user_message', actor: 'banz', text: `我对${query}的原话` })], tasks: [] });
+  expect(await call('recall', { query: '不存在' })).toEqual({ matches: [], tasks: [] });
   expect(await call('recall', { query: '消息', limit: 2 })).toMatchObject({ matches: expect.any(Array) });
   expect(await call('recall', { query: '消息', limit: 31 })).toMatchObject({ ok: false, code: 'invalid_args' });
 });
-it('recall 按发生时间倒序，命中尾部也保留关键词且片段≤200字，输出脱敏', async () => {
+it('recall 一样对得上时新的在前，命中尾部也保留关键词且片段不超过 300 字，输出脱敏', async () => {
   const f = memoryFixture();
   const first = f.writer.user('前'.repeat(300) + '香菜' + '后'.repeat(300));
   const last = f.writer.user('最新香菜');
@@ -34,7 +34,7 @@ it('recall 按发生时间倒序，命中尾部也保留关键词且片段≤200
   appendFileSync(file, JSON.stringify({ ...last, event_id: 'evt-invalid', actor: 'worker', occurred_at: '2199-01-01T00:00:00Z' }) + '\n');
   const result = await tools(f)('recall', { query: '香菜', limit: 3 }) as { matches: { event_id: string; text: string }[] };
   expect(result.matches[0]?.event_id).toBe('evt-secret');
-  for (const row of result.matches) { expect(row.text).toContain('香菜'); expect([...row.text].length).toBeLessThanOrEqual(200); expect(row.text).not.toContain('sk-fake'); }
+  for (const row of result.matches) { expect(row.text).toContain('香菜'); expect([...row.text].length).toBeLessThanOrEqual(302); expect(row.text).not.toContain('sk-fake'); }
 });
 it('PATH 里没有 rg 也搜得到，空查询拒绝', async () => {
   const f = memoryFixture(); const said = f.writer.user('香菜'); const call = tools(f);

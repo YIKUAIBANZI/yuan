@@ -1,11 +1,12 @@
 import { execFileSync, spawnSync } from 'node:child_process';
+import { createHash, randomBytes } from 'node:crypto';
 import { cpSync, existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import Database from 'better-sqlite3';
 import { afterEach, expect, it, vi } from 'vitest';
-import { BackupError, backupInCore, createBackup, listSnapshots, takeBackupLock, tableCounts } from '../src/ops/backup.ts';
+import { BackupError, backupInCore, createBackup, listSnapshots, sha256, takeBackupLock, tableCounts } from '../src/ops/backup.ts';
 import { RestoreError, restoreBackup } from '../src/ops/restore.ts';
 import { backupCheck } from '../src/doctor.ts';
 import { createCore } from '../src/start.ts';
@@ -52,6 +53,26 @@ it('F11 恢复演练：备份 → 恢复到空目录 → 表行数、记忆提�
   const config = testConfig(target, 'http://127.0.0.1:1'); config.models.router = null; saveConfig(target, config);
   const core = await createCore({ dataDir: target, env: { HOME: target, PATH: process.env.PATH }, port: 0, output: () => {}, backupIntervalMs: 3_600_000 }); closers.push(core.close);
   expect(core.port).toBeGreaterThan(0);
+});
+
+it('校验值和整份一次算的一样（空文件、1 MiB 上下、大文件），算大文件不把它整个读进内存', () => {
+  const dir = mkdtempSync(join(tmpdir(), 'yuan-sha-'));
+  const whole = (b: Buffer) => createHash('sha256').update(b).digest('hex');
+  for (const size of [0, 1 << 20, (1 << 20) + 1]) {
+    const file = join(dir, `f${size}`); const bytes = randomBytes(size); writeFileSync(file, bytes);
+    expect(sha256(file), `${size}`).toBe(whole(bytes));
+  }
+  const size = 64 << 20;
+  const big = join(dir, 'big'); const bytes = randomBytes(size); writeFileSync(big, bytes);
+  // 子进程里量峰值常驻内存：不受测试进程里别的东西和回收时机影响。maxRSS 单位是 KiB。
+  const script = `const { sha256 } = await import(${JSON.stringify(new URL('../src/ops/backup.ts', import.meta.url).href)});
+    const before = process.resourceUsage().maxRSS; const hash = sha256(${JSON.stringify(big)});
+    console.log(JSON.stringify({ hash, grew: (process.resourceUsage().maxRSS - before) * 1024 }));`;
+  const child = spawnSync(process.execPath, ['--input-type=module', '-e', script], { encoding: 'utf8', timeout: 30000 });
+  expect(child.status, child.stderr).toBe(0);
+  const out = JSON.parse(child.stdout) as { hash: string; grew: number };
+  expect(out.hash).toBe(whole(bytes));
+  expect(out.grew).toBeLessThan(size / 2);
 });
 
 it('保留 7 份：第 8 份落稳后才删最早的一份；.tmp 和锁不算一份', () => {
@@ -161,7 +182,7 @@ it('迁移前备份：旧账本升级前先做一份；备份做不成就不升�
   new Ledger(fresh, { beforeMigrate: (_db, v) => called.push(v) }).close(); expect(called).toEqual([]);
 
   const bad = mkdtempSync(join(tmpdir(), 'yuan-premig-bad-')); const c2 = testConfig(bad, 'http://127.0.0.1:1'); c2.models.router = null; saveConfig(bad, c2);
-  oldLedger(bad); writeFileSync(join(bad, 'backups/.lock'), String(process.pid)); // 另一份备份正占着锁
+  oldLedger(bad); closers.push(takeBackupLock(bad)); // 另一份备份正占着锁
   await expect(createCore({ dataDir: bad, env: { HOME: bad, PATH: process.env.PATH }, port: 0, output: () => {} })).rejects.toThrow(/升级账本前的备份没做成/);
   const db = new Database(join(bad, 'ledger.db'), { readonly: true }); expect(db.pragma('user_version', { simple: true })).toBe(older); db.close();
   expect(older).toBeLessThan(latest);

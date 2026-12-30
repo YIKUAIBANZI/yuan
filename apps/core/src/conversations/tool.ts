@@ -21,6 +21,7 @@ export const sideTools = (convs: Conversations): ToolFactory => (env) => env.tur
     const p = args.safeParse(raw);
     if (!p.success) throw new Error('要 title 和 about：title 不超过 20 字，about 不超过 500 字。');
     const conv = convs.openSide(env.turn.conv ?? MAIN_CONV, p.data.title, p.data.about);
+    if (conv === undefined) return say('没开成：这条对话刚刚被收起了。');
     env.openedSide?.({ conv, title: p.data.title });
     const far = env.turn.via === 'web' ? '' : '主人这句不是在看板上说的：旁聊在看板里，回话里让他去看板上接着说。';
     return say(`开好了「${p.data.title}」。看板会自己带主人过去，回话里说一句就行，不用贴链接。${far}`);

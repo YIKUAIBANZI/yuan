@@ -158,7 +158,7 @@ test('3 资料：改名、岗位说明、技能、默认工人；换到元的主
   await expect(profile(page, '研究员')).toBeVisible();
   await openConfig(page);
   await expect(rowOfPage(page, 'bot-skills')).toContainText('未设置');
-  await expect(rowOfPage(page, 'bot-worker')).toContainText('由元选择');
+  await expect(rowOfPage(page, 'bot-worker')).toContainText('自动选择');
   await shot(page, '04-bot的资料');
   await shot(page, '04-bot的资料', 'dark');
   // 改名
@@ -195,7 +195,7 @@ test('3 资料：改名、岗位说明、技能、默认工人；换到元的主
   await rowOfPage(page, 'bot-worker').click();
   const group = page.getByRole('radiogroup', { name: '默认工人', exact: true });
   await expect(group).toBeVisible();
-  await expect(group.getByRole('radio').first()).toHaveAccessibleName(/由元选择/);
+  await expect(group.getByRole('radio').first()).toHaveAccessibleName(/自动选择/);
   await shot(page, '06-默认工人页');
   const worker = group.getByRole('radio').nth(1);
   const workerName = (await worker.locator('.new-conv-agent-name').textContent()) ?? '';

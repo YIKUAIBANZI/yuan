@@ -47,8 +47,8 @@ it('收消息的哪一次请求永不回话，都在长轮询时长加 15 秒内
   expect([...hit].sort()).toEqual(['getMe', 'getUpdates']);
 });
 
-// 活着的缺口：取附件的两步（getFile、下载）没带超时，挂住就堵住整个收消息循环。
-it.fails('附件下载挂住时 45 秒内放弃：收缩到 getFile 一次不回话', async () => {
+// 取附件的两步（getFile、下载）挂住，会堵住整个收消息循环。
+it('附件下载挂住时 45 秒内放弃', async () => {
   await forAll((d) => d.pick(['getFile', 'download'] as const), async (stuck) => {
     const tg = memoryTelegram((method) => (method === stuck ? hang() : undefined));
     const s = fakeSink();

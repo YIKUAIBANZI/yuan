@@ -42,7 +42,7 @@ function wellFormed(html: string): boolean {
   return !open.length && !/[<>]/.test(rest);
 }
 
-test.fails('发给网页格式的每一段标签成对、属性里没有裸尖括号', async () => {
+test('发给网页格式的每一段标签成对、属性里没有裸尖括号', async () => {
   await forAll((d) => ({ text: d.list((x) => x.pick([piece(x), '```c<T>\n甲\n```', '[甲](`x`)']), 1, 3).join('\n'), max: 4096 }), ({ text, max }) => {
     for (const p of renderParts(text, 'html', max)) expect(wellFormed(p), p).toBe(true);
   }, { runs: 400 });

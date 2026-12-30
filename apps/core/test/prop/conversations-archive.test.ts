@@ -69,7 +69,7 @@ it('任意先后的开收和放回之后没有活着的旁聊挂在收起的对�
   process.stdout.write(`archive states ${best.size}\n`);
 });
 
-it.fails('正在收起直连对话时开的旁聊不会活在收起的对话下', async () => {
+it('正在收起直连对话时开的旁聊不会活在收起的对话下', async () => {
   const r = rig();
   const p = r.parent();
   r.hold.reap = true;
@@ -79,9 +79,9 @@ it.fails('正在收起直连对话时开的旁聊不会活在收起的对话下'
   expect(r.orphans()).toEqual([]);
 });
 
-it.fails('一条旁聊同时收两次只往父对话落一句结论', async () => {
+it('一条旁聊同时收两次只往父对话落一句结论', async () => {
   const r = rig();
-  const side = r.convs.openSide('main', '题', '事');
+  const side = r.convs.openSide('main', '题', '事') as string;
   const user = r.writer.user('聊一句', `thr-${side}`, 'web', side);
   r.ledger.recordUser(user);
   r.hold.model = true;

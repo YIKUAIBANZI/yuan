@@ -118,6 +118,8 @@ func writePNG(_ image: NSImage, to path: String) -> Bool {
 let lightsBand = CGFloat(tokenHeadHeight), lightsLeft: CGFloat = 19
 // 三颗灯的间距跟系统走（macOS 26 是 23，之前是 20），建窗口时量原生的。
 var lightsGap: CGFloat = 20
+// 看板缩放了多少：那一行跟着变高变矮，灯本身不缩放。
+var lightsZoom: CGFloat = 1
 
 final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMenuItemValidation, WKNavigationDelegate, WKUIDelegate, WKScriptMessageHandler, WKScriptMessageHandlerWithReply {
   var window: NSWindow!
@@ -402,6 +404,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
   }
   func webView(_ webView: WKWebView, didFinish navigation: WKNavigation!) {
     if window.styleMask.contains(.fullScreen) { setLightsAttr(false) }
+    sendLightsZoom()
     coverDown()
     if landingFromSplash {
       landingFromSplash = false
@@ -512,7 +515,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
 
   // 系统重排标题栏时（缩放、改标题、睡眠唤醒、换屏……）会把红绿灯和装它的那层放回原位，
   // 所以盯着那层和关闭钮的尺寸，一被动就等这轮排版完再摆回来。
-  // 装红绿灯的那层会吞掉它底下的点击，所以只留红绿灯那一小块：lightsBand 高、刚好装下三个钮宽，钮在里面竖直居中。
+  // 装红绿灯的那层会吞掉它底下的点击，所以只留红绿灯那一小块：标题行那么高、刚好装下三个钮宽，钮在里面竖直居中。
   var watchingLights = false
   func placeLights() {
     guard !window.styleMask.contains(.fullScreen), let close = window.standardWindowButton(.closeButton),
@@ -526,18 +529,19 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
         }
       }
     }
+    let band = lightsBand * lightsZoom
     var frame = container.frame
-    frame.size = NSSize(width: lightsLeft * 2 + lightsGap * 2 + close.frame.width, height: lightsBand)
-    frame.origin.y = window.frame.height - lightsBand
+    frame.size = NSSize(width: lightsLeft * 2 + lightsGap * 2 + close.frame.width, height: band)
+    frame.origin.y = window.frame.height - band
     if container.frame != frame { container.frame = frame }
     // 窗口上沿那圈高光和顶角是这层里的装饰视图画的，跟着缩窄就会在红绿灯右边画出一个假的右上角；拉回整窗宽，伸出去的部分不接点击。
     if let decoration = container.subviews.first(where: { String(describing: type(of: $0)).contains("Decoration") }) {
-      let full = NSRect(x: 0, y: 0, width: window.frame.width, height: lightsBand)
+      let full = NSRect(x: 0, y: 0, width: window.frame.width, height: band)
       if decoration.frame != full { decoration.frame = full }
     }
     for (i, kind) in [NSWindow.ButtonType.closeButton, .miniaturizeButton, .zoomButton].enumerated() {
       guard let b = window.standardWindowButton(kind) else { continue }
-      let origin = NSPoint(x: lightsLeft + CGFloat(i) * lightsGap, y: (lightsBand - b.frame.height) / 2)
+      let origin = NSPoint(x: lightsLeft + CGFloat(i) * lightsGap, y: (band - b.frame.height) / 2)
       if b.frame.origin != origin { b.setFrameOrigin(origin) }
     }
   }
@@ -579,9 +583,19 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
     lockedReloads = 0
     if showingOffline { retry?.invalidate(); load() } else { web.reload() }
   }
-  @objc func zoomIn(_ sender: Any?) { web.pageZoom = min(web.pageZoom + 0.1, 2) }
-  @objc func zoomOut(_ sender: Any?) { web.pageZoom = max(web.pageZoom - 0.1, 0.6) }
-  @objc func zoomReset(_ sender: Any?) { web.pageZoom = 1 }
+  @objc func zoomIn(_ sender: Any?) { zoom(to: min(web.pageZoom + 0.1, 2)) }
+  @objc func zoomOut(_ sender: Any?) { zoom(to: max(web.pageZoom - 0.1, 0.6)) }
+  @objc func zoomReset(_ sender: Any?) { zoom(to: 1) }
+  func zoom(to zoom: CGFloat) {
+    web.pageZoom = zoom
+    lightsZoom = zoom
+    placeLights()
+    sendLightsZoom()
+  }
+  // 网页量不到 pageZoom，壳告诉它，它才知道灯在它的尺寸里占多宽。
+  func sendLightsZoom() {
+    web.evaluateJavaScript("location.host === '\(boardHost)' && document.documentElement.style.setProperty('--lights-zoom', '\(lightsZoom)')")
+  }
   // 设置、旁聊、新建对话、搜索：交给看板自己开，快捷键和看板里的一样。
   @objc func boardCommand(_ sender: NSMenuItem) {
     web.evaluateJavaScript("window.dispatchEvent(new CustomEvent('yuan:command', { detail: '\(sender.representedObject as! String)' }))")

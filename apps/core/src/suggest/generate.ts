@@ -4,6 +4,7 @@ import { planView, STEP_WORD } from '../agent/plans.ts';
 import type { Ledger } from '../ledger/db.ts';
 import { PAUSED_SQL } from '../ledger/assignments.ts';
 import { endedLabel, liveLabel, taskWorkerResult } from '../ledger/worker-results.ts';
+import { forgetsSoFar } from '../memory/forget.ts';
 import { estimateTokens } from '../memory/inject.ts';
 import { json } from '../recents/fill.ts';
 import { liveRecents, recentLine, WEEKDAYS } from '../recents/store.ts';
@@ -102,6 +103,7 @@ export async function refreshSuggestions(o: {
   complete: (system: string, prompt: string) => Promise<string>;
 }): Promise<{ proposed: number; kept: number }> {
   const { ledger, timezone, now } = o;
+  const forgets = forgetsSoFar(ledger);
   const closed = closedTitles(ledger, now);
   const prompt = [
     nowLine(now, timezone),
@@ -113,6 +115,7 @@ export async function refreshSuggestions(o: {
     '近 30 天点了「不要了」的：', block('dropped', closed.dropped),
   ].join('\n');
   const { items } = reply.parse(json(await o.complete(SYSTEM, prompt)));
+  if (forgetsSoFar(ledger) !== forgets) return { proposed: items.length, kept: 0 };
   const kept = items.flatMap((raw) => { const p = item.safeParse(raw); return p.success ? [p.data] : []; }).slice(0, 3);
   replaceSuggestions(ledger, kept, now);
   return { proposed: items.length, kept: kept.length };

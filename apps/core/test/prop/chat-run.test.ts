@@ -35,6 +35,7 @@ async function fakeCore(o: { verdicts?: number; blocking?: number; cut?: { at: n
     req.resume();
     if (path === '/api/stream') { res.writeHead(200, { 'content-type': 'text/event-stream' }); res.write(': ok\n\n'); stream = res; }
     else if (path === '/api/meta') json({ name: '元' });
+    else if (path === '/api/brain') json({ brains: [] });
     else if (path === '/api/inbox') json({ items });
     else if (path === '/api/tasks') json({ tasks: [], plans: [] });
     else if (path === '/api/agent/status') json({ state: busy ? 'thinking' : 'idle', turn_id: busy ? 't' : null });
@@ -113,7 +114,7 @@ async function killed(at: number, how: 'reset' | 'halfBody', pipe: boolean) {
 }
 
 it('会话起来以后任意时刻杀掉 core：只印一次断开了，退出码 1，不抛', async () => {
-  // 前两个请求是起步取名字和任务，单独在下面那条里。
+  // 前两个请求是起步取名字和任务，在下面那条里。
   const domain = [...product([2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 99], ['reset', 'halfBody'] as const, [true, false])];
   const results: { key: unknown; got: unknown }[] = [];
   for (const [at, how, pipe] of domain) results.push({ key: [at, how, pipe], got: await killed(at, how, pipe) });
@@ -122,7 +123,6 @@ it('会话起来以后任意时刻杀掉 core：只印一次断开了，退出�
   expect(cutMidway).toBeGreaterThan(30);
 });
 
-// 活着的缺口：开头取名字和任务那两个请求在 try 外面，core 这时没了就抛堆栈。
-it.fails('刚起步 core 就没了也只说断开了：收缩到第 0 个请求被掐', async () => {
-  for (const at of [0, 1]) expect(await killed(at, 'reset', true)).toEqual({ code: 1, lost: 1 });
+it('刚起步 core 就没了也只说断开了', async () => {
+  for (const at of [0, 1]) for (const how of ['reset', 'halfBody'] as const) expect(await killed(at, how, true)).toEqual({ code: 1, lost: 1 });
 });

@@ -151,6 +151,8 @@ rl.on('line', (line) => {
       if (scenario === 'tool') { request('tool', 'item/tool/call', { tool: 'echo', arguments: { value: '工具参数' }, callId: 'call-1', namespace: null }); return; }
       // tool-ext：按注册时的名字调第一个外接工具（命名空间 ext__ 开头）。
       if (scenario === 'tool-ext') { request('tool', 'item/tool/call', { ...dynamic.find((t) => t.namespace?.startsWith('ext__')), arguments: { value: '工具参数' }, callId: 'call-1' }); return; }
+      // tool-own：调元自己那组延后工具里的第一个。
+      if (scenario === 'tool-own') { request('tool', 'item/tool/call', { ...dynamic.find((t) => t.namespace === 'yuan'), arguments: { value: '工具参数' }, callId: 'call-1' }); return; }
       // tool-ext-flat：旧会话里外接工具是平铺注册的，调回来不带命名空间。
       if (scenario === 'tool-ext-flat') { request('tool', 'item/tool/call', { tool: 'ext__notes__a_b', arguments: { value: '工具参数' }, callId: 'call-1', namespace: null }); return; }
       if (scenario === 'approval') {

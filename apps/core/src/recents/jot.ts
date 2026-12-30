@@ -1,7 +1,8 @@
 import { z } from 'zod';
 import type { Ledger } from '../ledger/db.ts';
 import { clock, localDate, parseAt } from '../scheduler/timing.ts';
-import { fingerprint, notify } from './notifications.ts';
+import { fingerprint, notifications, notify } from './notifications.ts';
+import type { Recent } from './store.ts';
 import { addRecent, cancelNotifications, closeRecent, KEEP_DAYS_MAX, liveRecent, reviveNotifications, updateRecent } from './store.ts';
 
 // jot 的参数和落库：前台的 jot 工具和回完话后的补记共用一套。
@@ -16,6 +17,9 @@ const keepDays = z.number().int().min(1).max(KEEP_DAYS_MAX);
 // update 里给空字符串是清掉这一项。
 const clear = <T extends z.ZodType>(t: T) => z.union([z.literal(''), t]).transform((v) => v === '' ? null : v as z.output<T>).optional();
 
+// 看板那一页打开时看到的值：和现在的对不上，说明别处改过，不盖。
+const seen = z.strictObject({ text: z.string(), goal: z.string().nullable(), topic: z.string().nullable(), due_on: z.string().nullable(), notify_at: z.string().nullable() }).partial();
+
 /** remind_at 按主人时区换成时刻；2 月 31 号这种在这里就拦下。 */
 export function jotSchema(timezone: string) {
   const when = z.string().regex(/^\d{4}-\d{2}-\d{2} ([01]\d|2[0-3]):[0-5]\d$/).refine((s) => realDay(s.slice(0, 10)))
@@ -27,7 +31,7 @@ export function jotSchema(timezone: string) {
   return z.discriminatedUnion('op', [
     z.strictObject({ op: z.literal('add'), text: line, kind, goal: line.optional(), due_on: day.optional(), notify_at: when.optional(), topic: line.optional(), date: day.optional(), time: hm.optional(), until: day.optional(), remind_at: when.optional(),
       keep_days: keepDays.optional(), from: z.enum(['calendar', 'mail', 'web']).optional() }),
-    z.strictObject({ op: z.literal('update'), id, kind, goal: line.optional(), due_on: clear(day), review_on: clear(day), paused: z.boolean().optional(), notify_at: clear(when), text: line.optional(), topic: clear(line), date: clear(day), time: clear(hm), until: clear(day), remind_at: clear(when), keep_days: keepDays.optional() }),
+    z.strictObject({ op: z.literal('update'), id, kind, goal: line.optional(), due_on: clear(day), review_on: clear(day), paused: z.boolean().optional(), notify_at: clear(when), text: line.optional(), topic: clear(line), date: clear(day), time: clear(hm), until: clear(day), remind_at: clear(when), keep_days: keepDays.optional(), was: seen.optional() }),
     z.strictObject({ op: z.literal('remind'), text: line, notify_at: when, id: id.optional() }),
     z.strictObject({ op: z.literal('cancel'), id }),
     z.strictObject({ op: z.literal('reschedule'), id, notify_at: when }),
@@ -42,6 +46,13 @@ export type JotArgs = z.output<ReturnType<typeof jotSchema>>;
 export type JotWrite = Exclude<JotArgs, { op: 'list' | 'asked' }>;
 
 export const notFound = (rid: string) => `没有这条 ${rid}：可能写错了，或者已经办完、过期了。`;
+
+export const CONFLICT = '这条内容已在别处更新';
+function changedSince(ledger: Ledger, old: Recent, was: z.output<typeof seen>): boolean {
+  const now = { text: old.text, goal: old.goal, topic: old.topic, due_on: old.due_on,
+    notify_at: notifications(ledger).find((n) => n.recent_id === old.id && n.state === '待触发')?.at ?? null };
+  return (Object.keys(was) as (keyof typeof now)[]).some((k) => was[k] !== undefined && was[k] !== now[k]);
+}
 
 /** 改完以后的日子说得通吗；说不通回一句给模型的话。 */
 function datesWrong(date: string | null, time: string | null, until: string | null): string | null {
@@ -63,8 +74,9 @@ function write(ledger: Ledger, a: JotWrite, o: Origin): Outcome {
   if (a.op === 'close') return closeRecent(ledger, a.id, a.how, now) ? { id: a.id } : notFound(a.id);
   if (a.op === 'restore') {
     const closed = db.prepare('SELECT updated_at FROM recents WHERE id=?').get(a.id) as { updated_at: string } | undefined;
-    const ok = db.prepare(`UPDATE recents SET kind=CASE WHEN status='expired' THEN 'idea' ELSE kind END,archived_at=NULL,status='live',updated_at=?,touched_at=?,mentions=0
-      WHERE id=? AND (archived_at IS NOT NULL OR status IN ('done','dropped','expired'))`).run(stamp,stamp,a.id);
+    // 过了到期时间的近况放回来就转成随记：还当近况，下一拍又会被当过期收走。
+    const ok = db.prepare(`UPDATE recents SET kind=CASE WHEN status='expired' OR (kind IN ('context','legacy') AND expires_at<=?) THEN 'idea' ELSE kind END,archived_at=NULL,status='live',updated_at=?,touched_at=?,mentions=0
+      WHERE id=? AND (archived_at IS NOT NULL OR status IN ('done','dropped','expired'))`).run(stamp,stamp,stamp,a.id);
     if (ok.changes) cancelNotifications(ledger,a.id,now);
     if (ok.changes && a.undo && closed) reviveNotifications(ledger,a.id,closed.updated_at,now);
     return ok.changes ? {id:a.id} : notFound(a.id);
@@ -97,6 +109,7 @@ function write(ledger: Ledger, a: JotWrite, o: Origin): Outcome {
   }
   const old = a.op === 'update' ? liveRecent(ledger,a.id) : undefined;
   if (a.op === 'update' && (!old || old.archived_at)) return notFound(a.id);
+  if (a.op === 'update' && old && a.was && changedSince(ledger, old, a.was)) return CONFLICT;
   const kind = a.kind ?? old?.kind ?? 'context';
   if (kind !== 'todo' && (a.due_on || a.notify_at || (a.op === 'update' && (a.review_on || a.paused)))) return '截止、跟进和关联提醒只用于待办。';
   const wrong = datesWrong(a.date === undefined ? old?.on_date ?? null : a.date, a.time === undefined ? old?.at_time ?? null : a.time, a.until === undefined ? old?.end_date ?? null : a.until);

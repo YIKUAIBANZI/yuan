@@ -29,6 +29,7 @@ async function fakeCore(old: number, turns: Turn[]) {
     req.on('end', () => {
       if (path === '/api/stream') { res.writeHead(200, { 'content-type': 'text/event-stream' }); res.write(': ok\n\n'); stream = res; }
       else if (path === '/api/meta') json({ name: '元' });
+      else if (path === '/api/brain') json({ brains: [] });
       else if (path === '/api/inbox') json({ items });
       else if (path === '/api/tasks') json({ tasks: [], plans: [] });
       else if (path === '/api/agent/status') json({ state: busy ? 'thinking' : 'idle', turn_id: busy ? 't' : null });
