@@ -113,6 +113,8 @@ test('给元换头像：挑形状和颜色，左栏和对话头一起换，刷�
   await page.locator('button.who-main').click();
   await page.getByRole('button', { name: '换头像' }).click();
   await expect(page.getByRole('radio', { name: '旋钮' })).toHaveAttribute('aria-checked', 'true');
+  // 存得慢时接着挑颜色，刚挑的形状不能丢。
+  await page.route('**/api/settings/look', async route => { await new Promise(done => setTimeout(done, 500)); await route.continue(); });
   await page.getByRole('radio', { name: '信封' }).click();
   await page.getByRole('radio', { name: '玫瑰' }).click();
   const worn = page.locator('.yuan-av svg.look[data-shape="flap"][data-tint="rose"]');

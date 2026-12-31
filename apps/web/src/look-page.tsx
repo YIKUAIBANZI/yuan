@@ -24,20 +24,27 @@ async function squarePng(file: File): Promise<string> {
 }
 
 /** 换头像：上面是会动的大样，能戳，能试五种状态；下面挑形状、颜色，或者用自己的图。点了就存。 */
-export function LookPage({ base, look, read, onPick }: { base: { tint: LookTint }; look: Look; read: BoardRead; onPick: (look: Look) => Promise<unknown> }) {
+export function LookPage({ base, look: saved, read, onPick }: { base: { tint: LookTint }; look: Look; read: BoardRead; onPick: (look: Look) => Promise<unknown> }) {
   const [mood, setMood] = useState<Mood>('idle');
   const [error, setError] = useState('');
   const [busy, setBusy] = useState(false);
+  // 刚挑的、还没存完的那个：接着挑颜色要配在它上面，不能配在旧的上。
+  const [picked, setPicked] = useState<Look | null>(null);
+  const look = picked ?? saved;
   const file = useRef<HTMLInputElement>(null);
   const drawn = 'image' in look ? null : look;
   // 用着自己的图时，形状样张按没挑过时的颜色画。
   const { tint } = drawn ?? base;
   const run = (work: () => Promise<unknown>) => { setError(''); return work().catch((e: unknown) => setError(e instanceof Error ? e.message : String(e))); };
-  const pick = (next: Look) => { if (lookKey(next) !== lookKey(look)) void run(() => onPick(next)); };
-  const upload = async (picked: File) => {
+  const pick = (next: Look) => {
+    if (lookKey(next) === lookKey(look)) return;
+    setPicked(next);
+    void run(() => onPick(next)).finally(() => setPicked(p => p === next ? null : p));
+  };
+  const upload = async (chosen: File) => {
     setBusy(true);
     await run(async () => {
-      const r = await read('/api/looks', { method: 'POST', body: JSON.stringify({ data: await squarePng(picked) }) });
+      const r = await read('/api/looks', { method: 'POST', body: JSON.stringify({ data: await squarePng(chosen) }) });
       if (!r.ok) throw new Error((await r.json() as { error: string }).error);
       await onPick({ image: (await r.json() as LookImage).image });
     });
