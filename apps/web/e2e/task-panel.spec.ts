@@ -32,7 +32,9 @@ test('右键同步拦默认菜单；行上没有 ⋯，菜单键给同一动作�
   expect(await menu.getByRole('menuitem',{name:'停止任务',exact:true}).getAttribute('data-danger')).toBe('true');
   const box=present(await menu.boundingBox());expect(box.x+box.width).toBeLessThanOrEqual(1280);expect(box.y+box.height).toBeLessThanOrEqual(800);
   await page.keyboard.press('Escape');await item.hover();await expect(item.getByRole('button',{name:'更多任务操作'})).toHaveCount(0);
-  await item.click({button:'right'});yuan.ledger.db.prepare('UPDATE task_panel_state SET rev=rev+1').run();
+  // 请求发出去那一刻才改版本：早改的话 core 会先把新版本推给看板，就撞不上了。
+  await page.route('**/api/task-panel/items/**',route=>{yuan.ledger.db.prepare('UPDATE task_panel_state SET rev=rev+1').run();return route.continue();},{times:1});
+  await item.click({button:'right'});
   await menu.getByRole('menuitem',{name:'置顶',exact:true}).click();await expect(menu.getByRole('alert')).toContainText('面板已变化');
   await menu.getByRole('menuitem',{name:'置顶',exact:true}).click();await expect(page.locator('[data-group="pinned"]')).toBeVisible();
   const gone=row(page,ended);await gone.locator('[data-row-task]').focus();await page.keyboard.press('Shift+F10');await expect(menu).toBeVisible();
