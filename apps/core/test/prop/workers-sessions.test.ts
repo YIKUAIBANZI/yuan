@@ -1,6 +1,5 @@
 // 子 agent 的会话历史：清临时目录、补话、写到一半被杀、启动时清理，之后都还接得上。
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, utimesSync, writeFileSync } from 'node:fs';
-import { tmpdir } from 'node:os';
+import { existsSync, mkdirSync, readFileSync, rmSync, utimesSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { afterAll, expect, it } from 'vitest';
@@ -9,13 +8,15 @@ import { AcpAdapter, YUAN_AGENT } from '../../src/workers/acp-adapter.ts';
 import { agentSessionDir, agentSessionFile, pruneAgentSessions } from '../../src/workers/agent-sessions.ts';
 import type { KeyedApiModel } from '../../src/agent/brain/api-models.ts';
 import { startFakeLLM } from '../fakes/fake-llm.ts';
+import { shortTmp } from '../helpers.ts';
 import { fixture } from '../m3-fixture.ts';
 import { forAll, type Draw } from './kit.ts';
 
 const crash = fileURLToPath(new URL('./workers-sessions-crash.mjs', import.meta.url));
 const dirs: string[] = [];
 afterAll(() => { for (const d of dirs) rmSync(d, { recursive: true, force: true }); });
-const temp = () => { const d = realpathSync(mkdtempSync(join(tmpdir(), 'yuan-prop-ss-'))); dirs.push(d); return d; };
+// 大模型的 socket 开在这下面，目录要短。
+const temp = () => { const d = shortTmp(); dirs.push(d); return d; };
 
 type Op = { kind: 'talk' | 'clear' } | { kind: 'crash'; at: number };
 // 每条序列里都夹着清临时目录和写到一半被杀，先后和次数随机。
