@@ -1,26 +1,16 @@
 import { useId, useRef, useState } from 'react';
 import type { CSSProperties, KeyboardEvent, MouseEvent, PointerEvent, ReactNode } from 'react';
+import { shortTime } from '@yuan/shared';
 import type { ConversationView } from '@yuan/shared';
 import { imeKey } from './ime.ts';
 import { Avatar } from './avatar.tsx';
-import { convTitle, folderName } from './conversations.ts';
+import { convTitle } from './conversations.ts';
 import { Icon } from './icon.tsx';
 import { menuKeys, menuToggled } from './menu.tsx';
-import { clockTime } from './thread-state.ts';
+import { lastPart } from './paths.ts';
 import { convMood } from './ui-state.ts';
-import { WEEKDAYS } from './when.ts';
 
-const DAY = 86_400_000;
-/** 行尾的时间，越短越好，右缘才齐：今天几点几分、昨天、周几，满一周写 12/24，往年的带上年份。 */
-export const shortTime = (at: string, now = Date.now()) => {
-  const date = new Date(at);
-  const days = Math.round((new Date(now).setHours(0, 0, 0, 0) - new Date(at).setHours(0, 0, 0, 0)) / DAY);
-  if (days <= 0) return clockTime(at);
-  if (days === 1) return '昨天';
-  if (days < 7) return `周${WEEKDAYS[date.getDay()]}`;
-  const day = `${date.getMonth() + 1}/${date.getDate()}`;
-  return date.getFullYear() === new Date(now).getFullYear() ? day : `${date.getFullYear()}/${day}`;
-};
+export { shortTime };
 
 /** 一行能做的事；pin 只有直连对话有。 */
 export type RowActs = {
@@ -42,7 +32,7 @@ export function ConvItem({ view, current, subs, folded, onFold, acts, drag }: {
   view: ConversationView; current: string; subs: ConversationView[]; folded: boolean; onFold: (on: boolean) => void;
   acts: RowActs; drag: Drag;
 }) {
-  const sub = view.doing ?? view.last?.text ?? (view.agent ? folderName(view.agent.cwd) : '');
+  const sub = view.doing ?? view.last?.text ?? (view.agent ? lastPart(view.agent.cwd) : '');
   return <>
     <Row view={view} mark={currentMark(view.id, current, folded ? subs : [])} acts={acts} drag={drag} fold={subs.length > 0 ? { folded, count: subs.length, onFold } : null}>
       <Avatar name={view.agent?.label ?? convTitle(view)} size="row" mood={convMood(view)} dot={view.status === 'running' ? 'run' : null} />

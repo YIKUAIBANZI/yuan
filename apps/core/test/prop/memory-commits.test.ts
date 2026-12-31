@@ -1,6 +1,4 @@
-import { execFileSync } from 'node:child_process';
-import { chmodSync, existsSync, mkdtempSync, readFileSync, utimesSync, writeFileSync } from 'node:fs';
-import { tmpdir } from 'node:os';
+import { existsSync, readFileSync, unlinkSync, utimesSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { expect, test, vi } from 'vitest';
 import { learn, settleLearned } from '../../src/dream/learned.ts';
@@ -9,9 +7,9 @@ import { parseMemory } from '../../src/memory/format.ts';
 import { readArchiveLines } from '../../src/memory/archive.ts';
 import { breakLedger, forgetRig } from './memory-forget-rig.ts';
 import { boardClient, present } from '../helpers.ts';
+import { SLOW } from '../slow.ts';
 
-vi.setConfig({ testTimeout: 30000 });
-const realGit = execFileSync('which', ['git'], { encoding: 'utf8' }).trim();
+vi.setConfig({ testTimeout: 30000 * SLOW });
 
 async function consolidatedThenForgotten() {
   const f = forgetRig();
@@ -42,11 +40,10 @@ test('忘掉以后点撤整理，给出结果而不是抛错', async () => {
 test('记忆提交失败一次后用同一个操作号重做，只有一条且作者是元', () => {
   const f = forgetRig(); const src = f.heard('记住我喝美式').event_id;
   const remember = () => f.writer.editMemory('preferences.md', () => [{ type: 'add', section: '偏好', status: 'stated', text: '喝美式', src: [src], at: '2026-11-07' }], { by: 'yuan', message: 'remember', srcEventIds: [src], opId: 'op-1' });
-  const bin = mkdtempSync(join(tmpdir(), 'prop-git-'));
-  writeFileSync(join(bin, 'git'), `#!/bin/sh\nfor a in "$@"; do [ "$a" = commit ] && exit 1; done\nexec ${realGit} "$@"\n`);
-  chmodSync(join(bin, 'git'), 0o755);
-  const path = process.env.PATH; process.env.PATH = `${bin}:${path}`;
-  try { expect(remember).toThrow(); } finally { process.env.PATH = path; }
+  // HEAD 被别的 git 锁着：add 能过，commit 落不下。
+  const lock = join(f.dataDir, 'memory', '.git', 'HEAD.lock');
+  writeFileSync(lock, '');
+  try { expect(remember).toThrow(); } finally { unlinkSync(lock); }
   remember();
   expect({
     items: parseMemory(f.writer.readMemory('preferences.md').text).items.filter(i => i.text === '喝美式').length,

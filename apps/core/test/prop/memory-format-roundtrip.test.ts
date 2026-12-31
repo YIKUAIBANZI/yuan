@@ -2,8 +2,9 @@ import { expect, test, vi } from 'vitest';
 import { parseMemory } from '../../src/memory/format.ts';
 import { memoryFixture } from '../memory-fixture.ts';
 import { everyOne, forAll } from './kit.ts';
+import { SLOW } from '../slow.ts';
 
-vi.setConfig({ testTimeout: 30000 });
+vi.setConfig({ testTimeout: 30000 * SLOW });
 const STATES = ['stated', 'confirmed', 'proposed', 'clue', 'external'] as const;
 
 function setup() {

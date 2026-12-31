@@ -10,8 +10,9 @@ import { createCore } from '../src/start.ts';
 import { startFakeLLM } from './fakes/fake-llm.ts';
 import { forgetFixture } from './forget-fixture.ts';
 import { boardClient, testConfig, waitFor } from './helpers.ts';
+import { SLOW } from './slow.ts';
 
-vi.setConfig({ testTimeout: 30000 });
+vi.setConfig({ testTimeout: 30000 * SLOW });
 const PNG = Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNkYPhfDwAChwGA60e6kgAAAABJRU5ErkJggg==', 'base64');
 
 let dataDir: string;
@@ -41,7 +42,7 @@ it('带文件发送：202 前文件已落盘、话里有路径行、账本有行
   expect(row?.body).toContain(`[收到文件] ${path}`);
   expect(rows()).toMatchObject([{ inbound_id: event_id, path, name: '图.png', size: PNG.length }]);
   await waitFor(() => fake.requests.length >= 1);
-  expect(fake.requests.some(r => r.body.includes(path))).toBe(true);
+  expect(fake.requests.some(r => r.body.includes(JSON.stringify(path).slice(1, -1)))).toBe(true);
 });
 
 it('只有文件没有文字也行；文字文件都没有 400；坏 base64、坏文件名 400', async () => {

@@ -129,3 +129,11 @@ export function questionPills(item: InboxItem): string[] {
   const list = Array.isArray(options) ? options.filter((o): o is string => typeof o === 'string' && o.trim() !== '') : [];
   return [...new Set([...(typeof guess === 'string' && guess.trim() ? [guess] : []), ...list, DELEGATE])].slice(0, 4);
 }
+
+/** 待你确认行右侧的小字：批准或回答，其余告警不标。 */
+export const waitWord = (item: InboxItem | undefined): string | null => item?.kind === 'approval' ? '待批准' : item?.kind === 'question' ? '待回答' : null;
+/** 批准卡标题只说要干什么；任务名在上面的页头里。 */
+export const approvalVerb = (item: InboxItem): string | null => {
+  const action = (item.approval?.detail as { action?: unknown } | null | undefined)?.action;
+  return ({ push: '请求推送代码', merge: '请求合并分支', publish: '请求发布', deploy: '请求部署' } as Record<string, string>)[String(action)] ?? null;
+};

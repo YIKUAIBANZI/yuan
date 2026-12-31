@@ -1,6 +1,6 @@
-import { chmodSync, mkdirSync, mkdtempSync, readFileSync, writeFileSync } from 'node:fs';
+import { mkdirSync, mkdtempSync, readFileSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
-import { join } from 'node:path';
+import { join, delimiter } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { setTimeout as delay } from 'node:timers/promises';
 import { createRequire } from 'node:module';
@@ -18,11 +18,13 @@ import { mountBrain } from '../src/http/brain.ts';
 import { agentRegistry } from '../src/agent/brain/registry.ts';
 import { workerPick } from '../src/workers/status.ts';
 import { yuanFixture } from './agent-helpers.ts';
-import { fakeKeychain, testLive } from './helpers.ts';
+import { fakeCommand, fakeKeychain, testLive } from './helpers.ts';
 import { ScriptedBrain } from './fakes/scripted-brain.ts';
+import { platform } from '../src/platform/index.ts';
+import { SLOW } from './slow.ts';
 
 // 本机 agent：扫到哪些、看板点一下连上、断开、两条路的选哪条。
-vi.setConfig({ testTimeout: 30000 });
+vi.setConfig({ testTimeout: 30000 * SLOW });
 const fakeAcp = fileURLToPath(new URL('./fakes/fake-acp-brain.mjs', import.meta.url));
 const Type = createRequire(import.meta.resolve('@earendil-works/pi-ai'))('typebox') as {
   Object(properties: Record<string, unknown>): Record<string, unknown>; String(): Record<string, unknown>;
@@ -31,7 +33,6 @@ const echo: YuanTool = { name: 'echo', label: 'echo', description: '回声', par
   execute: async (_id, args) => ({ content: [{ type: 'text', text: (args as { text: string }).text }], details: {} }) };
 type Log = { pid: number; method: string; params?: Record<string, unknown>; list?: { tools: { name: string }[] }; call?: { content: { text: string }[]; isError: boolean } };
 
-const exe = (dir: string, name: string) => { const p = join(dir, name); writeFileSync(p, '#!/bin/sh\n'); chmodSync(p, 0o755); return p; };
 const alive = (pid: number) => { try { process.kill(pid, 0); return true; } catch { return false; } };
 async function waitFor(predicate: () => boolean) { for (let i = 0; i < 300 && !predicate(); i++) await delay(10); expect(predicate()).toBe(true); }
 
@@ -39,7 +40,7 @@ type Fixture = ReturnType<typeof yuanFixture>;
 /** 一个临时 bin 目录当「本机」；make 决定每家造成什么样（真进程的假 agent，或不起进程的替身）。夹具要等元建好才有，所以给个取值函数。 */
 function setup(make: (id: string, f: () => Fixture) => BrainProvider | undefined, installed: string[] = ['hermes']) {
   const bin = mkdtempSync(join(tmpdir(), 'yuan-bin-'));
-  for (const name of installed) exe(bin, name);
+  for (const name of installed) fakeCommand(bin, name);
   let found = scanAgents([bin]);
   const shelf: AgentShelf = { installed: () => [...found.keys()], rescan: () => { found = scanAgents([bin]); }, make: (id) => make(id, () => f),
     path: (id) => found.get(id), find: (c) => findIn([bin], c) };
@@ -67,18 +68,21 @@ function fakeHermes(f: Fixture, mode = '') {
 describe('扫描', () => {
   it('只认表里的命令，要是能执行的文件；同名取先找到的那个目录', () => {
     const a = mkdtempSync(join(tmpdir(), 'yuan-bin-')); const b = mkdtempSync(join(tmpdir(), 'yuan-bin-'));
-    const hermes = exe(a, 'hermes'); exe(b, 'hermes'); exe(b, 'goose'); exe(a, 'not-an-agent');
+    const hermes = fakeCommand(a, 'hermes'); fakeCommand(b, 'hermes'); const goose = fakeCommand(b, 'goose'); fakeCommand(a, 'not-an-agent');
     writeFileSync(join(a, 'gemini'), ''); mkdirSync(join(a, 'opencode'));
-    expect(Object.fromEntries(scanAgents([a, b]))).toEqual({ hermes, goose: join(b, 'goose') });
+    expect(Object.fromEntries(scanAgents([a, b]))).toEqual({ hermes, goose });
   });
   it('Antigravity 的命令叫 agy：扫到的是它，按 ACP 连', () => {
-    const dir = mkdtempSync(join(tmpdir(), 'yuan-bin-')); const agy = exe(dir, 'agy'); exe(dir, 'antigravity-helper');
+    const dir = mkdtempSync(join(tmpdir(), 'yuan-bin-')); const agy = fakeCommand(dir, 'agy'); fakeCommand(dir, 'antigravity-helper');
     expect(Object.fromEntries(scanAgents([dir]))).toEqual({ antigravity: agy });
     expect(agentOf('antigravity')).toMatchObject({ label: 'Antigravity', transports: ['acp'], args: ['acp', '--process-per-session'], login: 'agy' });
   });
   it('PATH 以外再看常见的用户安装目录，不重复', () => {
-    const dirs = agentDirs({ PATH: '/usr/bin:/opt/homebrew/bin', HOME: '/Users/x' });
-    expect(dirs).toEqual(['/usr/bin', '/opt/homebrew/bin', '/Users/x/.local/bin', '/Users/x/.npm-global/bin', '/Users/x/.bun/bin', '/Users/x/.cargo/bin', '/Users/x/.openclaw/bin', '/usr/local/bin']);
+    const dirs = agentDirs({ PATH: ['/usr/bin', '/opt/homebrew/bin'].join(delimiter), HOME: '/Users/x' });
+    const home = (platform.info.os === 'windows'
+      ? ['.local/bin', 'AppData/Roaming/npm', 'AppData/Local/pnpm', '.bun/bin', '.cargo/bin', '.openclaw/bin', 'AppData/Local/Microsoft/WinGet/Links']
+      : ['.local/bin', '.npm-global/bin', '.bun/bin', '.cargo/bin', '.openclaw/bin']).map((d) => join('/Users/x', d));
+    expect(dirs).toEqual(['/usr/bin', '/opt/homebrew/bin', ...home, ...(platform.info.os === 'windows' ? [] : ['/usr/local/bin'])]);
   });
 });
 
@@ -182,7 +186,7 @@ describe('连上、断开', () => {
 
   it('后装的：点重新扫描才出现在 found', async () => {
     const { bin, call } = setup(() => undefined, []);
-    exe(bin, 'goose');
+    fakeCommand(bin, 'goose');
     expect((await call('/api/brain')).json.found).toEqual([]);
     expect((await call('/api/brain/detect', 'POST')).json.found).toEqual([{ id: 'goose', label: 'goose', via: 'ACP', icon: expect.stringContaining('goose') }]);
   });

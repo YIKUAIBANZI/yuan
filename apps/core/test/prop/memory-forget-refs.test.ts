@@ -5,8 +5,9 @@ import { forgetReferences } from '../../src/memory/forget.ts';
 import { MemoryRepo } from '../../src/memory/repo.ts';
 import { product } from './kit.ts';
 import { forgetRig } from './memory-forget-rig.ts';
+import { SLOW } from '../slow.ts';
 
-vi.setConfig({ testTimeout: 30000 });
+vi.setConfig({ testTimeout: 30000 * SLOW });
 const ID = 'evt-mac-000012';
 const AROUND = ['', ' ', '中', 'a', '0', '_', '-', ':', '，', 'src:'];
 

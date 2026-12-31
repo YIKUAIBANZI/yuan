@@ -1,29 +1,20 @@
-import { lstatSync, mkdirSync, readFileSync, readlinkSync, renameSync, symlinkSync, writeFileSync } from 'node:fs';
+import { lstatSync, readFileSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import type { SteerAction } from '@yuan/shared';
+import { platform } from '../platform/index.ts';
 
 // open 档工人不进沙盒，地板动作靠 PATH 最前面的同名垫片拦（shims/floor.sh）。
 const SCRIPT = fileURLToPath(new URL('./shims/floor.sh', import.meta.url));
-const SHIMMED = ['git', 'gh', 'npm', 'pnpm', 'yarn', 'npx', 'vercel', 'wrangler', 'security', 'ssh', 'scp', 'sftp', 'rsync'];
-// 工人的 PATH 里不一定有合适的 node，floor.sh 用这个软链跑 remote.ts。
-const LINKS = [...SHIMMED.map((name) => [name, SCRIPT] as const), ['.node', process.execPath] as const];
+const SHIMMED = ['git', 'gh', 'npm', 'pnpm', 'yarn', 'npx', 'vercel', 'wrangler', ...platform.shell.vaultTools, 'ssh', 'scp', 'sftp', 'rsync'];
 export type FloorShims = { dir: string; envFile: string };
 
-/** 每次启动对一遍软链，已对的不动；代码目录挪了就换成新位置。 */
 export function installFloorShims(dataDir: string): FloorShims {
   const dir = join(dataDir, 'run', 'shims');
-  mkdirSync(dir, { recursive: true });
-  for (const [name, target] of LINKS) {
-    const link = join(dir, name);
-    if (lstatSync(link, { throwIfNoEntry: false })?.isSymbolicLink() && readlinkSync(link) === target) continue;
-    const tmp = `${link}.${process.pid}`;
-    symlinkSync(target, tmp);
-    renameSync(tmp, link);
-  }
-  // Claude Code 的 Bash 先 source 登录 shell 的快照（path_helper 会把垫片挪到 /usr/bin 后面），再 source 这个文件；工人进程本身的 PATH 不放垫片，它自己要用 security 读钥匙串。
+  const inBash = platform.shell.installShims({ dir, script: SCRIPT, names: SHIMMED });
+  // Claude Code 的 Bash 先 source 登录 shell 的快照（path_helper 会把垫片挪到 /usr/bin 后面），再 source 这个文件。
   const envFile = join(dataDir, 'run', 'shims.env');
-  writeFileSync(envFile, `export PATH="${dir}:$PATH"\n`);
+  writeFileSync(envFile, `export PATH="${inBash}:$PATH"\n`);
   return { dir, envFile };
 }
 

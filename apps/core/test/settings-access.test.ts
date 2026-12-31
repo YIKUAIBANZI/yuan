@@ -9,13 +9,14 @@ import { canRead, canWrite, resolveHands } from '../src/agent/hands/paths.ts';
 import { loadConfig, watchdogSchema } from '../src/config.ts';
 import { Ledger } from '../src/ledger/db.ts';
 import type { SettingsDeps } from '../src/settings/http.ts';
-import { fakeMac } from '../src/settings/mac-port.ts';
+import { fakeDesktop } from '../src/platform/fake.ts';
 import { mountAccess } from '../src/settings/access.ts';
 import { undoChange } from '../src/settings/changes.ts';
 import { applySettings, type Live } from '../src/settings/store.ts';
 import { repoPush, workersSchema } from '../src/workers/registry.ts';
 import { validateRepo } from '../src/workers/worktree.ts';
 import { testConfig } from './helpers.ts';
+import { platform } from '../src/platform/index.ts';
 
 function gitRepo(path: string) {
   mkdirSync(path, { recursive: true });
@@ -24,7 +25,7 @@ function gitRepo(path: string) {
 }
 
 // 默认开着沙盒：原有用例测的是开着时的三格阶梯；关着的单独写。
-function setup(mac = fakeMac(), sandbox = true) {
+function setup(mac = fakeDesktop(), sandbox = true) {
   const root = realpathSync(mkdtempSync(join(tmpdir(), 'yuan-access-')));
   const home = join(root, 'home'); const dataDir = join(root, 'data');
   for (const d of ['Desktop', 'Documents', 'Downloads', 'notes', '.ssh', 'Library/Keys']) mkdirSync(join(home, d), { recursive: true });
@@ -33,7 +34,7 @@ function setup(mac = fakeMac(), sandbox = true) {
   const yamlWorkers = { workers: {}, bash_allow: [], sandbox };
   const live = (): Live => ({ config: loadConfig(join(dataDir, 'config/yuan.yaml')), workers: workersSchema.parse(yamlWorkers), watchdog: watchdogSchema.parse({}) });
   const ledger = new Ledger(dataDir);
-  const deps = { dataDir, ledger, live: live(), env: { HOME: home }, mac, emit: () => {} } as unknown as SettingsDeps;
+  const deps = { dataDir, ledger, live: live(), env: { HOME: home }, desktop: mac, emit: () => {} } as unknown as SettingsDeps;
   const app = new Hono(); mountAccess(app, deps);
   const send = async (method: string, path: string, body?: unknown) => {
     const res = await app.request(`/api/settings/access${path}`, { method, headers: { 'Content-Type': 'application/json' }, ...(body !== undefined && { body: JSON.stringify(body) }) });
@@ -44,7 +45,7 @@ function setup(mac = fakeMac(), sandbox = true) {
 }
 const card = (r: { body: AccessResponse | null }, path: string): AccessCard | undefined => r.body?.cards.find((c) => c.path === path);
 
-it('加一个文件夹：元能看不能写；点到「改」能写；点回「看」又不能写', async () => {
+it.skipIf(!platform.info.can.sandbox)('加一个文件夹：元能看不能写；点到「改」能写；点回「看」又不能写', async () => {
   const t = setup(); const notes = join(t.home, 'notes'); const file = join(notes, 'a.md');
   expect(canRead(t.hands(), file)).toBe(false);
   const added = await t.send('POST', '', { path: notes });
@@ -60,7 +61,7 @@ it('加一个文件夹：元能看不能写；点到「改」能写；点回「�
   expect(again.status).toBe(200); expect(again.body?.cards.filter((c) => c.path === notes)).toHaveLength(1);
 });
 
-it('仓库：「改」写进 hands.write，「推」再加推送不用问，降回「改」又要问，降回「看」写权限也撤', async () => {
+it.skipIf(!platform.info.can.sandbox)('仓库：「改」写进 hands.write，「推」再加推送不用问，降回「改」又要问，降回「看」写权限也撤', async () => {
   const t = setup(); const repo = join(t.home, 'code/yuan'); const readme = join(repo, 'README.md');
   expect(card(await t.send('POST', '', { path: repo }), repo)).toMatchObject({ kind: 'repo', level: 'read', steps: [{ id: 'read' }, { id: 'write' }, { id: 'push', label: '可推送' }] });
   expect(validateRepo(repo)).toBe(repo);
@@ -99,7 +100,7 @@ it('密钥、登录信息、家目录本身和元的数据目录加不进来', a
   expect(t.deps.live.config.hands.read).toEqual([]);
 });
 
-it('重启后还在；yaml 里留着旧的 repo_roots 照常启动，页面不列它', async () => {
+it.skipIf(!platform.info.can.sandbox)('重启后还在；yaml 里留着旧的 repo_roots 照常启动，页面不列它', async () => {
   const t = setup(); const notes = join(t.home, 'notes'); const repo = join(t.home, 'code/yuan'); const old = join(t.root, 'old');
   mkdirSync(old, { recursive: true });
   await t.send('POST', '', { path: notes }); await t.send('PUT', '/level', { path: notes, level: 'write' });
@@ -117,8 +118,8 @@ it('重启后还在；yaml 里留着旧的 repo_roots 照常启动，页面不�
   expect(card(await t.send('GET', ''), old)).toBeUndefined();
 });
 
-it('拖进来：同名的两个里留下里面东西对得上的；对不上就弹面板让主人选', async () => {
-  const mac = fakeMac({ picks: [null] });
+it.skipIf(!platform.info.can.sandbox)('拖进来：同名的两个里留下里面东西对得上的；对不上就弹面板让主人选', async () => {
+  const mac = fakeDesktop({ picks: [null] });
   const t = setup(mac);
   const a = join(t.home, 'Documents/proj'); const b = join(t.home, 'Desktop/x/proj');
   mkdirSync(a, { recursive: true }); mkdirSync(b, { recursive: true }); writeFileSync(join(b, 'plan.md'), '');
@@ -130,15 +131,15 @@ it('拖进来：同名的两个里留下里面东西对得上的；对不上就�
   expect(t.deps.live.config.hands.read).toEqual([b]);
 });
 
-it('面板里选了就加，取消回 204', async () => {
-  const t = setup(fakeMac({ picks: [null] }));
+it.skipIf(!platform.info.can.sandbox)('面板里选了就加，取消回 204', async () => {
+  const t = setup(fakeDesktop({ picks: [null] }));
   expect((await t.send('POST', '/pick')).status).toBe(204);
   const t2 = setup(); const notes = join(t2.home, 'notes');
   Object.assign(t2.mac.folders, { pick: async () => notes });
   expect(card(await t2.send('POST', '/pick'), notes)?.level).toBe('read');
 });
 
-it('自带的拿不掉、最低是「看」；工作区始终可修改，阶梯动不了', async () => {
+it.skipIf(!platform.info.can.sandbox)('自带的拿不掉、最低是「看」；工作区始终可修改，阶梯动不了', async () => {
   const t = setup(); const desktop = join(t.home, 'Desktop'); const workspace = join(t.dataDir, 'workspace');
   const list = (await t.send('GET', '')).body;
   expect(list?.cards.map((c) => c.label)).toEqual(['~/Desktop', '~/Documents', '~/Downloads', workspace]);
@@ -154,7 +155,7 @@ it('自带的拿不掉、最低是「看」；工作区始终可修改，阶梯�
   expect(t.deps.live.config.hands).toEqual({ read: [], write: [] });
 });
 
-it('不在了的路径照样列出来，能拿掉', async () => {
+it.skipIf(!platform.info.can.sandbox)('不在了的路径照样列出来，能拿掉', async () => {
   const t = setup(); const gone = join(t.root, 'gone');
   t.deps.live.config.hands.write.push(gone);
   expect(card(await t.send('GET', ''), gone)).toMatchObject({ missing: true });
@@ -162,7 +163,7 @@ it('不在了的路径照样列出来，能拿掉', async () => {
   expect(t.deps.live.config.hands.write).toEqual([]);
 });
 
-it('上一层已经是「改」时，里面的仓库卡照实亮到「改」，降不下去', async () => {
+it.skipIf(!platform.info.can.sandbox)('上一层已经是「改」时，里面的仓库卡照实亮到「改」，降不下去', async () => {
   const t = setup(); const code = join(t.home, 'code'); const repo = join(code, 'yuan');
   await t.send('POST', '', { path: code });
   expect(card(await t.send('PUT', '/level', { path: code, level: 'write' }), code)).toMatchObject({ kind: 'repos', level: 'write' });
@@ -174,7 +175,7 @@ it('上一层已经是「改」时，里面的仓库卡照实亮到「改」，�
   expect(card(await t.send('PUT', '/level', { path: repo, level: 'push' }), repo)?.level).toBe('push');
 });
 
-const off = () => setup(fakeMac(), false);
+const off = () => setup(fakeDesktop(), false);
 const flow = (t: ReturnType<typeof setup>) => t.ledger.db.prepare("SELECT key, before, after FROM setting_changes WHERE key = 'workers.sandbox' ORDER BY id").all() as { key: string; before: string | null; after: string }[];
 
 it('沙盒关着：页面只列仓库，仓库只有「推」一格，放仓库的那层不列', async () => {
@@ -209,6 +210,7 @@ it('沙盒关着：仓库只分「推」和「看」；新加的记在 hands.rea
   const w = await t.send('PUT', '/level', { path: repo, level: 'write' });
   expect(w.status).toBe(400); expect(w.body?.error).toBe('只有仓库能推送');
 
+  if (!platform.info.can.sandbox) return; // 只有 Mac 打得开沙盒。
   // 打开沙盒：它还在 hands.write 里，回到「改」，三格。
   const on = await t.send('PUT', '/sandbox', { on: true });
   expect(card(on, repo)).toMatchObject({ level: 'write' });
@@ -230,7 +232,7 @@ it('沙盒关着加普通文件夹：照存进 hands.read，但回 400 和那句
   expect((await t.send('GET', '')).body?.cards).toEqual([]);
 });
 
-it('开关：打开后三格和文件夹卡回来，原有的 hands 原样；关上回两格；没变不记流水；体不对 400', async () => {
+it.skipIf(!platform.info.can.sandbox)('开关：打开后三格和文件夹卡回来，原有的 hands 原样；关上回两格；没变不记流水；体不对 400', async () => {
   const t = off(); const repo = join(t.home, 'code/yuan'); const notes = join(t.home, 'notes');
   await t.send('POST', '', { path: notes });
   await t.send('POST', '', { path: repo });
@@ -258,7 +260,7 @@ it('开关：打开后三格和文件夹卡回来，原有的 hands 原样；关
   expect(t.deps.live.workers.sandbox).toBe(false);
 });
 
-it('开关改动记一条流水，before 是改之前实际生效的值；撤销后生效值恢复', async () => {
+it.skipIf(!platform.info.can.sandbox)('开关改动记一条流水，before 是改之前实际生效的值；撤销后生效值恢复', async () => {
   const t = off();
   await t.send('PUT', '/sandbox', { on: true });
   expect(flow(t)).toEqual([{ key: 'workers.sandbox', before: 'false', after: 'true' }]);

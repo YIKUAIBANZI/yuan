@@ -23,6 +23,7 @@ import { EXTERNAL_TOOL_ACTION, externalToolExecutor } from '../src/workers/worke
 import { resolveHands } from '../src/agent/hands/paths.ts';
 import { present, testConfig, waitFor, testWorkers } from './helpers.ts';
 import { googleAccounts } from './mcp-settings-rig.ts';
+import { platform } from '../src/platform/index.ts';
 
 const NOTES = fileURLToPath(new URL('./fakes/fake-notes-mcp.ts', import.meta.url));
 const BROWSER = fileURLToPath(new URL('./fakes/fake-browser-mcp.ts', import.meta.url));
@@ -68,7 +69,7 @@ async function fixture() {
 }
 
 describe('派工给外部工具，工人经桥调用', () => {
-  it('白名单内的照调，白名单外的被拒，往外发的出卡；批了由元代调一次，原单接着做完', async () => {
+  it.skipIf(!platform.info.can.sandbox)('白名单内的照调，白名单外的被拒，往外发的出卡；批了由元代调一次，原单接着做完', async () => {
     const f = await fixture();
     const r = await f.dispatch({ title: '整理笔记', goal: '搜周报并发给小王', tools: ['notes.search_notes', 'notes.send_message'] });
     expect(r).toMatchObject({ ok: true, tools: ['notes.search_notes', 'notes.send_message'] });
@@ -158,7 +159,7 @@ describe('派工给外部工具，工人经桥调用', () => {
     await waitFor(() => ['ended', 'waiting_user'].includes(f.tickets.get(r.ticket_id)?.status ?? ''), 15000);
   });
 
-  it('派工没给工具：不开口，工人那头没有 MCP 服务，问 mcp__yuan__ 被拒', async () => {
+  it.skipIf(!platform.info.can.sandbox)('派工没给工具：不开口，工人那头没有 MCP 服务，问 mcp__yuan__ 被拒', async () => {
     const f = await fixture();
     const r = await f.dispatch({ title: '写笔记', goal: '只在目录里写' });
     expect(r).not.toHaveProperty('tools');

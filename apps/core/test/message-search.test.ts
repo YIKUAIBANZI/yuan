@@ -1,4 +1,4 @@
-import { appendFileSync, existsSync, readFileSync, readdirSync, renameSync, writeFileSync } from 'node:fs';
+import { appendFileSync, existsSync, readFileSync, readdirSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import type { MessageSearchResponse, MessagesResponse } from '@yuan/shared';
 import { expect, it, vi } from 'vitest';
@@ -7,8 +7,10 @@ import { syncArchiveIndex } from '../src/memory/search-index.ts';
 import { forgetFixture } from './forget-fixture.ts';
 import { boardClient, present } from './helpers.ts';
 import { memoryFixture } from './memory-fixture.ts';
+import { platform } from '../src/platform/index.ts';
+import { SLOW } from './slow.ts';
 
-vi.setConfig({ testTimeout: 30000 });
+vi.setConfig({ testTimeout: 30000 * SLOW });
 
 async function setup<F extends ReturnType<typeof memoryFixture>>(f: F) {
   const client = await boardClient(f.dataDir, 8765, f.send);
@@ -49,7 +51,7 @@ it('改写过的流水重新建索引，删掉的行搜不到', async () => {
   const dir = join(f.dataDir, 'archive', kept.recorded_at.slice(0, 4), kept.recorded_at.slice(5, 7));
   const file = join(dir, present(readdirSync(dir)[0]));
   writeFileSync(`${file}.new`, `${readFileSync(file, 'utf8').split('\n').filter(l => l && !l.includes('要删的')).join('\n')}\n`);
-  renameSync(`${file}.new`, file);
+  platform.files.rename(`${file}.new`, file);
   expect((await f.search('香菜')).map(h => h.event_id)).toEqual([kept.event_id]);
   appendFileSync(file, '半行');
   expect(await f.search('香菜')).toHaveLength(1);

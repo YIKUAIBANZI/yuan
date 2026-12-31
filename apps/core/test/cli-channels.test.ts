@@ -107,11 +107,10 @@ describe('yuan open', () => {
     const config = testConfig(dir, 'http://127.0.0.1:1'); config.models.router = null; saveConfig(dir, config);
     const core = await createCore({ dataDir: dir, env: {}, port: 0, output: () => {} });
     try {
-      const opened: string[][] = []; const out = sink();
-      expect(await runOpen({ dataDir: dir, port: core.port, spawn: async (command, args) => { opened.push([command, ...args]); return 0; }, out, err: sink() })).toBe(0);
+      const opened: string[] = []; const out = sink();
+      expect(await runOpen({ dataDir: dir, port: core.port, open: { url: async (url) => { opened.push(url); } }, out, err: sink() })).toBe(0);
       expect(out.text()).toBe('看板在浏览器里打开了。\n');
-      const [command, url] = opened[0] ?? [];
-      expect(command).toBe('open');
+      const [url] = opened;
       const code = url?.match(new RegExp(`^http://yuan\\.localhost:${core.port}/#pair=([0-9A-Z-]+)$`))?.[1];
       expect(code).toBeDefined();
       // fetch 会丢掉 Host 头，看板又只认 yuan.localhost，所以用 node:http。
@@ -133,7 +132,7 @@ describe('yuan open', () => {
     const core = await createCore({ dataDir: dir, env: {}, port: 0, output: () => {} });
     try {
       const out = sink(); const err = sink();
-      expect(await runOpen({ dataDir: dir, port: core.port, spawn: async () => 1, out, err })).toBe(1);
+      expect(await runOpen({ dataDir: dir, port: core.port, open: { url: async () => { throw new Error('开不了'); } }, out, err })).toBe(1);
       expect(err.text()).toBe('浏览器没打开。\n');
       expect(out.text()).toBe('');
     } finally { await core.close(); }
@@ -141,7 +140,7 @@ describe('yuan open', () => {
 
   it('core 没在跑：给出能从任何目录跑的启动命令，退出 1，不调浏览器', async () => {
     const err = sink(); let spawned = false;
-    expect(await runOpen({ dataDir: dir, port: await closedPort(), spawn: async () => { spawned = true; return 0; }, out: sink(), err })).toBe(1);
+    expect(await runOpen({ dataDir: dir, port: await closedPort(), open: { url: async () => { spawned = true; } }, out: sink(), err })).toBe(1);
     expect(err.text()).toBe(`core 没在跑，先 ${yuanCommand(dir, 'start')}\n`);
     expect(spawned).toBe(false);
   });

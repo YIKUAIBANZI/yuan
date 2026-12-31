@@ -1,5 +1,5 @@
 // 多条对话的测试底座：真 core + FakeLLM + 假 ACP agent（装作本机的 kimi）。
-import { chmodSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -10,14 +10,14 @@ import type { ConversationView } from '@yuan/shared';
 import { createCore } from '../src/start.ts';
 import { loadWorkers } from '../src/workers/registry.ts';
 import { startFakeLLM } from './fakes/fake-llm.ts';
-import { boardClient, saveConfig, testConfig, waitFor } from './helpers.ts';
+import { boardClient, fakeCommand, saveConfig, testConfig, waitFor } from './helpers.ts';
 
 export type Msg = { type: string; text: string; side?: { conv: string; title: string }; steps?: { kind: string }[] };
 export type Rpc = { kind?: string; method?: string; env?: Record<string, string>; options?: Record<string, unknown> | null; params?: { cwd?: string; sessionId?: string; prompt?: { text?: string }[] } };
 type Opts = { scene?: string; dir?: string; fake?: Awaited<ReturnType<typeof startFakeLLM>>; consolidate?: boolean; workers?: boolean; command?: string; noAgent?: boolean; builtins?: Parameters<typeof createCore>[0]['mcpBuiltins'] };
 
 const cleanups: (() => Promise<void>)[] = [];
-afterEach(async () => { for (const c of cleanups.splice(0)) await c(); });
+afterEach(async () => { for (const c of cleanups.splice(0).reverse()) await c(); });
 
 export async function boot(opts: Opts = {}) {
   const dir = opts.dir ?? mkdtempSync(join(tmpdir(), 'yuan-conv-'));
@@ -25,7 +25,7 @@ export async function boot(opts: Opts = {}) {
   const config = testConfig(dir, fake.baseUrl);
   if (opts.consolidate) { config.models.consolidate = { provider: 'local', model: 'deepseek-flash', thinking: 'off' }; saveConfig(dir, config); }
   const bin = join(dir, 'bin'); mkdirSync(bin, { recursive: true });
-  if (!opts.noAgent) { writeFileSync(join(bin, 'kimi'), '#!/bin/sh\n'); chmodSync(join(bin, 'kimi'), 0o755); }
+  if (!opts.noAgent) fakeCommand(bin, 'kimi');
   if (opts.workers) {
     const workers = loadWorkers(join(dir, 'config/workers.yaml')); workers.sandbox = true;
     workers.claude = process.execPath;
@@ -37,7 +37,8 @@ export async function boot(opts: Opts = {}) {
     agentDirs: [bin], ...(opts.builtins && { mcpBuiltins: opts.builtins }), workerCommand: { command: opts.command ?? process.execPath, args: [fileURLToPath(new URL('./fake-acp-agent.ts', import.meta.url)), opts.scene ?? 'default', log] } });
   let closed = false;
   const close = async () => { if (!closed) { closed = true; await core.close(); } };
-  cleanups.push(async () => { await close(); if (!opts.fake) await fake.close(); if (!opts.dir) rmSync(dir, { recursive: true, force: true }); });
+  cleanups.push(async () => { await close(); if (!opts.fake) await fake.close(); // Windows 上刚退的子进程还占着它的当前目录一小会儿。
+    if (!opts.dir) rmSync(dir, { recursive: true, force: true, maxRetries: 20 }); });
   const client = await boardClient(dir, core.port);
   const json = async (path: string, method = 'GET', body?: unknown) => {
     const r = await client(path, { method, ...(body !== undefined && { headers: { 'content-type': 'application/json' }, body: JSON.stringify(body) }) });

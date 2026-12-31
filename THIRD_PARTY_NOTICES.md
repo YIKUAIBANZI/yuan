@@ -188,7 +188,7 @@ SOFTWARE.
 
 ## @openai/codex 0.172.0
 
-- 引入方式：`@agentclientprotocol/codex-acp` 2.13.0 的依赖，Codex 当大脑和当工人都经它起。安装包里带着 macOS arm64 的程序，没有改过；去掉了元用不到的语音组件（`codex-resources/voice`，里面有 LGPL 的 GLib 和 GStreamer）。
+- 引入方式：`@agentclientprotocol/codex-acp` 2.13.0 的依赖，Codex 当大脑和当工人都经它起。安装包里带着对应平台的程序（macOS arm64、Windows x64），没有改过；去掉了元用不到的语音组件（`codex-resources/voice`，里面有 LGPL 的 GLib 和 GStreamer）。
 - 上游：<https://github.com/openai/codex>，许可 `Apache-2.0`，Copyright 2025 OpenAI（全文：<https://www.apache.org/licenses/LICENSE-2.0>；安装包的许可证汇总里有一份）。npm 包里没带 LICENSE 和 NOTICE，这里照仓库 `rust-v0.172.0` 的 NOTICE 抄：
 
 ```
@@ -202,7 +202,7 @@ Copyright (c) 2023-2025 The Ratatui Developers
 
 ## Node.js
 
-- 引入方式：只在安装包里。`apps/mac/release.sh` 把 nodejs.org 官方包里的 `bin/node` 放进 `core/runtime/bin/`，换了签名，别的没动。
+- 引入方式：只在安装包里。`apps/mac/release.sh` 把 nodejs.org 官方包里的 `bin/node` 放进 `core/runtime/bin/`，换了签名，别的没动；Windows 包带的是官方 win-x64 包里的 `node.exe`，原样。
 - 上游：<https://github.com/nodejs/node>，许可 `MIT`。它还编进了 V8、OpenSSL、ICU 等别家的代码，各自的许可都列在官方包的 LICENSE 里，安装包整份带着（`core/runtime/LICENSE`）。
 
 ```
@@ -278,6 +278,11 @@ LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
 OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN
 THE SOFTWARE.
 ```
+
+## CPython（Windows embeddable x64）
+
+- 引入方式：只在 Windows 安装包里，原样放着，给 git-filter-repo 用。版本以包里的 `LICENSE.txt` 和 `python.exe -V` 为准。
+- 上游：<https://www.python.org/downloads/windows/>，许可 `PSF-2.0`，Copyright © 2001 Python Software Foundation。它带的 OpenSSL、SQLite、zlib 等各自的许可都在同一份 `LICENSE.txt` 里，安装包整份带着。
 
 ## git-filter-repo 2.47.0
 

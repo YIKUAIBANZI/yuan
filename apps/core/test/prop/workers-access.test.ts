@@ -10,6 +10,7 @@ import { installFloorShims, takeFloorLog } from '../../src/workers/floor-shims.t
 import { fixture } from '../m3-fixture.ts';
 import { present, waitFor } from '../helpers.ts';
 import { everyOne, forAll, product, type Draw } from './kit.ts';
+import { platform } from '../../src/platform/index.ts';
 
 const dir = realpathSync(mkdtempSync(join(tmpdir(), 'yuan-prop-ax-')));
 afterAll(() => rmSync(dir, { recursive: true, force: true }));
@@ -25,7 +26,7 @@ const args = (d: Draw) => ({
   granted: d.bool(),
 });
 
-it('拦下的钥匙串访问：自己的登录告诉工人怎么申请且不记账，别的记一笔让他写进汇报', async () => {
+it.skipIf(platform.info.os === 'windows')('拦下的钥匙串访问：自己的登录告诉工人怎么申请且不记账，别的记一笔让他写进汇报', async () => {
   const log = join(dir, 'floor.log'); const seen = { apply: 0, report: 0, passed: 0 };
   await forAll(args, ({ argv, granted }) => {
     writeFileSync(log, '');
@@ -64,7 +65,7 @@ async function borrow(decision: 'approve' | 'reject', scope: 'once' | 'ticket') 
   return { decision, scope, approvable, got, denied: f.ledger.db.prepare("SELECT COUNT(*) FROM worker_events WHERE kind='permission_denied'").pluck().get() as number };
 }
 
-it('开放档动凭据出的每张卡都批得了，批了下一轮就读得到，拒了工人照旧接着做', async () => {
+it.skipIf(platform.info.os === 'windows')('开放档动凭据出的每张卡都批得了，批了下一轮就读得到，拒了工人照旧接着做', async () => {
   const runs = [];
   for (const [decision, scope] of product(['approve', 'reject'] as const, ['once', 'ticket'] as const)) runs.push(await borrow(decision, scope));
   const n = everyOne(runs, ({ decision, approvable, got, denied }) => {

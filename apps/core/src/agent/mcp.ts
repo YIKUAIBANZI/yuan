@@ -5,9 +5,10 @@ import { browserTools, FRONT_UPLOADS, googleRefused, tabUrls } from './mcp-brows
 import { computerTools } from './mcp-computer.ts';
 import { saveResult } from './clip.ts';
 import { hasPage, pageView } from './page-view.ts';
-import { existsSync, mkdirSync, readFileSync, renameSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { homedir } from 'node:os';
 import { join, resolve } from 'node:path';
+import { platform } from '../platform/index.ts';
 import { Client } from '@modelcontextprotocol/sdk/client/index.js';
 import { SSEClientTransport } from '@modelcontextprotocol/sdk/client/sse.js';
 import { auth, discoverOAuthProtectedResourceMetadata, UnauthorizedError } from '@modelcontextprotocol/sdk/client/auth.js';
@@ -200,6 +201,13 @@ const badClient = (e: unknown) => e instanceof InvalidClientError || e instanceo
 const RETRY_MIN = [1, 5, 15, 30];
 const worthRetry = (e: unknown) => !['ENOENT', 401, 403].includes((e as { code?: string | number }).code ?? '');
 
+/** 本机服务的进程已经没了：Windows 上比 close 事件早知道，这时发出去的只会石沉大海。 */
+const died = (client: ToolClient): boolean => {
+  const pid = client instanceof Client && client.transport instanceof StdioClientTransport ? client.transport.pid : null;
+  if (pid === null) return false;
+  try { process.kill(pid, 0); return false; } catch (e) { return (e as NodeJS.ErrnoException).code === 'ESRCH'; }
+};
+
 /** 连接没了。unsent：断了以后才发的，或远端说没有这个会话（重启、过期），这次调用肯定没执行；cut：调用当中断的，可能已经做了一半。 */
 const lost = (e: unknown): 'unsent' | 'cut' | undefined => {
   if (e instanceof McpError && e.code === ErrorCode.ConnectionClosed) return 'cut';
@@ -266,7 +274,7 @@ const refused = (e: unknown) => (e as { code?: unknown }).code === 401;
 const ghToken = (env: NodeJS.ProcessEnv): Promise<string> => new Promise((resolve, reject) => {
   const gh = findIn(agentDirs(env), 'gh');
   if (!gh) { reject(new Error('这台电脑没有装 gh')); return; }
-  execFile(gh, ['auth', 'token'], { env: { PATH: env.PATH, HOME: env.HOME, LANG: env.LANG }, timeout: 10_000 }, (error, stdout) => {
+  execFile(gh, ['auth', 'token'], { env: { PATH: env.PATH, HOME: env.HOME, LANG: env.LANG, ...Object.fromEntries(platform.shell.envKeys.map((k) => [k, env[k]])) }, windowsHide: true, timeout: 10_000 }, (error, stdout) => {
     if (error || !stdout.trim()) reject(new Error('gh 还没有登录'));
     else resolve(stdout.trim());
   });
@@ -315,7 +323,7 @@ export function openMcp(o: McpOptions): McpHub {
     before[server] = next;
     mkdirSync(join(o.dataDir, 'run'), { recursive: true });
     writeFileSync(`${listedPath}.tmp`, JSON.stringify(before));
-    renameSync(`${listedPath}.tmp`, listedPath);
+    platform.files.rename(`${listedPath}.tmp`, listedPath);
   };
   const secrets = o.secrets ?? keychainBlob({ env: o.env });
   const catalog = o.catalog ?? CATALOG;
@@ -533,7 +541,8 @@ export function openMcp(o: McpOptions): McpHub {
       const run = builtin ? { ...builtin, env: {} } : spec as z.infer<typeof stdioSpec>;
       // 只给 PATH、HOME、LANG 加这台自己的 env：模型 key 和渠道凭据不进 MCP 子进程。
       const env = Object.fromEntries(['PATH', 'HOME', 'LANG'].flatMap((k) => (o.env[k] ? [[k, o.env[k]]] : [])));
-      client = raw = await connect(new StdioClientTransport({ command: run.command, args: run.args, env: { ...env, ...run.env }, stderr: 'ignore' }));
+      const all = { ...env, ...run.env };
+      client = raw = await connect(new StdioClientTransport({ ...platform.proc.direct(run.command, run.args, all), env: all, stderr: 'ignore' }));
     } else {
       // 先试 Streamable HTTP，不行退老的 SSE；都不行报前一个的原因。
       // 要授权就不退：再走一遍会生成新的 PKCE 和 state，把这一次的作废。
@@ -573,7 +582,7 @@ export function openMcp(o: McpOptions): McpHub {
     const servers = Object.fromEntries([...live].map(([name, { spec }]) => [name, Object.fromEntries(Object.entries(spec)
       .filter(([, v]) => v !== undefined && !(Array.isArray(v) && !v.length) && !(typeof v === 'object' && !Array.isArray(v) && !Object.keys(v).length)))]));
     writeFileSync(`${path}.tmp`, `${header ? `${header}\n\n` : ''}${dump({ servers }, { lineWidth: -1 })}`);
-    renameSync(`${path}.tmp`, path);
+    platform.files.rename(`${path}.tmp`, path);
   };
 
   // 给主人看的那句是翻译过的，对方的原话另记一份。
@@ -1028,6 +1037,7 @@ export function openMcp(o: McpOptions): McpHub {
         if (tool === 'browser_file_upload' && bound?.files?.length) input.paths = bound.files;
         const call: Call = { approved: bound?.approved === true };
         const send = async (client: ToolClient) => {
+          if (died(client)) throw new Error('Not connected'); // 和 SDK 自己发现断了时同一句，lost 按没发出去算。
           const { calls = [] } = s;
           const params = { name: tool, arguments: input, ...(_meta && { _meta }) };
           calls.push(call);

@@ -7,7 +7,7 @@ import { setTimeout as delay } from 'node:timers/promises';
 import { afterEach, expect, it, vi } from 'vitest';
 import type { WorkerStart } from '@yuan/shared';
 import { fixture } from './m3-fixture.ts';
-import { present, testWorkers, waitFor } from './helpers.ts';
+import { present, testWorkers, waitFor, commandLines } from './helpers.ts';
 import { startFakeLLM, type FakeStep } from './fakes/fake-llm.ts';
 import { AcpAdapter } from '../src/workers/acp-adapter.ts';
 import { windowOf } from '../src/workers/yuan-agent/compact.ts';
@@ -18,6 +18,8 @@ import { pickWorker } from '../src/workers/pick.ts';
 import { requestSteer } from '../src/ledger/steers.ts';
 import { resolveSandbox, ticketTmpPath } from '../src/workers/sandbox.ts';
 import { ensureWorktree, git } from '../src/workers/worktree.ts';
+import { slashed } from '../src/platform/paths.ts';
+import { platform } from '../src/platform/index.ts';
 
 const KEY = 'sk-secret-test';
 const cleanups: (() => Promise<void> | void)[] = [];
@@ -35,7 +37,7 @@ type F = ReturnType<typeof fixture>;
 const assignmentsOf = (f: F, ticketId: string) => f.ledger.db.prepare('SELECT * FROM assignments WHERE ticket_id=? ORDER BY rowid').all(ticketId) as { id: string; status: string; worker: string; error: string | null }[];
 const eventsOf = (f: F, id: string) => f.ledger.db.prepare('SELECT kind,payload FROM worker_events WHERE assignment_id=? ORDER BY id').all(id) as { kind: string; payload: string }[];
 
-it('经 runner 全链路：子 agent 在 worktree 里写文件、git 提交；越界写被拒后照样收尾；子进程 env 没有任何 key，真 key 只到模型服务', async () => {
+it.skipIf(platform.info.os === 'windows')('经 runner 全链路：子 agent 在 worktree 里写文件、git 提交；越界写被拒后照样收尾；子进程 env 没有任何 key，真 key 只到模型服务', async () => {
   const box: { tmp?: string } = {};
   const outside = join(tmpdir(), `yuan-agent-outside-${process.pid}.txt`);
   const { llm, apiModel } = await fakeModel([
@@ -92,14 +94,14 @@ function direct() {
   const tmp = join(d, 'tmp'); mkdirSync(tmp, { mode: 0o700 });
   const sandbox = resolveSandbox({ repo, home: homedir(), dataDir: join(d, 'data'), worktree: w.cwd, tmp, branch: w.branch });
   const input = (extra: Partial<WorkerStart> & { onEvent?: WorkerStart['onEvent']; onSession?: WorkerStart['onSession'] }) => ({
-    adapter: 'yuan-agent', sandbox, env: { TMPDIR: tmp, HOME: tmp }, cwd: w.cwd, executable: 'bundled', prompt: '做个任务',
+    adapter: 'yuan-agent', ...(platform.info.can.sandbox && { sandbox }), env: { TMPDIR: tmp, HOME: tmp }, cwd: w.cwd, executable: 'bundled', prompt: '做个任务',
     onSpawn: () => {}, onSession: () => {}, onEvent: () => {}, onPermission: () => ({ allow: true, reason: 'test' }), ...extra,
   }) as WorkerStart;
   return { d, tmp, input };
 }
 
 // pgrep 没找到时退出码 1。
-const sleeping = () => { try { execFileSync('pgrep', ['-f', 'sleep 47.3']); return true; } catch { return false; } };
+const sleeping = () => commandLines().some((line) => /sleep(\.exe)?"? 47\.3/.test(line));
 it('取消：正在跑的命令被杀、回 cancelled、子进程退出', async () => {
   const { d, input } = direct();
   const { apiModel } = await fakeModel([tool('Bash', { command: 'sleep 47.3' }), { text: '不该走到这' }]);
@@ -129,7 +131,7 @@ it('续跑：同一会话第二回合，模型收到的上下文里有第一回�
 it('开放档（不带 sandbox）：命令走 /bin/sh，不写 srt 配置，也不限写目录；握手模式 bypassPermissions', async () => {
   const { d, tmp, input } = direct();
   const outside = join(tmpdir(), `yuan-agent-open-${process.pid}.txt`); cleanups.push(() => rmSync(outside, { force: true }));
-  const { apiModel } = await fakeModel([tool('Bash', { command: `echo open > ${outside}` }), { text: '写好了' }]);
+  const { apiModel } = await fakeModel([tool('Bash', { command: `echo open > '${slashed(outside)}'` }), { text: '写好了' }]);
   const adapter = new AcpAdapter({ env: { PATH: process.env.PATH, HOME: d }, dataDir: d, apiModel, startupTimeoutMs: 30000 });
   const events: [string, unknown][] = [];
   const h = await adapter.start({ ...input({ onEvent: (kind, payload) => { events.push([kind, payload]); } }), sandbox: undefined } as WorkerStart);

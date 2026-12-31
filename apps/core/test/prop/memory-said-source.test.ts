@@ -5,8 +5,9 @@ import { consolidate } from '../../src/memory/consolidate.ts';
 import { parseMemory } from '../../src/memory/format.ts';
 import { memoryFixture } from '../memory-fixture.ts';
 import { forAll } from './kit.ts';
+import { SLOW } from '../slow.ts';
 
-vi.setConfig({ testTimeout: 30000 });
+vi.setConfig({ testTimeout: 30000 * SLOW });
 const STATUS = ['stated', 'confirmed', 'proposed', 'clue', 'external'] as const;
 
 test('任意写入、改写、取代、整理之后，元写的亲口说和已确认条目只挂主人的话', async () => {

@@ -29,7 +29,7 @@ it('汇报里的「工人说」只带结论、没验的和要主人知道的', (
 });
 it('三份工人规矩都带交代的版式；写到的两份模版真的在', () => {
   for (const rules of [PLAIN_RULES, OPEN_REPO_RULES, OPEN_PLAIN_RULES]) expect(rules).toContain('> [!IMPORTANT]');
-  for (const name of ['report.md', 'report.html']) { expect(OPEN_PLAIN_RULES).toContain(join(TEMPLATES_DIR, name)); expect(existsSync(join(TEMPLATES_DIR, name))).toBe(true); }
+  for (const name of ['report.md', 'report.html']) { expect(OPEN_PLAIN_RULES).toContain(`${TEMPLATES_DIR}/${name}`); expect(existsSync(join(TEMPLATES_DIR, name))).toBe(true); }
   // 断网、离线打开也得是这个样子：不引外面的东西。
   expect(readFileSync(join(TEMPLATES_DIR, 'report.html'), 'utf8')).not.toMatch(/<(?:script|link)\b|@import|url\(\s*['"]?http/);
 });

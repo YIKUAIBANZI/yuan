@@ -6,8 +6,9 @@ import { afterEach, describe, expect, it, vi } from 'vitest';
 import { mountIntro } from '../src/http/intro.ts';
 import { present } from './helpers.ts';
 import { aiSaid, claudeSession, rig, said, type Rig } from './intro-fixture.ts';
+import { SLOW } from './slow.ts';
 
-vi.setConfig({ testTimeout: 30000 });
+vi.setConfig({ testTimeout: 30000 * SLOW });
 
 const rigs: Rig[] = [];
 const make = (opts: Parameters<typeof rig>[0] = {}) => { const r = rig(opts); rigs.push(r); return r; };
@@ -29,7 +30,7 @@ describe('GET /api/intro', () => {
     claudeSession(r.home, '/work/app', 's1', [said('以后都先写测试'), aiSaid('好')]);
     mkdirSync(join(r.home, '.claude'), { recursive: true }); writeFileSync(join(r.home, '.claude', 'CLAUDE.md'), '中文回答');
     const body = await get(app);
-    const month = new Intl.DateTimeFormat('en-US', { timeZone: 'Asia/Shanghai', month: 'numeric' }).format(new Date(Date.now() - 86_400_000));
+    const month = new Intl.DateTimeFormat('en-US', { timeZone: 'Asia/Shanghai', month: 'numeric' }).format(new Date()); // 只数不读，按文件的时间算，不看里面写的。
     expect(body.sources).toEqual([
       { source: 'claude', label: 'Claude Code', detail: `1 段对话 · ${month} 月至今` },
       { source: 'rules', label: '规则文件', detail: '全局 1 份' },

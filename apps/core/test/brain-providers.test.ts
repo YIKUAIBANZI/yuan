@@ -1,4 +1,4 @@
-import { chmodSync, mkdtempSync, writeFileSync } from 'node:fs';
+import { mkdtempSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -19,25 +19,25 @@ import { getSetting } from '../src/settings/store.ts';
 import { providerWorkers } from '../src/workers/registry.ts';
 import type { ModelKeys } from '../src/secrets.ts';
 import { yuanFixture } from './agent-helpers.ts';
-import { fakeKeychain, testLive } from './helpers.ts';
+import { fakeCommand, fakeKeychain, testLive } from './helpers.ts';
 import { ScriptedBrain } from './fakes/scripted-brain.ts';
+import { SLOW } from './slow.ts';
 
 // 模型页的「提供方」：停用、显示名、型号偏好、主人填命令加的、版本和账号。
-vi.setConfig({ testTimeout: 30000 });
+vi.setConfig({ testTimeout: 30000 * SLOW });
 const fakeAcp = fileURLToPath(new URL('./fakes/fake-acp-brain.mjs', import.meta.url));
 const fakeClaude = fileURLToPath(new URL('./fakes/fake-claude.mjs', import.meta.url));
 const fakeCodex = fileURLToPath(new URL('./fakes/fake-codex.mjs', import.meta.url));
 const cleanups: (() => Promise<void>)[] = [];
 afterEach(async () => { for (const close of cleanups.splice(0).reverse()) await close(); });
 
-const script = (dir: string, name: string, body: string) => { const p = join(dir, name); writeFileSync(p, `#!/bin/sh\n${body}\n`); chmodSync(p, 0o755); return p; };
 type Fixture = ReturnType<typeof yuanFixture>;
 type Reply = BrainResponse & { error?: string };
 
 /** 临时 bin 目录当本机；hermes、omp 等清单里的家连到真进程的假 ACP agent，主人加的按它存的命令起，claude、codex 由 native 给。 */
 function setup(installed: string[] = ['hermes', 'omp'], native: (id: string, f: Fixture) => BrainProvider | undefined = () => undefined) {
   const bin = mkdtempSync(join(tmpdir(), 'yuan-bin-'));
-  for (const name of installed) script(bin, name, '');
+  for (const name of installed) fakeCommand(bin, name, '');
   let found = scanAgents([bin]);
   const keys = new Map<string, string>();
   const modelKeys: ModelKeys = { get: async (id) => keys.get(id), set: async (id, key) => { keys.set(id, key); }, delete: async (id) => { keys.delete(id); } };
@@ -219,7 +219,13 @@ describe('断开', () => {
 });
 
 describe('主人填的本机命令', () => {
-  const command = (setupBin: string, log = 'one') => `${process.execPath} ${fakeAcp} --log=${join(setupBin, `${log}.jsonl`)}`;
+  // 主人照 shell 的引号写；路径里有反斜杠的要引起来。
+  const command = (setupBin: string, log = 'one') => [process.execPath, fakeAcp, `--log=${join(setupBin, `${log}.jsonl`)}`].map((w) => process.platform === 'win32' ? `'${w}'` : w).join(' ');
+
+  it.runIf(process.platform === 'win32')('不带引号的 Windows 路径原样认出来', () => {
+    expect(splitCommand('C:\\tools\\agent.exe --acp')).toEqual(['C:\\tools\\agent.exe', '--acp']);
+    expect(splitCommand('"\\\\nas\\a b\\x.exe" --say=\\"hi\\" C:\\d\\')).toEqual(['\\\\nas\\a b\\x.exe', '--say="hi"', 'C:\\d\\']);
+  });
 
   it('加上：acp- 开头的新 id 排最后，带原样命令和起法，自动成同名工人；缺名字、找不到命令都 400', async () => {
     const { f, bin, call, view, workers } = setup([]);
@@ -269,10 +275,12 @@ describe('splitCommand', () => {
     expect(splitCommand("''")).toEqual(['']);
     expect(splitCommand('')).toEqual([]);
   });
-  it('双引号里只认 \\" \\\\ \\$ \\`，别的反斜杠留着', () => {
+  // Windows 上反斜杠是路径分隔符，规矩不同，见上面「不带引号的 Windows 路径」。
+  const posix = it.skipIf(process.platform === 'win32');
+  posix('双引号里只认 \\" \\\\ \\$ \\`，别的反斜杠留着', () => {
     expect(splitCommand('"a \\"b\\" \\\\ \\$ \\` \\n"')).toEqual(['a "b" \\ $ ` \\n']);
   });
-  it('引号外反斜杠转义下一个字；引号和普通字能连在一起', () => {
+  posix('引号外反斜杠转义下一个字；引号和普通字能连在一起', () => {
     expect(splitCommand('a\\ b c\\"d')).toEqual(['a b', 'c"d']);
     expect(splitCommand('--x="a b"\'c d\'')).toEqual(['--x=a bc d']);
   });
@@ -286,13 +294,13 @@ describe('splitCommand', () => {
 describe('版本和账号', () => {
   it('Claude：--version 取版本，auth status 取邮箱和套餐', async () => {
     const dirs = mkdtempSync(join(tmpdir(), 'yuan-cli-'));
-    const cli = script(dirs, 'claude-cli', `case "$*" in
+    const cli = fakeCommand(dirs, 'claude-cli', `case "$*" in
   *--version*) echo "2.1.7 (Claude Code)"; exit 0;;
   *"auth status"*) echo '{"loggedIn":true,"email":"banz@example.com","subscriptionType":"max"}'; exit 0;;
 esac
 exec "${process.execPath}" "${fakeClaude}" "$@"`);
     const { bin, call, view } = setup([], (id, f) => id === 'claude' ? new ClaudeCodeBrain({ dataDir: f.dataDir, db: f.ledger.db, env: { PATH: process.env.PATH, HOME: f.dataDir }, bin: [cli] }) : undefined);
-    script(bin, 'claude', '');
+    fakeCommand(bin, 'claude', '');
     await call('/api/brain/detect', 'POST');
     const r = await call('/api/brain/agents/claude/connect', 'POST');
     expect(r.status).toBe(200);
@@ -303,13 +311,13 @@ exec "${process.execPath}" "${fakeClaude}" "$@"`);
 
   it('Codex：--version 取版本，login status 说用 ChatGPT 登录就带套餐名', async () => {
     const dirs = mkdtempSync(join(tmpdir(), 'yuan-cli-'));
-    const cli = script(dirs, 'codex-cli', `case "$*" in
+    const cli = fakeCommand(dirs, 'codex-cli', `case "$*" in
   *--version*) echo "codex-cli 0.9.2"; exit 0;;
   *"login status"*) echo "Logged in using ChatGPT"; exit 0;;
 esac
 exec "${process.execPath}" "${fakeCodex}" "$@"`);
     const { bin, call, view } = setup([], (id, f) => id === 'codex' ? new CodexBrain({ dataDir: f.dataDir, db: f.ledger.db, env: { PATH: process.env.PATH, HOME: f.dataDir }, bin: [cli] }) : undefined);
-    script(bin, 'codex', '');
+    fakeCommand(bin, 'codex', '');
     await call('/api/brain/detect', 'POST');
     const r = await call('/api/brain/agents/codex/connect', 'POST');
     expect(r.status).toBe(200);

@@ -7,8 +7,9 @@ import { steerViewsFor } from '../src/ledger/steers.ts';
 import { computeForgetScope } from '../src/memory/forget.ts';
 import { fixture } from './m3-fixture.ts';
 import { waitFor } from './helpers.ts';
+import { SLOW } from './slow.ts';
 
-vi.setConfig({ testTimeout: 30000 });
+vi.setConfig({ testTimeout: 30000 * SLOW });
 const file = (name: string, bytes: Buffer | string = 'x') => ({ name, data: Buffer.from(bytes).toString('base64') });
 const rig = async (scene = 'commit') => {
   const f = fixture(scene); await f.auth();
@@ -24,7 +25,7 @@ it('补话带文件：存进收件夹，气泡看得到文件、看不到路径�
   await f.execute('start_assignment');
   await waitFor(() => f.rows().some((r) => r.method === 'session/prompt'), 15000);
   const prompt = JSON.stringify(f.rows().find((r) => r.method === 'session/prompt')?.params);
-  expect(prompt).toContain('照这份改'); expect(prompt).toContain(`[收到文件] ${path}`);
+  expect(prompt).toContain('照这份改'); expect(prompt).toContain(JSON.stringify(`[收到文件] ${path}`).slice(1, -1));
 });
 
 it('只有文件没有字也行；什么都没有、文件不对 400，太多太大 413，这几种都不存', async () => {

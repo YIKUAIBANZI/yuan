@@ -1,12 +1,13 @@
 // 专岗派工人分几波做：一波都结束了才叫它看结果，整件做完只交回元一次。
 import { execFileSync } from 'node:child_process';
 import { existsSync, mkdirSync, readdirSync, readFileSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
-import { join } from 'node:path';
+import { join, resolve, basename } from 'node:path';
 import { expect, it } from 'vitest';
 import type { PlanView, TasksResponse } from '@yuan/shared';
 import { MemoryWriter } from '../src/memory/writer.ts';
 import { assign, boot, botReqs, call, job, make, mainReqs, replied, route, task, text, until, type Rig } from './bots-assign-rig.ts';
 import { waitFor } from './helpers.ts';
+import { platform } from '../src/platform/index.ts';
 
 type Back = { kind: string; text: string; files?: string[]; undone?: string[] };
 const dispatch = (names: string[], more: object = {}) => ({ text: '', toolCalls: names.map((name) => ({ name: 'dispatch_task', id: `d-${name}`,
@@ -48,7 +49,7 @@ it('两波：都结束了才叫它一次；做坏的补上后只交回一次，�
   const dir = join(realpathSync(r.dir), 'workspace', 'tasks', '对账');
   const mandates = kids(r).map((k) => JSON.parse(k.mandate) as { task_dir: string; project_dir: string });
   expect(mandates.map((m) => m.project_dir)).toEqual([dir, dir, dir]);
-  expect(backs(r)[0]?.files?.map((f) => f.split('/').at(-1))).toEqual(['甲.md', '补.md']);
+  expect(backs(r)[0]?.files?.map((f) => basename(f))).toEqual(['甲.md', '补.md']);
   expect(mainReqs(r).at(-1)).toContain('名下没做成的：「慢坏」失败了');
   // 工人的活专岗看过就算，不摆到主人面前等他收。
   const owner = r.sql<{ id: string }>('SELECT id FROM tickets WHERE bot_id IS NOT NULL')[0]?.id;
@@ -62,7 +63,7 @@ it('专岗自己附了成品：交回元只带那一份，工人的中间稿不�
   R.bot('记账').push(dispatch(['甲', '乙']), { text: '派了两个' }, call('send_file', { path: '甲.md' }), { text: '齐了' });
   await r.say('让记账对账');
   await until(r, (t) => t.ticket_status === 'ended'); await replied(r, '都好了');
-  expect(backs(r)[0]?.files?.map((f) => f.split('/').at(-1))).toEqual(['甲.md']);
+  expect(backs(r)[0]?.files?.map((f) => basename(f))).toEqual(['甲.md']);
 }, 90000);
 
 it('一波第五个、第四波派不出去，话说清为什么；之后还能问元', async () => {
@@ -198,7 +199,7 @@ it('在等元回答时工人都做完了：票不收，答完再收', async () =
   R.bot('记账').push({ text: '按招行收尾' });
   await r.say('招行'); await until(r, (t) => t.ticket_status === 'ended');
   expect(backs(r).map((b) => b.kind)).toEqual(['question', 'result']);
-  expect(backs(r)[1]?.files?.map((f) => f.split('/').at(-1))).toEqual(['慢甲.md']);
+  expect(backs(r)[1]?.files?.map((f) => basename(f))).toEqual(['慢甲.md']);
 }, 90000);
 
 it('元自己派的两个工人照旧：先做完的先报，不等另一个', async () => {
@@ -219,11 +220,12 @@ const botDirs = (r: Rig) => r.sql<{ mandate: string }>('SELECT mandate FROM tick
 it('单独交的活写在自己目录，相对路径和命令都落在里面；填 continue_from 接着做落回原目录、在原件上改', async () => {
   const { r, R } = await setup(); const ws = join(realpathSync(r.dir), 'workspace'); const dir = join(ws, 'tasks', '对账');
   R.main.push(assign(job), { text: '交了' }, { text: '一好了' });
-  R.bot('记账').push(write('表.md', '一'), call('bash', { command: 'pwd > 在哪.txt' }), call('send_file', { path: '表.md' }), { text: '写好了' });
+  R.bot('记账').push(write('表.md', '一'), call('bash', { command: `${platform.info.os === 'windows' ? 'pwd -W' : 'pwd'} > 在哪.txt` }), call('send_file', { path: '表.md' }), { text: '写好了' });
   await r.say('让记账对账'); await replied(r, '一好了');
   expect(asked(r)[0]).toContain(`文件都写到 ${dir}，`);
   expect(asked(r)[0]).not.toContain('接着做原来的项目');
-  expect(readFileSync(join(dir, '在哪.txt'), 'utf8').trim()).toBe(dir);
+  // Git Bash 的 pwd 印它自己的写法（/c/…、/tmp/…），-W 印系统的。
+  expect(resolve(readFileSync(join(dir, '在哪.txt'), 'utf8').trim())).toBe(dir);
   expect(backs(r)[0]?.files).toEqual([join(dir, '表.md')]);
 
   R.main.push(assign({ ...job, title: '补三款', continue_from: ticketOf(r, '对账') }), { text: '又交了' }, { text: '二好了' });

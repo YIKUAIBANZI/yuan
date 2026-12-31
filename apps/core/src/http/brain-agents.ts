@@ -14,6 +14,7 @@ import type { AgentInstaller } from '../agent/brain/install.ts';
 import { addedFrom, catalogMatch, installOf, registryView } from '../agent/brain/registry.ts';
 import type { AgentRegistry, RegistryContext } from '../agent/brain/registry.ts';
 import type { Ledger } from '../ledger/db.ts';
+import { platform } from '../platform/index.ts';
 import { setSetting } from '../settings/store.ts';
 import { workerNameOf } from '../workers/registry.ts';
 import { runningCounts } from '../workers/status.ts';
@@ -26,7 +27,7 @@ const enabledBody = z.strictObject({ on: z.boolean() });
 const labelBody = z.strictObject({ label: z.string().trim().max(64) });
 const agentBody = z.strictObject({ label: z.string().trim().min(1).max(64), command: z.string().trim().min(1).max(2000) });
 
-/** 按 shell 的引号规则拆一条命令：单引号里原样，双引号里认 \" \\ \$ \`，引号外反斜杠转义下一个字。不展开变量、不经 shell 执行。引号没配对给 undefined。 */
+/** 按 shell 的引号规则拆一条命令：单引号里原样，别处反斜杠算不算转义看系统（Mac 上双引号里认 \" \\ \$ \`，引号外转义下一个字）。不展开变量、不经 shell 执行。引号没配对给 undefined。 */
 export function splitCommand(text: string): string[] | undefined {
   const out: string[] = [];
   let word = ''; let open = false; let quote: string | undefined;
@@ -35,14 +36,14 @@ export function splitCommand(text: string): string[] | undefined {
     if (quote === "'") { if (ch === "'") quote = undefined; else word += ch; continue; }
     if (quote === '"') {
       if (ch === '"') quote = undefined;
-      else if (ch === '\\' && '"\\$`'.includes(text[i + 1] ?? 'x')) word += text[++i];
+      else if (ch === '\\' && i + 1 < text.length && platform.shell.escapes(text[i + 1] as string, true)) word += text[++i];
       else word += ch;
       continue;
     }
     if (/\s/.test(ch)) { if (open) out.push(word); word = ''; open = false; continue; }
     open = true;
     if (ch === "'" || ch === '"') quote = ch;
-    else if (ch === '\\' && i + 1 < text.length) word += text[++i];
+    else if (ch === '\\' && i + 1 < text.length && platform.shell.escapes(text[i + 1] as string, false)) word += text[++i];
     else word += ch;
   }
   if (quote) return undefined;

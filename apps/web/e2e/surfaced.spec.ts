@@ -330,7 +330,7 @@ test('技能版本：只有一版的技能不画版本列表', async ({ page, yu
 test('用量·一周指标：本周有表、没有「下一周」；往前翻一周标题变日期、能翻回来', async ({ page, yuan }) => {
   await yuan.open(page);
   await openSettings(page, 'usage');
-  await sectionOf(page, 'usage').getByRole('group', { name: '查看内容' }).getByRole('button', { name: '周报', exact: true }).click();
+  await sectionOf(page, 'usage').getByRole('button', { name: '周报', exact: true }).click();
   const week = sectionOf(page, 'usage').locator('section.week-metrics[aria-label=一周指标]');
   await expect(week).toBeVisible({ timeout: 15000 });
   await expect(week).toContainText('这一周');

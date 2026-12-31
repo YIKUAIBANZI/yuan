@@ -1,4 +1,5 @@
 import { expect, it } from 'vitest';
+import { platform } from '../../src/platform/index.ts';
 import { product } from './kit.ts';
 import { procRig } from './workers2-proc-rig.ts';
 
@@ -11,7 +12,9 @@ it('整条是额度原话就停下等额度、之后断线也不重试，只是�
     { text: PHRASE, quota: true }, { text: five, quota: true },
     { text: `日志里写着「${PHRASE}」，我处理好了。`, quota: false }, { text: `原话如下：\n\`\`\`\n${five}\n\`\`\``, quota: false },
   ];
-  const cases = [...product(messages, ['stop', 'error', 'exit', 'hangup'] as const)].filter(([m, end]) => m.quota || end === 'stop' || end === 'exit');
+  // Windows 上 node 关不掉自己的标准输出（libuv 对 0–2 号只装作关了），演不出「还活着但不说话了」。
+  const ends = ['stop', 'error', 'exit', ...platform.info.os === 'windows' ? [] : ['hangup' as const]] as const;
+  const cases = [...product(messages, ends)].filter(([m, end]) => m.quota || end === 'stop' || end === 'exit');
   const seen = { quota: 0, quoted: 0 };
   await Promise.all(cases.map(async ([m, end], i) => {
     const { f, settled } = procRig(() => ({ chunks: chunks(m.text, [1, 7, 500][i % 3] as number), end }));
@@ -27,5 +30,5 @@ it('整条是额度原话就停下等额度、之后断线也不重试，只是�
       expect(retry.length, where).toBe(end === 'stop' ? 0 : 1); seen.quoted++;
     }
   }));
-  expect(seen).toEqual({ quota: 8, quoted: 4 });
+  expect(seen).toEqual({ quota: 2 * ends.length, quoted: 4 });
 });

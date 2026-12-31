@@ -1,6 +1,7 @@
 // 由代码直接发到聊天渠道的固定话（ui.md 第 12 节）。不经模型，字面固定。
 import { actionLabel, type Approval } from '@yuan/shared';
-import { homedir } from 'node:os';
+import { platform } from '../platform/index.ts';
+import { showPath } from '../platform/paths.ts';
 
 const VERBS: Record<string, { word: string; doing: string; not: string }> = {
   push: { word: '推送', doing: '在推', not: '没推' },
@@ -53,10 +54,10 @@ export const SCANNED_TEXT = '连上了。以后在这个聊天里跟我说就行
 
 /** 微信发不了文件：换成路径和大小。 */
 export function filesOnMacText(files: { path: string; size: number }[]): string {
-  const home = homedir();
-  const line = (f: { path: string; size: number }) => `${f.path.startsWith(home + '/') ? '~' + f.path.slice(home.length) : f.path}（${sizeText(f.size)}）`;
-  const head = files.length === 1 ? `文件在 Mac 上：${files.map(line).join('')}。` : `文件在 Mac 上：\n${files.map(line).join('\n')}\n`;
-  return `${head}微信里发不了文件，回到 Mac 在看板里能打开。`;
+  const on = platform.info.os === 'mac' ? ' Mac ' : '电脑';
+  const line = (f: { path: string; size: number }) => `${showPath(f.path)}（${sizeText(f.size)}）`;
+  const head = files.length === 1 ? `文件在${on}上：${files.map(line).join('')}。` : `文件在${on}上：\n${files.map(line).join('\n')}\n`;
+  return `${head}微信里发不了文件，回到${on}在看板里能打开。`;
 }
 export function sizeText(bytes: number): string {
   // 先取整再看进不进位，不然差一点到 1 MB 的会写成 1024 KB。

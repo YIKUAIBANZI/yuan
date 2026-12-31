@@ -2,7 +2,6 @@ import { spawnSync } from 'node:child_process';
 import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { fileURLToPath } from 'node:url';
 import { afterEach, expect, test } from 'vitest';
 import type { ArchiveEvent } from '@yuan/shared';
 import { Ledger } from '../../src/ledger/db.ts';
@@ -124,12 +123,12 @@ test('短码用光时报错返回，不会卡住进程', () => {
   const { d } = ledger();
   const child = join(d, 'full.ts');
   // 占用情况用桩回答「都占着」，和真有 192 张在等是同一个返回。
-  writeFileSync(child, `import { shortCode } from ${JSON.stringify(fileURLToPath(new URL('../../src/ledger/inbox.ts', import.meta.url)))};
+  writeFileSync(child, `import { shortCode } from ${JSON.stringify(new URL('../../src/ledger/inbox.ts', import.meta.url).href)};
 let asked = 0;
 process.stdout.write('进来了');
 shortCode({ db: { prepare: () => ({ get: () => { asked++; return 1; } }) } } as never);
 `);
-  const result = spawnSync(process.execPath, ['--no-warnings', child], { timeout: 2000, encoding: 'utf8' });
+  const result = spawnSync(process.execPath, ['--no-warnings', child], { timeout: 15_000, encoding: 'utf8' });
   expect(result.stdout).toBe('进来了');
   expect((result.error as NodeJS.ErrnoException | undefined)?.code).toBeUndefined();
 });

@@ -17,7 +17,8 @@ import type { runSandboxedTest, SandboxedTestResult } from '../src/workers/srt.t
 import { git } from '../src/workers/worktree.ts';
 import { readDeliveryNotes } from '../src/verify/judge.ts';
 import { resultCard } from '../src/ui/result-card.ts';
-import { present, testConfig, testWorkers, waitFor } from './helpers.ts';
+import { present, testConfig, testWorkers, waitFor, hasCommand } from './helpers.ts';
+import { platform } from '../src/platform/index.ts';
 
 // 判官的那一次模型请求：只换掉最底下的调用，judge.ts 自己照常跑。
 const model = vi.hoisted(() => ({ complete: vi.fn<(ask: { system: string; prompt: string }) => Promise<string>>() }));
@@ -66,7 +67,8 @@ async function prove(r: { cwd: string; baseline: string }, o: { testCommand?: st
 }
 const snapshot = (cwd: string) => ({ status: git(cwd, ['status', '--porcelain', '--untracked-files=all']), head: git(cwd, ['rev-parse', 'HEAD']), tracked: git(cwd, ['ls-files']), mod: readFileSync(join(cwd, 'mod.txt'), 'utf8'), fix: existsSync(join(cwd, 'fix.txt')) ? readFileSync(join(cwd, 'fix.txt'), 'utf8') : null, del: existsSync(join(cwd, 'del.txt')) });
 
-it.each(['pnpm test', 'pnpm run test', 'npm test', 'npm run test'])('tests_prove：%s 配真实 Vitest，只跑两个改过的文件，不执行无关失败测试', async (testCommand) => {
+// 本机没装 npm、pnpm 的跳过。
+it.skipIf(!hasCommand('npm') || !hasCommand('pnpm')).each(['pnpm test', 'pnpm run test', 'npm test', 'npm run test'])('tests_prove：%s 配真实 Vitest，只跑两个改过的文件，不执行无关失败测试', async (testCommand) => {
   const vitest = fileURLToPath(new URL('../../../node_modules/vitest/vitest.mjs', import.meta.url));
   const packageManager = (JSON.parse(readFileSync(new URL('../../../package.json', import.meta.url), 'utf8')) as { packageManager: string }).packageManager;
   const script = `node '${vitest.replaceAll("'", "'\\''")}' run --globals --maxWorkers=1 --no-file-parallelism --reporter=json --outputFile=report.json`;
@@ -134,7 +136,7 @@ it('tests_prove：没有测试命令，工人在非标准目录写了 unittest �
   const r = repoWith((cwd) => put(cwd, { '_tools/fixmod.py': 'VALUE = 2\n', '_tools/test_x.py': test }), { '_tools/fixmod.py': 'VALUE = 1\n', 'keep.txt': 'k\n' });
   const before = git(r.cwd, ['status', '--porcelain']);
   const { v, calls } = await prove(r, { testCommand: undefined });
-  expect(v).toMatchObject({ status: 'pass' }); expect(calls[0]?.command).toBe("python3 -m unittest '_tools/test_x.py'"); expect(calls).toHaveLength(2);
+  expect(v).toMatchObject({ status: 'pass' }); expect(calls[0]?.command).toBe(`${platform.shell.python} -m unittest '_tools/test_x.py'`); expect(calls).toHaveLength(2);
   expect(git(r.cwd, ['status', '--porcelain'])).toBe(before); expect(readFileSync(join(r.cwd, '_tools/fixmod.py'), 'utf8')).toBe('VALUE = 2\n');
 });
 it('tests_prove：只改了测试 → unknown 没证明', async () => {

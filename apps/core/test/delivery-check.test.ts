@@ -1,12 +1,12 @@
 // 没仓库的任务交活时查什么：文件打得开吗、网页报不报错、链接在不在。网页、网络和 git 都是替身。
-import { execFileSync } from 'node:child_process';
-import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { mkdirSync, mkdtempSync, rmSync, writeFileSync, readFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { afterEach, expect, it } from 'vitest';
 import type { DeliveryCheck } from '@yuan/shared';
 import { checkDelivery, textLinks, type LsRemote, type PageSeen } from '../src/verify/delivery.ts';
 import { listArtifacts } from '../src/workers/task-dir.ts';
+import { pack } from './helpers.ts';
 
 const dirs: string[] = [];
 afterEach(() => { for (const d of dirs.splice(0)) rmSync(d, { recursive: true, force: true }); });
@@ -67,8 +67,9 @@ it('标了没有的文件、空文件、打不开的文件都算没过；同一�
 
 it('好文件算过，PDF 带页数；后缀和图片种类对不上、带 BOM 的 JSON 也打得开', async () => {
   const src = taskDir({ 'a.txt': 'x' });
-  execFileSync('/usr/bin/zip', ['-q', 'ok.zip', 'a.txt'], { cwd: src });
-  const zip = execFileSync('/bin/cat', [join(src, 'ok.zip')]);
+  const packed = join(mkdtempSync(join(tmpdir(), 'yuan-zip-')), 'ok.zip');
+  pack(src, packed);
+  const zip = readFileSync(packed);
   const good = { 'r.pdf': onePagePdf(), 'r.docx': zip, 'r.xlsx': zip, 'r.pptx': zip, 'r.json': '\uFEFF{"a":1}', 'r.jpg': Buffer.from('\x89PNG\r\n\x1a\n0000', 'latin1'), 'r.md': '# 好' };
   const { checks } = await check(good, { marked: Object.keys(good) });
   expect(checks.map(line).sort()).toEqual(['pass r.docx 打得开', 'pass r.jpg 打得开', 'pass r.json 打得开', 'pass r.md 有内容', 'pass r.pdf 打得开，1 页', 'pass r.pptx 打得开', 'pass r.xlsx 打得开']);

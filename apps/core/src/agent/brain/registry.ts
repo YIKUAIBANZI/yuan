@@ -3,6 +3,7 @@
 import { basename } from 'node:path';
 import { z } from 'zod';
 import type { BrainId, RegistryAgent } from '@yuan/shared';
+import { platform } from '../../platform/index.ts';
 import { AGENTS, iconPath } from './catalog.ts';
 import type { AddedAgent } from './catalog.ts';
 import type { AgentPackage } from './install.ts';
@@ -60,7 +61,7 @@ const HIDDEN = new Set(['opencode-v2']);
 // Claude、Codex、Pi 元带着自己的适配器，只认本机装的 CLI，不用登记处的包起。
 const own = (e: RegistryEntry) => ['claude', 'codex', 'pi'].includes(catalogOf(e.id) ?? '');
 const ARCH: Record<string, string> = { arm64: 'aarch64', x64: 'x86_64' };
-const platform = `${process.platform === 'win32' ? 'windows' : process.platform}-${ARCH[process.arch] ?? process.arch}`;
+const buildFor = `${platform.info.os === 'windows' ? 'windows' : process.platform}-${ARCH[process.arch] ?? process.arch}`;
 
 export type RegistryContext = {
   /** 在 agentDirs 里找一个命令的绝对路径，找不到是 undefined。 */
@@ -78,7 +79,7 @@ function launchOf(e: RegistryEntry, ctx: RegistryContext): Launch | undefined {
   if (npx && npxPath) return { via: 'npx', command: npxPath, args: ['-y', npx.package, ...npx.args ?? []], ...(npx.env && { env: npx.env }) };
   const uvxPath = uvx && ctx.find('uvx');
   if (uvx && uvxPath) return { via: 'uvx', command: uvxPath, args: [uvx.package, ...uvx.args ?? []], ...(uvx.env && { env: uvx.env }) };
-  const bin = binary?.[platform];
+  const bin = binary?.[buildFor];
   const binPath = bin && ctx.find(basename(bin.cmd));
   if (bin && binPath) return { via: '本机', command: binPath, args: bin.args ?? [], ...(bin.env && { env: bin.env }) };
   // 没给校验值的不装；版本要当目录名，得是个干净的名字。

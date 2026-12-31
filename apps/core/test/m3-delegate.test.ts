@@ -20,6 +20,7 @@ import { zeroUsage } from '../src/agent/brain/types.ts';
 import { setMemoryPick } from '../src/memory/llm.ts';
 import { Yuan } from '../src/agent/yuan.ts';
 import { readArchive } from '../src/memory/archive.ts';
+import { platform } from '../src/platform/index.ts';
 
 const fakes: ReturnType<typeof startInProcessFakeLLM>[] = [];
 afterEach(async () => { for (const fake of fakes.splice(0).reverse()) await fake.close(); vi.restoreAllMocks(); });
@@ -623,7 +624,7 @@ async function unmarkedSetup(messages = [`${unmarkedProbe}\n${unmarkedReal}`, '�
   const nudges = () => f.ledger.db.prepare("SELECT assignment_id,payload FROM worker_events WHERE kind='question_nudge'").all();
   return { f, fake, inputs, verify, runTest, round, nudges };
 }
-it('未标记提问：不done/不结束/不核实/不汇报/不出卡，同事务续跑同session且prompt不含工人原文', async () => {
+it.skipIf(!platform.info.can.sandbox)('未标记提问：不done/不结束/不核实/不汇报/不出卡，同事务续跑同session且prompt不含工人原文', async () => {
   const { f, fake, inputs, verify, runTest, round, nudges } = await unmarkedSetup();
   const initial = f.tickets.get(f.ticket.id); const first = await round('start_assignment');
   const before = f.tickets.get(f.ticket.id);
@@ -673,7 +674,7 @@ it.each(['需要我做别的吗？', '<img src=x onerror=alert(1)>\n继续吗？
   await f.auth(); const card = present(listInbox(f.ledger)[0]);
   expect((await f.req(`/api/inbox/${card.id}/answer`, { text: '保留当前范围' })).status).toBe(202);
 });
-it('未标记原文过长仍检测整条最终消息，截断有标记且保留原文开头', async () => {
+it.skipIf(!platform.info.can.sandbox)('未标记原文过长仍检测整条最终消息，截断有标记且保留原文开头', async () => {
   const raw = `原文开始\n${'文'.repeat(17000)}\n继续吗？\n${'尾'.repeat(17000)}`;
   const { f, verify, round } = await unmarkedSetup([unmarkedReal, raw]);
   await round('start_assignment'); await round('resume');

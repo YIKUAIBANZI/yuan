@@ -172,10 +172,10 @@
   --shadow-float: 0 0 0 1px light-dark(rgba(43, 39, 51, .05), rgba(255, 255, 255, .06)), 0 4px 14px light-dark(rgba(43, 39, 51, .08), rgba(0, 0, 0, .35));
 
   /* 字 */
-  --sans: -apple-system, BlinkMacSystemFont, 'PingFang SC', 'Hiragino Sans GB', 'Noto Sans SC', 'Microsoft YaHei', sans-serif;
-  --mono: ui-monospace, 'SF Mono', Menlo, monospace;
+  --sans: -apple-system, BlinkMacSystemFont, 'PingFang SC', 'Hiragino Sans GB', 'Segoe UI Variable Text', 'Segoe UI', 'Microsoft YaHei UI', 'Noto Sans SC', 'Microsoft YaHei', sans-serif;
+  --mono: ui-monospace, 'SF Mono', Menlo, 'Cascadia Mono', Consolas, 'Microsoft YaHei UI', monospace;
   /* 数字和头像里的字母用圆体，和水滴一个脾气；中文落回 --sans。 */
-  --round: ui-rounded, 'SF Pro Rounded', -apple-system, BlinkMacSystemFont, 'PingFang SC', sans-serif;
+  --round: ui-rounded, 'SF Pro Rounded', -apple-system, BlinkMacSystemFont, 'PingFang SC', 'Segoe UI Variable Text', 'Segoe UI', 'Microsoft YaHei UI', sans-serif;
   --f-2xs: 11px;
   --f-xs: 12px;
   --f-s: 13px;
@@ -263,9 +263,10 @@
   --av-connecting: grayscale(1) opacity(.5);
   /* 对话头的头像外面那圈纸色 */
   --av-ring: 2px;
-  /* 听写音量环：满音量时停止钮外扩多宽、什么颜色。 */
-  --speech-ring: 7px;
-  --speech-ring-color: color-mix(in srgb, var(--ink) 18%, transparent);
+  /* 听写：字再多，右边也给水留这么宽；字退到左边淡出多长一截；准备麦克风超过这么久才说一声。 */
+  --speech-water: 148px;
+  --speech-fade: 44px;
+  --speech-wait: 600ms;
 
   /* 对话和右栏里的图：单张最长边、并排几张时那一排的高 */
   --thumb: 240px;
@@ -356,23 +357,17 @@
   /* 两行的设置行：名字一行、一句备注一行（技能、文件夹）；带图标能点进去的（连接器、渠道）再高一点 */
   --h-row-2: 56px;
   --h-entry: 60px;
-  /* 用量：总数和每家那一栏的宽、图高、右边纵轴数字那一溜、线粗、悬停的点、线下填色最浓处 */
-  --usage-side: 240px;
-  --usage-plot: 148px;
-  --usage-axis: 44px;
-  --usage-line: 2px;
-  --usage-dot: 8px;
-  --usage-fill: .2;
-  /* 用量：钱分在哪那根条的高、段与段的缝（也是最窄一段）、明细行名下那道细条 */
+  /* 用量：总数那一栏的宽；每家一行的高、走势和一条额度和数各多宽；明细名字那栏的宽 */
+  --usage-side: 200px;
+  --usage-fam: 72px;
+  --usage-spark: 96px;
+  --usage-meter: 120px;
+  --usage-fam-num: 72px;
+  --usage-name: 200px;
+  /* 分成四段那根条的高、段与段的缝、额度和明细的条高、刷新转一圈 */
   --usage-split: 12px;
   --usage-gap: 2px;
-  --usage-row-bar: 3px;
-  /* 额度卡：左边名字那栏、条的高、斜纹的间距和浓淡、周期走到哪的竖线、刷新转一圈 */
-  --usage-quota-label: 148px;
-  --usage-meter: 28px;
-  --usage-hatch: 6px;
-  --usage-hatch-mix: 30%;
-  --usage-tick: 2px;
+  --usage-bar: 6px;
   --usage-spin: 900ms;
   /* 左栏底下那一行的高、额度那一圈的直径；小窗的宽、圆角、条的高、翻到每周时图标外的一圈 */
   --h-dock: 36px;
@@ -381,13 +376,38 @@
   --r-pop-l: 16px;
   --quota-bar: 4px;
   --quota-halo: 3px;
-  /* 数据色：一家一色（Claude、Codex…），按 core 给的 tone 取。六色在日夜两种卡底上都过了色弱和对比度校验 */
-  --data-1: light-dark(#797FFA, #8B91FB);
+  /* 数据色：一家一色，按 core 给的 tone 取：Codex 浅蓝、Claude 橙、Antigravity 绿、DeepSeek 深蓝、OpenCode 紫，第六种给剩下的头一家。
+     日间的浅蓝压不到 3:1，旁边一定要有名字和数。 */
+  --data-1: light-dark(#56A4EB, #78C7FD);
   --data-2: light-dark(#CB7650, #D48964);
   --data-3: light-dark(#239C8B, #44B39E);
-  --data-4: light-dark(#B173CB, #BD7CD7);
-  --data-5: light-dark(#AA881C, #B89C2F);
+  --data-4: light-dark(#2346BC, #456FE9);
+  --data-5: light-dark(#B173CB, #BD7CD7);
   --data-6: light-dark(#CF6A8E, #CF6A8E);
+  /* 用量的日历：五档深浅（夜里越多越亮），没用的那格是卡底加一点字色；只看一家时，这家的颜色按这几档掺进卡底 */
+  --heat-0: color-mix(in srgb, var(--ink) 6%, var(--set-card));
+  --heat-1: light-dark(#D5D6FA, #42426F);
+  --heat-2: light-dark(#B2B6FB, #575A9F);
+  --heat-3: light-dark(#888EF6, #757BDA);
+  --heat-4: light-dark(#5C62D8, #A0A5FF);
+  --heat-5: light-dark(#373A97, #D3D6FF);
+  --heat-mix-1: 22%;
+  --heat-mix-2: 42%;
+  --heat-mix-3: 62%;
+  --heat-mix-4: 82%;
+  /* 一格多大、缝、圆角（后两样一年那档另有一套）、所选时间段以外淡到几成、选中的描边、提示的宽、一年那档窄了横着滑的宽 */
+  --heat-cell: 24px;
+  --heat-gap: 4px;
+  --heat-r: 5px;
+  --heat-gap-year: 2px;
+  --heat-r-year: 2.5px;
+  --heat-off: .4;
+  --heat-ring: 1.5px;
+  --heat-tip: 112px;
+  --heat-year: 640px;
+  --heat-hours: 18px;
+  /* 格子一列列冒出来，最后一列晚多久 */
+  --heat-wave: 260ms;
   /* 词元分四种（输入、缓存读、缓存写、输出）：同一中性色由深到浅，不和每家的颜色抢 */
   --split-1: light-dark(#38334A, #E6E2EE);
   --split-2: light-dark(#5F5870, #B6B0C3);
@@ -427,6 +447,11 @@
   /* Mac 壳把红绿灯放进网页左上角：对话头让出的宽度、窄屏整页抽屉让出的高度。浏览器里是 0。 */
   --lights-inset: 0px;
   --lights-band: 0px;
+  /* Windows 的滚动条：占的宽、条两边各空出的一截、条的颜色和指着时的颜色。 */
+  --scroll-w: 10px;
+  --scroll-pad: 2px;
+  --scroll-thumb: var(--switch-off);
+  --scroll-thumb-on: var(--ink-3);
 
   /* 动效：快的给按压和悬停，中的给展开，慢的给整块的面 */
   /* 悬停才出现的小钮等多久再出来 */

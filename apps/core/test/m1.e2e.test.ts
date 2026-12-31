@@ -11,6 +11,7 @@ import { Ledger } from '../src/ledger/db.ts';
 import { readArchive } from '../src/memory/archive.ts';
 import { startFakeLLM, createGate } from './fakes/fake-llm.ts';
 import { boardClient, present, saveConfig, testConfig, waitFor } from './helpers.ts';
+import { platform } from '../src/platform/index.ts';
 
 const entry = fileURLToPath(new URL('../bin/yuan.mjs', import.meta.url));
 let dataDir: string;
@@ -68,7 +69,7 @@ it('F1/H7 真 SIGKILL：半句时杀进程，重启自己接着答，流水一�
     expect(ledger.db.prepare('SELECT status FROM turns').all()).toEqual([{ status: 'replied' }]);
   } finally { ledger.close(); }
   expect(fake.requests).toHaveLength(2); expect(output).not.toContain('e2e-fake-key');
-  const exited = once(restarted, 'exit'); restarted.kill('SIGTERM'); await exited;
+  const exited = once(restarted, 'exit'); await platform.service.requestStop(dataDir, present(restarted.pid)); await exited;
   expect(existsSync(join(dataDir, 'run/core.lock'))).toBe(false);
 });
 it('CLI 非回环拒绝退出 1，start 帮助存在', async () => {

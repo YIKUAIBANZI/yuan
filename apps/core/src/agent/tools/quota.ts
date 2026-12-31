@@ -31,7 +31,7 @@ export const quotaTools = (deps: Deps): (() => YuanTool[]) => () => [{
       }
     }
     const at = now();
-    const { quotas, limits } = usageView(deps, { range: '7d', source: 'all' }, at);
+    const { quotas, limits } = usageView(deps, { range: '7d' }, at);
     const groups = new Map(Object.entries(deps.live.workers.workers).map(([name, w]) => [name, brainOf(w) ?? null]));
     const workers = workerViews({ ...deps, monthFull: () => monthFull(deps.ledger, deps.live.config, at) }, deps.live.workers, at).map(w => ({ ...w, quota_group: groups.get(w.name) ?? null }));
     const details = { checked_at: at.toISOString(), refresh, quotas, limits, workers };

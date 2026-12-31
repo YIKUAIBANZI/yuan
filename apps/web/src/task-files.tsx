@@ -4,7 +4,9 @@ import { getJson } from './get-json.ts';
 import { Icon } from './icon.tsx';
 import { fileUrl } from './file-url.ts';
 import { clock, previewKind } from './format.ts';
+import { useMachine } from './machine.ts';
 import { Markdown } from './markdown.tsx';
+import { lastPart } from './paths.ts';
 import { PdfThumb } from './pdf-view.tsx';
 
 type Read = (path: string, init?: RequestInit) => Promise<Response>;
@@ -16,11 +18,12 @@ const THUMB_LINES = 10;
 const THUMB_CHARS = 2000;
 const MD_EXT = ['md', 'markdown'];
 
-/** 任务交的东西：关键文档一格一张缩略卡，像一页纸，点开预览；别的文件不逐个列，一个钮在访达里打开工人干活的文件夹。 */
+/** 任务交的东西：关键文档一格一张缩略卡，像一页纸，点开预览；别的文件不逐个列，一个钮在系统的文件管理器里打开工人干活的文件夹。 */
 export function TaskFiles({ taskId, docs, folder, count, read, openId, onOpen }: {
   taskId: string; docs: Pick<AgentFile, 'id' | 'name'>[]; folder: string | undefined; count: number | null;
   read: Read; openId: string | null; onOpen: (id: string) => void;
 }) {
+  const { files } = useMachine();
   const [failed, setFailed] = useState(false);
   if (docs.length === 0 && !folder) return null;
   const openFolder = () => { setFailed(false); void read(`/api/tasks/${encodeURIComponent(taskId)}/folder`, { method: 'POST' }).then(r => { if (!r.ok) setFailed(true); }, () => setFailed(true)); };
@@ -31,9 +34,9 @@ export function TaskFiles({ taskId, docs, folder, count, read, openId, onOpen }:
         <span className="doc-name">{f.name}</span>
       </button>
     </li>)}</ul>}
-    {folder && <button type="button" className="folder-btn" title="在访达中打开" onClick={openFolder}>
+    {folder && <button type="button" className="folder-btn" title={`在${files}中打开`} onClick={openFolder}>
       {/* 有仓库的是 worktree，目录名是票号，不给人看。 */}
-      <Icon name="folder" /><span className="folder-name">{count === null ? '代码' : folder.split('/').filter(Boolean).at(-1) ?? folder}</span>
+      <Icon name="folder" /><span className="folder-name">{count === null ? '代码' : lastPart(folder)}</span>
       {count !== null && <span className="folder-count">{count} 个文件</span>}
     </button>}
     {failed && <p className="form-error" role="alert">文件夹已不存在</p>}

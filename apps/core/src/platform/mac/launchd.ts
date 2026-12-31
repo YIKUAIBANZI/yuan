@@ -1,15 +1,11 @@
-import { accessSync, constants, existsSync, readFileSync, realpathSync, statSync } from 'node:fs';
+import { accessSync, constants, readFileSync, realpathSync, statSync } from 'node:fs';
 import { delimiter, isAbsolute, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { PROXY_KEYS } from './workers/env.ts';
+import { PROXY_KEYS } from '../proxy.ts';
 
 // SPEC §5.8：LaunchAgent（登录后自启），不做 LaunchDaemon。路径全部按本机生成，不写死（SPEC §5.9）。
 export const LAUNCHD_LABEL = 'com.banz.yuan-core';
-export const PLIST_TEMPLATE = fileURLToPath(new URL('../../../ops/launchd/com.banz.yuan-core.plist.template', import.meta.url));
-export const CORE_ENTRY = fileURLToPath(new URL('../bin/yuan.mjs', import.meta.url));
-const APP_CLI = fileURLToPath(new URL('../../../yuan', import.meta.url));
-/** 装在元.app 里的那份（release.sh 打的）才有的启动脚本，用包里带的 node；从源码跑时是 null。 */
-export const BUNDLED_CLI = existsSync(APP_CLI) ? APP_CLI : null;
+export const PLIST_TEMPLATE = fileURLToPath(new URL('../../../../../ops/launchd/com.banz.yuan-core.plist.template', import.meta.url));
 // launchd 下没有登录 shell 的 PATH：显式写入当前 PATH 的绝对路径部分，再补系统目录。
 const SYSTEM_PATH = ['/usr/bin', '/bin', '/usr/sbin', '/sbin'];
 // 只带代理设置，让 launchd 下的出网方式和在终端里跑一致；任何 key、token 都不进 plist。

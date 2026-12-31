@@ -1,11 +1,14 @@
 import { execFileSync } from 'node:child_process';
-import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
-import { join } from 'node:path';
+import { join, delimiter } from 'node:path';
 import { describe, expect, it } from 'vitest';
 import { bashSandbox, bashTool } from '../src/agent/hands/bash.ts';
 import { NotRun } from '../src/agent/types.ts';
 import { call, handsEnv } from './hands-fixture.ts';
+import { hasCommand, fakeCommand } from './helpers.ts';
+import { slashed } from '../src/platform/paths.ts';
+import { platform } from '../src/platform/index.ts';
 
 // 元的 bash 工具：往外推要主人这次明说（asked），推之前再扫一遍要推的提交。远端全是本地裸仓库。
 const TOKEN = ['ghp', 'Zq8Xw3Lm9Pk2Rt7Vb4Nc6Hy1Jd5Fg0Sa8Qe2Uo'].join('_');
@@ -57,7 +60,7 @@ describe('元的 bash：推送要主人明说', () => {
     expect(r.refs(remote)).toBe('');
   });
 
-  it('asked 是主人的原话（带引号空格也行）：推上去', async () => {
+  it.skipIf(!hasCommand('gitleaks'))('asked 是主人的原话（带引号空格也行）：推上去', async () => {
     const r = rig();
     const dir = r.repo('p3', 'hello');
     const remote = r.bare();
@@ -66,7 +69,7 @@ describe('元的 bash：推送要主人明说', () => {
     expect(r.refs(remote)).toContain('refs/heads/');
   });
 
-  it('提交里带密钥：扫到，没推，说明扫到了什么', async () => {
+  it.skipIf(!hasCommand('gitleaks'))('提交里带密钥：扫到，没推，说明扫到了什么', async () => {
     const r = rig();
     const dir = r.repo('p4', `token = ${TOKEN}\n`);
     const remote = r.bare();
@@ -75,7 +78,7 @@ describe('元的 bash：推送要主人明说', () => {
     expect(r.refs(remote)).toBe('');
   });
 
-  it('git -C 指的仓库才是被扫的那个，当前目录干净也没用', async () => {
+  it.skipIf(!hasCommand('gitleaks'))('git -C 指的仓库才是被扫的那个，当前目录干净也没用', async () => {
     const r = rig();
     const dirty = r.repo('dirty', TOKEN);
     const remote = r.bare();
@@ -84,7 +87,7 @@ describe('元的 bash：推送要主人明说', () => {
     expect(r.refs(remote)).toBe('');
   });
 
-  it('一条命令推两个仓库，有一个带密钥就整条不跑', async () => {
+  it.skipIf(!hasCommand('gitleaks'))('一条命令推两个仓库，有一个带密钥就整条不跑', async () => {
     const r = rig();
     const clean = r.repo('clean', 'ok');
     const dirty = r.repo('dirty2', TOKEN);
@@ -129,8 +132,8 @@ describe('元的 bash：ssh 后面的命令', () => {
   function sshRig() {
     const bin = mkdtempSync(join(tmpdir(), 'yuan-fakessh-'));
     const ran = join(bin, 'ran');
-    writeFileSync(join(bin, 'ssh'), `#!/bin/sh\necho "$@" >> ${ran}\necho 远端的输出\n`); chmodSync(join(bin, 'ssh'), 0o755);
-    const { env } = handsEnv({ sandbox: false, hostEnv: { PATH: `${bin}:${process.env.PATH}` } });
+    fakeCommand(bin, 'ssh', `echo "$@" >> '${slashed(ran)}'\necho 远端的输出`);
+    const { env } = handsEnv({ sandbox: false, hostEnv: { PATH: [bin, process.env.PATH].join(delimiter) } });
     const asked: string[] = [];
     env.ownerAsked = () => true;
     env.approve = async (a) => { asked.push(a.detail); return { allow: true, reason: '' }; };
@@ -144,7 +147,7 @@ describe('元的 bash：ssh 后面的命令', () => {
     // 带删除的那条本来要弹确认，用它看有没有白问一次。
     for (const command of ['ssh h.invalid "git push"', 'ssh h.invalid "rm -rf build && git push"']) {
       const out = await r.run({ command, asked: OWNER });
-      expect(out, command).toBe('ERR 这是在别的电脑上推，推之前没法扫密钥，没推。把那边的提交取回这台 Mac，再从这里推。');
+      expect(out, command).toBe(`ERR 这是在别的电脑上推，推之前没法扫密钥，没推。把那边的提交取回${platform.info.computer}，再从这里推。`);
     }
     expect(r.asked).toEqual([]);
     expect(r.sent()).toBe('');

@@ -3,6 +3,7 @@ import { fileURLToPath } from 'node:url';
 import { Ledger } from '../src/ledger/db.ts';
 import { Tickets } from '../src/ledger/tickets.ts';
 import { createCore } from '../src/start.ts';
+import { platform } from '../src/platform/index.ts';
 const [dataDir, phase, scene = 'normal', log] = process.argv.slice(2);
 if (!dataDir) throw new Error('missing temporary dataDir');
 if (phase === 'seed') {
@@ -13,5 +14,7 @@ if (phase === 'seed') {
 } else {
   const core = await createCore({ dataDir, orphanTmpRoot: join(dataDir, 'run/orphan-tmp'), env: { PATH: process.env.PATH, HOME: dataDir }, port: 0,
     workerCommand: { command: process.execPath, args: [fileURLToPath(new URL('./fake-acp-agent.ts', import.meta.url)), scene, log ?? join(dataDir, 'rpc.jsonl')] } });
-  for (const signal of ['SIGTERM', 'SIGINT'] as const) process.once(signal, () => { void core.close().then(() => process.exit(0)); });
+  const stop = () => { void core.close().then(() => process.exit(0)); };
+  for (const signal of ['SIGTERM', 'SIGINT'] as const) process.once(signal, stop);
+  platform.service.onStopRequest(dataDir, stop);
 }

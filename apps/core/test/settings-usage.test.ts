@@ -3,7 +3,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { Hono } from 'hono';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
-import type { UsageResponse } from '@yuan/shared';
+import type { UsageRangeId, UsageResponse } from '@yuan/shared';
 import { taskTools } from '../src/agent/tools/tasks.ts';
 import { watchdogSchema } from '../src/config.ts';
 import { Ledger } from '../src/ledger/db.ts';
@@ -52,24 +52,17 @@ function seed() {
   ticket('codex', 2000, at(1));
 }
 
-it('用量页：按家分、钱按单价现算（不读记下的 cost_usd）、没单价的单列；能按来源筛', async () => {
+it('用量页：按家分、钱按单价现算（不读记下的 cost_usd）、没单价的单列', async () => {
   seed();
   const u = await get();
-  expect(u.range).toBe('7d'); expect(u.buckets).toHaveLength(7);
-  expect(u.sources.map((s) => s.id)).toEqual(['all', 'yuan', 'workers']);
+  expect(u.range).toBe('7d');
   // deepseek-flash 两笔都在低谷（UTC 04:00），半价。claude-code、codex 两个工人都没挑模型：没有单价。
   expect(u.total).toMatchObject({ tokens: 13000, estimated: false, unpriced_tokens: 8000, turns: 0, tickets: 2 });
   expect(u.total.usd).toBeCloseTo(0.0012, 8);
-  expect(u.families.map((f) => [f.id, f.tone, f.tokens])).toEqual([['local', 3, 5000], ['claude', 1, 5000], ['codex', 0, 2000], ['anthropic', 2, 1000]]);
-  expect(u.families[0]?.points.map((p) => p.tokens).slice(-2)).toEqual([1000, 4000]);
-  expect(u.breakdown.map((b) => b.id)).toEqual(['model', 'worker', 'role', 'day']);
+  expect(u.families.map((f) => [f.id, f.tone, f.tokens])).toEqual([['local', 6, 5000], ['claude', 1, 5000], ['codex', 0, 2000], ['anthropic', 5, 1000]]);
+  expect(u.calendar.families.find((f) => f.id === 'local')?.points.map((p) => p.tokens).slice(-2)).toEqual([1000, 4000]);
   expect(u.limits.day.used).toBe(10000);
   expect(u.limits.ticket.used).toBe(5000);
-  const workers = await (await app.request('/api/settings/usage?source=workers&range=30d')).json() as UsageResponse;
-  expect(workers.total.tokens).toBe(7000); expect(workers.buckets).toHaveLength(30);
-  const hours = await (await app.request('/api/settings/usage?range=24h')).json() as UsageResponse;
-  expect(hours.buckets).toHaveLength(24); expect(hours.breakdown.some((b) => b.id === 'day')).toBe(false);
-  expect((await app.request('/api/settings/usage?range=1y')).status).toBe(400);
 });
 
 it('订阅额度：每家每个窗口取最新一条，过了周期的不给；刷新先现读一次', async () => {
@@ -136,41 +129,29 @@ it('每天的上限：过线不再派新活并说明数字；没过线或没设�
 // —— 以下用固定的「现在」：本地（Asia/Shanghai）2026-12-02 20:30，不随真实时间变。——
 const NOW = new Date('2026-12-02T12:30:00Z');
 const D0 = '2026-12-02T12:00:00Z'; const D1 = '2026-12-01T12:00:00Z';
-const view = (range: '24h' | '7d' | '30d' | '90d' = '7d', source: 'all' | 'yuan' | 'workers' = 'all') => usageView(deps, { range: range as '7d', source }, NOW);
+const view = (range: UsageRangeId = '7d', day?: string) => usageView(deps, { range, day }, NOW);
 const opus = 'claude-opus-5-5';
 // miss、hit、write 加起来是 input_tokens。
 const cache = (provider: string, model: string, p: { miss: number; hit?: number; write?: number; out?: number }, when: string, role = 'brain', turn: string | null = null) =>
   ledger.db.prepare(`INSERT INTO model_calls (turn_id, role, provider, model, attempt, input_tokens, cache_hit_tokens, cache_miss_tokens, output_tokens, at)
     VALUES (?, ?, ?, ?, 1, ?, ?, ?, ?, ?)`).run(turn, role, provider, model, p.miss + (p.hit ?? 0) + (p.write ?? 0), p.hit ?? 0, p.miss, p.out ?? 0, when);
 
-it('时间段：24h 24 格按小时、7d 7 格、30d 30 格、90d 90 格；最后一格是现在；范围外不计；24h 没有每天那页', () => {
-  cache('claude', opus, { miss: 100 }, D0);
-  cache('claude', opus, { miss: 100 }, D1);
-  cache('claude', opus, { miss: 100 }, '2026-11-22T12:00:00Z');
-  cache('claude', opus, { miss: 100 }, '2026-10-03T12:00:00Z');
-  cache('claude', opus, { miss: 100 }, '2026-08-20T12:00:00Z');
-  const h = view('24h');
-  expect(h.buckets).toHaveLength(24); expect(h.buckets[23]).toBe('2026-12-02T20'); expect(h.buckets[0]).toBe('2026-12-01T21');
-  expect(h.total.tokens).toBe(100); expect(h.breakdown.map((b) => b.id)).not.toContain('day');
-  expect(h.families[0]?.points[23]?.tokens).toBe(100);
-  const d = view('7d');
-  expect(d.buckets).toHaveLength(7); expect(d.buckets[6]).toBe('2026-12-02'); expect(d.buckets[0]).toBe('2026-11-26');
-  expect(d.total.tokens).toBe(200);
-  expect(d.breakdown.find((b) => b.id === 'day')?.rows.map((r) => [r.key, r.label])).toEqual([['2026-12-02', '12月2日'], ['2026-12-01', '12月1日']]);
-  expect(view('30d').buckets).toHaveLength(30); expect(view('30d').total.tokens).toBe(300);
-  const q = view('90d');
-  expect(q.buckets).toHaveLength(90); expect(q.buckets[0]).toBe('2026-09-04'); expect(q.total.tokens).toBe(400);
-  expect(q.ranges.map((r) => r.id)).toEqual(['24h', '7d', '30d', '90d']);
+it('时间段：7、30、90 天和 1 年各只算到自己的头一天，范围外不计', () => {
+  for (const when of [D0, D1, '2026-11-26T12:00:00Z', '2026-11-25T12:00:00Z', '2026-11-22T12:00:00Z', '2026-10-03T12:00:00Z', '2026-08-20T12:00:00Z']) cache('claude', opus, { miss: 100 }, when);
+  expect(view('7d').total.tokens).toBe(300);
+  expect(view('30d').total.tokens).toBe(500);
+  expect(view('90d').total.tokens).toBe(600);
+  expect(view('1y').total.tokens).toBe(700);
+  expect(view().ranges.map((r) => r.id)).toEqual(['7d', '30d', '90d', '1y']);
 });
 
-it('四种词元：输入、读缓存、写缓存、输出各自的数和钱；省下的钱是读缓存比按输入价少花的；估算', () => {
+it('四种词元：输入、读缓存、写缓存、输出各自的数和钱；估算', () => {
   cache('claude', opus, { miss: 600, hit: 300, write: 100, out: 50 }, D0);
   const u = view();
   expect(u.split.tokens).toEqual({ input: 600, cache_read: 300, cache_write: 100, output: 50 });
   // opus 每百万：输入 4、读缓存 0.2、写缓存 5、输出 20。
   expect(u.split.usd?.input).toBeCloseTo(0.0024, 9); expect(u.split.usd?.cache_read).toBeCloseTo(0.00006, 9);
   expect(u.split.usd?.cache_write).toBeCloseTo(0.0005, 9); expect(u.split.usd?.output).toBeCloseTo(0.001, 9);
-  expect(u.split.saved_usd).toBeCloseTo(0.00114, 9);
   expect(u.total).toMatchObject({ tokens: 1050, estimated: true, unpriced_tokens: 0 });
   expect(u.total.usd).toBeCloseTo(0.00396, 9);
 });
@@ -179,70 +160,72 @@ it('没单价的：混进来的只算词元，不进钱；全没单价时钱都�
   cache('claude', 'claude-mystery-1', { miss: 200, out: 30 }, D0);
   let u = view();
   expect(u.total).toMatchObject({ tokens: 230, usd: null, estimated: false, unpriced_tokens: 230 });
-  expect(u.split.usd).toBeNull(); expect(u.split.saved_usd).toBeNull();
-  expect(u.families[0]).toMatchObject({ usd: null }); expect(u.families[0]?.points.every((p) => p.usd === 0)).toBe(true);
-  expect(u.breakdown.find((b) => b.id === 'model')?.rows[0]?.usd).toBeNull();
+  expect(u.split.usd).toBeNull();
+  expect(u.families[0]).toMatchObject({ usd: null }); expect(u.calendar.families[0]?.points.every((p) => p.usd === 0)).toBe(true);
+  expect(u.models[0]?.usd).toBeNull();
   cache('claude', opus, { miss: 1000, out: 100 }, D0);
   u = view();
   expect(u.total).toMatchObject({ tokens: 1330, estimated: true, unpriced_tokens: 230 });
   expect(u.total.usd).toBeCloseTo(0.006, 9);
 });
 
-it('家：颜色不随时间段和来源变；词元多的在前；每格之和等于合计；对话数只数前台大脑的不同一轮，票数数票', () => {
+it('家：颜色不随时间段和选的那天变；词元多的在前；对话数只数前台大脑的不同一轮，票数数票', () => {
   pickBrain('claude', opus);
   cache('claude', opus, { miss: 100 }, D0, 'brain', 't1');
   cache('claude', opus, { miss: 100 }, D0, 'brain', 't1');
   cache('claude', opus, { miss: 100 }, D1, 'brain', 't2');
   cache('claude', opus, { miss: 100 }, D1, 'consolidate', 't3');
   cache('local', 'deepseek-flash', { miss: 200, out: 100 }, D1);
+  // 90 天以前的一家，名字排在最前面：只有 1 年那档看得到，不能挤掉别家的号。
+  cache('aaa', 'm', { miss: 10 }, '2026-08-20T12:00:00Z');
   ticket('claude-code', 500, D0); ticket('claude-code', 500, D1); ticket('codex', 200, D0);
   const base = view();
-  expect(base.families.map((f) => [f.id, f.tokens, f.turns, f.tickets])).toEqual([['claude', 1400, 2, 2], ['local', 300, 0, 0], ['codex', 200, 0, 1]]);
+  expect(base.families.map((f) => [f.id, f.tone, f.tokens, f.turns, f.tickets])).toEqual([['claude', 1, 1400, 2, 2], ['local', 5, 300, 0, 0], ['codex', 0, 200, 0, 1]]);
   expect(base.total).toMatchObject({ tokens: 1900, turns: 2, tickets: 3 });
-  for (const f of base.families) {
-    expect(f.points).toHaveLength(base.buckets.length);
-    expect(f.points.reduce((s, p) => s + p.tokens, 0)).toBe(f.tokens);
-  }
-  const tones = new Map(base.families.map((f) => [f.id, f.tone]));
-  expect(new Set(tones.values()).size).toBe(3);
-  for (const [range, source] of [['24h', 'all'], ['30d', 'all'], ['7d', 'yuan'], ['7d', 'workers']] as const) {
-    for (const f of view(range, source).families) expect(f.tone, `${range}/${source}/${f.id}`).toBe(tones.get(f.id));
-  }
+  const tones = (u: UsageResponse) => Object.fromEntries(u.families.map((f) => [f.id, f.tone]));
+  expect(tones(view('30d'))).toEqual({ claude: 1, local: 5, codex: 0 });
+  expect(tones(view('90d'))).toEqual({ claude: 1, local: 5, codex: 0 });
+  expect(tones(view('1y'))).toEqual({ claude: 1, local: 5, codex: 0, aaa: 6 });
+  expect(tones(view('7d', '2026-12-01'))).toEqual({ claude: 1, local: 5 });
 });
 
-it('来源筛选：只有模型调用时不给筛选；两种都有给三项，选哪边就只有哪边', () => {
-  cache('claude', opus, { miss: 100 }, D0);
-  expect(view().sources).toEqual([]);
-  ticket('codex', 400, D0);
-  const all = view();
-  expect(all.sources.map((s) => s.id)).toEqual(['all', 'yuan', 'workers']);
-  const yuan = view('7d', 'yuan'); const workers = view('7d', 'workers');
-  expect(yuan.source).toBe('yuan'); expect(yuan.total).toMatchObject({ tokens: 100, tickets: 0 }); expect(yuan.families.map((f) => f.id)).toEqual(['claude']);
-  expect(workers.source).toBe('workers'); expect(workers.total).toMatchObject({ tokens: 400, tickets: 1, turns: 0 }); expect(workers.families.map((f) => f.id)).toEqual(['codex']);
-  expect(yuan.sources).toHaveLength(3); expect(workers.sources).toHaveLength(3);
+it('选某天：合计、各家、四种词元、型号、用途只算那天；各家带 24 个钟点；日历不变', () => {
+  pickBrain('claude', opus);
+  cache('claude', opus, { miss: 100 }, D0, 'brain', 't1');
+  cache('claude', opus, { miss: 30 }, '2026-12-02T01:00:00Z', 'consolidate');
+  cache('local', 'deepseek-flash', { miss: 50 }, D0, 'brain', 't2');
+  cache('claude', opus, { miss: 1000 }, D1, 'brain', 't3');
+  ticket('codex', 200, D0);
+  const u = view('7d', '2026-12-02');
+  expect(u.day).toBe('2026-12-02');
+  expect(u.total).toMatchObject({ tokens: 380, turns: 2, tickets: 1 });
+  expect(u.families.map((f) => [f.id, f.tokens])).toEqual([['codex', 200], ['claude', 130], ['local', 50]]);
+  expect(u.split.tokens).toEqual({ input: 380, cache_read: 0, cache_write: 0, output: 0 });
+  expect(u.models.map((m) => [m.family, m.tokens])).toEqual([['codex', 200], ['claude', 130], ['local', 50]]);
+  expect(u.roles.map((r) => [r.label, r.tokens])).toEqual([['工人', 200], ['对话', 150], ['整理记忆', 30]]);
+  const hours = u.families.map((f) => f.hours ?? []);
+  expect(hours.map((h) => h.length)).toEqual([24, 24, 24]);
+  expect(hours.map((h) => h.reduce((s, p) => s + p.tokens, 0))).toEqual([200, 130, 50]);
+  expect([hours[1]?.[9]?.tokens, hours[1]?.[20]?.tokens]).toEqual([30, 100]);
+  expect(u.calendar).toEqual(view().calendar);
+  expect(view().families[0]).not.toHaveProperty('hours');
 });
 
-it('明细：模型页并工人的票、不知道的并成未知型号；工人页只有票；用途页中文，工人并成一行；每天新的在前；一家的行带颜色', () => {
+it('明细：型号页并工人的票，不知道型号的每家各一行「未知型号」；用途页中文，工人并成一行', () => {
   pickBrain('claude', opus);
   cache('claude', opus, { miss: 100 }, D0, 'brain', 't1');
   cache('local', 'deepseek-flash', { miss: 50 }, D1, 'consolidate');
   ticket('claude-code', 1000, D0); ticket('codex', 400, D0); ticket('ghost', 20, D1);
   const u = view();
-  const page = (id: string) => u.breakdown.find((b) => b.id === id)?.rows ?? [];
-  // Claude 固定 1、Codex 固定 0；别家按字母序接着取：local 2、other 3。
-  expect(page('model').map((r) => [r.label, r.tokens, r.tone])).toEqual([[opus, 1100, 1], ['未知型号', 420, undefined], ['deepseek-flash', 50, 2]]);
-  expect(page('worker').map((r) => [r.key, r.label, r.tokens, r.tone])).toEqual([['claude-code', 'claude-code', 1000, 1], ['codex', 'codex', 400, 0], ['ghost', 'ghost', 20, 3]]);
-  expect(page('role').map((r) => [r.label, r.tokens])).toEqual([['工人', 1420], ['对话', 100], ['整理记忆', 50]]);
-  expect(page('role')[0]?.tone).toBeUndefined(); expect(page('role')[1]?.tone).toBe(1);
-  expect(page('day').map((r) => [r.key, r.tokens, r.tone])).toEqual([['2026-12-02', 1500, undefined], ['2026-12-01', 70, undefined]]);
-  expect(view('7d', 'yuan').breakdown.map((b) => b.id)).toEqual(['model', 'role', 'day']);
+  expect(u.models.map((r) => [r.label, r.family, r.tokens])).toEqual([[opus, 'claude', 1100], ['未知型号', 'codex', 400], ['deepseek-flash', 'local', 50], ['未知型号', 'other', 20]]);
+  expect(u.roles.map((r) => [r.label, r.tokens])).toEqual([['工人', 1420], ['对话', 100], ['整理记忆', 50]]);
 });
 
 const antigravity = () => { live.workers.workers['antigravity'] = { adapter: 'acp', agent: 'antigravity', executable: 'agy' }; };
 // 给某张票的接活记录（默认刚建的那条）记一条开工核对，里面带工人实际报的型号。
 const ran = (model: string, assignment = `a-${n}`) =>
   ledger.db.prepare("INSERT INTO worker_events (assignment_id, kind, payload, at) VALUES (?, 'init_verified', ?, ?)").run(assignment, JSON.stringify({ model }), D0);
-const models = () => view().breakdown.find((b) => b.id === 'model')?.rows.map((r) => [r.label, r.tokens]);
+const models = () => view().models.map((r) => [r.label, r.tokens]);
 
 it('没点名也没挑默认的工人票：按开工报的型号记名、估钱', () => {
   antigravity();
@@ -309,6 +292,14 @@ it('Antigravity 的额度：组名用 agent 的目录名，行名带上组（去
   expect(quotas[0]?.quotas.map((q) => [q.label, q.left_pct])).toEqual([['5 小时 · Claude and GPT', 100], ['每周 · Claude and GPT', 50], ['5 小时 · Gemini', 91], ['每周 · Gemini', 56]]);
 });
 
+it('额度的档：5 小时是 short、每周是 week，只管一个型号的周额度没有', () => {
+  const sample = (who: string, window: string, windowMins: number) => quotaSample(ledger, { who, window, windowMins, usedPct: 10, resetsAt: null, at: NOW.toISOString() });
+  sample('brain:claude', 'five_hour', 300); sample('brain:claude', 'seven_day', 10080); sample('brain:claude', 'seven_day_opus', 10080);
+  sample('brain:codex', 'primary', 300); sample('brain:codex', 'secondary', 10080);
+  const slots = Object.fromEntries(view().quotas.flatMap((g) => g.quotas.map((q) => [`${g.id}/${q.window}`, q.slot ?? null])));
+  expect(slots).toEqual({ 'claude/five_hour': 'short', 'claude/seven_day': 'week', 'claude/seven_day_opus': null, 'codex/primary': 'short', 'codex/secondary': 'week' });
+});
+
 it('没报重置时间的读数：比自己的窗口还老就不给，不然会一直停在那里', () => {
   const at = (mins: number) => new Date(NOW.getTime() - mins * 60000).toISOString();
   const sample = (window: string, windowMins: number, mins: number) => quotaSample(ledger, { who: 'brain:antigravity', window, windowMins, usedPct: 0, resetsAt: null, at: at(mins) });
@@ -316,12 +307,13 @@ it('没报重置时间的读数：比自己的窗口还老就不给，不然会�
   expect(view().quotas[0]?.quotas.map((q) => q.label)).toEqual(['5 小时 · Gemini']);
 });
 
-it('用量页的参数：带着时间段和来源回；参数不对 400', async () => {
-  cache('claude', opus, { miss: 100 }, new Date().toISOString());
-  ticket('codex', 400, new Date().toISOString());
-  const u = await (await app.request('/api/settings/usage?range=30d&source=yuan')).json() as UsageResponse;
-  expect(u.range).toBe('30d'); expect(u.source).toBe('yuan'); expect(u.buckets).toHaveLength(30); expect(u.total.tickets).toBe(0);
-  for (const q of ['range=1y', 'source=all2', 'range=']) {
-    const g = await app.request(`/api/settings/usage?${q}`); expect(g.status).toBe(400); expect(await g.json()).toEqual({ error: '参数无效' });
+it('用量页的参数：带着时间段和那天回；参数不对 400', async () => {
+  const now = new Date();
+  const today = new Date(now.getTime() + 8 * 3600000).toISOString().slice(0, 10);
+  cache('claude', opus, { miss: 100 }, now.toISOString());
+  const u = await (await app.request(`/api/settings/usage?range=30d&day=${today}`)).json() as UsageResponse;
+  expect([u.range, u.day, u.total.tokens]).toEqual(['30d', today, 100]);
+  for (const q of ['range=24h', 'range=', 'day=2026-13-01', 'day=abc']) {
+    const g = await app.request(`/api/settings/usage?${q}`); expect(g.status, q).toBe(400); expect(await g.json()).toEqual({ error: '参数无效' });
   }
 });

@@ -88,19 +88,78 @@ const speak = (page: Page, event: Record<string, unknown>) => page.evaluate(deta
 }, event);
 const stopMic = (page: Page) => line(page).getByRole('button', { name: '停止语音输入', exact: true });
 
-test('听写：点话筒焦点留在框里；停止钮外圈跟着音量涨落', async ({ page, yuan }) => {
+const height = async (loc: ReturnType<Page['locator']>) => { const b = await bounds(loc); return b.bottom - b.top; };
+const row = (page: Page) => form(page).locator('.composer-row');
+const preview = (page: Page) => form(page).locator('.speech-text');
+const water = (page: Page) => form(page).locator('canvas.speech-water');
+/** 水从第几行画到第几行：有颜色的像素行的跨度。 */
+const waterHeight = (page: Page) => water(page).evaluate((el: HTMLCanvasElement) => {
+  const { data, width, height } = (el.getContext('2d') as CanvasRenderingContext2D).getImageData(0, 0, el.width, el.height);
+  const rows: number[] = [];
+  for (let y = 0; y < height; y++) for (let x = 0; x < width; x++) if (data[(y * width + x) * 4 + 3]) { rows.push(y); break; }
+  return rows.length === 0 ? 0 : (rows.at(-1) as number) - (rows[0] as number) + 1;
+});
+
+test('听写：点话筒焦点留在框里；预览画在框里，输入框始终一行，停下后多行草稿完整回来', async ({ page, yuan }) => {
   await fakeSpeech(page);
   await yuan.open(page);
   await box(page).focus();
+  const one = await height(row(page));
   await mic(page).click();
   await expect(box(page)).toBeFocused();
   await speak(page, { type: 'ready' });
-  await expect(stopMic(page)).toBeVisible();
-  await speak(page, { type: 'level', value: 0.8 });
-  await expect.poll(() => stopMic(page).evaluate(el => getComputedStyle(el).getPropertyValue('--speech-level').trim())).toBe('0.8');
-  await expect.poll(() => stopMic(page).evaluate(el => getComputedStyle(el).boxShadow)).not.toBe('none');
-  await speak(page, { type: 'input_end', reason: 'stopped' });
-  await expect.poll(() => line(page).getByRole('button', { name: '停止语音输入', exact: true }).evaluate(el => el.style.getPropertyValue('--speech-level'))).toBe('');
+  await speak(page, { type: 'partial', text: '帮我看一下' });
+  await expect(preview(page)).toHaveText('帮我看一下');
+  await expect(box(page)).toHaveValue('');
+  expect(Math.abs(await height(row(page)) - one)).toBeLessThanOrEqual(1);
+  await box(page).press('Escape');
+
+  const draft = '第一行\n第二行\n第三行';
+  await box(page).fill(draft);
+  await expect.poll(() => height(row(page))).toBeGreaterThan(one + 20);
+  const tall = await height(row(page));
+  await page.evaluate(() => { (window as unknown as { __speech: unknown[] }).__speech.length = 0; });
+  await mic(page).click();
+  await speak(page, { type: 'ready' });
+  await speak(page, { type: 'partial', text: '再加一句' });
+  await expect(preview(page)).toContainText('再加一句');
+  await expect(box(page)).toHaveValue(draft);
+  await expect.poll(async () => Math.abs(await height(row(page)) - one)).toBeLessThanOrEqual(1);
+  await stopMic(page).click();
+  await speak(page, { type: 'final', text: '再加一句。' });
+  await speak(page, { type: 'end', reason: 'stopped' });
+  await expect(box(page)).toHaveValue(`${draft}再加一句。`);
+  await expect(preview(page)).toHaveCount(0);
+  await expect.poll(async () => Math.abs(await height(row(page)) - tall)).toBeLessThanOrEqual(1);
+});
+
+test('听写：声音大时水画得比没声时高', async ({ page, yuan }) => {
+  await fakeSpeech(page);
+  await yuan.open(page);
+  await mic(page).click();
+  await speak(page, { type: 'ready' });
+  await speak(page, { type: 'level', value: 0 });
+  await expect.poll(() => waterHeight(page)).toBeGreaterThan(0);
+  const quiet = await waterHeight(page);
+  await speak(page, { type: 'level', value: 0.9 });
+  await expect.poll(() => waterHeight(page)).toBeGreaterThan(quiet * 2);
+});
+
+test('听写：说得很长时最后几个字仍在框里看得见，输入框还是一行', async ({ page, yuan }) => {
+  await fakeSpeech(page);
+  await yuan.open(page);
+  const one = await height(row(page));
+  await mic(page).click();
+  await speak(page, { type: 'ready' });
+  const text = `${'这是一段很长的口述'.repeat(30)}最后几个字`;
+  await speak(page, { type: 'partial', text });
+  await expect(preview(page)).toHaveText(text);
+  const right = async (loc: ReturnType<Page['locator']>) => { const b = await loc.boundingBox(); if (!b) throw new Error('没有框'); return b.x + b.width; };
+  // 预览自己会裁掉出界的字，量它比量画布更严。
+  const clip = form(page).locator('.speech-tail');
+  expect(await right(clip)).toBeLessThanOrEqual(await right(water(page)));
+  await expect.poll(async () => await right(form(page).locator('.speech-said')) - await right(clip)).toBeLessThanOrEqual(1);
+  expect(Math.abs(await height(row(page)) - one)).toBeLessThanOrEqual(1);
 });
 
 test('听写中按回车：先停，字落进草稿后发出去', async ({ page, yuan }) => {

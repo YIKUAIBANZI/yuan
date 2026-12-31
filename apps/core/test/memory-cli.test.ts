@@ -4,10 +4,11 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { expect, it } from 'vitest';
 import { initDataDir } from '../src/init.ts';
+import { fileURLToPath } from 'node:url';
 
 function fixture() {
   const dataDir = mkdtempSync(join(tmpdir(), 'yuan-memory-cli-')); initDataDir(dataDir);
-  const run = (...args: string[]) => spawnSync(process.execPath, [new URL('../bin/yuan.mjs', import.meta.url).pathname, '--data-dir', dataDir, ...args], { env: { PATH: process.env.PATH, HOME: dataDir }, encoding: 'utf8', timeout: 15000 });
+  const run = (...args: string[]) => spawnSync(process.execPath, [fileURLToPath(new URL('../bin/yuan.mjs', import.meta.url)), '--data-dir', dataDir, ...args], { env: { PATH: process.env.PATH, HOME: dataDir }, encoding: 'utf8', timeout: 15000 });
   return { dataDir, run };
 }
 it('CLI 指定 data-dir 手动整理空流水 noop，不找 key，释放锁', () => {

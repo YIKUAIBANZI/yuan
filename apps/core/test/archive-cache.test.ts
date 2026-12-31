@@ -1,4 +1,4 @@
-import { cpSync, mkdtempSync, readFileSync, renameSync, rmSync, writeFileSync } from 'node:fs';
+import { cpSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { spawnSync } from 'node:child_process';
@@ -6,8 +6,10 @@ import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import { readArchive, readArchiveLines } from '../src/memory/archive.ts';
 import { MemoryWriter } from '../src/memory/writer.ts';
 import { forgetFixture } from './forget-fixture.ts';
+import { platform } from '../src/platform/index.ts';
+import { SLOW } from './slow.ts';
 
-vi.setConfig({ testTimeout: 30000 });
+vi.setConfig({ testTimeout: 30000 * SLOW });
 const filterAvailable = spawnSync('git', ['filter-repo', '--version'], { stdio: 'pipe' }).status === 0;
 const dirs: string[] = [];
 const fresh = () => { const d = mkdtempSync(join(tmpdir(), 'yuan-archive-cache-')); dirs.push(d); return d; };
@@ -34,7 +36,7 @@ it('流水文件被原子替换成少一行的内容（forget 的重写方式）
   // forget 对流水是写临时文件再 rename（writer.ts 的 atomic）；这里照样做，不走完整流程。
   const kept = readFileSync(file, 'utf8').split('\n').filter(l => l && !l.includes('要忘掉的话')).join('\n') + '\n';
   writeFileSync(`${file}.forget-x`, kept);
-  renameSync(`${file}.forget-x`, file);
+  platform.files.rename(`${file}.forget-x`, file);
   expect(texts(dataDir)).toEqual(['保留的话']);
   expect(readArchiveLines(dataDir).some(l => JSON.stringify(l).includes('要忘掉的话'))).toBe(false);
 });
@@ -52,7 +54,7 @@ it('某个流水文件被挪走后，再读不含它的内容', () => {
   writerAt('2026-03-02').user('又一天的话');
   expect(texts(dataDir)).toEqual(['三月的话', '又一天的话']);
   const away = fresh();
-  renameSync(join(dataDir, 'archive/2026/03/2026-03-01.mac.jsonl'), join(away, 'x.jsonl'));
+  platform.files.rename(join(dataDir, 'archive/2026/03/2026-03-01.mac.jsonl'), join(away, 'x.jsonl'));
   expect(texts(dataDir)).toEqual(['又一天的话']);
   rmSync(join(dataDir, 'archive'), { recursive: true });
   expect(readArchiveLines(dataDir)).toEqual([]);

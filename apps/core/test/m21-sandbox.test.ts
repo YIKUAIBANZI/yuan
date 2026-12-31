@@ -16,6 +16,8 @@ import { Tickets } from '../src/ledger/tickets.ts';
 import { initDataDir } from '../src/init.ts';
 import { loadWorkers } from '../src/workers/registry.ts';
 import { jsonLines, present, shortTmp, waitFor } from './helpers.ts';
+import { platform } from '../src/platform/index.ts';
+import { slashed } from '../src/platform/paths.ts';
 vi.mock('node:fs', { spy: true });
 const cleanups: (() => void | Promise<void>)[] = [];
 afterEach(async () => { for (const fn of cleanups.splice(0).reverse()) await fn(); });
@@ -23,7 +25,7 @@ function temp() { const d = mkdtempSync(join(tmpdir(), 'yuan-sandbox-')); cleanu
 function repoAt(d: string) { const repo = join(d, 'repo'); mkdirSync(repo); git(repo, ['init']); git(repo, ['-c','user.name=Fake','-c','user.email=fake@localhost','commit','--allow-empty','-m','base']); return repo; }
 function ticketTmp(id: string) { const path = ticketTmpPath(id); cleanups.push(() => rmSync(path, { recursive: true, force: true })); return path; }
 const identity = { name: 'Sandbox Worker', email: 'sandbox@localhost' };
-it('copies every sandbox field from the proven rules, filters own ref and converts only srt fields', async () => {
+it.skipIf(platform.info.os === 'windows')('copies every sandbox field from the proven rules, filters own ref and converts only srt fields', async () => {
   const { buildSandboxConfig, srtSettings, workerEnvironment } = await import('../src/workers/sandbox.ts');
   const common = '/repos/main/.git'; const admin = join(common, 'worktrees/actual-admin'); const tmp = '/private/tmp/yuan-12345678'; const c = (s: string) => join(common, s);
   const expected = {
@@ -51,25 +53,27 @@ it('copies every sandbox field from the proven rules, filters own ref and conver
 });
 it('ticket tmp uses last eight lowercase characters, mode 700, realpath and precreated cache dirs', async () => {
   const { prepareTicketTmp } = await import('../src/workers/sandbox.ts'); const id = `tkt-${basename(temp()).slice(-8).toUpperCase()}`; const path = ticketTmp(id);
-  const tmp = prepareTicketTmp(id); expect(tmp).toBe(realpathSync(path)); expect(lstatSync(path).mode & 0o7777).toBe(0o700); expect(prepareTicketTmp(id)).toBe(tmp);
+  const tmp = prepareTicketTmp(id); expect(tmp).toBe(realpathSync(path)); expect(platform.files.sealed(lstatSync(path), 0o700)).toBe(true); expect(prepareTicketTmp(id)).toBe(tmp);
   for (const sub of ['xdg-config','xdg-cache','xdg-data','xdg-state','pip-cache']) expect(lstatSync(join(tmp,sub)).isDirectory()).toBe(true);
 });
 describe('第 42 条：本票 git ignore 由 core 预写', () => {
   const fresh = async () => { const m = await import('../src/workers/sandbox.ts'); const id = `tkt-${basename(temp()).slice(-8).toUpperCase()}`; ticketTmp(id); const tmp = m.prepareTicketTmp(id); return { ...m, id, tmp, file: m.workerGitIgnore(tmp) }; };
   it('writes exactly the one line, mode 444, and is idempotent', async () => {
     const { file, id, tmp, prepareTicketTmp, CC_WRITES_IGNORE } = await fresh();
-    expect(CC_WRITES_IGNORE).toBe('**/.claude/.cc-writes/\n'); expect(readFileSync(file,'utf8')).toBe(CC_WRITES_IGNORE); expect(lstatSync(file).mode & 0o7777).toBe(0o444);
+    expect(CC_WRITES_IGNORE).toBe('**/.claude/.cc-writes/\n'); expect(readFileSync(file,'utf8')).toBe(CC_WRITES_IGNORE); expect(platform.files.sealed(lstatSync(file), 0o444)).toBe(true);
     const before = lstatSync(file).mtimeMs; expect(prepareTicketTmp(id)).toBe(tmp); expect(lstatSync(file).mtimeMs).toBe(before);
   });
-  it.each(['content','mode','symlink','hardlink'])('rewrites a tampered file on the next prepare: %s', async (kind) => {
+  const tampered = async (kind: string) => {
     const { file, id, tmp, prepareTicketTmp, CC_WRITES_IGNORE } = await fresh(); const outside = join(temp(),'outside'); writeFileSync(outside,'x\n');
     if (kind === 'content') { chmodSync(file,0o644); writeFileSync(file,'evil\n'); chmodSync(file,0o444); }
     if (kind === 'mode') chmodSync(file,0o644);
     if (kind === 'symlink') { rmSync(file); symlinkSync(outside,file); }
     if (kind === 'hardlink') linkSync(file,join(tmp,'hl'));
     prepareTicketTmp(id);
-    expect(lstatSync(file).isFile()).toBe(true); expect(lstatSync(file).nlink).toBe(1); expect(readFileSync(file,'utf8')).toBe(CC_WRITES_IGNORE); expect(lstatSync(file).mode & 0o7777).toBe(0o444); expect(readFileSync(outside,'utf8')).toBe('x\n');
-  });
+    expect(lstatSync(file).isFile()).toBe(true); expect(lstatSync(file).nlink).toBe(1); expect(readFileSync(file,'utf8')).toBe(CC_WRITES_IGNORE); expect(platform.files.sealed(lstatSync(file), 0o444)).toBe(true); expect(readFileSync(outside,'utf8')).toBe('x\n');
+  };
+  it.each(['content','symlink','hardlink'])('rewrites a tampered file on the next prepare: %s', tampered);
+  it.skipIf(platform.info.os === 'windows')('rewrites a tampered file on the next prepare: mode', () => tampered('mode'));
   it.each(['file-is-dir','git-is-symlink','xdg-is-symlink'])('refuses to start: %s', async (kind) => {
     const { file, id, tmp, prepareTicketTmp } = await fresh(); const outside = temp();
     rmSync(join(tmp,'xdg-config'),{ recursive: true });
@@ -83,14 +87,16 @@ describe('第 42 条：本票 git ignore 由 core 预写', () => {
     for (const name of ['Write','Edit']) for (const file_path of [file,join(cwd,'.claude/.cc-writes/x')]) expect(permissionPolicy({ toolCall: { name, rawInput: { file_path } } },cwd,[],'sandbox').allow).toBe(false);
   });
 });
-it.each(['symlink','mode'])('rejects unsafe ticket tmp: %s', async (kind) => {
+const unsafeTmp = async (kind: string) => {
   const { prepareTicketTmp } = await import('../src/workers/sandbox.ts'); const d = temp(); const id = `tkt-${basename(d).slice(-8)}`; const path = ticketTmp(id);
   if (kind === 'mode') { mkdirSync(path, { mode: 0o755 }); chmodSync(path, 0o755); }
   else symlinkSync(d,path);
   expect(() => prepareTicketTmp(id)).toThrow(WorkerSafetyError);
-});
+};
+it('rejects unsafe ticket tmp: symlink', () => unsafeTmp('symlink'));
+it.skipIf(platform.info.os === 'windows')('rejects unsafe ticket tmp: mode', () => unsafeTmp('mode'));
 // 第27条①：工人沙盒里票目录嵌在 TMPDIR 下，长度检查不生效；沙盒外的 pnpm check 仍跑这条。
-it.skipIf(process.env.YUAN_TEST_TICKET_TMP_ROOT)('rejects a canonical TMPDIR whose Claude Code socket path exceeds 44 bytes', async () => {
+it.skipIf(process.env.YUAN_TEST_TICKET_TMP_ROOT || platform.info.os === 'windows')('rejects a canonical TMPDIR whose Claude Code socket path exceeds 44 bytes', async () => {
   const { prepareTicketTmp } = await import('../src/workers/sandbox.ts'); const id = `tkt-${basename(temp()).slice(-8)}`; ticketTmp(id);
   const mock = vi.mocked(fs.realpathSync).mockReturnValueOnce('/private/tmp/' + 'long'.repeat(20));
   try { expect(() => prepareTicketTmp(id)).toThrow('TMPDIR 太长'); } finally { mock.mockRestore(); }
@@ -103,7 +109,8 @@ it('git layout reads the actual admin name and rejects forged backlinks and fore
   const second = resolveSandbox({ repo, worktree: w.cwd, tmp, branch: w.branch, home: homedir(), dataDir: d });
   expect(first.filesystem.denyWrite).not.toContain(join(layout.common,'refs/heads/new-ref')); expect(second.filesystem.denyWrite).toContain(join(layout.common,'refs/heads/new-ref')); expect(second.filesystem.denyWrite).toContain(gitLayout(repo,other.cwd).admin);
   writeFileSync(join(layout.admin,'gitdir'),join(repo,'.git')); expect(() => gitLayout(repo,w.cwd)).toThrow(WorkerSafetyError);
-  writeFileSync(join(w.cwd,'.git'),`gitdir: ${join(repo,'.git')}\n`); expect(() => gitLayout(repo,w.cwd)).toThrow(WorkerSafetyError);
+  // Windows 上 git 把这个文件设成隐藏的，原地覆盖写会被拒。
+  rmSync(join(w.cwd,'.git')); writeFileSync(join(w.cwd,'.git'),`gitdir: ${join(repo,'.git')}\n`); expect(() => gitLayout(repo,w.cwd)).toThrow(WorkerSafetyError);
 });
 it('snapshots refs and worktree HEADs, reports additions/deletions/notes but ignores own branch and worktree', async () => {
   const { snapshotRefs, refsDrift } = await import('../src/workers/refs-snapshot.ts'); const d = temp(); const repo = repoAt(d); const w = ensureWorktree(d,'own-ticket','test',repo); git(repo,['branch','deleted']); const before = snapshotRefs(repo); const head = git(repo,['rev-parse','HEAD']);
@@ -150,17 +157,17 @@ it.each([['放开档用主人本机那份', false], ['沙盒档仍在票目录�
   await f.runner.execute(f.ledger.db.prepare('SELECT * FROM effects').get() as Effect);
   const env = present(f.inputs[0]).env; const tmp = present(env.TMPDIR);
   // pnpm 10 认前一个，11 起只认后一个。
-  for (const key of ['npm_config_store_dir', 'pnpm_config_store_dir'] as const) expect(env[key]).toBe(sandbox ? join(tmp, 'pnpm-store') : join(f.d, 'Library/pnpm/store'));
-  expect(env.COREPACK_HOME).toBe(sandbox ? join(tmp, 'corepack') : join(f.d, '.cache/node/corepack'));
+  for (const key of ['npm_config_store_dir', 'pnpm_config_store_dir'] as const) expect(env[key]).toBe(sandbox ? join(tmp, 'pnpm-store') : platform.files.packageDirs(f.d).pnpm);
+  expect(env.COREPACK_HOME).toBe(sandbox ? join(tmp, 'corepack') : platform.files.packageDirs(f.d).corepack);
   await waitFor(() => f.tickets.latest(f.ticket.id)?.status === 'completed');
 });
-it('unsafe tmp fails assignment before adapter spawn', async () => {
+it.skipIf(platform.info.os === 'windows')('unsafe tmp fails assignment before adapter spawn', async () => {
   const f = fixture(); const path = ticketTmp(f.ticket.id); mkdirSync(path,{ mode: 0o755 }); chmodSync(path,0o755); await f.runner.execute(f.ledger.db.prepare('SELECT * FROM effects').get() as Effect);
   expect(f.inputs).toHaveLength(0); expect(f.tickets.latest(f.ticket.id)?.status).toBe('failed');
 });
 it('real nested repository fsmonitor executes without hardening, but none of report git commands execute it', () => {
   const f = fixture(); const w = ensureWorktree(f.d,f.ticket.id,'sandbox',f.repo); const nested = join(w.cwd,'nested'); mkdirSync(nested); git(nested,['init']); writeFileSync(join(nested,'tracked'),'base'); git(nested,['add','tracked']); git(nested,['-c','user.name=Fake','-c','user.email=fake@localhost','commit','-m','nested']); git(w.cwd,['add','nested']); git(w.cwd,['-c','user.name=Fake','-c','user.email=fake@localhost','commit','-m','nested gitlink']);
-  const marker = join(f.d,'fsmonitor-ran'); const script = join(nested,'monitor.sh'); writeFileSync(script,`#!/bin/sh\nprintf hit > '${marker}'\nprintf '\\0'\n`,{ mode: 0o700 }); git(nested,['config','core.fsmonitor',script]); writeFileSync(join(nested,'tracked'),'changed');
+  const marker = join(f.d,'fsmonitor-ran'); const script = join(nested,'monitor.sh'); writeFileSync(script,`#!/bin/sh\nprintf hit > '${slashed(marker)}'\nprintf '\\0'\n`,{ mode: 0o700 }); git(nested,['config','core.fsmonitor',slashed(script)]); writeFileSync(join(nested,'tracked'),'changed');
   const args = ['diff','--no-ext-diff','--no-textconv','--stat',w.baseline,'--'];
   execFileSync('git',args,{ cwd: w.cwd, env: { PATH: process.env.PATH, GIT_CONFIG_NOSYSTEM: '1', GIT_CONFIG_GLOBAL: '/dev/null' } }); expect(existsSync(marker)).toBe(true); rmSync(marker);
   const a = present(f.tickets.latest(f.ticket.id)); f.ledger.db.prepare('UPDATE sessions SET cwd=?,branch=?,baseline=? WHERE id=?').run(w.cwd,w.branch,w.baseline,a.session_id); f.runner.report(a.id,'test'); expect(existsSync(marker)).toBe(false); expect(f.ledger.pending()[0]?.body).not.toContain('git 事实读取失败');

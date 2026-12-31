@@ -36,7 +36,7 @@ if (positionals[0] === 'start' || positionals[0] === 'restart') {
   // 不用 src/paths.ts 算目录：缓存还没开就加载 TS，会把类型剥离器装进来，又慢又占内存。
   // --data-dir 没给值时这里是 true，留给 cli.ts 报错。
   const flag = values['data-dir'];
-  const run = join((flag !== true && flag) || process.env.YUAN_DATA_DIR || join(homedir(), 'yuan-data'), 'run');
+  const run = join((flag !== true && flag) || process.env.YUAN_DATA_DIR || join(process.env.HOME || homedir(), 'yuan-data'), 'run');
   if (existsSync(run)) cacheDir = join(run, 'compile-cache');
 }
 // 编译缓存：起 core 要加载的模块多，第二次起少编译一遍（量过约快 25%）。

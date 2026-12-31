@@ -11,8 +11,9 @@ import { findTargets, improveJob, syncImprovePrompt } from '../../src/rsi/index.
 import { propose } from '../../src/versions/index.ts';
 import { memoryFixture } from '../memory-fixture.ts';
 import { everyOne, forAll, product, type Draw } from './kit.ts';
+import { SLOW } from '../slow.ts';
 
-vi.setConfig({ testTimeout: 30000 });
+vi.setConfig({ testTimeout: 30000 * SLOW });
 const DAY = 86_400_000;
 const t0 = Date.parse('2026-12-01T00:00:00Z');
 let clock = t0;

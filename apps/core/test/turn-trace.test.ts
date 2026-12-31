@@ -1,8 +1,9 @@
 import { expect, it, vi } from 'vitest';
 import { yuanFixture } from './agent-helpers.ts';
 import { ScriptedBrain } from './fakes/scripted-brain.ts';
+import { SLOW } from './slow.ts';
 
-vi.setConfig({ testTimeout: 30000 });
+vi.setConfig({ testTimeout: 30000 * SLOW });
 
 it('下一轮交给大脑的历史里，上一句回复带着那一轮做过什么；只派活记事的轮不带', async () => {
   const f = yuanFixture({ brains: {} });

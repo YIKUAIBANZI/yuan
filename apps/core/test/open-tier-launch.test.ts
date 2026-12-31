@@ -1,12 +1,13 @@
 import { existsSync, readFileSync, writeFileSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
-import { join } from 'node:path';
+import { join, delimiter } from 'node:path';
 import { afterEach, expect, it, vi } from 'vitest';
 import type { WorkerStart } from '@yuan/shared';
 import { fixture } from './m3-fixture.ts';
 import { present, waitFor } from './helpers.ts';
 import { AcpAdapter } from '../src/workers/acp-adapter.ts';
 import { codexCommand, codexInstall } from '../src/workers/codex.ts';
+import { platform } from '../src/platform/index.ts';
 
 // 默认档（开放档）的开工参数；同样的检查在 sandbox: true 时对照今天的沙盒档。
 const fakeCodex = fileURLToPath(new URL('./fake-codex-agent.ts', import.meta.url));
@@ -53,7 +54,8 @@ it('开放档 Claude：不带 sandbox，保留 default 权限回调走统一 PDP
   const env = (rows.find(r => r.kind === 'env') as { env: Record<string, string> }).env;
   expect(env.CLAUDE_ENV_FILE).toBe(join(f.d, 'run/shims.env'));
   expect(env.YUAN_FLOOR_LOG).toBeTruthy();
-  expect(env.PATH).not.toContain(join(f.d, 'run/shims'));
+  // Windows 上 Claude 也靠 PATH 上的垫片。
+  expect(env.PATH?.includes(join(f.d, 'run/shims'))).toBe(platform.shell.shimsClaude);
   expect(JSON.parse(present(eventsOf(f, a.id).find(e => e.kind === 'init_verified')).payload)).toMatchObject({ sandbox: false });
 });
 
@@ -85,7 +87,7 @@ it('开放档 Codex：保留 read-only 回调模式走统一 PDP，垫片目录�
   expect(a.status, a.error ?? '').toBe('completed');
   const env = (lines(log).find(r => r.kind === 'env') as { env: Record<string, string> }).env;
   expect(env.INITIAL_AGENT_MODE).toBe('read-only');
-  expect(env.PATH?.startsWith(join(f.d, 'run/shims') + ':')).toBe(true);
+  expect(env.PATH?.startsWith(join(f.d, 'run/shims') + delimiter)).toBe(true);
   expect(env.YUAN_FLOOR_LOG).toBeTruthy();
   expect(lines(log).filter(r => r.method === 'session/set_config_option').map(r => r.params)).toEqual([expect.objectContaining({ configId: 'mode', value: 'read-only' })]);
   expect(JSON.parse(present(eventsOf(f, a.id).find(e => e.kind === 'init_verified')).payload)).toMatchObject({ mode: 'read-only', sandbox: false });

@@ -1,8 +1,9 @@
 import { expect, it } from 'vitest';
 import { product } from './kit.ts';
 import { computerRig } from './mcp-computer-rig.ts';
+import { platform } from '../../src/platform/index.ts';
 
-it('电脑操控：系统没确认办成的每一种回应，都不当作成功', async () => {
+it.skipIf(!platform.info.can.computer)('电脑操控：系统没确认办成的每一种回应，都不当作成功', async () => {
   const c = await computerRig();
   let failed = 0, passed = 0;
   for (const [confirm, submit] of product([undefined, 'accepted', 'partial', 'unknown', 'rejected', '乱写'] as const, [true, false])) {

@@ -11,21 +11,21 @@ import { StreamHub } from '../src/http/server.ts';
 import { Ledger } from '../src/ledger/db.ts';
 import { createPairCode } from '../src/pairing.ts';
 import { checkAwake, mountMac, startKeepAwake } from '../src/settings/mac.ts';
-import { fakeMac } from '../src/settings/mac-port.ts';
-import { realPower } from '../src/settings/mac-power.ts';
+import { fakeDesktop } from '../src/platform/fake.ts';
+import { macPower } from '../src/platform/mac/power.ts';
 import { mountSettings, type SettingsDeps } from '../src/settings/http.ts';
 import { applySettings, type Live } from '../src/settings/store.ts';
 import { loadWorkers } from '../src/workers/registry.ts';
 import { testConfig } from './helpers.ts';
 
 const PORT = 8765; const base = `http://${BOARD_HOST}:${PORT}`;
-let dir: string; let ledger: Ledger; let deps: SettingsDeps; let app: Hono; let mac: ReturnType<typeof fakeMac>; let live: Live;
+let dir: string; let ledger: Ledger; let deps: SettingsDeps; let app: Hono; let mac: ReturnType<typeof fakeDesktop>; let live: Live;
 
 beforeEach(() => {
   dir = mkdtempSync(join(tmpdir(), 'yuan-settings-system-'));
-  ledger = new Ledger(dir); mac = fakeMac();
+  ledger = new Ledger(dir); mac = fakeDesktop();
   live = { config: testConfig(dir, 'http://127.0.0.1:1'), workers: loadWorkers(join(dir, 'config/workers.yaml')), watchdog: watchdogSchema.parse({}) };
-  deps = { dataDir: dir, ledger, live, env: {}, mac, emit: () => undefined } as unknown as SettingsDeps;
+  deps = { dataDir: dir, ledger, live, env: {}, desktop: mac, emit: () => undefined } as unknown as SettingsDeps;
   app = new Hono();
   mountBoard(app, { dataDir: dir, ledger, hub: new StreamHub(), port: () => PORT });
   mountSettings(app, deps);
@@ -84,11 +84,11 @@ it('这台 Mac：自启开关；不休眠只在开着且有活时撑着，关掉
   expect((await put(s.call, { keep_awake: false })).status).toBe(200);
   expect(mac.state.held).toBe(false);
 
-  const again = new Hono(); mountMac(again, { ...deps, mac: fakeMac() });
+  const again = new Hono(); mountMac(again, { ...deps, desktop: fakeDesktop() });
   expect((await (await again.request('/api/settings/mac')).json() as MacResponse).keep_awake.on).toBe(false);
   await put(s.call, { keep_awake: true });
   applySettings(ledger, live);
-  const reopened = new Hono(); mountMac(reopened, { ...deps, mac: fakeMac() });
+  const reopened = new Hono(); mountMac(reopened, { ...deps, desktop: fakeDesktop() });
   expect((await (await reopened.request('/api/settings/mac')).json() as MacResponse).keep_awake.on).toBe(true);
   expect((await put(s.call, { autostart: 'yes' })).status).toBe(400);
 });
@@ -110,7 +110,7 @@ it('接通电源时防止休眠：开着就撑着，不用有活；和干活时�
   expect(mac.state.plugged).toBe(false);
 
   await put(s.call, { awake_plugged: true });
-  const reopened = new Hono(); mountMac(reopened, { ...deps, mac: fakeMac() });
+  const reopened = new Hono(); mountMac(reopened, { ...deps, desktop: fakeDesktop() });
   expect((await (await reopened.request('/api/settings/mac')).json() as MacResponse).awake_plugged).toBe(true);
 });
 
@@ -133,7 +133,7 @@ it('不休眠的定时检查：停掉时放手', () => {
 it('真机自启：写出 launchd 的 plist，关掉后文件没了', () => {
   const home = mkdtempSync(join(tmpdir(), 'yuan-fake-home-'));
   mkdirSync(join(home, 'Library'), { recursive: true });
-  const power = realPower({ dataDir: dir, env: { HOME: home, PATH: '/usr/bin:/bin' } });
+  const power = macPower({ dataDir: dir, env: { HOME: home, PATH: '/usr/bin:/bin' } });
   expect(power.autostart()).toBe(false);
   power.setAutostart(true);
   expect(power.autostart()).toBe(true);

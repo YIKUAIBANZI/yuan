@@ -1,4 +1,4 @@
-import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -16,7 +16,8 @@ import { boardClient, testConfig, waitFor } from './helpers.ts';
 const slow = fileURLToPath(new URL('./fakes/fake-slow-mcp.ts', import.meta.url));
 const OWNER = 'o9cq80_banz@im.wechat';
 
-it('外部工具还没连完：看板上微信、WhatsApp 就能扫码；这时发来的话在连完以后得到回答', async () => {
+// 没装 baileys 就没有 WhatsApp 这个渠道（分发包里不带）。
+it.skipIf(!existsSync(new URL('../node_modules/baileys', import.meta.url)))('外部工具还没连完：看板上微信、WhatsApp 就能扫码；这时发来的话在连完以后得到回答', async () => {
   const dataDir = mkdtempSync(join(tmpdir(), 'yuan-slow-channels-'));
   const gate = join(dataDir, 'gate');
   const llm = await startFakeLLM();

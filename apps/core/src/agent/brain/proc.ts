@@ -1,9 +1,7 @@
 // 起一个官方 CLI 子进程，按行读 JSON，按三段停（ADR-053）。只碰它的 stdin/stdout，不碰它的家目录。
-import { spawn } from 'node:child_process';
-import { execFileSync } from 'node:child_process';
 import { setTimeout as delay } from 'node:timers/promises';
 import { CLI_ENV_KEYS, mergeNoProxy } from '../../workers/env.ts';
-import { processGroupExists, terminateProcessGroup, terminateProcessGroupSync } from '../../workers/process-group.ts';
+import { platform } from '../../platform/index.ts';
 
 /** CLI 子进程能看到的环境：不带任何模型 key 和渠道凭据；同时把本机回环放进 NO_PROXY/no_proxy，避免本地 MCP 和回环连接被系统 SOCKS 代理劫持。 */
 export function cliEnv(env: NodeJS.ProcessEnv, extra: Record<string, string>): NodeJS.ProcessEnv {
@@ -29,7 +27,7 @@ export type Proc = {
 export const STOP_GRACE_MS = 3000;
 
 export function startProc(o: { command: string; args: string[]; cwd: string; env: NodeJS.ProcessEnv; onMessage: (m: Record<string, unknown>) => void }): Proc {
-  const child = spawn(o.command, o.args, { cwd: o.cwd, env: o.env, detached: true, stdio: ['pipe', 'pipe', 'pipe'] });
+  const child = platform.proc.startGroup(o.command, o.args, { cwd: o.cwd, env: o.env, stdio: ['pipe', 'pipe', 'pipe'] });
   let tail = '';
   child.stderr.setEncoding('utf8');
   child.stderr.on('data', (chunk: string) => { tail = (tail + chunk).slice(-2000); });
@@ -64,18 +62,16 @@ export function startProc(o: { command: string; args: string[]; cwd: string; env
     async stop() {
       child.stdin.end();
       await Promise.race([exited, delay(STOP_GRACE_MS)]);
-      if (pid > 1) await terminateProcessGroup(pid, STOP_GRACE_MS);
+      if (pid > 1) await platform.proc.terminate(pid, STOP_GRACE_MS);
     },
-    kill() { if (pid > 1) terminateProcessGroupSync(pid); },
+    kill() { if (pid > 1) platform.proc.terminateSync(pid); },
   };
 }
 
 /** 上次 core 崩掉留下的 CLI 进程组：还活着、命令确实是这家 CLI，才杀。 */
 export function reapStale(pid: number, command: string): void {
-  if (pid <= 1 || !processGroupExists(pid)) return;
-  let line: string;
-  try { line = execFileSync('/bin/ps', ['-o', 'command=', '-p', String(pid)], { encoding: 'utf8' }); } catch { return; } // 进程刚好没了。
-  if (line.includes(command)) terminateProcessGroupSync(pid);
+  if (pid <= 1 || !platform.proc.exists(pid)) return;
+  if (platform.proc.commandOf(pid)?.includes(command)) platform.proc.terminateSync(pid);
 }
 
 /** 跑一次官方命令拿输出（`claude auth status --json`、`codex login status`，后台的一次问答）。input 从标准输入进；signal 中止就杀掉。 */
@@ -83,7 +79,7 @@ export function reapStale(pid: number, command: string): void {
 export function runOnce(command: string, args: string[], env: NodeJS.ProcessEnv, timeoutMs = 15_000,
   o: { input?: string; signal?: AbortSignal; cwd?: string } = {}): Promise<{ code: number | null; stdout: string; stderr: string; spawnError?: string }> {
   return new Promise((resolve) => {
-    const child = spawn(command, args, { env, stdio: ['pipe', 'pipe', 'pipe'],
+    const child = platform.proc.run(command, args, { env, stdio: ['pipe', 'pipe', 'pipe'],
       ...(o.cwd && { cwd: o.cwd }), ...(o.signal && { signal: o.signal, killSignal: 'SIGKILL' }) });
     // 没给 input 就是空的标准输入；没读完就退了会 EPIPE，结果由 exit 报。
     child.stdin.on('error', () => {}); child.stdin.end(o.input);

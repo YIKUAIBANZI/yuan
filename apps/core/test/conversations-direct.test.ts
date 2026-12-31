@@ -5,6 +5,7 @@ import { expect, it } from 'vitest';
 import type { ConversationsResponse, ConversationView } from '@yuan/shared';
 import { boardClient, present, waitFor } from './helpers.ts';
 import { boot, type Rig } from './conversations-rig.ts';
+import { platform } from '../src/platform/index.ts';
 
 type Ev = { type: string; data: { conv?: string; ok?: boolean; text?: string } };
 /** 订阅 SSE，拿到的事件按到达顺序收在 events 里。 */
@@ -43,9 +44,10 @@ it('直连 agent 装依赖用主人本机那份缓存', async () => {
   await r.say('装一下依赖', conv.id);
   await waitFor(async () => (await r.replies(conv.id)).length === 1, 15000);
   const env = r.rpc().find((l) => l.kind === 'env')?.env;
-  expect(env?.npm_config_store_dir).toBe(join(r.dir, 'Library/pnpm/store'));
-  expect(env?.pnpm_config_store_dir).toBe(join(r.dir, 'Library/pnpm/store'));
-  expect(env?.COREPACK_HOME).toBe(join(r.dir, '.cache/node/corepack'));
+  const [store, corepack] = platform.info.os === 'windows' ? ['AppData/Local/pnpm/store', 'AppData/Local/node/corepack'] : ['Library/pnpm/store', '.cache/node/corepack'];
+  expect(env?.npm_config_store_dir).toBe(join(r.dir, store as string));
+  expect(env?.pnpm_config_store_dir).toBe(join(r.dir, store as string));
+  expect(env?.COREPACK_HOME).toBe(join(r.dir, corepack as string));
 }, 40000);
 
 it('元在场：新会话第一句带记忆块（数据），同会话第二句不再带', async () => {

@@ -1,9 +1,10 @@
 // Swift 小助手（main.swift 那几个文件）怎么编、怎么跑。电脑操控全靠它；元自己的浏览器借它起 Chrome，免得蹦到主人眼前。
 import { execFile } from 'node:child_process';
-import { existsSync, mkdirSync, readdirSync, renameSync, statSync } from 'node:fs';
+import { existsSync, mkdirSync, readdirSync, statSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { promisify } from 'node:util';
+import { platform } from '../platform/index.ts';
 
 const SOURCES = fileURLToPath(new URL('.', import.meta.url));
 // 装给别人的包带着编好的，那台机器不一定有 swiftc；从源码跑没有这个文件，现编。
@@ -39,5 +40,5 @@ async function compile(bin: string): Promise<void> {
   await promisify(execFile)('/usr/bin/swiftc', ['-O', ...sources, '-o', tmp]).catch((e: { code?: unknown; stderr?: string; message: string }) => {
     throw new Error(e.code === 'ENOENT' ? '这台 Mac 没装 Xcode 命令行工具，编不了电脑操控的助手' : `编不了电脑操控的助手：${(e.stderr || e.message).trim().split('\n')[0]}`);
   });
-  renameSync(tmp, bin);
+  platform.files.rename(tmp, bin);
 }

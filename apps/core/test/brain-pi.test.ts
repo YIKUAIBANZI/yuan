@@ -1,4 +1,5 @@
-import { mkdtempSync, readFileSync, rmSync } from 'node:fs';
+import { mkdtempSync, readFileSync } from 'node:fs';
+import { rm } from 'node:fs/promises';
 import { createRequire } from 'node:module';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
@@ -33,7 +34,7 @@ function fixture(scenario = 'normal', overrides: Partial<CliBrainOptions> = {}) 
   const options = { dataDir: dir, db, env: { PATH: process.env.PATH, HOME: dir, DEEPSEEK_API_KEY: 'fake', ANTHROPIC_API_KEY: 'fake', TELEGRAM_BOT_TOKEN: 'fake' },
     bin: [process.execPath, fake, '--scenario=' + scenario], ...overrides };
   const brain = new PiBrain(options); const events: BrainEvent[] = []; const store = new SessionStore(db, 'pi');
-  cleanups.push(async () => { await brain.close(); db.close(); rmSync(dir, { recursive: true, force: true }); });
+  cleanups.push(async () => { await brain.close(); db.close(); await rm(dir, { recursive: true, force: true, maxRetries: 20 }); }); // 不能同步删：探活的进程要等这边把它的标准输入关上才退。
   const pending: BrainMessage[] = [{ id: 'u1', role: 'user', text: '第一轮独有', at: 1, seq: 1 }];
   const input: BrainTurnInput = { channel: 'web', turnId: 't1', prompt: { stable: '', memory: '', summary: '', turn: '当前背景', system: '当前背景' }, history: [], pending,
     tools: [echo], blockTool: () => undefined, model: 'fake/fast', effort: 'low', onEvent: (e) => { events.push(e); } };
@@ -166,7 +167,7 @@ describe('PiBrain', () => {
     const f = fixture(); await f.brain.startTurn(f.input).done;
     const { pid } = required(f.store.get('web')); process.kill(required(pid), 'SIGKILL');
     await waitFor(() => required(f.store.get('web')).pid === null);
-    rmSync(join(f.dir, 'brain', 'pi', 'web', 'sessions'), { recursive: true, force: true });
+    await rm(join(f.dir, 'brain', 'pi', 'web', 'sessions'), { recursive: true, force: true });
     next(f, 'u2', 't2'); expect((await f.brain.startTurn(f.input).done).status).toBe('finished');
     const second = required(required(f.commands('prompt')[1]).message);
     expect(second).toContain('第一轮独有'); expect(second).toContain('u2独有');

@@ -6,6 +6,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import { openLlmPort, upstreamUrl, type LlmPort } from '../src/workers/llm-port.ts';
+import { platform } from '../src/platform/index.ts';
 
 const CHUNKS = 20;
 const sleep = (ms: number) => new Promise(r => setTimeout(r, ms));
@@ -26,7 +27,7 @@ beforeEach(async () => {
   await new Promise<void>(r => upstream.listen(0, '127.0.0.1', r));
   const { port: up } = upstream.address() as AddressInfo;
   dir = mkdtempSync(join(tmpdir(), 'llm-port-'));
-  port = await openLlmPort(join(dir, 'llm.sock'), { provider: 'fake', api: 'openai-completions', baseUrl: `http://127.0.0.1:${up}/v1`, model: 'm' }, 'real-key');
+  port = await openLlmPort(platform.ipc.path(dir, 'llm'), { provider: 'fake', api: 'openai-completions', baseUrl: `http://127.0.0.1:${up}/v1`, model: 'm' }, 'real-key');
 });
 
 afterEach(() => {

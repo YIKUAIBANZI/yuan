@@ -20,8 +20,9 @@ import { yuanFixture } from './agent-helpers.ts';
 import { ScriptedBrain } from './fakes/scripted-brain.ts';
 import { fixture as workerFixture } from './m3-fixture.ts';
 import { boardClient, present, saveConfig, testConfig, waitFor } from './helpers.ts';
+import { SLOW } from './slow.ts';
 
-vi.setConfig({ testTimeout: 30000 });
+vi.setConfig({ testTimeout: 30000 * SLOW });
 type Call = { turn_id: string | null; episode_id: string | null; role: string; provider: string; model: string; input_tokens: number;
   cache_hit_tokens: number; cache_miss_tokens: number; output_tokens: number; cost_usd: number | null; at: string };
 const calls = (l: Ledger) => l.db.prepare('SELECT * FROM model_calls ORDER BY id').all() as Call[];
@@ -190,11 +191,11 @@ it('GET /api/metrics 的 key 正好是 defs.ts 那一套；yuan report --week �
   expect(err.text()).toBe(`core 没在跑，先 ${yuanCommand(dir, 'start')}\n`);
 });
 
-it('每日一拍：假时钟过一天，汇总出昨天的 metrics_daily，超过 90 天的调用被清', async () => {
+it('每日一拍：假时钟过一天，汇总出昨天的 metrics_daily，超过 400 天的调用被清', async () => {
   coreDir();
   const seed = new Ledger(dir);
   recordCall(seed, row('2026-11-10T03:00:00.000Z')); // 东八区 11-10
-  recordCall(seed, row('2026-08-12T12:00:00.000Z')); // 11-10 那拍还在 90 天内，11-11 那拍就过了
+  recordCall(seed, row('2025-10-06T12:00:00.000Z')); // 11-10 那拍还在 400 天内，11-11 那拍就过了
   seed.close();
   let clock = new Date('2026-11-10T04:00:00.000Z');
   const core = await createCore({ dataDir: dir, env: {}, port: 0, output: () => {}, now: () => clock, dailyIntervalMs: 20 });

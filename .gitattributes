@@ -1,0 +1,5 @@
+# Windows 上 git 默认把文本换成 CRLF：脚本会跑不了，按内容比的文件（SOUL、迁移）会对不上。
+* text=auto eol=lf
+*.cmd text eol=crlf
+# 评测素材本来就是 CRLF，照原样。
+eval/tasks/** -text

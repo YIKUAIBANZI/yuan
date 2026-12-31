@@ -17,6 +17,7 @@ import { stageReports } from '../../src/ledger/reports.ts';
 import { reconcileLedger } from '../../src/ledger/reconcile.ts';
 import { requestSteer } from '../../src/ledger/steers.ts';
 import { present, waitFor } from '../helpers.ts';
+import { SLOW } from '../slow.ts';
 import { rig, stranded } from './ledger-rig.ts';
 import { everyOne, forAll, product } from './kit.ts';
 
@@ -145,7 +146,7 @@ test('主人怎么穿插补话、停、暂停、收工、断线、忘记、重�
     expect(r.ticket().status, `${steps.join(' → ')} → 停止`).toBe('ended');
   }, { runs: 40, seed: 11 });
   expect(Object.entries(seen).filter(([, count]) => count === 0)).toEqual([]);
-}, 120_000);
+}, 120_000 * SLOW);
 
 test('停止只收没结束的票：结束了的结局不改，工人还在的先请求停下', () => {
   const r = rig(); const db = r.f.ledger.db; const a = r.f.latest().id;

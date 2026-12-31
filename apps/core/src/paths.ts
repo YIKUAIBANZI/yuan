@@ -1,4 +1,5 @@
 import { join, resolve } from 'node:path';
+import { expandHome } from './platform/paths.ts';
 
 export function resolveDataDir({ flag, env, home }: {
   flag?: string;
@@ -6,7 +7,5 @@ export function resolveDataDir({ flag, env, home }: {
   home: string;
 }): string {
   const selected = flag ?? (env.YUAN_DATA_DIR || join(home, 'yuan-data'));
-  const expanded = selected.startsWith('~/') ? join(home, selected.slice(2))
-    : selected === '~' ? home : selected;
-  return resolve(expanded);
+  return resolve(expandHome(selected, home));
 }

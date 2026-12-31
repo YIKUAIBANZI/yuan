@@ -1,7 +1,9 @@
 // 主人贴进来的一段 → 要加的几台。认四种：链接、JSON 配置、一行命令、文档里给 Claude Code 和 Codex 的那句 mcp add。
 import { homedir } from 'node:os';
-import { basename } from 'node:path';
+import { isAbsolute } from 'node:path';
 import { z } from 'zod';
+import { platform } from '../platform/index.ts';
+import { expandHome, programName } from '../platform/paths.ts';
 import { remoteSpec, stdioSpec, type NewServer, type PastedSpec } from '../agent/mcp.ts';
 
 // 工具在元这边叫 mcp__<服务名>__<工具名>：服务名里不能有连着的两个下划线，不然拆不回来。
@@ -35,7 +37,7 @@ function nameOf(spec: PastedSpec): string {
     if (labels.length > 1) labels.pop();
     raw = labels.filter((l) => !GENERIC.has(l)).at(-1) ?? labels.at(-1) ?? '';
   } else {
-    const cmd = basename(spec.command);
+    const cmd = programName(spec.command);
     const pkg = RUNNERS.has(cmd) ? spec.args.find((a, i, all) => !a.startsWith('-') && !SUBCOMMANDS.has(a) && !PAIR.test(a) && !takesValue(cmd, all[i - 1] ?? '')) : undefined;
     raw = (pkg ?? cmd).split('/').at(-1)?.replace(/(.)@.*$/, '$1').replace(/^(mcp-server-|server-|mcp-)/, '').replace(/(-mcp-server|-mcp|-server)$/, '') ?? '';
   }
@@ -51,17 +53,17 @@ function commands(text: string): string[][] {
     const c = text[i] as string;
     if (quote) {
       if (c === quote) quote = '';
-      else if (c === '\\' && quote === '"' && /["\\$`]/.test(text[i + 1] ?? '')) word += text[++i] as string;
+      else if (c === '\\' && quote === '"' && i + 1 < text.length && platform.shell.escapes(text[i + 1] as string, true)) word += text[++i] as string;
       else word += c;
     } else if (c === '"' || c === "'") { quote = c; word ??= ''; }
     else if (c === '\\') {
       const cr = text.startsWith('\r\n', i + 1) ? 1 : 0;
       if (text[i + 1 + cr] === '\n') i += 1 + cr;
-      else word = (word ?? '') + (text[++i] ?? '');
+      else word = (word ?? '') + (platform.shell.escapes(text[i + 1] ?? '', false) ? text[++i] ?? '' : c);
     } else if (c === '\n') { end(); out.push([]); }
     else if (/\s/.test(c)) end();
     else if (c === '#' && word === undefined) { while (i + 1 < text.length && text[i + 1] !== '\n') i++; }
-    else if (c === '~' && word === undefined && /^(\/|\s|$)/.test(text.slice(i + 1, i + 2))) word = homedir();
+    else if (c === '~' && word === undefined && (/^(\s|$)/.test(text.slice(i + 1, i + 2)) || expandHome(text.slice(i, i + 2)) !== text.slice(i, i + 2))) word = homedir();
     else word = (word ?? '') + c;
   }
   end();
@@ -120,7 +122,7 @@ function commandLine(words: string[]): Entry | undefined {
   if (command === undefined) return undefined;
   const args = words.slice(at + 1);
   // 一个单词多半是服务的名字，不是命令。
-  if (!RUNNERS.has(command) && !/^\.{0,2}\//.test(command) && !(args.length && /^[\w.+-]+$/.test(command))) return undefined;
+  if (!RUNNERS.has(command) && !/^\.{0,2}\//.test(command) && !isAbsolute(command) && !(args.length && /^[\w.+-]+$/.test(command))) return undefined;
   return [undefined, { command, args, env: Object.fromEntries(words.slice(0, at).map((w) => (PAIR.exec(w) as RegExpExecArray).slice(1, 3))) }];
 }
 

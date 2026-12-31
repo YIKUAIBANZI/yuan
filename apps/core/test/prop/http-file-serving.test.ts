@@ -90,7 +90,8 @@ it('不管哪个任务有多少文件，产出库给出每个任务全部没归�
   expect(big).toBeGreaterThan(8);
 });
 
-const NAMES = ['a', '中文', 'with space', 'q?x', 'h#1', '100%', '%41', 'a+b', "it's", 'x..y', 'é'];
+// Windows 的文件名里不许有问号。
+const NAMES = ['a', '中文', 'with space', 'q?x', 'h#1', '100%', '%41', 'a+b', "it's", 'x..y', 'é'].filter((n) => process.platform !== 'win32' || !n.includes('?'));
 const KINDS = ['.css', '.js', '.png', '.svg', '.json', '.woff2', '.HTML'];
 it('网页预览能取到文件夹里每个被引用的文件，取不到文件夹外和隐藏的任何文件', async () => {
   let fetched = 0; let escapes = 0;

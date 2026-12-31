@@ -10,6 +10,7 @@ import { permissionPolicy, plainPermissionPolicy } from '../src/workers/permissi
 import type { buildSandboxConfig } from '../src/workers/sandbox.ts';
 import { fixture } from './m3-fixture.ts';
 import { waitFor } from './helpers.ts';
+import { platform } from '../src/platform/index.ts';
 
 const cleanup: (() => void)[] = [];
 afterEach(() => { for (const fn of cleanup.splice(0).reverse()) fn(); });
@@ -94,7 +95,7 @@ const runTicket = async (native: boolean) => {
   const kinds = (f.ledger.db.prepare('SELECT kind FROM worker_events WHERE assignment_id=?').all(f.latest().id) as { kind: string }[]).map((r) => r.kind);
   return { f, options: created._meta.claudeCode.options, prompt: prompt.prompt.map((p) => p.text).join(''), kinds };
 };
-it('整条链：原生档读用户设置、11 件工具、init 核验过、票跑完，沙盒多读技能和插件目录', async () => {
+it.skipIf(!platform.info.can.sandbox)('整条链：原生档读用户设置、11 件工具、init 核验过、票跑完，沙盒多读技能和插件目录', async () => {
   const { f, options, prompt, kinds } = await runTicket(true);
   expect(options.settingSources).toEqual(['user']);
   expect(options.tools).toEqual(NATIVE_TOOLS);
@@ -102,7 +103,7 @@ it('整条链：原生档读用户设置、11 件工具、init 核验过、票�
   expect(kinds).toContain('init_verified'); expect(kinds).not.toContain('init_rejected');
   expect(prompt).toContain('以这张票的为准');
 });
-it('整条链：白板档不读设置、9 件工具，沙盒不多读', async () => {
+it.skipIf(!platform.info.can.sandbox)('整条链：白板档不读设置、9 件工具，沙盒不多读', async () => {
   const { f, options, prompt, kinds } = await runTicket(false);
   expect(options.settingSources).toEqual([]);
   expect(options.tools).toEqual(WORKER_TOOLS);

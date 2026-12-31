@@ -1,13 +1,17 @@
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { expect, it } from 'vitest';
+import { beforeAll, expect, it } from 'vitest';
 import { runDirect } from '../../src/agent/hands/sandbox.ts';
 import { confirmProcessExit } from '../../src/ledger/reconcile.ts';
-import { present, waitFor } from '../helpers.ts';
+import { present, waitFor, warmed } from '../helpers.ts';
 import { product } from './kit.ts';
+import { platform } from '../../src/platform/index.ts';
+import { SLOW } from '../slow.ts';
+import { pooled } from './workers3-shim-rig.ts';
 import { procRig } from './workers2-proc-rig.ts';
 
+beforeAll(warmed);
 const alive = (pid: number) => { try { process.kill(pid, 0); return true; } catch { return false; } };
 const WAYS = ['stop', 'error', 'exit', 'cancel', 'cancel-ignored', 'core-close', 'restart', 'restart-leader-gone'] as const;
 
@@ -37,7 +41,7 @@ it('不管这一轮怎么结束，工人派生的子孙进程一个不剩', asyn
     for (const pid of left) process.kill(pid, 'SIGKILL');
     return left.length ? `${way} 忽略SIGTERM=${ignoreTerm}：还活着 ${left.length} 个` : null;
   }));
-  expect(failures.filter(Boolean)).toEqual([]);
+  expect(failures.filter(Boolean).join('\n')).toBe('');
   expect(spawned).toHaveLength((WAYS.length + 3) * 2);
 });
 
@@ -55,14 +59,16 @@ it('管道命令超时，超时前写出的字都交得回来，后面的命令�
   const nexts = ['; touch', '&& touch', '|| touch'];
   const cases = [...product(producers, filters, [0, 1, 2])].filter((_, i) => i % 3 === 0);
   try {
-    const failures = await Promise.all(cases.map(async ([producer, filter, next], i) => {
+    const failures: string[] = [];
+    // Windows 上起一个 bash 要几百毫秒，五十个一起起，还没写出字就到点了。
+    await pooled(cases, async ([producer, filter, next], i) => {
       let out = ''; const cwd = join(dir, String(i)); mkdirSync(cwd);
       const command = `(${producer}) ${filter} ${nexts[next]} after`;
-      const err = await runDirect({ command, cwd, env: { PATH: '/bin:/usr/bin' }, timeoutMs: 700, onData: (d) => { out += d; } }).then(() => '没超时', (e: Error) => e.message);
+      const err = await runDirect({ command, cwd, env: { PATH: '/bin:/usr/bin' }, timeoutMs: 700 * SLOW, onData: (d) => { out += d; } }).then(() => '没超时', (e: Error) => e.message);
       const bad = [!err.startsWith('timeout:') && err, !out.includes('MARK-A') && '丢了 A', !out.includes('MARK-B') && '丢了 B', existsSync(join(cwd, 'after')) && '后面的命令跑了', out.includes('LATE') && '超时后还在写'].filter(Boolean);
-      return bad.length ? `${command} → ${bad.join('、')}` : null;
-    }));
-    expect(failures.filter(Boolean)).toEqual([]);
+      if (bad.length) failures.push(`${command} → ${bad.join('、')}`);
+    }, platform.info.os === 'windows' ? 6 : cases.length);
+    expect(failures.join('\n')).toBe('');
     expect(cases).toHaveLength(50);
   } finally { rmSync(dir, { recursive: true, force: true }); }
 });
@@ -72,7 +78,7 @@ it('超时的命令是 tail -f f.log | tail -40 时，已经写出的字也交�
   try {
     writeFileSync(join(dir, 'f.log'), 'MARK-A\n');
     let out = '';
-    await runDirect({ command: 'tail -f f.log | tail -40', cwd: dir, env: { PATH: '/bin:/usr/bin' }, timeoutMs: 700, onData: (d) => { out += d; } }).catch(() => {});
+    await runDirect({ command: 'tail -f f.log | tail -40', cwd: dir, env: { PATH: '/bin:/usr/bin' }, timeoutMs: 700 * SLOW, onData: (d) => { out += d; } }).catch(() => {});
     expect(out).toContain('MARK-A');
   } finally { rmSync(dir, { recursive: true, force: true }); }
 });

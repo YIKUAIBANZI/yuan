@@ -60,7 +60,7 @@ async function highlights(page: Page, color: ColorChoice = 'lilac') {
 }
 
 // 线、旋钮、头像底、码纸和实心色块上没有可选的字；--hl 是高亮自己。
-const BARE = /^--(hl|brand|side-drop|line|line-2|line-on|knob|on-brand|av-\d|usage-hatch(-mix)?|look-lilac|logo-paper|qr-paper|swatch|ok)$/;
+const BARE = /^--(hl|brand|side-drop|line|line-2|line-on|knob|on-brand|av-\d|look-lilac|logo-paper|qr-paper|swatch|ok)$/;
 
 test('日夜每一种写字的底色上，选中高亮都分得出来，字在高亮上仍够 4.5', async ({ page, yuan }) => {
   await yuan.open(page);

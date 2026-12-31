@@ -4,10 +4,12 @@ import QRCode from 'qrcode';
 import type { ChannelsResponse } from '@yuan/shared';
 import { yuanCommand } from '../command.ts';
 import { loadConfig } from '../config.ts';
+import { ensureDataDir } from '../init.ts';
 import { zonedTimestamp } from '../memory/archive.ts';
 import { BOARD_HOST, createPairCode } from '../pairing.ts';
 import { formatReport } from '../metrics/report.ts';
-import { SECRET_NAMES, isSecretName, setSecret, spawnDefault } from '../secrets.ts';
+import { platform, type OpenPort } from '../platform/index.ts';
+import { SECRET_NAMES, isSecretName, setSecret } from '../secrets.ts';
 import type { SpawnInherit } from '../secrets.ts';
 
 type Out = { write(s: string): unknown };
@@ -19,7 +21,7 @@ export async function runSecretSet(name: string, { spawn, out = process.stdout, 
     return 2;
   }
   const code = await setSecret(name, { spawn });
-  if (code !== 0) { err.write(`没存成（security 退出码 ${code}）。\n`); return 1; }
+  if (code !== 0) { err.write(`没存成（${platform.info.os === 'mac' ? 'security ' : ''}退出码 ${code}）。\n`); return 1; }
   out.write(`存好了：${name}。重启 core 生效。\n`);
   return 0;
 }
@@ -50,21 +52,52 @@ function call(port: number, method: 'GET' | 'POST', path: string, opts: { cookie
   });
 }
 
+const openPort = (dataDir: string) => platform.desktop({ dataDir, env: process.env }).open;
+const pairUrl = (dataDir: string, port: number) => `http://${BOARD_HOST}:${port}/#pair=${createPairCode(dataDir).code}`;
+
 /** 确认 core 在跑，写一张一次性码，让默认浏览器带着码打开看板；页面拿码换会话。 */
-export async function runOpen({ dataDir, port, spawn = spawnDefault, out = process.stdout, err = process.stderr }: Io & { dataDir: string; port?: number; spawn?: SpawnInherit }): Promise<number> {
+export async function runOpen({ dataDir, port, open = openPort(dataDir), out = process.stdout, err = process.stderr }: Io & { dataDir: string; port?: number; open?: Pick<OpenPort, 'url'> }): Promise<number> {
   const corePort = port ?? loadConfig(join(dataDir, 'config/yuan.yaml')).http.port;
   try { await call(corePort, 'GET', '/api/pair'); }
   catch (error) {
     if (error instanceof CoreDown) { err.write(`core 没在跑，先 ${yuanCommand(dataDir, 'start')}\n`); return 1; }
     throw error;
   }
-  const { code } = createPairCode(dataDir);
-  if (await spawn('open', [`http://${BOARD_HOST}:${corePort}/#pair=${code}`], { stdio: 'inherit' }) !== 0) { err.write('浏览器没打开。\n'); return 1; }
+  try { await open.url(pairUrl(dataDir, corePort)); }
+  catch (error) { console.error((error as { stderr?: string }).stderr ?? error); err.write('浏览器没打开。\n'); return 1; }
   out.write('看板在浏览器里打开了。\n');
   return 0;
 }
 
 const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
+
+const up = (port: number) => call(port, 'GET', '/api/pair').then(() => true, (error: unknown) => { if (error instanceof CoreDown) return false; throw error; });
+
+/** 桌面图标走的：core 没在跑就在后台起，等它好了开一扇独立窗口。从图标起的没有终端可看，出错弹消息框。 */
+export async function runOpenApp({ dataDir, waitMs = 120_000, pollMs = 300 }: { dataDir: string; waitMs?: number; pollMs?: number }): Promise<number> {
+  const open = openPort(dataDir);
+  if (!open.window) return runOpen({ dataDir });
+  try {
+    ensureDataDir(dataDir);
+    const { port } = loadConfig(join(dataDir, 'config/yuan.yaml')).http;
+    if (!await up(port)) {
+      const started = platform.service.startHidden?.({ dataDir, env: process.env });
+      for (const until = Date.now() + waitMs; !await up(port);) {
+        const last = started?.failed();
+        if (last) throw new Error(`元没起来：\n${last}\n\n完整日志：${started?.log}`);
+        if (Date.now() > until) throw new Error(`元还没起来。日志：${started?.log}`);
+        await sleep(pollMs);
+      }
+    }
+    await open.window(pairUrl(dataDir, port));
+    return 0;
+  } catch (error) {
+    const text = (error as Error).message;
+    process.stderr.write(`${text}\n`);
+    await open.alert?.(text);
+    return 1;
+  }
+}
 
 export async function runChannelsLogin(id: string, { dataDir, port, timeoutMs = 3 * 60_000, pollMs = 1000, out = process.stdout, err = process.stderr }:
   Io & { dataDir: string; port?: number; timeoutMs?: number; pollMs?: number }): Promise<number> {

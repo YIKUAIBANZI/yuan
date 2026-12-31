@@ -1,5 +1,4 @@
 import { createHash } from 'node:crypto';
-import { execFileSync } from 'node:child_process';
 import { chmodSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
@@ -21,16 +20,16 @@ import type { BrainProvider } from '../src/agent/brain/types.ts';
 import { mountBrain } from '../src/http/brain.ts';
 import { memoryBaseUrl, memoryText } from '../src/memory/llm.ts';
 import { yuanFixture } from './agent-helpers.ts';
-import { fakeKeychain, testLive } from './helpers.ts';
+import { fakeCommand, fakeKeychain, testLive, EXE, pack, script } from './helpers.ts';
+import { SLOW } from './slow.ts';
 
 // ACP 登记处：名单缓存、每家能不能加、从登记处加一家、版本更新。
-vi.setConfig({ testTimeout: 30000 });
+vi.setConfig({ testTimeout: 30000 * SLOW });
 const fakeAcp = fileURLToPath(new URL('./fakes/fake-acp-brain.mjs', import.meta.url));
 afterEach(() => { vi.restoreAllMocks(); });
 
 type Raw = Record<string, unknown>;
 const entry = (over: Raw = {}): Raw => ({ id: 'agent-x', name: 'Agent X', version: '1.0.0', description: '一家', distribution: { npx: { package: 'agent-x@1.0.0', args: ['--acp'] } }, ...over });
-const script = (dir: string, name: string, body: string) => { const p = join(dir, name); writeFileSync(p, `#!/bin/sh\n${body}\n`); chmodSync(p, 0o755); return p; };
 const arch = process.arch === 'arm64' ? 'aarch64' : process.arch === 'x64' ? 'x86_64' : process.arch;
 const here = `${process.platform === 'win32' ? 'windows' : process.platform}-${arch}`;
 
@@ -108,7 +107,7 @@ describe('能不能加', () => {
 function setup(entries: Raw[], npx: (dir: string, record: string) => string, download?: (url: string) => Promise<Response>) {
   const bin = mkdtempSync(join(tmpdir(), 'yuan-bin-'));
   const record = join(bin, 'npx-args.txt');
-  script(bin, 'npx', npx(bin, record));
+  fakeCommand(bin, 'npx', npx(bin, record));
   let found = scanAgents([bin]);
   const held: { f?: ReturnType<typeof yuanFixture> } = {};
   const make = (id: string): BrainProvider | undefined => {
@@ -200,20 +199,21 @@ describe('登记处连不上', () => {
 
 describe('只给安装包的：现下现装', () => {
   /** 包里 bin/agent 是个脚本，exec 假 ACP agent（fail 时直接退出，握不上手）。 */
-  const pack = (fail = false) => {
+  const packed = (fail = false) => {
     const d = mkdtempSync(join(tmpdir(), 'pkg-'));
     mkdirSync(join(d, 'src/bin'), { recursive: true });
-    writeFileSync(join(d, 'src/bin/agent'), fail ? '#!/bin/sh\nexit 1\n' : `#!/bin/sh\nexec "${process.execPath}" "${fakeAcp}"\n`);
-    chmodSync(join(d, 'src/bin/agent'), 0o644);
-    execFileSync('/usr/bin/tar', ['-czf', join(d, 'a.tgz'), '-C', join(d, 'src'), '.']);
+    const inner = join(d, `src/bin/agent${EXE}`);
+    writeFileSync(inner, fail ? script('exit 1', 'exit /b 1') : script(`exec "${process.execPath}" "${fakeAcp}"`, `"${process.execPath}" "${fakeAcp}"`));
+    chmodSync(inner, 0o644);
+    pack(join(d, 'src'), join(d, 'a.tgz'));
     const bytes = readFileSync(join(d, 'a.tgz'));
     return { bytes, sha: createHash('sha256').update(bytes).digest('hex') };
   };
-  const bin = (version: string, sha?: string, archive = 'https://example.test/a.tgz') => entry({ version, distribution: { binary: { [here]: { archive, cmd: './bin/agent', args: ['--x'], ...(sha && { sha256: sha }) } } } });
+  const bin = (version: string, sha?: string, archive = 'https://example.test/a.tgz') => entry({ version, distribution: { binary: { [here]: { archive, cmd: `./bin/agent${EXE}`, args: ['--x'], ...(sha && { sha256: sha }) } } } });
   const serve = (bytes: Buffer, status = 200) => async () => new Response(status === 200 ? new Uint8Array(bytes) : 'no', { status });
 
   it('带校验值的是 ready（下载），没带的是 missing 也加不了', async () => {
-    const p = pack();
+    const p = packed();
     let t = setup([bin('1.0.0', p.sha)], runFake, serve(p.bytes));
     expect((await t.call('/api/brain/registry')).json.agents[0]).toMatchObject({ state: 'ready', via: '下载' });
     t = setup([bin('1.0.0')], runFake, serve(p.bytes));
@@ -222,28 +222,28 @@ describe('只给安装包的：现下现装', () => {
   });
 
   it('添加：装到数据目录的 agents/<id>/<版本>/，连上，定义里的命令就在那里', async () => {
-    const p = pack();
+    const p = packed();
     const t = setup([bin('1.0.0', p.sha)], runFake, serve(p.bytes));
     const r = await t.call('/api/brain/registry/agent-x/add', 'POST');
     expect(r.status).toBe(200);
     expect(t.view(r.json, 'agent-x')).toMatchObject({ label: 'Agent X', registry: { id: 'agent-x', version: '1.0.0' } });
-    expect(addedAgents(t.f.ledger.db)[0]).toMatchObject({ id: 'agent-x', command: join(t.agentsDir, 'agent-x/1.0.0/bin/agent'), args: ['--x'] });
+    expect(addedAgents(t.f.ledger.db)[0]).toMatchObject({ id: 'agent-x', command: join(t.agentsDir, `agent-x/1.0.0/bin/agent${EXE}`), args: ['--x'] });
     expect(t.ls('agent-x')).toEqual(['1.0.0']);
     expect((await t.call('/api/brain/registry')).json.agents[0]).toMatchObject({ state: 'added' });
   });
 
   it('登记处出新版后再添加：换到新版本，只剩新版本目录', async () => {
-    const p = pack();
+    const p = packed();
     const t = setup([bin('1.0.0', p.sha)], runFake, serve(p.bytes));
     await t.call('/api/brain/registry/agent-x/add', 'POST');
     t.publish([bin('1.1.0', p.sha)]);
     expect((await t.call('/api/brain/registry/agent-x/add', 'POST')).status).toBe(200);
-    expect(addedAgents(t.f.ledger.db)[0]?.command).toBe(join(t.agentsDir, 'agent-x/1.1.0/bin/agent'));
+    expect(addedAgents(t.f.ledger.db)[0]?.command).toBe(join(t.agentsDir, `agent-x/1.1.0/bin/agent${EXE}`));
     expect(t.ls('agent-x')).toEqual(['1.1.0']);
   });
 
   it('移除：定义没了，安装目录也没了', async () => {
-    const p = pack();
+    const p = packed();
     const t = setup([bin('1.0.0', p.sha)], runFake, serve(p.bytes));
     await t.call('/api/brain/registry/agent-x/add', 'POST');
     expect((await t.call('/api/brain/agents/agent-x', 'DELETE')).status).toBe(200);
@@ -252,7 +252,7 @@ describe('只给安装包的：现下现装', () => {
   });
 
   it('校验值对不上：422，页上没多出这一家，也没留下东西', async () => {
-    const p = pack();
+    const p = packed();
     const t = setup([bin('1.0.0', '0'.repeat(64))], runFake, serve(p.bytes));
     expect(await t.call('/api/brain/registry/agent-x/add', 'POST')).toMatchObject({ status: 422, json: { error: '校验值对不上' } });
     expect(addedAgents(t.f.ledger.db)).toEqual([]);
@@ -261,14 +261,14 @@ describe('只给安装包的：现下现装', () => {
   });
 
   it('下载不了：502', async () => {
-    const p = pack();
+    const p = packed();
     const t = setup([bin('1.0.0', p.sha)], runFake, serve(p.bytes, 404));
     expect(await t.call('/api/brain/registry/agent-x/add', 'POST')).toMatchObject({ status: 502, json: { error: '下载不了' } });
     expect(addedAgents(t.f.ledger.db)).toEqual([]);
   });
 
   it('装好了握不上手：422 起不来，连装的目录一起清掉', async () => {
-    const p = pack(true);
+    const p = packed(true);
     const t = setup([bin('1.0.0', p.sha)], runFake, serve(p.bytes));
     expect(await t.call('/api/brain/registry/agent-x/add', 'POST')).toMatchObject({ status: 422, json: { error: '起不来' } });
     expect(addedAgents(t.f.ledger.db)).toEqual([]);
@@ -279,13 +279,15 @@ describe('只给安装包的：现下现装', () => {
     const authFile = join(mkdtempSync(join(tmpdir(), 'pkg-auth-')), 'authed');
     const d = mkdtempSync(join(tmpdir(), 'pkg-'));
     mkdirSync(join(d, 'src/bin'), { recursive: true });
-    writeFileSync(join(d, 'src/bin/agy_acp_server.par'), `#!/bin/sh\nexec "${process.execPath}" "${fakeAcp}" --mode=auth-methods --auth-file="${authFile}" "$@"\n`);
-    chmodSync(join(d, 'src/bin/agy_acp_server.par'), 0o644);
-    execFileSync('/usr/bin/tar', ['-czf', join(d, 'a.tgz'), '-C', join(d, 'src'), '.']);
+    const inner = join(d, `src/bin/agy_acp_server.par${EXE}`);
+    const run = `"${process.execPath}" "${fakeAcp}" --mode=auth-methods --auth-file="${authFile}"`;
+    writeFileSync(inner, script(`exec ${run} "$@"`, `${run} %*`));
+    chmodSync(inner, 0o644);
+    pack(join(d, 'src'), join(d, 'a.tgz'));
     const bytes = readFileSync(join(d, 'a.tgz'));
     const sha = createHash('sha256').update(bytes).digest('hex');
     const agyEntry = entry({ id: 'antigravity-acp', name: 'Google Antigravity', version: '1.5.2',
-      distribution: { binary: { [here]: { archive: 'https://example.test/agy.tgz', sha256: sha, cmd: './bin/agy_acp_server.par' } } } });
+      distribution: { binary: { [here]: { archive: 'https://example.test/agy.tgz', sha256: sha, cmd: `./bin/agy_acp_server.par${EXE}` } } } });
     const t = setup([agyEntry], runFake, serve(bytes));
 
     const added = await t.call('/api/brain/registry/antigravity-acp/add', 'POST');
@@ -339,17 +341,19 @@ describe('只给安装包的：现下现装', () => {
   it('登记处二进制不报 authMethods 时，兜底登录命令带完整安装路径而不是裸文件名', async () => {
     const d = mkdtempSync(join(tmpdir(), 'pkg-'));
     mkdirSync(join(d, 'src/bin'), { recursive: true });
-    writeFileSync(join(d, 'src/bin/raw_server'), `#!/bin/sh\nexec "${process.execPath}" "${fakeAcp}" --mode=auth\n`);
-    chmodSync(join(d, 'src/bin/raw_server'), 0o644);
-    execFileSync('/usr/bin/tar', ['-czf', join(d, 'a.tgz'), '-C', join(d, 'src'), '.']);
+    const inner = join(d, `src/bin/raw_server${EXE}`);
+    const run = `"${process.execPath}" "${fakeAcp}" --mode=auth`;
+    writeFileSync(inner, script(`exec ${run}`, run));
+    chmodSync(inner, 0o644);
+    pack(join(d, 'src'), join(d, 'a.tgz'));
     const bytes = readFileSync(join(d, 'a.tgz'));
     const sha = createHash('sha256').update(bytes).digest('hex');
     const rawEntry = entry({ id: 'raw-bin', name: 'Raw Bin', version: '1.0.0',
-      distribution: { binary: { [here]: { archive: 'https://example.test/raw.tgz', sha256: sha, cmd: './bin/raw_server' } } } });
+      distribution: { binary: { [here]: { archive: 'https://example.test/raw.tgz', sha256: sha, cmd: `./bin/raw_server${EXE}` } } } });
     const t = setup([rawEntry], runFake, serve(bytes));
 
     const added = await t.call('/api/brain/registry/raw-bin/add', 'POST');
     expect(added.status).toBe(200);
-    expect(t.view(added.json, 'raw-bin').unavailable?.command).toBe(join(t.agentsDir, 'raw-bin/1.0.0/bin/raw_server'));
+    expect(t.view(added.json, 'raw-bin').unavailable?.command).toBe(join(t.agentsDir, `raw-bin/1.0.0/bin/raw_server${EXE}`));
   });
 });

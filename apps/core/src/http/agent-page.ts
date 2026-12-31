@@ -1,4 +1,3 @@
-import { spawn } from 'node:child_process';
 import { existsSync, readFileSync, statSync, openSync, readSync, closeSync } from 'node:fs';
 import { homedir } from 'node:os';
 import { extname } from 'node:path';
@@ -9,6 +8,7 @@ import type { AgentFile, CoreEvent, FileView, FilesResponse, OutputFile, Profile
 import type { Config } from '../config.ts';
 import type { Ledger } from '../ledger/db.ts';
 import { resolveHands } from '../agent/hands/paths.ts';
+import { showPath } from '../platform/paths.ts';
 import { saveSoul, soulPath, soulText } from '../soul.ts';
 import { folderOf } from '../ui/result-card.ts';
 import { sendFile } from './send-file.ts';
@@ -23,15 +23,10 @@ const HEAD = 200 * 1024;
 const SNIFF = 8 * 1024;
 const save = z.strictObject({ content: z.string(), base_mtime_ms: z.number(), force: z.boolean().optional() });
 
-const openInFinder = (path: string) => { spawn('open', ['-R', path], { stdio: 'ignore', detached: true }).unref(); };
-export const openFolder = (path: string) => { spawn('open', [path], { stdio: 'ignore', detached: true }).unref(); };
-
+/** reveal 在文件管理器里选中一个文件，openDir 打开一个文件夹；真入口给，失败由它们自己记。 */
 export function mountAgentPage(app: Hono, o: { dataDir: string; config: Config; ledger: Ledger; skills: () => SkillView[]; emit: (e: CoreEvent) => void; reveal?: (path: string) => void; openDir?: (path: string) => void }): void {
   const { dataDir, config, ledger } = o;
-  const reveal = o.reveal ?? openInFinder;
-  const openDir = o.openDir ?? openFolder;
-  const home = homedir();
-  const tilde = (p: string) => (p === home || p.startsWith(home + '/') ? '~' + p.slice(home.length) : p);
+  const tilde = (p: string) => showPath(p, homedir());
 
   app.get('/api/profile', (c) => {
     const h = resolveHands(dataDir, config);
@@ -120,15 +115,15 @@ export function mountAgentPage(app: Hono, o: { dataDir: string; config: Config; 
   app.post('/api/files/:id/reveal', (c) => {
     const f = find(c.req.param('id'));
     if (!f || !existsSync(f.path)) return c.json({ error: '没有这个文件' }, 404);
-    reveal(f.path);
+    o.reveal?.(f.path);
     return c.body(null, 204);
   });
 
-  // 任务的文件夹：在访达里打开工人干活的目录，代码和中间文件都在里面。
+  // 任务的文件夹：在文件管理器里打开工人干活的目录，代码和中间文件都在里面。
   app.post('/api/tasks/:id/folder', (c) => {
     const { folder } = folderOf(ledger, c.req.param('id'));
     if (!folder) return c.json({ error: '文件夹不在了' }, 404);
-    openDir(folder);
+    o.openDir?.(folder);
     return c.body(null, 204);
   });
 }

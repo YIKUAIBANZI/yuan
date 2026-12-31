@@ -5,6 +5,10 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { buildProbeEnv, doctor, runCommand } from '../src/doctor.ts';
 import type { CommandResult, RunCommand } from '../src/doctor.ts';
 import { initDataDir } from '../src/init.ts';
+import { platform } from '../src/platform/index.ts';
+
+/** 路径在 JSON 里的写法。 */
+const inJson = (path: string) => JSON.stringify(path).slice(1, -1);
 
 let home: string;
 let dataDir: string;
@@ -30,7 +34,7 @@ afterEach(() => {
 });
 
 function check(overrides: Partial<Parameters<typeof doctor>[0]> = {}) {
-  return doctor({ nodeVersion: '22.19.0', env: { HOME: home }, runCommand: normalRunner, dataDir, ...overrides });
+  return doctor({ nodeVersion: '22.19.0', env: { HOME: home }, runCommand: normalRunner, dataDir, portHolders: () => [], ...overrides });
 }
 
 describe('doctor', () => {
@@ -67,7 +71,8 @@ describe('doctor', () => {
     const result = report.results.find((r) => r.name === '数据目录');
     expect(result?.level).toBe('fail');
     expect(result?.hint).toContain('yuan init');
-    expect(result?.hint).toContain(dataDir);
+    // 提示里是能粘进命令行的带引号写法。
+    expect(result?.hint).toContain(platform.info.os === 'windows' ? JSON.stringify(dataDir) : dataDir);
     expect(readdirSync(home)).toEqual([]);
   });
 
@@ -79,7 +84,7 @@ describe('doctor', () => {
       rmSync(join(dataDir, dir), { recursive: true });
       const report = check();
       expect(report.exitCode).toBe(1);
-      expect(JSON.stringify(report)).toContain(join(dataDir, dir));
+      expect(JSON.stringify(report)).toContain(inJson(join(dataDir, dir)));
       expect(JSON.stringify(report)).toContain('yuan init');
       initDataDir(dataDir);
     }
@@ -88,13 +93,13 @@ describe('doctor', () => {
       unlinkSync(join(dataDir, name));
       const report = check();
       expect(report.exitCode).toBe(1);
-      expect(JSON.stringify(report)).toContain(join(dataDir, name));
+      expect(JSON.stringify(report)).toContain(inJson(join(dataDir, name)));
       expect(JSON.stringify(report)).toContain('yuan init');
       initDataDir(dataDir);
     }
   });
 
-  it('数据目录不可写时失败', () => {
+  it.skipIf(platform.info.os === 'windows')('数据目录不可写时失败', () => {
     chmodSync(dataDir, 0o500);
     try {
       expect(check().results.find((r) => r.name === '数据目录')?.level).toBe('fail');
@@ -116,7 +121,7 @@ describe('doctor', () => {
     writeFileSync(file, `${readFileSync(file, 'utf8')}\ndata_dir: forbidden\n`);
     const report = check();
     expect(report.exitCode).toBe(1);
-    expect(JSON.stringify(report)).toContain(file);
+    expect(JSON.stringify(report)).toContain(inJson(file));
     expect(JSON.stringify(report)).toContain('data_dir');
     expect(report.results.some((r) => r.name === '模型配置')).toBe(false);
   });
@@ -143,7 +148,7 @@ describe('doctor', () => {
     expect(report.results.filter((r) => r.level === 'warn').map((r) => r.name).sort()).toEqual(['Codex 工人登录', 'claude', 'git-filter-repo', '模型配置', '开机自启', '备份'].sort());
     const model = report.results.find((r) => r.name === '模型配置');
     for (const tier of ['router', 'fallback', 'consolidate']) expect(model?.detail).toContain(tier);
-    expect(report.results.find((r) => r.name === 'git-filter-repo')?.hint).toBe('brew install git-filter-repo');
+    expect(report.results.find((r) => r.name === 'git-filter-repo')?.hint).toBe({ mac: 'brew install git-filter-repo', windows: '装好 Python 后在终端里运行 pip install git-filter-repo' }[platform.info.os]);
   });
 
   it('残留 API key 只输出名字，工人环境只传白名单', () => {
@@ -232,7 +237,9 @@ it('实际 spawnSync 执行器不经 shell，只传白名单', () => {
   for (const forbidden of ['ANTHROPIC_API_KEY', 'YUAN_KEY', 'NODE_OPTIONS']) {
     expect(childEnv).not.toHaveProperty(forbidden);
   }
-  expect(Object.keys(childEnv).filter((key) => key !== '__CF_USER_TEXT_ENCODING').sort()).toEqual(['HOME', 'PATH']);
+  // Windows 上 libuv 起进程总会补这几样系统变量。
+  const added = platform.info.os === 'windows' ? ['HOMEDRIVE', 'HOMEPATH', 'LOGONSERVER', 'SYSTEMDRIVE', 'SYSTEMROOT', 'TEMP', 'USERDOMAIN', 'USERNAME', 'USERPROFILE', 'WINDIR'] : ['__CF_USER_TEXT_ENCODING'];
+  expect(Object.keys(childEnv).filter((key) => !added.includes(key.toUpperCase())).sort()).toEqual(['HOME', 'PATH']);
   const missing = runCommand(join(home, 'no-command'), [], { HOME: home, PATH: '/nonexistent' });
   expect(missing.status).toBeNull();
   expect(missing.timedOut).toBe(false);
@@ -247,7 +254,7 @@ it('实际外部命令在五秒后超时，不依赖注入替身', () => {
   expect(Date.now() - start).toBeLessThan(9000);
 }, 10000);
 
-it.each(['env', 'keychain'] as const)('模型 key 检查 %s：仅检查被引用 provider，缺失、空值、超时告警且不泄露', (source) => {
+const keyCheck = (source: 'env' | 'keychain') => {
   const file = join(dataDir, 'config', 'yuan.yaml');
   const original = readFileSync(file, 'utf8');
   const key = source === 'env' ? '{ source: env, name: YUAN_TEST_KEY }' : '{ source: keychain, service: yuan, account: fake-account }';
@@ -275,7 +282,11 @@ it.each(['env', 'keychain'] as const)('模型 key 检查 %s：仅检查被引用
     expect(result.results.find((r) => r.name === '模型 key')?.detail).toContain('状态未知');
     expect(JSON.stringify(result)).not.toContain('secret');
   }
-});
+};
+const KEY_TITLE = '模型 key 检查 %s：仅检查被引用 provider，缺失、空值、超时告警且不泄露';
+it.each(['env'] as const)(KEY_TITLE, keyCheck);
+// 这一条看的是钥匙串命令怎么调。
+it.skipIf(platform.info.os === 'windows').each(['keychain'] as const)(KEY_TITLE, keyCheck);
 
 it('没配置任何模型时不探测 key', () => {
   const runner = vi.fn(normalRunner);

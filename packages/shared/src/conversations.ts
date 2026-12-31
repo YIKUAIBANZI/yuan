@@ -47,3 +47,29 @@ export type ConversationPatch = { title?: string; pinned?: boolean; position?: n
 
 /** 列表有变（开了、改了、归档了、最后一句变了、状态变了）：看板重读 GET /api/conversations。 */
 export type ConversationStreamEvent = { type: 'conversations.changed'; data: Record<string, never> };
+
+export const byPosition = (a: ConversationView, b: ConversationView) => a.position - b.position;
+
+// bot 的对话永远在上区，和固定的直连对话一起按 position 排。
+export const inTop = (c: ConversationView) => c.kind === 'bot' || (c.kind === 'agent' && c.pinned);
+
+/** 左栏的摆法：上区是 bot 和固定的直连对话，下区是没固定的；旁聊按挂在谁下面分。 */
+export function layout(list: readonly ConversationView[]) {
+  const sides = new Map<string, ConversationView[]>();
+  for (const c of list.filter(c => c.kind === 'side').sort(byPosition)) if (c.parent !== null) sides.set(c.parent, [...sides.get(c.parent) ?? [], c]);
+  return { top: list.filter(inTop).sort(byPosition), bottom: list.filter(c => c.kind === 'agent' && !c.pinned).sort(byPosition), sides };
+}
+
+/** 没起名的：旁聊叫「新旁聊」，直连对话叫那一家的名字；bot 的对话 title 就是它的名字。 */
+export const convTitle = (c: ConversationView) => c.title || (c.kind === 'side' ? '新旁聊' : c.agent?.label ?? '');
+/** 路径的最后一段；元跑在 Windows 上时路径里是反斜杠。 */
+export const lastPart = (path: string): string => path.split(/[\\/]/).filter(Boolean).at(-1) ?? path;
+
+/** 左栏从上往下看得见的那几条（折起来的旁聊不算）：换到第几条的快捷键按这个数。 */
+export function visibleOrder(list: readonly ConversationView[], folded: (id: string) => boolean) {
+  const { top, bottom, sides } = layout(list);
+  return [MAIN_CONV, ...top.map(c => c.id), ...bottom.map(c => c.id)].flatMap(id => [id, ...folded(id) ? [] : (sides.get(id) ?? []).map(c => c.id)]);
+}
+
+/** 主人那句里「> 」开头的是引的别人的话：回复它、在别处露一行时只要自己说的。 */
+export const ownWords = (text: string) => text.split('\n').filter(l => !l.startsWith('> ')).join('\n').trim() || text.trim();

@@ -215,7 +215,7 @@ it('叫醒轮只回 NO_REPLY：补叫一次仍不判就出卡，主人下一句�
   ctx.defer(() => { early.hook = undefined; });
   const y = await startYuan(ctx, { scene: 'normal', prepare: (dir) => {
     at.dir = dir;
-    cpSync(saved, dir, { recursive: true, force: true, filter: (src) => !/\/(config|repo)(\/|$)/.test(src.slice(saved.length)) });
+    cpSync(saved, dir, { recursive: true, force: true, filter: (src) => !/[\\/](config|repo)([\\/]|$)/.test(src.slice(saved.length)) });
     const db = new Database(join(dir, 'ledger.db'));
     // 叫醒轮跑到一半 core 崩了：轮还在 running，叫醒 inbound 已经 processed=1。
     db.prepare("UPDATE turns SET status='running',ended_at=NULL WHERE id=?").run(wakeTurn);

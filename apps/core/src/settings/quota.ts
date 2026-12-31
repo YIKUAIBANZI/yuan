@@ -7,7 +7,7 @@ import { presetIcon } from '../agent/brain/preset-icons.ts';
 import { logFailure } from '../log.ts';
 import type { SettingsDeps } from './http.ts';
 import { getSetting } from './store.ts';
-import { familyName, groupLabel, quotaGroup, quotaSamples } from './usage-view.ts';
+import { familyName, groupLabel, quotaGroup, quotaSamples, quotaSlot } from './usage-view.ts';
 
 // Codex、Claude 的地址取自它们自己的命令行程序；Google 的来自 Google One 帮助页。
 const GOOGLE = 'https://one.google.com/ai/credits';
@@ -16,9 +16,6 @@ const TOPUPS: Record<string, string> = {
   // 目录里自带的和从登记处加的，是两个 id。
   antigravity: GOOGLE, 'antigravity-acp': GOOGLE, deepseek: 'https://platform.deepseek.com/top_up',
 };
-const WINDOWS: Record<number, 'short' | 'week'> = { 300: 'short', 10080: 'week' };
-// Claude 的 seven_day_opus 这类只管一个型号，也是一周；这里只要管全部型号的那条，分型号的在用量页看。
-const oneModel = (window: string) => window.startsWith('seven_day_');
 
 /** 一行的 id 是「家/组」。 */
 const familyOf = (r: QuotaRow) => r.id.split('/')[0] ?? '';
@@ -26,8 +23,8 @@ const familyOf = (r: QuotaRow) => r.id.split('/')[0] ?? '';
 export function quotaRows(deps: Pick<SettingsDeps, 'ledger' | 'live' | 'apiModels'>, now = new Date()): QuotaRow[] {
   const rows = new Map<string, QuotaRow>();
   for (const s of quotaSamples(deps, now)) {
-    const slot = WINDOWS[s.window_mins ?? 0];
-    if (!slot || oneModel(s.window)) continue;
+    const slot = quotaSlot(s.window, s.window_mins);
+    if (!slot) continue;
     const group = groupLabel(s.window); const id = `${s.family}/${quotaGroup(s.window)}`;
     const icon = iconOf(s.family);
     const row = rows.get(id) ?? { id, label: familyName(s.family), ...(group && { group }), ...(icon && { icon }) };

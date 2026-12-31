@@ -23,8 +23,6 @@ test.describe('用量', () => {
   test('每天的上限：键盘调、拖着调，刷新后还在', async ({ page, yuan }) => {
     await yuan.open(page);
     await openSettings(page, 'usage');
-    const toQuota = () => sectionOf(page, 'usage').getByRole('group', { name: '查看内容' }).getByRole('button', { name: '额度', exact: true }).click();
-    await toQuota();
     const ruler = () => sectionOf(page, 'usage').locator('.ruler[data-ruler="每天"]');
     const limit = async () => ((await ruler().locator('.ruler-value').textContent()) ?? '').split('/').pop() ?? '';
     await expect.poll(limit).toBe('不限');
@@ -38,18 +36,19 @@ test.describe('用量', () => {
       keyed = await limit();
     }
     await reopen(page, yuan, 'usage');
-    await toQuota();
     await expect.poll(limit).toBe(keyed);
 
+    // 上限在页面靠下：鼠标按坐标点，得先滚进眼前。
+    await ruler().scrollIntoViewIfNeeded();
     const box = must(await ruler().locator('.ruler-track').boundingBox());
     await page.mouse.click(box.x + box.width * 0.3, box.y + box.height / 2);
     await expect.poll(limit).not.toBe(keyed);
     const dragged = await limit();
     expect(dragged).not.toBe('不限');
     await reopen(page, yuan, 'usage');
-    await toQuota();
     await expect.poll(limit).toBe(dragged);
     // 拖到最右头是「不设」。
+    await ruler().scrollIntoViewIfNeeded();
     const again = must(await ruler().locator('.ruler-track').boundingBox());
     await page.mouse.click(again.x + again.width - 1, again.y + again.height / 2);
     await expect.poll(limit).toBe('不限');

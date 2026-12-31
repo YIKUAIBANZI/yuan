@@ -1,12 +1,12 @@
 import { rmSync } from 'node:fs';
 import { createServer, request } from 'node:http';
 import type { AddressInfo } from 'node:net';
-import { join } from 'node:path';
 import { setTimeout as delay } from 'node:timers/promises';
 import { expect, it } from 'vitest';
 import { openLlmPort, upstreamUrl } from '../../src/workers/llm-port.ts';
 import { forAll } from './kit.ts';
 import { shortTmp } from '../helpers.ts';
+import { platform } from '../../src/platform/index.ts';
 
 const BASES = ['https://api.example.com/v1', 'https://api.example.com', 'http://127.0.0.1:8080/openai/v1/', 'https://gw.test:444/a/b'];
 const PIECES = ['/', '/', '//', '\\', '..', '.', 'v1', 'chat', 'evil.example', 'http:', 'https://', '%2f', '%2e', '%5c', '@', ':', '?', '#', '\t', ' ', 'a', '127.0.0.1'];
@@ -38,7 +38,7 @@ it('客户端在流的任意字节处断开，进程不崩，别的请求和下�
   });
   await new Promise<void>((r) => upstream.listen(0, '127.0.0.1', r));
   const dir = shortTmp();
-  const port = await openLlmPort(join(dir, 's'), { provider: 'f', api: 'openai-completions', baseUrl: `http://127.0.0.1:${(upstream.address() as AddressInfo).port}/v1`, model: 'm' }, 'k');
+  const port = await openLlmPort(platform.ipc.path(dir, 's'), { provider: 'f', api: 'openai-completions', baseUrl: `http://127.0.0.1:${(upstream.address() as AddressInfo).port}/v1`, model: 'm' }, 'k');
   const crashes: unknown[] = []; const onCrash = (e: unknown) => crashes.push(e);
   process.on('uncaughtException', onCrash); process.on('unhandledRejection', onCrash);
   // cut：收到这么多字节就走；-1 是发完请求头就走，-2 是请求体发一半就走。

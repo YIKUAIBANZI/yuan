@@ -114,5 +114,6 @@ it('git 跑不起来：不抛，两份都没动，日志里记着原始报错', 
   expect(read(basePath(dir))).toBe(older);
   const log = readdirSync(join(dir, 'logs')).map((name) => read(join(dir, 'logs', name))).join('');
   expect(log).toContain('"soul_merge_failed"');
-  expect(log).toContain('xcode-select: 没装命令行工具');
+  // Windows 上这个假脚本起不来，记的是找不到 git。
+  expect(log).toContain(process.platform === 'win32' ? 'spawnSync git ENOENT' : 'xcode-select: 没装命令行工具');
 });

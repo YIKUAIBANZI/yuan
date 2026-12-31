@@ -56,7 +56,8 @@ test('每个对象至多一版在用；生效的口味恰好有一版在用且�
   expect(Math.min(hit.active, hit.back, hit.vetoed)).toBeGreaterThan(5);
 });
 
-test('换版时技能文件写不进去，账本里在用的正文仍和盘上一致', () => {
+// 靠权限位造写失败。
+test.skipIf(process.platform === 'win32')('换版时技能文件写不进去，账本里在用的正文仍和盘上一致', () => {
   const folder = join(dir, 'skills', 'weekly');
   const file = join(folder, 'SKILL.md');
   const version = (body: string) => propose(ledger, { artifact: 'skill:weekly', body, author: 'rsi', reason: '改进' });

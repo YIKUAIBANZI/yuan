@@ -2,6 +2,7 @@ import { execFileSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
 import { existsSync, lstatSync, readFileSync, readdirSync } from 'node:fs';
 import { join, relative } from 'node:path';
+import { slashed } from '../platform/paths.ts';
 import { z } from 'zod';
 import { load } from 'js-yaml';
 import type { ForgetCounts, ForgetPreview } from '@yuan/shared/forget';
@@ -250,7 +251,7 @@ function rgFiles(dataDir: string, root: string, terms: string[]): Set<string> {
     if (error && typeof error === 'object' && 'status' in error && error.status === 1) return new Set();
     throw new Error('forget_rg_failed', { cause: error });
   }
-  return new Set(output.split('\0').filter(Boolean).map(file => relative(dataDir, file)));
+  return new Set(output.split('\0').filter(Boolean).map(file => slashed(relative(dataDir, file))));
 }
 
 /** 同一批词上次忘到一半断掉的那几份预览：原话和条目已经不在文件里了，它们的编号只剩这里记着。 */
@@ -344,14 +345,14 @@ export function computeForgetScope(dataDir: string, ledger: Ledger, inputTerms: 
   // 按字节找，二进制文件和题卡仓库里的明文也算命中；.jsonl 执行时只删命中的行，其余文件整个删。
   for (const path of [...files.eval.map(f => join(dataDir, f)), ...heldout ? walkFiles(heldout, false) : []]) {
     const bytes = readFileSync(path); if (!terms.some(t => bytes.includes(t))) continue;
-    const file = path.startsWith(join(dataDir, 'eval/')) ? relative(dataDir, path) : path;
+    const file = path.startsWith(join(dataDir, 'eval/')) ? slashed(relative(dataDir, path)) : path;
     const summary = file.endsWith('.jsonl') ? forgetLines(bytes.toString('utf8')).filter(raw => includes(raw, terms)).join('').trimEnd() : file;
     scope.files.push({ file, hash: forgetHash(bytes), summary });
   }
   // 有仓库的票拷进来的图：票被忘掉、路径命中或字节命中，都删。
   const forgotten = new Set(scope.mandates.map(m => m.id));
   for (const path of walkFiles(picturesDir(dataDir), false)) {
-    const file = relative(dataDir, path); const bytes = readFileSync(path);
+    const file = slashed(relative(dataDir, path)); const bytes = readFileSync(path);
     if (forgotten.has(file.split('/')[1] ?? '') || includes(file, terms) || terms.some(t => bytes.includes(t))) scope.files.push({ file, hash: forgetHash(bytes), summary: file });
   }
   // 主人发来的附件：所属的话被忘掉、路径或文件名命中、或文件字节命中，都整个删；只管登记过的。
@@ -360,14 +361,14 @@ export function computeForgetScope(dataDir: string, ledger: Ledger, inputTerms: 
   const inboxHits = attachments.length ? rgFiles(dataDir, 'workspace/inbox', terms) : new Set<string>();
   for (const a of attachments) {
     if (!existsSync(a.path) || scope.files.some(f => f.file === a.path)) continue;
-    if (events.has(a.inbound_id) || includes(`${a.path}\n${a.name}`, terms) || inboxHits.has(relative(dataDir, a.path))) scope.files.push({ file: a.path, hash: forgetHash(readFileSync(a.path)), summary: a.path, attachment: true });
+    if (events.has(a.inbound_id) || includes(`${a.path}\n${a.name}`, terms) || inboxHits.has(slashed(relative(dataDir, a.path)))) scope.files.push({ file: a.path, hash: forgetHash(readFileSync(a.path)), summary: a.path, attachment: true });
   }
   // 任务旧版的副本：票被选中的全删，其余的路径或内容命中才删。
   const doomed = new Set(scope.mandates.map(m => m.id)); const root = keptRoot(dataDir);
   const copies = walkFiles(root, false); const keptHits = copies.length ? rgFiles(dataDir, 'workspace/kept', terms) : new Set<string>();
   for (const path of copies) {
-    const rel = relative(root, path);
-    if (doomed.has(rel.split('/')[0] as string) || includes(rel, terms) || keptHits.has(relative(dataDir, path))) scope.files.push({ file: path, hash: forgetHash(readFileSync(path)), summary: path, kept: true });
+    const rel = slashed(relative(root, path));
+    if (doomed.has(rel.split('/')[0] as string) || includes(rel, terms) || keptHits.has(slashed(relative(dataDir, path)))) scope.files.push({ file: path, hash: forgetHash(readFileSync(path)), summary: path, kept: true });
   }
   // 工具结果的全文：里面的 & < > 是转义过的，关键词也按转义后的样子再找一遍。
   const escaped = terms.map(t => dataBlock('', t).split('\n')[1] as string);

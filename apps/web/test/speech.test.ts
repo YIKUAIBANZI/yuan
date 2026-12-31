@@ -1,6 +1,7 @@
 import { expect, it, vi } from 'vitest';
 import type { SpeechCommand, SpeechEvent } from '@yuan/shared';
-import { insertSpeech, SpeechInput } from '../src/speech.ts';
+import { aroundSpeech, insertSpeech, nextBits, SpeechInput } from '../src/speech.ts';
+import type { SpeechBit } from '../src/speech.ts';
 
 function setup() {
   const target = new EventTarget();
@@ -87,4 +88,31 @@ it('音量只在正在听时转给界面：准备中、收尾中、别的会话�
   s.emit({ type: 'input_end', reason: 'stopped' });
   s.emit({ type: 'level', value: 0.3 });
   expect(s.level.mock.calls).toEqual([[0.8]]);
+});
+
+const shown = (bits: SpeechBit[]) => bits.map(bit => [bit.text, bit.how]);
+
+it('预览里接着说的字算新的；中间改口只有那一段算改的；只补一个标点算新的', () => {
+  const first = nextBits([], '今天天气');
+  const more = nextBits(first, '今天天气很好');
+  expect(shown(more)).toEqual([['今天天气', 'new'], ['很好', 'new']]);
+  expect(shown(nextBits(more, '今天天汽很好'))).toEqual([['今天天', 'still'], ['汽', 'fix'], ['很好', 'still']]);
+  expect(shown(nextBits(more, '今天天气，很好'))).toEqual([['今天天气', 'new'], ['，', 'new'], ['很好', 'still']]);
+});
+
+it('预览的小段拼起来总是最新整句；同样的文本再来一次原样返回', () => {
+  let bits: SpeechBit[] = [];
+  for (const text of ['帮我', '帮我看', '帮你看一下', '帮你看一下。', '看一下', '']) {
+    bits = nextBits(bits, text);
+    expect(bits.map(bit => bit.text).join('')).toBe(text);
+    expect(nextBits(bits, text)).toBe(bits);
+  }
+});
+
+it('听写前后文：草稿没动过按选区切开；手改过就接在末尾并补空格', () => {
+  const anchor = { draft: '前旧字后', start: 1, end: 3 };
+  expect(aroundSpeech('前旧字后', anchor)).toEqual(['前', '后']);
+  expect(aroundSpeech('手动改过', anchor)).toEqual(['手动改过 ', '']);
+  expect(aroundSpeech('手动改过 ', anchor)).toEqual(['手动改过 ', '']);
+  expect(aroundSpeech('', anchor)).toEqual(['', '']);
 });

@@ -10,6 +10,7 @@ import { loadConfig } from '../src/config.ts';
 import { fixture } from './m3-fixture.ts';
 import { present, waitFor } from './helpers.ts';
 import { runChat } from '../src/chat/run.ts';
+import { platform } from '../src/platform/index.ts';
 
 const cleanups: (() => unknown)[] = [];
 const ctx: AcceptCtx = { defer: (fn) => { cleanups.push(fn); } };
@@ -66,7 +67,7 @@ describe('yuan chat 端到端', () => {
     expect(r.code).toBe(0);
   }, 90_000);
 
-  it('审批卡拒绝：这条审批是 denied；假工人被拒后又来问，读完新卡还开着，返回 3', async () => {
+  it.skipIf(!platform.info.can.sandbox)('审批卡拒绝：这条审批是 denied；假工人被拒后又来问，读完新卡还开着，返回 3', async () => {
     const y = await startYuan(ctx, { scene: 'ask-push' });
     dispatchPlan(y);
     const r = await chat(y, [task.goal, '1 r']);
@@ -83,7 +84,7 @@ describe('yuan chat 端到端', () => {
     expect(r.code).toBe(3);
   }, 90_000);
 
-  it('审批卡批准：账本里是 approved', async () => {
+  it.skipIf(!platform.info.can.sandbox)('审批卡批准：账本里是 approved', async () => {
     const y = await startYuan(ctx, { scene: 'ask-push' });
     dispatchPlan(y);
     const r = await chat(y, [task.goal, '1 a']);
@@ -92,7 +93,7 @@ describe('yuan chat 端到端', () => {
     expect(ledger<{ status: string }>(y, 'SELECT status FROM approvals').map(a => a.status)).toEqual(['approved']);
   }, 90_000);
 
-  it('读完时卡还开着：把卡再印一遍，返回 3', async () => {
+  it.skipIf(!platform.info.can.sandbox)('读完时卡还开着：把卡再印一遍，返回 3', async () => {
     const y = await startYuan(ctx, { scene: 'ask-push' });
     dispatchPlan(y);
     const r = await chat(y, [task.goal]);
@@ -122,7 +123,7 @@ describe('yuan chat 端到端', () => {
     expect(ledger(y, "SELECT 1 FROM attention_events WHERE kind='view'")).toEqual([]);
   }, 60_000);
 
-  it('管道模式、进来之前就有阻塞卡：先印元对这一句的回复，再列旧卡，返回 3', async () => {
+  it.skipIf(!platform.info.can.sandbox)('管道模式、进来之前就有阻塞卡：先印元对这一句的回复，再列旧卡，返回 3', async () => {
     const y = await startYuan(ctx, { scene: 'ask-push' });
     dispatchPlan(y);
     expect((await chat(y, [task.goal])).code).toBe(3);

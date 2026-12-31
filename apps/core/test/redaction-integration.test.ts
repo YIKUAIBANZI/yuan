@@ -9,6 +9,7 @@ import { Yuan } from '../src/agent/yuan.ts';
 import { createHttpApp, StreamHub } from '../src/http/server.ts';
 import { startInProcessFakeLLM } from './fakes/in-process-llm.ts';
 import { boardClient, testConfig } from './helpers.ts';
+import { slashed } from '../src/platform/paths.ts';
 
 it('HTTP 含假 sk 消息：archive、DB/WAL、所有模型请求和 logs 零原串；审计1行且正常回复', async () => {
   const dataDir = mkdtempSync(join(tmpdir(), 'yuan-redaction-http-'));
@@ -31,8 +32,8 @@ it('HTTP 含假 sk 消息：archive、DB/WAL、所有模型请求和 logs 零原
     for (const req of fake.requests) expect(req.body).not.toContain(secret);
     ledger.db.pragma('wal_checkpoint(FULL)');
     const files = readdirSync(dataDir, { recursive: true, withFileTypes: true }).filter(e => e.isFile()
-      && (e.parentPath.includes('/archive') || e.parentPath.includes('/logs') || e.name.startsWith('ledger.db')));
-    expect(files.some(e => e.parentPath.includes('/logs'))).toBe(true);
+      && (slashed(e.parentPath).includes('/archive') || slashed(e.parentPath).includes('/logs') || e.name.startsWith('ledger.db')));
+    expect(files.some(e => slashed(e.parentPath).includes('/logs'))).toBe(true);
     expect(files.some(e => e.name === 'ledger.db-wal')).toBe(true);
     for (const file of files) expect(readFileSync(join(file.parentPath, file.name)).includes(Buffer.from(secret))).toBe(false);
   } finally { await router.close(); hub.close(); ledger.close(); await fake.close(); }

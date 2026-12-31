@@ -2,7 +2,7 @@
 import { existsSync, mkdirSync, mkdtempSync, readdirSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
 import { spawnSync } from 'node:child_process';
 import { tmpdir } from 'node:os';
-import { join } from 'node:path';
+import { basename, dirname, join } from 'node:path';
 import { afterEach, expect, it } from 'vitest';
 import { planTools, stepPrepare } from '../src/agent/tools/plans.ts';
 import { dispatchPrep, taskTools } from '../src/agent/tools/tasks.ts';
@@ -40,8 +40,8 @@ function fixture() {
     ledger.db.prepare("UPDATE assignments SET status=? WHERE ticket_id=?").run(outcome === 'done' ? 'completed' : 'failed', id);
   };
   const file = (id: string, name: string) => {
-    const path = join(dirOf(id), name); writeFileSync(path, name);
-    ledger.db.prepare("INSERT INTO agent_files (id,turn_id,ticket_id,path,name,size,created_at) VALUES (?,NULL,?,?,?,1,?)").run(`f-${path}-${id}`, id, path, name, new Date().toISOString());
+    const path = join(dirOf(id), name); mkdirSync(dirname(path), { recursive: true }); writeFileSync(path, name);
+    ledger.db.prepare("INSERT INTO agent_files (id,turn_id,ticket_id,path,name,size,created_at) VALUES (?,NULL,?,?,?,1,?)").run(`f-${path}-${id}`, id, path, basename(name), new Date().toISOString());
   };
   /** 一张做完的旧单。 */
   const old = async (title: string, o: { project?: string; files?: string[] } = {}) => {
@@ -233,4 +233,91 @@ it('list_tasks 带 query 找得到 20 张以前的；不带 query 只有最近 2
   expect(plain).toHaveLength(20);
   expect(plain.map((t) => t.id)).not.toContain(oldest);
   expect((await list({ query: '耳机对比' })).map((t) => t.ticket_id)).toEqual([oldest]);
+});
+
+const INCIDENT = ['half-block', 'half block', 'Claude Code', 'claudecode', '照 CLAUDE.md 的规矩', 'half-block.jpg'];
+
+it.each([...INCIDENT, INCIDENT.join('，')])('不相干的新活，goal 里写了「%s」也直接派出去', async (goal) => {
+  const f = fixture();
+  await f.old('Skydive 视频插入引用片段', { files: ['block.f'] });
+  await f.old('参考 Claude Opus 5.5 风格制作江西宣传片', { files: ['block.jpg'] });
+  await f.old('细看 Clawdmeter', { files: ['CLAUDE.md'] });
+  const r = await f.dispatch({ title: '重画元 Mac 图标的终端像素画', goal });
+  expect(r.ok, r.reason).toBe(true);
+});
+
+it.each(['把 seoul-final-plan-0130-0203.md 改一下', 'seoul-final-plan 再加一天'])('标题完全不像，主人说「%s」点了名：仍退回', async (words) => {
+  const f = fixture();
+  const a = await f.old('首尔行程', { files: ['seoul-final-plan-0130-0203.md'] });
+  const r = await f.dispatch({ title: '订酒店' }, words);
+  expect(r).toMatchObject({ code: 'maybe_same' });
+  expect(r.candidates?.map((c) => c.ticket_id)).toEqual([a]);
+});
+
+it('主人写了带后缀的完整文件名：只列交过它的票，同名不同后缀的不列', async () => {
+  const f = fixture();
+  const a = await f.old('江西宣传片', { files: ['block.jpg'] });
+  await f.old('Skydive 视频插入引用片段', { files: ['block.f'] });
+  const r = await f.dispatch({ title: '订机票' }, 'block.jpg 再亮一点');
+  expect(r).toMatchObject({ code: 'maybe_same' });
+  expect(r.candidates?.map((c) => c.ticket_id)).toEqual([a]);
+});
+
+it('只提到一个普通英文单词：标题也像才退回', async () => {
+  const f = fixture();
+  const a = await f.old('首页看板初稿', { files: ['dashboard.html'] });
+  const words = '把 dashboard 改成深色';
+  expect(await f.dispatch({ title: '首页看板换成深色' }, words)).toMatchObject({ code: 'maybe_same', candidates: [{ ticket_id: a }] });
+  const r = await f.dispatch({ title: '订去上海的机票' }, words);
+  expect(r.ok, r.reason).toBe(true);
+});
+
+it('英文项目名要单独成词：webgl 不算 web', async () => {
+  const f = fixture();
+  const a = await f.old('首页看板初稿', { project: 'web' });
+  // 两个标题的二元组 dice 是 0.5：单靠标题不拦，加上项目名才拦。
+  const title = '首页看板换成深色';
+  expect(await f.dispatch({ title, goal: '放到 web 项目里' })).toMatchObject({ code: 'maybe_same', candidates: [{ ticket_id: a }] });
+  const r = await f.dispatch({ title, goal: '背景用 webgl 画' });
+  expect(r.ok, r.reason).toBe(true);
+});
+
+it.each(['venv/lib/python3.12/site-packages/numpy', 'node_modules/numpy'])('%s 下的依赖文件不用来认旧任务，也不列进候选', async (dir) => {
+  const f = fixture();
+  const a = await f.old('像素风海报', { files: [`${dir}/block_docstring.py`, '像素对比图.png'] });
+  const skipped = await f.dispatch({ title: '订机票' }, 'block_docstring.py 是干嘛的');
+  expect.soft(skipped.ok, skipped.reason).toBe(true);
+  const r = await f.dispatch({ title: '订酒店' }, '像素对比图再放大些');
+  expect(r).toMatchObject({ code: 'maybe_same' });
+  expect(r.candidates?.map((c) => [c.ticket_id, c.files])).toEqual([[a, ['像素对比图.png']]]);
+});
+
+it('补话里的 half-block 不算点了别的票的 block.jpg；写出 block.jpg 才退回', async () => {
+  const f = fixture();
+  const b = await f.old('江西宣传片', { files: ['block.jpg'] });
+  const a = await f.old('选型建议', { files: ['选型建议书.md'] });
+  const steer = (words: string) => f.run('steer_task', { text: words, ticket_id: a }, [f.say(words)], words);
+  const named = await steer('把 block.jpg 换掉');
+  expect(named).toMatchObject({ ok: false, code: 'maybe_same', candidates: [{ ticket_id: b }] });
+  expect(f.tickets.get(a)?.status).toBe('ended');
+  const other = await steer('图标改成 half-block 画法');
+  expect(other.code, other.reason).toBeUndefined();
+  expect(f.tickets.get(a)?.status).not.toBe('ended');
+});
+
+it('补话提到目标票自己的单词文件名，同时提到别的票的文件，照常放行', async () => {
+  const f = fixture();
+  await f.old('做对比', { files: ['竞品表.csv'] });
+  const a = await f.old('首页看板初稿', { files: ['dashboard.html'] });
+  const words = '把竞品表的数据加进 dashboard';
+  const r = await f.run('steer_task', { text: words, ticket_id: a }, [f.say(words)], words);
+  expect(r.code, r.reason).toBeUndefined();
+  expect(f.tickets.get(a)?.status).not.toBe('ended');
+});
+
+it('没有后缀的单词文件（venv/bin/playwright）只算普通单词：标题不像就不拦', async () => {
+  const f = fixture();
+  await f.old('像素风海报', { files: ['venv/bin/playwright'] });
+  const r = await f.dispatch({ title: '订机票' }, '用 playwright 截张图');
+  expect(r.ok, r.reason).toBe(true);
 });

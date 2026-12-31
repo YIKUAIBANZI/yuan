@@ -5,6 +5,7 @@ import type { ConversationView, SpeechState } from '@yuan/shared';
 import { AttachButton, FileChips, type HeldFolder } from './attach.tsx';
 import type { HighlightSegment, GhostPreview, SuggestionGroup, SuggestionItem } from './composer-commands.ts';
 import { Icon } from './icon.tsx';
+import { SpeechLine } from './speech-line.tsx';
 import { menuKeys, menuToggled } from './menu.tsx';
 import { TooLong } from './too-long.tsx';
 
@@ -24,7 +25,7 @@ const keepFocus = (event: { preventDefault: () => void }) => event.preventDefaul
 /** 输入框一行：加号、（直连对话的）模型胶囊、字、发送；正在回的那句和挂着的文件在框里。不用 hook：看板单测直接调它拿到里面的框和表单。 */
 export function Composer({ away, below, live, onLatest, reply, onClearReply, steerTitle, onClearSteer, above, waiting, onSubmit, dropOver,
   files, folders, onRemoveFile, onRemoveFolder, onFiles, textareaRef, label, placeholder, draft, onDraft, onKeyDown, onPaste, onSelect,
-  locating, over = 0, working, onStop, onMic, speechState = 'idle', speechPartial = '', speechLevelRef, capsule, error, highlights, backdropRef, commandMenu, ghost }: {
+  locating, over = 0, working, onStop, mic = true, onMic, speechState = 'idle', speechPartial = '', speechAround = ['', ''], speechLevelRef, capsule, error, highlights, backdropRef, commandMenu, ghost }: {
   away: boolean; below: boolean; live: boolean; onLatest: () => void;
   /** 正在回的那句：回谁、引的哪段。 */
   reply: { who: string; quote: string } | null; onClearReply: () => void; steerTitle: string | null; onClearSteer: () => void;
@@ -36,10 +37,13 @@ export function Composer({ away, below, live, onLatest, reply, onClearReply, ste
   onSelect?: (cursor: number) => void;
   locating: boolean;
   /** 要发出去的那段超了上限几个字：超着不发。 */
-  over?: number; working: boolean; onStop: () => void; onMic: () => void;
+  over?: number; working: boolean; onStop: () => void;
+  /** 这台电脑上用不了语音输入就不画话筒。 */
+  mic?: boolean; onMic: () => void;
   speechState?: SpeechState; speechPartial?: string;
-  /** 录音时挂在停止钮上，音量写成它的 --speech-level。 */
-  speechLevelRef?: RefObject<HTMLButtonElement | null>;
+  speechAround?: [before: string, after: string];
+  /** 录音时的音量，0–1。 */
+  speechLevelRef?: RefObject<number>;
   /** 直连对话的模型胶囊；元和 bot 的对话没有，换模型去设置或跟元说。 */
   capsule: ReactNode; error: string;
   highlights?: HighlightSegment[]; backdropRef?: RefObject<HTMLDivElement | null>;
@@ -86,7 +90,7 @@ export function Composer({ away, below, live, onLatest, reply, onClearReply, ste
         <div className="composer-line">
           <AttachButton onFiles={onFiles} />
           {capsule}
-          <div className="composer-field">
+          <div className="composer-field" data-speech={speechState === 'idle' ? undefined : speechState}>
             {(highlights || ghost) && <div ref={backdropRef} className="composer-backdrop" aria-hidden="true">
               {(highlights ?? [{ text: draft }]).map((seg, index) => seg.kind ? <mark key={index} className="composer-hl" data-kind={seg.kind}>{seg.text}</mark> : seg.text)}
               {ghost && <span className="composer-ghost-suffix">{ghost.suffix}</span>}
@@ -101,20 +105,21 @@ export function Composer({ away, below, live, onLatest, reply, onClearReply, ste
               onSelect={event => onSelect?.(event.currentTarget.selectionStart ?? draft.length)}
               onScroll={event => { if (backdropRef?.current) backdropRef.current.scrollTop = event.currentTarget.scrollTop; }}
               onKeyDown={onKeyDown} onPaste={onPaste} autoFocus />
+            {speechState !== 'idle' && speechLevelRef && <SpeechLine state={speechState} partial={speechPartial} around={speechAround} levelRef={speechLevelRef} />}
+            {speechState !== 'idle' && <p className={speechState === 'starting' && draft === '' ? 'speech-wait' : 'visually-hidden'} role="status" aria-live="polite">{speechPartial || (speechState === 'starting' ? '正在准备麦克风…' : speechState === 'finishing' ? '正在转写…' : '正在听…')}</p>}
           </div>
-          {speechState === 'idle' && (filled || working) && <button key="mic" type="button" className="icon-btn composer-tool" aria-label="语音输入" title="语音输入" onMouseDown={keepFocus} onClick={onMic}><Icon name="mic" /></button>}
+          {mic && speechState === 'idle' && (filled || working) && <button key="mic" type="button" className="icon-btn composer-tool" aria-label="语音输入" title="语音输入" onMouseDown={keepFocus} onClick={onMic}><Icon name="mic" /></button>}
           {/* 右端的发送和停是同一个钮（同一个 key）：在回的时候打了字就是要补充，换成发送；发走或删空换回停，都不重新弹一下。 */}
           {speechState !== 'idle'
-            ? <button key="mic" ref={speechState === 'listening' ? speechLevelRef : undefined} type="button" className="bar-go bar-stop composer-stop composer-listen" data-speech={speechState} aria-label={speechState === 'starting' ? '取消语音输入' : '停止语音输入'}
+            ? <button key="mic" type="button" className="bar-go bar-stop composer-stop" aria-label={speechState === 'starting' ? '取消语音输入' : '停止语音输入'}
               title={speechState === 'starting' ? '取消语音输入' : '停止语音输入'} disabled={speechState === 'finishing'} onMouseDown={keepFocus} onClick={onMic}><Icon name="stop" /></button>
             : filled || working
             ? <button key="go" className={filled ? 'bar-go composer-send' : 'bar-go bar-stop composer-stop'} type={filled ? 'submit' : 'button'}
               aria-label={filled ? '发送' : '停'} title={filled ? '发送' : '停'} disabled={filled && (locating || over > 0)} onClick={filled ? undefined : onStop}>
               <Icon name={filled ? 'send' : 'stop'} />
             </button>
-            : <button key="mic" type="button" className="icon-btn composer-tool" aria-label="语音输入" title="语音输入" onMouseDown={keepFocus} onClick={onMic}><Icon name="mic" /></button>}
+            : mic && <button key="mic" type="button" className="icon-btn composer-tool" aria-label="语音输入" title="语音输入" onMouseDown={keepFocus} onClick={onMic}><Icon name="mic" /></button>}
         </div>
-        {speechState !== 'idle' && <p className="composer-speech" role="status" aria-live="polite">{speechPartial || (speechState === 'starting' ? '正在准备麦克风…' : speechState === 'finishing' ? '正在转写…' : '正在听…')}</p>}
       </div>
       <TooLong over={over} />
       {error && <p className="form-error" role="alert">{error}</p>}

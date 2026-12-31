@@ -1,9 +1,11 @@
 // 统一策略决策点（PDP）：单份解析与分类表，供前台 ACP、元的手 bash、工人权限回调、命令垫片共用。
 // 评估顺序严格遵守 deny > ask > allow（拒绝优先）；静态解析不完备的高危写法按 fail-safe 处理。
 import { realpathSync } from 'node:fs';
-import { basename, dirname, join, relative, resolve, sep } from 'node:path';
+import { basename, dirname, isAbsolute, join, parse, posix, resolve, sep } from 'node:path';
 import type { PermissionPolicy, PolicyAction, PolicyEffect, SteerAction } from '@yuan/shared';
 import { DEFAULT_PERMISSION_POLICY, POLICY_EFFECT_RANK, normalizePermissionPolicy } from '@yuan/shared';
+import { platform } from '../platform/index.ts';
+import { expandHome, shellPath, within } from '../platform/paths.ts';
 import { copiesKeys, eatsNext, innerCommand, normalizeRemote } from './remote-command.ts';
 
 export type PolicyDecision = {
@@ -57,14 +59,16 @@ const PACKAGE_VALUED = new Map([
 const GH_VALUED = new Set(['-R', '--repo']);
 const RUNNER_VALUED = new Set(['-p', '--package', '-c', '--call', '-w', '--workspace', '--prefix', '--cache', '--registry', '--userconfig', '--loglevel']);
 
+// 读写系统密钥的命令：Mac 的钥匙串，Windows 的凭据管理器。
+const VAULT_BINS = new Set(['security', 'cmdkey', 'vaultcmd']);
 const DELETE_BINS = new Set(['rm', 'rmdir', 'unlink', 'shred', 'srm']);
-// 只在 remote 时算：本机的 ri 是 Ruby 的文档命令。
+// 只在命令可能是 PowerShell 跑的时候算：Mac 上的 ri 是 Ruby 的文档命令。
 const WINDOWS_DELETE_BINS = new Set(['remove-item', 'ri', 'del', 'erase', 'rd']);
 const SCRIPT_BINS = new Set(['python', 'python3', 'node', 'ruby', 'perl']);
 const SCRIPT_DELETE_RE = /\b(os\.unlink|os\.remove|shutil\.rmtree|Path\([^)]*\)\.unlink|fs\.rmSync|fs\.unlinkSync|fs\.rmdirSync|fs\.rm|fs\.unlink|rmSync|unlinkSync|rmdirSync|File\.delete|FileUtils\.rm_rf|unlink)\b/;
 
 const ACTION_REASON: Record<PolicyAction, string> = {
-  credentials: '碰凭据与钥匙串',
+  credentials: `碰凭据与${platform.info.vault}`,
   delete: '删除或不可逆覆盖文件',
   push: '推送代码到远端',
   merge: '合并分支',
@@ -252,6 +256,7 @@ function stripRedirects(segment: string): { text: string; writes: boolean; fed: 
 }
 
 /** 去掉路径和 Windows 的可执行后缀：`C:/Git/cmd/git.exe` -> `git`。 */
+const windowsShell = (ctx: CommandContext): true | undefined => (ctx.remote || platform.info.os === 'windows' ? true : undefined);
 function toolName(word: string, remote?: true): string {
   const name = basename(word).replace(/\.(?:exe|cmd|bat|ps1)$/i, '');
   return remote ? name.toLowerCase() : name;
@@ -308,34 +313,38 @@ function unwrapCommand(rawWords: string[], remote?: true): Unwrapped {
 }
 
 function insideDir(root: string, target: string): boolean {
-  const rel = relative(root, target);
-  return rel !== '' && rel !== '..' && !rel.startsWith(`..${sep}`) && !rel.startsWith('/');
+  return target !== root && within(target, root);
 }
 
 /** cd、pushd 之后在哪；变量、cd -、~别人 这类认不出来的返回 null。 */
-function changedDir(tool: string, rest: string[], from: string | null, home: string | undefined): string | null {
+function changedDir(tool: string, rest: string[], from: string | null, home: string | undefined, remote?: true): string | null {
   const options = rest.findIndex((a) => !/^-[a-zA-Z@]+$/.test(a));
   const args = options < 0 ? [] : rest.slice(rest[options] === '--' ? options + 1 : options);
   const [to] = args;
   if (to === undefined) return (tool === 'cd' && home) || null;
   if (args.length > 1 || to === '-' || /[$`*?[\]{}]|^\+\d/.test(to)) return null;
-  const path = expandHome(to, home);
-  return path === null || (from === null && !path.startsWith('/')) ? null : resolve(from ?? '/', path);
+  const path = pathOf(to, home, remote);
+  const p = remote ? posix : { isAbsolute, resolve };
+  return path === null || (from === null && !p.isAbsolute(path)) ? null : p.resolve(from ?? '/', path);
 }
 
-function expandHome(path: string, home: string | undefined): string | null {
-  if (!path.startsWith('~')) return path;
-  return home && (path === '~' || path.startsWith('~/')) ? join(home, path.slice(1)) : null;
+/** 命令里写的路径指着哪；~别人 认不出来，回 null。 */
+function pathOf(word: string, home: string | undefined, remote?: true): string | null {
+  if (!word.startsWith('~')) return remote ? word : shellPath(word);
+  return home && (word === '~' || word.startsWith('~/')) ? expandHome(word, home) : null;
 }
+
+/** 命令从哪开始跑；工人报上来的也可能是 bash 的写法。 */
+const startDir = ({ cwd, remote }: CommandContext): string | null => (cwd === undefined ? null : remote ? cwd : shellPath(cwd));
 
 /** 从 start 起跑完这几段，可能待过的目录。只加不减：cd 可能没成，也可能在子 shell 里。 */
-function dirsVisited(segments: string[], start: (string | null)[], home: string | undefined): (string | null)[] {
+function dirsVisited(segments: string[], start: (string | null)[], home: string | undefined, remote?: true): (string | null)[] {
   const dirs = new Set(start);
   for (const segment of segments) {
     if (!/cd|pushd|eval/.test(segment)) continue;
     const { tool, rest } = unwrapCommand(tokenizeSegment(stripRedirects(segment).text));
-    if (tool === 'eval') for (const d of dirsVisited(splitShellSegments(rest.join(' ')), [...dirs], home)) dirs.add(d);
-    if (tool === 'cd' || tool === 'pushd') for (const d of [...dirs]) dirs.add(changedDir(tool, rest, d, home));
+    if (tool === 'eval') for (const d of dirsVisited(splitShellSegments(rest.join(' ')), [...dirs], home, remote)) dirs.add(d);
+    if (tool === 'cd' || tool === 'pushd') for (const d of [...dirs]) dirs.add(changedDir(tool, rest, d, home, remote));
     // 一条命令里换很多次目录时，可能的组合会成倍涨：太多就算说不准。
     if (dirs.size > 64) return [null];
   }
@@ -344,9 +353,11 @@ function dirsVisited(segments: string[], start: (string | null)[], home: string 
 
 /** rm 真正会动到的位置：中间的软链和 .. 照文件系统走，最后一截是链接本身就不跟。说不准就是 null。 */
 function deletedPath(from: string, target: string): string | null {
-  const parts = [...(target.startsWith('/') ? [] : from.split('/')), ...target.split('/')];
+  const whole = isAbsolute(target) ? target : `${from}/${target}`;
+  const { root } = parse(whole);
+  const parts = whole.slice(root.length).split(sep === '\\' ? /[\\/]/ : '/');
   const last = parts.length - 1;
-  let at = '/';
+  let at = resolve(root);
   for (const [i, part] of parts.entries()) {
     if (part === '' || part === '.') continue;
     if (part === '..') { at = dirname(at); continue; }
@@ -360,7 +371,7 @@ function deletedPath(from: string, target: string): string | null {
   return at;
 }
 
-/** 判断 rm/rmdir/unlink 的所有目标参数是否全部严格落在 /tmp 或 /private/tmp 下（不含变量/通配符/tmp 根本身）。 */
+/** 判断 rm/rmdir/unlink 的所有目标参数是否全部严格落在系统临时目录下（不含变量/通配符/临时目录本身）。 */
 function allDeleteTargetsInTmp(args: string[], ctx: CommandContext): boolean {
   const targets: string[] = [];
   let endOpts = false;
@@ -370,17 +381,17 @@ function allDeleteTargetsInTmp(args: string[], ctx: CommandContext): boolean {
     targets.push(a);
   }
   if (targets.length === 0) return false;
-  const dirs = ctx.dirs ?? [ctx.cwd ?? null];
+  const dirs = ctx.dirs ?? [startDir(ctx)];
   for (const raw of targets) {
     // 含变量或通配符/括号展开时无法静态确认不越界，按 fail-safe 视为非 /tmp。
     if (/[$*?[\]{}]/.test(raw)) return false;
-    const path = expandHome(raw, ctx.home);
+    const path = pathOf(raw, ctx.home, ctx.remote);
     if (path === null) return false;
-    for (const dir of path.startsWith('/') ? ['/'] : dirs) {
+    for (const dir of (ctx.remote ? posix : { isAbsolute }).isAbsolute(path) ? ['/'] : dirs) {
       if (dir === null) return false;
       // 别的电脑上的软链看不到，只能按字面算。
-      const at = ctx.remote ? resolve(dir, path) : deletedPath(dir, path);
-      if (at === null || (!insideDir('/tmp', at) && !insideDir('/private/tmp', at))) return false;
+      const at = ctx.remote ? posix.resolve(dir, path) : deletedPath(dir, path);
+      if (at === null || !(ctx.remote ? ['/tmp', '/private/tmp'] : platform.files.tmpDirs()).some((root) => insideDir(root, at))) return false;
     }
   }
   return true;
@@ -561,10 +572,10 @@ function classifyWords(words: string[], ctx: CommandContext, allowTmp: boolean):
   }
 
   // 1. 凭据
-  if (tool === 'security' || copiesKeys(tool, rest)) hits.push('credentials');
+  if (VAULT_BINS.has(tool ?? '') || copiesKeys(tool, rest)) hits.push('credentials');
 
   // 2. 删除与不可逆破坏
-  const deletes = (word: string) => { const name = toolName(word, ctx.remote); return DELETE_BINS.has(name) || (ctx.remote === true && WINDOWS_DELETE_BINS.has(name)); };
+  const deletes = (word: string) => { const name = toolName(word, windowsShell(ctx)); return DELETE_BINS.has(name) || (windowsShell(ctx) && WINDOWS_DELETE_BINS.has(name)); };
   if (deletes(tool)) {
     if (!allowTmpDelete || !allDeleteTargetsInTmp(rest, ctx)) hits.push('delete');
     else hits.push('write_cmd');
@@ -625,10 +636,13 @@ function classifyWords(words: string[], ctx: CommandContext, allowTmp: boolean):
 }
 
 /** 识别整条 shell 命令（或已经切好的几段）命中的所有动作类别（含复合命令、bash -c、双引号内子命令）。 */
+// 工人在 Windows 上也用 PowerShell，那里的 C:\a 不是转义。
+const localPaths = (command: string): string => platform.info.os !== 'windows' ? command
+  : command.replace(/(?<![\w\\])[A-Za-z]:(?:\\[^\s"'`;|&<>()\\]+)+/g, (path) => path.replaceAll('\\', '/'));
 export function classifyCommandActions(command: string | string[], ctx: CommandContext = {}, allowTmpDelete = true): PolicyAction[] {
   const hits: PolicyAction[] = [];
-  const segments = typeof command === 'string' ? splitShellSegments(ctx.remote ? normalizeRemote(command) : command) : command;
-  const here = { ...ctx, dirs: dirsVisited(segments, ctx.dirs ?? [ctx.cwd ?? null], ctx.home) };
+  const segments = typeof command === 'string' ? splitShellSegments(ctx.remote ? normalizeRemote(command) : localPaths(command)) : command;
+  const here = { ...ctx, dirs: dirsVisited(segments, ctx.dirs ?? [startDir(ctx)], ctx.home, ctx.remote) };
   const piped = stdinScript(segments);
   if (piped) hits.push(...classifyCommandActions(piped.script, here, allowTmpDelete));
   for (const seg of segments) {
@@ -647,10 +661,10 @@ export function classifyFloorActions(command: string, ctx: CommandContext = {}):
 // cd 到变量、命令替换这类认不出来的返回 null，由调用方按扫不了处理；经 ssh 在别的电脑上推的返回 'remote'。
 export function pushDirs(command: string | string[], cwd: string | null, home: string): string[] | null | 'remote' {
   const to = (from: string | null, p: string | undefined) =>
-    from === null || p === undefined || p === '-' || p.includes('$') ? null : resolve(from, p === '~' ? home : p.startsWith('~/') ? join(home, p.slice(2)) : p);
+    from === null || p === undefined || p === '-' || p.includes('$') ? null : resolve(from, shellPath(expandHome(p, home)));
   let dir = cwd;
   // heredoc 的正文拆出来像本机命令，其实是送给前面那个 ssh 的。
-  const segments = typeof command === 'string' ? splitShellSegments(command) : command;
+  const segments = typeof command === 'string' ? splitShellSegments(localPaths(command)) : command;
   const heredoc = segments.some((s) => /(?<!<)<<(?!<)/.test(s));
   let sawSsh = false;
   const out: string[] = [];

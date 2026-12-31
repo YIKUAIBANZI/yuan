@@ -15,6 +15,7 @@ import {
   type PolicyPresetItem,
   type PolicyResponse,
 } from '@yuan/shared';
+import { platform } from '../platform/index.ts';
 import { change, type SettingsDeps } from './http.ts';
 import { getPermissionPolicy } from './store.ts';
 
@@ -39,8 +40,8 @@ const ACTION_META: Record<PolicyAction, { label: string; description: string }> 
   publish: { label: '发布包', description: 'npm publish、pnpm publish' },
   deploy: { label: '部署上线', description: 'vercel deploy、wrangler deploy 等' },
   external_send: { label: '对外发帖与评论', description: 'gh pr / issue create、comment 等' },
-  privilege: { label: '提权执行', description: 'sudo 等系统提权命令' },
-  credentials: { label: '凭据与钥匙串', description: 'security 等读取密钥与登录信息（安全底线）' },
+  privilege: { label: '提权执行', description: platform.info.os === 'mac' ? 'sudo 等系统提权命令' : 'sudo 等以管理员身份运行的命令' },
+  credentials: { label: `凭据与${platform.info.vault}`, description: `${platform.shell.vaultTools[0]} 等读取密钥与登录信息（安全底线）` },
 };
 
 const updateBody = z.union([
@@ -77,7 +78,7 @@ export function mountPolicy(app: Hono, deps: SettingsDeps): void {
       next = policyFromPreset(data.preset as BuiltinPolicyPreset, before.allow_tmp_delete);
     } else if ('action' in data) {
       if (LOCKED_POLICY_ACTIONS.includes(data.action) && data.effect !== 'deny') {
-        return c.json({ error: '凭据与钥匙串是安全底线，不能放宽' }, 400);
+        return c.json({ error: `凭据与${platform.info.vault}是安全底线，不能放宽` }, 400);
       }
       next = normalizePermissionPolicy({
         ...before,

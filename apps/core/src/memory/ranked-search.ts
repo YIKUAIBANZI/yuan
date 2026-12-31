@@ -1,4 +1,5 @@
 // 元翻旧事用的搜索：一次给几种说法，按相关度排。看板搜消息要的是字面匹配、新的在前，走 search-index.ts。
+import { basename } from 'node:path';
 import type { Ledger } from '../ledger/db.ts';
 import { syncArchiveIndex } from './search-index.ts';
 
@@ -79,7 +80,7 @@ export function searchTasks(ledger: Ledger, query: string, limit: number, span: 
     FROM tickets WHERE title<>'[已忘掉]'`).all() as (Omit<Task, 'project'> & { dir: string })[];
   const inSpan = within(span);
   return rank(rows.flatMap(({ dir, ...t }) => {
-    const ms = Date.parse(t.at); const row = { ...t, project: dir.split('/').at(-1) ?? '' };
+    const ms = Date.parse(t.at); const row = { ...t, project: basename(dir) };
     return inSpan(ms) ? [{ row, text: `${t.title}\n${row.project}\n${t.goal}`, ms, weight: 1 }] : [];
   }), query, limit);
 }

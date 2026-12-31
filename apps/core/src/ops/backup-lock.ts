@@ -1,7 +1,7 @@
-import { spawnSync } from 'node:child_process';
 import { randomBytes } from 'node:crypto';
 import { linkSync, mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
+import { platform } from '../platform/index.ts';
 
 // 这几个放单独文件：forget（Memory Writer）也要用，不能把收件箱、日志一串依赖带进去。
 export class BackupError extends Error {
@@ -15,9 +15,9 @@ const codeOf = (error: unknown) => error instanceof Error && 'code' in error ? e
 
 /** 进程号会被系统发给别的程序，带上开始时间才认得准是谁。没有这个进程就是空的。 */
 function processMark(pid: string): string {
-  const ps = spawnSync('/bin/ps', ['-o', 'lstart=', '-p', pid], { encoding: 'utf8', env: { ...process.env, LC_ALL: 'C', TZ: 'UTC' } });
-  if (ps.error) throw new BackupError('failed', '查不了谁拿着备份锁', { cause: ps.error });
-  return ps.stdout.trim() && `${pid} ${ps.stdout.trim()}`;
+  let at: string;
+  try { at = platform.proc.startedAt(Number(pid)); } catch (error) { throw new BackupError('failed', '查不了谁拿着备份锁', { cause: error }); }
+  return at && `${pid} ${at}`;
 }
 
 /** 写好内容再一步挂上去：别人看得见锁的时候，里面一定有主。已经有锁就回 false。 */

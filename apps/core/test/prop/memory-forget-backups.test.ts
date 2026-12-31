@@ -5,8 +5,9 @@ import { expect, test, vi } from 'vitest';
 import { computeForgetScope } from '../../src/memory/forget.ts';
 import { createBackup } from '../../src/ops/backup.ts';
 import { forgetRig } from './memory-forget-rig.ts';
+import { SLOW } from '../slow.ts';
 
-vi.setConfig({ testTimeout: 30000 });
+vi.setConfig({ testTimeout: 30000 * SLOW });
 test('删快照删到一半留下的目录，下次忘掉选得中或下次备份清得掉', () => {
   const f = forgetRig();
   f.writer.editMemory('profile.md', () => [{ type: 'add', section: '档案', status: 'proposed', text: '暗号甲的事', src: [f.heard('记一下').event_id], at: '2026-11-07' }], { by: 'yuan', message: 'm', srcEventIds: [] });

@@ -101,7 +101,7 @@ it('没配模型：提示去模型页；没存 key：提示存好会自动接着
   const app = createHttpApp({ dataDir: noKey.dataDir, config: noKey.config, ledger: noKey.ledger, writer: noKey.writer, yuan: noKey.yuan, hub: new StreamHub(), port: () => 8765 });
   const client = await boardClient(noKey.dataDir, 8765, (url, init) => app.request(url, init));
   expect(await (await client('/api/messages')).json()).toMatchObject({ status: 'failed', failure_command: yuanCommand(noKey.dataDir, 'doctor') });
-  expect(yuanCommand(noKey.dataDir, 'doctor')).toMatch(/^node \S+\/apps\/core\/bin\/yuan\.mjs --data-dir \S+ doctor$/);
+  expect(yuanCommand(noKey.dataDir, 'doctor')).toMatch(/^node \S+[\\/]apps[\\/]core[\\/]bin[\\/]yuan\.mjs --data-dir \S+ doctor$/);
 });
 
 it('记忆条目：档案和偏好逐条列出，出处取最近一处还在的原话，忘掉的标 source_gone', async () => {

@@ -1,5 +1,5 @@
 import { closeSync, existsSync, openSync, readSync, writeFileSync } from 'node:fs';
-import { basename, join } from 'node:path';
+import { basename, join, resolve } from 'node:path';
 import { StringDecoder } from 'node:string_decoder';
 import { git } from './worktree.ts';
 import type { RefsSnapshot } from './refs-snapshot.ts';
@@ -57,7 +57,7 @@ export function readGitTrace(tmp: string, assignmentId: string, repo: string, be
       if (event.event === 'exit') { commands.delete(event.sid); clones.delete(event.sid); }
       if (event.event !== 'cmd_name') continue;
       if (event.name === 'clone') clones.add(event.sid);
-      if (command.worktree && MOVES_HEAD.has(event.name ?? '')) worktrees.add(command.worktree);
+      if (command.worktree && MOVES_HEAD.has(event.name ?? '')) worktrees.add(resolve(command.worktree));
       // 增删 worktree 是在别的目录里执行的，目标只在参数里。
       if (event.name === 'worktree') for (const path of changedWorktrees) if (command.argv.some((arg) => basename(arg) === basename(path))) worktrees.add(path);
       continue;

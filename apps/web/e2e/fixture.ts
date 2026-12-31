@@ -26,7 +26,7 @@ import { PiBrain } from '../../core/src/agent/brain/pi.ts';
 import type { CliBrains } from '../../core/src/agent/brain/chain.ts';
 import { fakeChannels } from './fake-channels.ts';
 import type { FakeChannel } from './fake-channels.ts';
-import { fakeMac } from '../../core/src/settings/mac-port.ts';
+import { fakeDesktop } from '../../core/src/platform/fake.ts';
 import { fakeKeychain } from './fake-keychain.ts';
 import type { CatalogEntry } from '../../core/src/agent/mcp-catalog.ts';
 import { CATALOG } from '../../core/src/agent/mcp-catalog.ts';
@@ -84,7 +84,7 @@ export type Yuan = {
   mcpSecrets: Map<string, string>; oauth: FakeOauthMcp; /** 要填钥匙的几家连到它；bearer.key 是对的钥匙。 */ bearer: FakeBearerMcp;
   /** 假的 MCP 登记处：state.rows 是名单，state.down 演连不上。 */
   mcpRegistry: FakeMcpRegistry;
-  mac: ReturnType<typeof fakeMac>;
+  mac: ReturnType<typeof fakeDesktop>;
   llm: Awaited<ReturnType<typeof startFakeLLM>>; proxy: Awaited<ReturnType<typeof tcpProxy>>;
   open: (page: Page) => Promise<void>; send: (page: Page, text: string) => Promise<void>;
   dispatch: (page: Page, title?: string) => Promise<string>;
@@ -156,8 +156,8 @@ export const test = base.extend<{ yuan: Yuan; workerScene: string; brainScene: B
       // 碰 Mac 的地方用假的，不动真系统；家目录是临时目录，有个 Desktop 让元的可读范围和真机一样。
       // 聊天里拖进来的「笔记」文件夹：假 Spotlight 按名字只找到家目录下这一个。
       for (const d of ['Desktop', 'Downloads', '笔记']) mkdirSync(join(root, d));
-      const mac = fakeMac({ found: { 笔记: [join(root, '笔记')] } });
-      core = await createCore({mac,runSecurity,channels:fake.factories,modelKeys:{get:async id=>modelKeys.get(id),set:async(id,key)=>{modelKeys.set(id,key);},delete:async id=>{modelKeys.delete(id);}},mcpSecrets:{get:async a=>mcpSecrets.get(a),set:async(a,t)=>{mcpSecrets.set(a,t);},delete:async a=>{mcpSecrets.delete(a);}},mcpCatalog:CATALOG.map((e):CatalogEntry=>'fields' in e?{...e,
+      const mac = fakeDesktop({ found: { 笔记: [join(root, '笔记')] } });
+      core = await createCore({desktop:mac,runSecurity,channels:fake.factories,modelKeys:{get:async id=>modelKeys.get(id),set:async(id,key)=>{modelKeys.set(id,key);},delete:async id=>{modelKeys.delete(id);}},mcpSecrets:{get:async a=>mcpSecrets.get(a),set:async(a,t)=>{mcpSecrets.set(a,t);},delete:async a=>{mcpSecrets.delete(a);}},mcpCatalog:CATALOG.map((e):CatalogEntry=>'fields' in e?{...e,
         // 凭本机登录直接连的那家（GitHub）指到假服务上：主机也得跟着改，不然 core 认它不是这一家。
         ...(e.login&&{host:new URL(fakeBearer.url).host}),spec:v=>e.fields.length===0?{command:process.execPath,args:[fakeNotes],env:{FAKE_NOTES_LOG:join(root,'notes.log')}}:{url:fakeBearer.url,headers:{Authorization:`Bearer ${Object.values(v).at(-1) ?? ''}`}}}:{...e,url:e.client?fakeOauth.ownUrl(e.id):fakeOauth.url(e.id)}),mcpRegistry:fakeRegistry.url,mcpProfileUrl:fakeOauth.profileUrl,dataDir:data,orphanTmpRoot:join(root,'orphan-tmp'),env,port:0,output:()=>{},cancelGraceMs:2000,
         // 「本机」只有一个假 bin 目录：里面的 hermes、pi 被扫到，点「连接」连到假对端。

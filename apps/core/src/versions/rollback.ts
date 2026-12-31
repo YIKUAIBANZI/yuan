@@ -1,10 +1,11 @@
-import { mkdirSync, renameSync, writeFileSync } from 'node:fs';
+import { mkdirSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { recordSkillEvent } from '../agent/skills.ts';
 import type { Ledger } from '../ledger/db.ts';
 import { signal } from '../feedback/index.ts';
 import { MemoryConflict } from '../memory/writer.ts';
 import { activate, live, rollback, type Artifact } from './index.ts';
+import { platform } from '../platform/index.ts';
 
 // 技能的 live 换了一版：用那一版全文覆盖 SKILL.md，再记一条 skill_events（kind 有 CHECK，换版记成 live，原因里写明）。
 // 和换版放同一个事务里调：文件写不进去账本就不换；写旁边再改名，盘满也不会留下半份。
@@ -14,7 +15,7 @@ function writeLiveSkill(ledger: Ledger, dataDir: string, name: string, reason: s
   mkdirSync(folder, { recursive: true });
   const file = join(folder, 'SKILL.md');
   writeFileSync(`${file}.tmp`, live(ledger, `skill:${name}`)?.body ?? '');
-  renameSync(`${file}.tmp`, file);
+  platform.files.rename(`${file}.tmp`, file);
 }
 
 // 只有技能和提示词能撤；其他对象的撤回要等它们接进来。

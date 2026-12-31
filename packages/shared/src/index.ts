@@ -166,7 +166,7 @@ export type WelcomeStep = 'name' | 'brain' | 'workers' | 'limits' | 'job';
  * POST { step } 记下走到哪一步，done 是不再出现。 */
 export type WelcomeResponse = { show: false } | { show: true; step: WelcomeStep; steps: WelcomeStep[]; month_caps: (number | null)[]; jobs: string[] };
 /** look 不给是主人没换过元的头像；timezone 是 core 的时区，定时和流水的日子按它算。 */
-export type MetaResponse = { name: string; look?: import('./look.ts').Look; model_configured: boolean; key_present: boolean; timezone: string };
+export type MetaResponse = { name: string; look?: import('./look.ts').Look; model_configured: boolean; key_present: boolean; timezone: string; machine: import('./machine.ts').MachineInfo };
 
 export * from './attachments.ts';
 export * from './ledger.ts';
@@ -217,4 +217,7 @@ export * from './look.ts';
 export * from './commands.ts';
 
 export * from './task-panel.ts';
+export * from './task-state.ts';
+export * from './clock.ts';
 export * from './bootstrap.ts';
+export * from './machine.ts';

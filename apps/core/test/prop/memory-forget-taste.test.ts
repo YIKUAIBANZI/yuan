@@ -5,8 +5,9 @@ import { signal } from '../../src/feedback/index.ts';
 import { addCounter, addEvidence, listTaste, proposeTaste, vetoTaste } from '../../src/taste/store.ts';
 import { everyOne, product } from './kit.ts';
 import { forgetRig } from './memory-forget-rig.ts';
+import { SLOW } from '../slow.ts';
 
-vi.setConfig({ testTimeout: 30000 });
+vi.setConfig({ testTimeout: 30000 * SLOW });
 function learned() {
   const f = forgetRig();
   const evidence = ['一', '二', '三'].map((n, i) => ({ episodeId: `e${i}`, signalId: i + 1, quote: '短一点', at: new Date().toISOString(), eventId: f.heard(`第${n}次提到暗号甲`).event_id }));

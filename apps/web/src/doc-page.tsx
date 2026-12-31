@@ -4,6 +4,7 @@ import type { ReactNode, RefObject } from 'react';
 import type { Active, DocMode } from './doc-edit.ts';
 import type { DocCommand, DocHandle } from './doc-view.tsx';
 import { Icon } from './icon.tsx';
+import { KEYS } from './keys.ts';
 import { ThreadBody } from './thread-body.tsx';
 import { useZoom } from './use-zoom.ts';
 
@@ -11,8 +12,8 @@ const NONE: Active = { strong: false, em: false, level: 0, ul: false, ol: false 
 type Tool = { run: DocCommand; label: string; face: ReactNode; on: (a: Active) => boolean };
 const level = (n: 1 | 2 | 3, label: string): Tool => ({ run: `h${n}`, label, face: `H${n}`, on: a => a.level === n });
 const MARKS: Tool[] = [
-  { run: 'strong', label: '加粗（⌘B）', face: <b>B</b>, on: a => a.strong },
-  { run: 'em', label: '斜体（⌘I）', face: <i>I</i>, on: a => a.em },
+  { run: 'strong', label: `加粗（${KEYS.bold}）`, face: <b>B</b>, on: a => a.strong },
+  { run: 'em', label: `斜体（${KEYS.italic}）`, face: <i>I</i>, on: a => a.em },
 ];
 const BULLETS: Tool = { run: 'ul', label: '条目', face: <Icon name="bullets" />, on: a => a.ul };
 // 记忆里只有分组标题和条目，别的标题和编号元不认，不摆。

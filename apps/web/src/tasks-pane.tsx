@@ -2,7 +2,7 @@ import { useEffect, useRef, useState } from 'react';
 import { PanelList, PanelRow, rowRef, type PanelRowElement } from './task-panel-list.tsx';
 import { TodoGroup, useTodos } from './notebook.tsx';
 import { PendingDrop, usePanelFolds, useTaskPanel } from './task-panel.tsx';
-import { panelKey, type PanelRef } from '@yuan/shared';
+import { canFinish, inboxSentence, panelDay, PANEL_DAYS, panelDayKey, panelKey, type PanelDay, type PanelRef } from '@yuan/shared';
 import type { ReactNode } from 'react';
 import type { ChannelId, ConversationView, InboxItem, PlanView, SuggestionView, TaskView, WaitView, WorkerEvent } from '@yuan/shared';
 import { Avatar } from './avatar.tsx';
@@ -10,14 +10,12 @@ import { channelWord } from './channel-text.ts';
 import { Icon } from './icon.tsx';
 import { planCount } from './plan-page.tsx';
 import { StatusMark } from './status-mark.tsx';
-import { dayKey } from './schedule-text.ts';
 import { useNow } from './schedules-pane.tsx';
-import { inboxSentence } from '@yuan/shared';
 import { imeKey } from './ime.ts';
 import { taskText, waitWord } from './task-thread.tsx';
 import { clockTime } from './thread-state.ts';
 import { TooLong, overText } from './too-long.tsx';
-import { canAcceptPending, awaitingDone, judgingWord, markOf, progressOf, projectTaskLists, statusOf, workLine, type EndedEntry, type Grouped, type Mark, type PlanLiveStep } from './ui-state.ts';
+import { judgingWord, markOf, progressOf, projectTaskLists, statusOf, workLine, type EndedEntry, type Grouped, type Mark, type PlanLiveStep } from './ui-state.ts';
 import { refOf, type Waiting, type WaitingEntry } from './waiting.ts';
 import { chainLabel, workerIdLabel, type WorkerLabel } from './workers.ts';
 import { flowAction, planActions, restartOf, taskActions, type PanelAction, type TaskOps } from './task-panel-actions.ts';
@@ -34,9 +32,6 @@ function minutes(task: TaskView, now: number): string | null {
 }
 
 const monthDay = (at: string) => { const d = new Date(at); return `${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`; };
-
-type Day = 'today' | 'yesterday' | 'earlier';
-const DAYS: readonly (readonly [Day, string])[] = [['today', '今天'], ['yesterday', '昨天'], ['earlier', '更早']];
 
 /** 行首的状态图标。 */
 function RowMark({ mark, ratio = null }: { mark: Mark; ratio?: number | null }) {
@@ -186,7 +181,7 @@ export function TasksPane({ tab, grouped, waiting, plans, eventsOf, fresh, incom
 
   /** item：这一行点开的不是任务，是它挂着的那件要你处理的事。 */
   const taskRow = (task: TaskView, mark: Mark, sub: string | null, time: string | null, item?: string) => {
-    const accept = canAcceptPending(task, grouped.itemsOf(task.id)) || (awaitingDone(task) && statusOf(task, grouped.itemsOf(task.id)).group === 'ended') ? () => onDone(task.id) : undefined;
+    const accept = canFinish(task, grouped.itemsOf(task.id)) ? () => onDone(task.id) : undefined;
     return <Row key={task.id} mark={mark} ratio={progressOf(task)} bot={task.bot?.name} title={task.title} sub={sub} time={time} dot={fresh(task)}
       attrs={{ 'data-row-task': task.id, ...task.bot && { 'data-row-bot': task.bot.id }, ...item !== undefined && { 'data-row-inbox': item } }}
       onClick={task.bot?.archived ? null : item === undefined ? () => onTask(task.id) : () => onItem(item)}
@@ -262,7 +257,7 @@ export function TasksPane({ tab, grouped, waiting, plans, eventsOf, fresh, incom
     </PanelRow>;
   };
 
-  const endedRow = (entry: EndedEntry, day: Day) => {
+  const endedRow = (entry: EndedEntry, day: PanelDay) => {
     const time = entry.at === null ? null : day === 'earlier' ? monthDay(entry.at) : clockTime(entry.at);
     if (entry.kind === 'plan') {
       const count = planCount(entry.plan);
@@ -286,12 +281,11 @@ export function TasksPane({ tab, grouped, waiting, plans, eventsOf, fresh, incom
 
   // 结束的按本地日子分三组，新的在上。
   const timezone=panel?.snapshot?.timezone ?? Intl.DateTimeFormat().resolvedOptions().timeZone;
-  const today=dayKey(now,timezone);const yesterdayDate=new Date(`${today}T00:00:00Z`);yesterdayDate.setUTCDate(yesterdayDate.getUTCDate()-1);
-  const yesterday=yesterdayDate.toISOString().slice(0,10);
-  const dateOf = new Map(ended.map(e => [e, e.at === null ? null : dayKey(e.at, timezone)]));
-  const dayOf = (entry: EndedEntry): Day => { const date = dateOf.get(entry) ?? null; return date === null ? 'earlier' : date >= today ? 'today' : date >= yesterday ? 'yesterday' : 'earlier'; };
-  const byDay = (day: Day) => ended.filter(e => dayOf(e) === day);
-  const days = (tab === 'today' ? DAYS.slice(0, 1) : DAYS).map(([day, label]) => [day, label, byDay(day)] as const).filter(([, , list]) => list.length > 0);
+  const dayOf = (entry: EndedEntry) => panelDay(entry.at, now, timezone);
+  const byDayKey = new Map<PanelDay, EndedEntry[]>();
+  for (const e of ended) { const day = dayOf(e); byDayKey.set(day, [...byDayKey.get(day) ?? [], e]); }
+  const byDay = (day: PanelDay) => byDayKey.get(day) ?? [];
+  const days = (tab === 'today' ? PANEL_DAYS.slice(0, 1) : PANEL_DAYS).map(([day, label]) => [day, label, byDay(day)] as const).filter(([, , list]) => list.length > 0);
 
   const card = (wait: WaitView) => <div key={wait.id} className="task-card" data-wait={wait.id}>
     <p className="task-card-title"><Icon name="bulb" /><span>{wait.title}</span></p>
@@ -340,7 +334,7 @@ export function TasksPane({ tab, grouped, waiting, plans, eventsOf, fresh, incom
     <h3 className="ws-group-title"><button type="button" className="task-fold" aria-expanded={folds[`groups.${key}`] ?? defaultOpen} onClick={() => toggle(`groups.${key}`,defaultOpen)}>{label}<span className="ws-count">{count}</span><Icon name="chevron" /></button></h3>
     {(folds[`groups.${key}`] ?? defaultOpen) && body}
   </section>;
-  const dateScope = (entry: EndedEntry) => dateOf.get(entry) ?? 'unknown';
+  const dateScope = (entry: EndedEntry) => entry.at === null ? 'unknown' : panelDayKey(entry.at, timezone);
 
   // 只有列表底下就是更早的那些时才取：收着的「更早」不该自己把全部历史拉下来。
   // 最底下那组的「已结束」收着也一样，取来的全进了收起的那一叠，记号一直露着。

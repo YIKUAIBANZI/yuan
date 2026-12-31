@@ -5,8 +5,9 @@ import { afterEach, expect, it, vi } from 'vitest';
 import { convThread, insertConv } from '../src/conversations/store.ts';
 import { MemoryWriter } from '../src/memory/writer.ts';
 import { forgetFixture } from './forget-fixture.ts';
+import { SLOW } from './slow.ts';
 
-vi.setConfig({ testTimeout: 30000 });
+vi.setConfig({ testTimeout: 30000 * SLOW });
 const dirs: string[] = [];
 const tmp = (name: string) => { const d = mkdtempSync(join(tmpdir(), name)); dirs.push(d); return d; };
 afterEach(() => { for (const d of dirs.splice(0)) rmSync(d, { recursive: true, force: true }); });

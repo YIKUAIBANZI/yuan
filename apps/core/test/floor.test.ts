@@ -1,6 +1,7 @@
 import { expect, it } from 'vitest';
 import { classifyFloorActions as floorActions, pushDirs } from '../src/policy/pdp.ts';
 import { classifyDenied } from '../src/workers/permission-policy.ts';
+import { resolve } from 'node:path';
 
 const hit = (c: string) => floorActions(c);
 
@@ -76,5 +77,5 @@ it.each([
   ['gh repo create x --source $DIR --push', null],
   ['gh repo create x', []],
 ])('pushDirs %s', (cmd, dirs) => {
-  expect(pushDirs(cmd, '/w', '/home/h')).toEqual(dirs);
+  expect(pushDirs(cmd, resolve('/w'), '/home/h')).toEqual(dirs && dirs.map((dir) => resolve(dir)));
 });

@@ -10,6 +10,7 @@ import { TaskStrip } from '../../src/task-thread.tsx';
 import { groupTasks, statusOf, timeDivider } from '../../src/ui-state.ts';
 import { everyOne, forAll, product, type Draw } from '../../../core/test/prop/kit.ts';
 import { fakeOps } from '../fake-ops.ts';
+import { fileURLToPath } from 'node:url';
 
 const ZONE = process.env.TZ;
 afterEach(() => { if (ZONE === undefined) delete process.env.TZ; else process.env.TZ = ZONE; vi.useRealTimers(); });
@@ -40,7 +41,7 @@ it('两条消息本地不同一天或隔了三十分钟就有时间分隔，否�
 
 // 事件种类从 core 源码里点名，新加的种类自动进来。
 function eventKinds(): string[] {
-  const root = new URL('../../../core/src/', import.meta.url).pathname;
+  const root = fileURLToPath(new URL('../../../core/src/', import.meta.url));
   const found = new Set(['tool_call', 'tool_result', 'message_chunk', 'thought', 'plan', 'init_verified', 'init_rejected']);
   for (const file of readdirSync(root, { recursive: true, encoding: 'utf8' })) {
     if (!file.endsWith('.ts')) continue;

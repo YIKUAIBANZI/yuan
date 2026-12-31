@@ -1,7 +1,7 @@
 import { execFileSync } from 'node:child_process';
 import { existsSync, mkdirSync, readdirSync, readFileSync, realpathSync, rmSync, statSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
-import { homedir } from 'node:os';
+import { expandHome, samePath } from '../platform/paths.ts';
 import { inside } from './permission-policy.ts';
 // 不继承 Git 配置环境变量；所有 argv 固定构造，不经 shell。
 export function git(cwd: string, args: string[], max = 12000, trim = true): string {
@@ -10,8 +10,8 @@ export function git(cwd: string, args: string[], max = 12000, trim = true): stri
 }
 /** 主人点名的仓库都能派：只要路径在、是 git 仓库的根。 */
 export function validateRepo(repo: string): string {
-  const expanded = repo === '~' ? homedir() : repo.startsWith('~/') ? join(homedir(), repo.slice(2)) : repo;
-  if (repo.startsWith('~') && repo !== '~' && !repo.startsWith('~/')) throw new Error('不支持 ~user 仓库路径');
+  const expanded = expandHome(repo);
+  if (expanded === repo && repo.startsWith('~')) throw new Error('不支持 ~user 仓库路径');
   let path: string;
   try { path = realpathSync(expanded); }
   catch (error) {
@@ -20,7 +20,7 @@ export function validateRepo(repo: string): string {
   }
   let top: string | null = null;
   try { top = git(path, ['rev-parse', '--show-toplevel']); } catch { /* 不在任何 git 仓库里 */ }
-  if (top !== path || git(path, ['rev-parse', '--is-inside-work-tree']) !== 'true') throw new Error(notRepoRoot(path));
+  if (top === null || !samePath(top, path) || git(path, ['rev-parse', '--is-inside-work-tree']) !== 'true') throw new Error(notRepoRoot(path));
   return path;
 }
 // 元常把仓库的上一层派出去；点出下面真正的仓库，它下一步就能改对。
@@ -47,6 +47,8 @@ export function undoSwap(cwd: string): void {
   if (deleted.length) git(cwd, ['rm', '-q', '-f', '--ignore-unmatch', '--', ...deleted]);
   rmSync(note);
 }
+/** git 登记着的 worktree 都在哪。 */
+export const worktrees = (repo: string): string[] => git(repo, ['worktree', 'list', '--porcelain'], Number.MAX_SAFE_INTEGER).split('\n').flatMap((line) => line.startsWith('worktree ') ? [line.slice(9)] : []);
 export function ensureWorktree(dataDir: string, ticketId: string, title: string, repo: string, saved?: { baseline: string | null; branch: string | null }): { cwd: string; branch: string; baseline: string } {
   const source = validateRepo(repo); const root = join(dataDir, 'worktrees'); mkdirSync(root, { recursive: true });
   const cwd = join(root, ticketId);
@@ -54,13 +56,13 @@ export function ensureWorktree(dataDir: string, ticketId: string, title: string,
   const branch = saved?.branch ?? `yuan/${ticketId.slice(-8).toLowerCase()}-${slug}`;
   const baseline = saved?.baseline ?? git(source, ['rev-parse', 'HEAD']);
   if (existsSync(cwd)) {
-    if (!inside(realpathSync(root), realpathSync(cwd)) || git(cwd, ['branch', '--show-current']) !== branch || git(cwd, ['rev-parse', '--git-common-dir']) !== git(source, ['rev-parse', '--path-format=absolute', '--git-common-dir'])) throw new Error('已有 worktree 与任务分支不符');
+    if (!inside(realpathSync(root), realpathSync(cwd)) || git(cwd, ['branch', '--show-current']) !== branch || !samePath(git(cwd, ['rev-parse', '--path-format=absolute', '--git-common-dir']), git(source, ['rev-parse', '--path-format=absolute', '--git-common-dir']))) throw new Error('已有 worktree 与任务分支不符');
     undoSwap(cwd);
     return { cwd: realpathSync(cwd), branch, baseline };
   }
   // 目录被清掉、分支还在的：工人的提交都在分支上，接回来，不另开。git 还登记着这个没了的目录时会拒绝重建，先销掉这一条。
   if (branchTip(source, branch)) {
-    if (git(source, ['worktree', 'list', '--porcelain'], Number.MAX_SAFE_INTEGER).split('\n').includes(`worktree ${join(realpathSync(root), ticketId)}`)) git(source, ['worktree', 'remove', '--force', cwd]);
+    if (worktrees(source).some((at) => samePath(at, join(realpathSync(root), ticketId)))) git(source, ['worktree', 'remove', '--force', cwd]);
     git(source, ['worktree', 'add', cwd, branch]);
   } else git(source, ['worktree', 'add', '-b', branch, cwd, baseline]);
   return { cwd: realpathSync(cwd), branch, baseline };

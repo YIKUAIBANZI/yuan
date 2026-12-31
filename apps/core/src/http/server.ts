@@ -25,6 +25,7 @@ import { listThreads } from '../ledger/threads.ts';
 import { Tickets } from '../ledger/tickets.ts';
 import { reportAbout, reportTickets } from '../ledger/accept.ts';
 import type { Ledger } from '../ledger/db.ts';
+import { platform } from '../platform/index.ts';
 import { archiveView } from '../memory/archive.ts';
 import { excerpt, searchArchive } from '../memory/search-index.ts';
 import { plainReply } from '@yuan/shared/choices';
@@ -363,7 +364,7 @@ export function createHttpApp({ dataDir, config, ledger, writer, yuan, hub, port
   });
   app.get('/api/meta', async (c) => {
     const look: Look | undefined = getSetting(ledger, 'agent.look');
-    return c.json({ name: config.agent.name, ...(look && { look }), model_configured: yuan.chain.ready().length > 0, key_present: await yuan.keyPresent(), timezone: config.timezone } satisfies MetaResponse);
+    return c.json({ name: config.agent.name, ...(look && { look }), model_configured: yuan.chain.ready().length > 0, key_present: await yuan.keyPresent(), timezone: config.timezone, machine: platform.info } satisfies MetaResponse);
   });
   app.get('/api/stream', (c) => streamSSE(c, async (stream) => {
     const live = sessionLive(c);

@@ -2,6 +2,7 @@
 import { existsSync, mkdirSync, readdirSync, realpathSync, statSync } from 'node:fs';
 import { join, relative, sep } from 'node:path';
 import type { ChannelSendPayload, Via } from '@yuan/shared';
+import { slashed } from '../platform/paths.ts';
 import type { Config } from '../config.ts';
 import type { Ledger } from '../ledger/db.ts';
 import { isCustom, labelOf } from '../agent/brain/custom.ts';
@@ -67,9 +68,14 @@ export function plainProjectDir(mandate: string): string | null {
   return m.repo === null ? m.project_dir ?? m.task_dir ?? null : null;
 }
 
+// 装依赖装出来的目录；虚拟环境叫什么名字都有，认里面的 pyvenv.cfg。
+const DEPENDENCY_DIRS = ['node_modules', 'site-packages', '__pycache__'];
+const isDependencyDir = (path: string, name: string) => DEPENDENCY_DIRS.includes(name) || existsSync(join(path, 'pyvenv.cfg'));
+
 export type Artifact = { path: string; rel: string; name: string; size: number; mtimeMs: number };
 /**
  * 任务目录下的普通文件，递归；点开头的文件和目录不算产物。
+ * 依赖目录（node_modules、虚拟环境这些）整个不算。只判子目录、不判 dir 本身：工人可能直接在任务目录里建虚拟环境，判了会把成品全丢掉。
  * since、skip 让共用项目目录的单子只交自己这一单新建或改过的：前几单留下的没动过的文件、别的票的子目录都不算。
  * 读不了的子目录跳过，交给 unreadable 记下：少列几个文件，不能让整单收不了尾。
  */
@@ -81,10 +87,10 @@ export function listArtifacts(dir: string, o: { since?: number; skip?: string[];
       for (const e of readdirSync(d, { withFileTypes: true }).sort((a, b) => a.name.localeCompare(b.name))) {
         if (e.name.startsWith('.')) continue;
         const path = join(d, e.name);
-        if (e.isDirectory()) { if (!o.skip?.includes(path)) walk(path); continue; }
+        if (e.isDirectory()) { if (!o.skip?.includes(path) && !isDependencyDir(path, e.name)) walk(path); continue; }
         if (!e.isFile()) continue;
         const st = statSync(path);
-        if (o.since === undefined || st.mtimeMs >= o.since) out.push({ path, rel: relative(dir, path), name: e.name, size: st.size, mtimeMs: st.mtimeMs });
+        if (o.since === undefined || st.mtimeMs >= o.since) out.push({ path, rel: slashed(relative(dir, path)), name: e.name, size: st.size, mtimeMs: st.mtimeMs });
       }
     } catch (error) { if (!o.unreadable) throw error; o.unreadable(d, error); }
   };

@@ -13,8 +13,9 @@ import { createCore } from '../src/start.ts';
 import { Ledger } from '../src/ledger/db.ts';
 import { memoryFixture } from './memory-fixture.ts';
 import { present, saveConfig, testConfig, waitFor } from './helpers.ts';
+import { SLOW } from './slow.ts';
 
-vi.setConfig({ testTimeout: 30000 });
+vi.setConfig({ testTimeout: 30000 * SLOW });
 const closers: (() => unknown)[] = [];
 afterEach(async () => { for (const close of closers.splice(0).reverse()) await close(); });
 const cli = (args: string[]) => spawnSync(process.execPath, ['apps/core/bin/yuan.mjs', ...args], { encoding: 'utf8', timeout: 30000, env: { HOME: tmpdir(), PATH: process.env.PATH, LANG: 'zh_CN.UTF-8' } });

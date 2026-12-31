@@ -2,7 +2,7 @@ import { mkdirSync, mkdtempSync, readFileSync, realpathSync, writeFileSync } fro
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { Hono } from 'hono';
-import { expect, it } from 'vitest';
+import { beforeEach, expect, it } from 'vitest';
 import type { ComputerApp, ComputerAppsResponse, ComputerResponse } from '@yuan/shared';
 import { startMcp, type McpHub } from '../src/agent/mcp.ts';
 import { Ledger } from '../src/ledger/db.ts';
@@ -13,6 +13,10 @@ import { externalToolExecutor, WorkerTools } from '../src/workers/worker-tools.t
 import { Client } from '@modelcontextprotocol/sdk/client/index.js';
 import { StdioClientTransport } from '@modelcontextprotocol/sdk/client/stdio.js';
 import { agentCall, BRIDGE, CALC, chat, cleanups, el, gate, live, MEMO, NOTES, refOf, rig, shotId, snapOf, turn, act, wechat, win, type Node } from './computer-rig.ts';
+import { platform } from '../src/platform/index.ts';
+
+// 电脑操控只有 Mac 上有。
+beforeEach(({ skip }) => skip(!platform.info.can.computer, '这台电脑上没有电脑操控'));
 
 it('电脑操控默认是关的、没有工具；同时带着的浏览器照样默认开', async () => {
   const { hub } = await rig({ on: false });

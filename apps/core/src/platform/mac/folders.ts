@@ -1,8 +1,8 @@
-// 真机的选文件夹面板和按名字找文件夹。只经 execFile 传参，不拼 shell。
+// 选文件夹的系统面板和按名字找文件夹。只经 execFile 传参，不拼 shell。
 import { execFile } from 'node:child_process';
 import { statSync } from 'node:fs';
 import { promisify } from 'node:util';
-import type { FolderPort } from './mac-port.ts';
+import type { FolderPort } from '../types.ts';
 
 const run = promisify(execFile);
 
@@ -21,7 +21,7 @@ export function spotlightQuery(name: string): string {
 }
 export const lines = (stdout: string) => stdout.split('\n').filter((l) => l.length > 0);
 
-export function realFolders(env: NodeJS.ProcessEnv): FolderPort {
+export function macFolders(env: NodeJS.ProcessEnv): FolderPort {
   const childEnv = { HOME: env.HOME, PATH: '/usr/bin:/bin' };
   return {
     async pick() {

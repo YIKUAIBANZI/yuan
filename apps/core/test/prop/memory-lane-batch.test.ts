@@ -1,10 +1,10 @@
-import { renameSync } from 'node:fs';
 import { join } from 'node:path';
 import { expect, test } from 'vitest';
 import { consolidate } from '../../src/memory/consolidate.ts';
 import { startLane } from '../../src/memory/lane.ts';
 import { memoryFixture } from '../memory-fixture.ts';
 import { product } from './kit.ts';
+import { platform } from '../../src/platform/index.ts';
 
 
 const CHANNELS = [undefined, 'telegram', 'schedule:晨报', 'schedule:intro'];
@@ -12,7 +12,7 @@ const TAILS = [...product(['user'] as const, CHANNELS, [false]), ...product(['as
 
 /** 流水里只有这一条时：手动整理怎么回话，整理自己又拿到几条。夹具起仓库太慢，几种情况共用一个，每次把流水挪空。 */
 async function tail(f: ReturnType<typeof memoryFixture>, [type, channel, proactive]: typeof TAILS[number], i: number) {
-  if (i) renameSync(join(f.dataDir, 'archive'), join(f.dataDir, `archive-${i}`));
+  if (i) platform.files.rename(join(f.dataDir, 'archive'), join(f.dataDir, `archive-${i}`));
   f.ledger.db.prepare('DELETE FROM consolidation_runs').run();
   if (type === 'user') f.writer.user('一句话', 'thr-main', channel);
   else f.writer.assistant('一句话', 'turn-1', ['in-1'], 'thr-main', channel, proactive);

@@ -8,8 +8,10 @@ import { Avatar } from './avatar.tsx';
 import { botBrain, pickBrain, pickEffort, pickModel } from './bot-brain.ts';
 import type { Bots } from './bots.ts';
 import { excerpt } from './format.ts';
-import { folderName, pickFolder } from './pick-folder.ts';
+import { lastPart } from './paths.ts';
+import { pickFolder } from './pick-folder.ts';
 import { Icon } from './icon.tsx';
+import { useMachine } from './machine.ts';
 import type { Mood } from './look.tsx';
 import { LookButton } from './look-page.tsx';
 import { ProviderIcon } from './provider-icon.tsx';
@@ -48,7 +50,7 @@ export function BotProfile({ bot, bots, brain, tabs, schedules, read, onPage, wo
       <ProfileCard icon="connectors" tone={5} label={BOT_TITLES['bot-mcp']} body={bot.mcp.length ? mcpLabels : '跟随元'} page="bot-mcp" onClick={() => onPage('bot-mcp')} />
       <ProfileCard icon={bot.worker === null ? <YuanAvatar state="idle" size="row" animated={false} /> : <Avatar name={bot.worker} size="row" />} label={BOT_TITLES['bot-worker']} body={bot.worker === null ? '自动选择' : workerLabel(bot.worker)} page="bot-worker" onClick={() => onPage('bot-worker')} />
       <ProfileCard icon={head ? <ProviderIcon icon={head.icon} name={head.label} /> : 'models'} label={BOT_TITLES['bot-model']} body={model?.short} page="bot-model" onClick={() => onPage('bot-model')} />
-      <ProfileCard icon="folder" tone={2} label={BOT_TITLES['bot-folder']} body={bot.folder.custom ? folderName(bot.folder) : '默认'} page="bot-folder" onClick={() => onPage('bot-folder')} />
+      <ProfileCard icon="folder" tone={2} label={BOT_TITLES['bot-folder']} body={bot.folder.custom ? lastPart(bot.folder.label) : '默认'} page="bot-folder" onClick={() => onPage('bot-folder')} />
       <ProfileCard icon="runtime" tone={1} label={BOT_TITLES['bot-pulse']} body={bot.pulse.enabled ? '每日检查' : '已关闭'} page="bot-pulse" onClick={() => onPage('bot-pulse')} />
       <ProfileCard icon="clock" tone={3} label={BOT_TITLES['bot-schedules']} body={schedules ? schedules.join('、') || '暂无' : undefined} page="bot-schedules" onClick={() => onPage('bot-schedules')} />
     </ul>}
@@ -150,14 +152,15 @@ export function BotWorker({ bot, bots, workers, workerLabel }: { bot: BotView; b
   </>;
 }
 
-/** 资料文件夹：一张卡就是它现在用的那个，点开是访达。 */
+/** 资料文件夹：一张卡就是它现在用的那个，点开是系统的文件管理器。 */
 export function BotFolderPage({ bot, bots, read }: { bot: BotView; bots: Bots; read: BoardRead }) {
+  const { files } = useMachine();
   const [error, setError] = useState('');
   const run = (act: () => Promise<unknown>) => { setError(''); void act().catch((e: unknown) => setError(said(e))); };
   const change = async () => { const got = await pickFolder(read); if (got) await bots.patch(bot.id, { folder: got.path }); };
   return <>
     <ul className="profile-cards">
-      <ProfileCard wide icon="folder" tone={2} label={folderName(bot.folder)} body={bot.folder.label} hint="在访达中打开" onClick={() => run(() => bots.openFolder(bot.id))} />
+      <ProfileCard wide icon="folder" tone={2} label={lastPart(bot.folder.label)} body={bot.folder.label} hint={`在${files}中打开`} onClick={() => run(() => bots.openFolder(bot.id))} />
     </ul>
     <div className="bot-folder-acts">
       <button type="button" className="btn" onClick={() => run(change)}>更改</button>

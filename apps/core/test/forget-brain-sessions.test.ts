@@ -8,8 +8,9 @@ import { ClaudeCodeBrain } from '../src/agent/brain/claude.ts';
 import { turnMessage } from '../src/agent/brain/cli.ts';
 import type { BrainTurnInput } from '../src/agent/brain/types.ts';
 import { forgetFixture } from './forget-fixture.ts';
+import { SLOW } from './slow.ts';
 
-vi.setConfig({ testTimeout: 30000 });
+vi.setConfig({ testTimeout: 30000 * SLOW });
 const fakeClaude = fileURLToPath(new URL('./fakes/fake-claude.mjs', import.meta.url));
 const put = (path: string, text = 'x') => { mkdirSync(join(path, '..'), { recursive: true }); writeFileSync(path, text); };
 const projectDir = (home: string, cwd: string) => join(home, '.claude', 'projects', realpathSync(cwd).replace(/[^a-zA-Z0-9]/g, '-'));

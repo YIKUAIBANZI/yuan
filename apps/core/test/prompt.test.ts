@@ -5,13 +5,14 @@ import { expect, it } from 'vitest';
 import { readSoul, sceneLine, stablePrompt } from '../src/agent/prompt.ts';
 import { dataBlock } from '../src/agent/data.ts';
 import { FACTORY } from '../src/soul.ts';
+import { platform } from '../src/platform/index.ts';
 
 const dir = realpathSync(mkdtempSync(join(tmpdir(), 'yuan-prompt-')));
 mkdirSync(join(dir, 'soul'));
 
 it('数据目录里没有就读出厂的，改了下一次读就是新的', () => {
   const bare = readSoul(dir);
-  expect([bare.soul, bare.agents]).toEqual(['SOUL.md', 'AGENTS.md'].map((name) => readFileSync(join(FACTORY, 'soul', name), 'utf8').trim()));
+  expect([bare.soul, bare.agents]).toEqual(['SOUL.md', 'AGENTS.md'].map((name) => readFileSync(join(FACTORY, 'soul', name), 'utf8').trim().replace('他的 Mac 上', platform.info.os === 'mac' ? '他的 Mac 上' : '他的电脑上')));
   expect(bare.skills).toContain('多步派工'); // 数据目录里一个技能都没有，清单里也有自带的
   writeFileSync(join(dir, 'soul', 'SOUL.md'), '我是元\n');
   writeFileSync(join(dir, 'soul', 'AGENTS.md'), '规矩\n');

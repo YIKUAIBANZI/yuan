@@ -1,6 +1,6 @@
 import { existsSync, mkdirSync, readFileSync, realpathSync, statSync, writeFileSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
-import { join } from 'node:path';
+import { dirname, join } from 'node:path';
 import { afterEach, expect, it, vi } from 'vitest';
 import type { WorkerStart } from '@yuan/shared';
 import { fixture } from './m3-fixture.ts';
@@ -13,6 +13,7 @@ import { listInbox } from '../src/ledger/inbox.ts';
 import { buildSandboxConfig } from '../src/workers/sandbox.ts';
 import { Watchdog } from '../src/watchdog/watchdog.ts';
 import { watchdogSchema } from '../src/config.ts';
+import { platform } from '../src/platform/index.ts';
 
 const fakeCodex = fileURLToPath(new URL('./fake-codex-agent.ts', import.meta.url));
 const quotaText = 'You’ve hit your usage limit. Upgrade to Pro (https://chatgpt.com/explore/pro), visit https://chatgpt.com/settings/usage to purchase more credits or try again at Nov 11th, 2026 3:48 PM.';
@@ -52,10 +53,11 @@ it('锁定版本可解析：codex-acp 2.13.0 + codex 0.172.0 随包二进制', (
   const install = codexInstall();
   expect(install).toMatchObject({ acpVersion: '2.13.0', cliVersion: '0.172.0' });
   expect(statSync(install.binary).isFile()).toBe(true);
-  expect(install.binary).toContain('0.172.0');
+  let dir = dirname(install.binary); while (!existsSync(join(dir, 'package.json'))) dir = dirname(dir);
+  expect((JSON.parse(readFileSync(join(dir, 'package.json'), 'utf8')) as { version: string }).version).toContain('0.172.0');
 });
 
-it('Claude 与 Codex 两张任务并行：各自完成、各自 worktree，事件零串单', async () => {
+it.skipIf(!platform.info.can.sandbox)('Claude 与 Codex 两张任务并行：各自完成、各自 worktree，事件零串单', async () => {
   const { f, codexLog } = setup('commit', 'commit');
   const second = codexTicket(f);
   await runOnly(f, f.ticket.id); await runOnly(f, second.id);
@@ -91,7 +93,7 @@ it('Codex 进程 env：零模型 key，CODEX_HOME 指向隔离目录，强制只
   expect(env).toMatchObject({ CODEX_HOME: home, INITIAL_AGENT_MODE: 'read-only', NO_BROWSER: '1' });
   expect(env.CLAUDE_CONFIG_DIR).toBeUndefined();
   expect(env.CODEX_PATH).toBe(codexInstall().binary);
-  expect(statSync(home).mode & 0o777).toBe(0o700);
+  expect(platform.files.sealed(statSync(home), 0o700)).toBe(true);
   expect(readFileSync(join(home, 'config.toml'), 'utf8')).toBe(CODEX_CONFIG_TOML);
   const setModes = lines(codexLog).filter(r => r.method === 'session/set_config_option').map(r => r.params);
   expect(setModes).toEqual([expect.objectContaining({ configId: 'mode', value: 'read-only' })]);
@@ -106,10 +108,12 @@ it('config.toml 被改过：开工时写回固定内容', async () => {
   expect(readFileSync(join(home, 'config.toml'), 'utf8')).toBe(CODEX_CONFIG_TOML);
 });
 
+// 没有沙盒的系统上 Codex 走完全访问。
+const MODE = platform.info.can.sandbox ? '只读' : '完全访问';
 it.each([
   ['wrong-version', undefined, 'Codex 工人版本与锁定版本不符'],
-  ['bad-mode', undefined, 'Codex 工人模式与只读配置不符'],
-  ['mode-error', undefined, '无法强制 Codex 工人只读模式'],
+  ['bad-mode', undefined, `Codex 工人模式与${MODE}配置不符`],
+  ['mode-error', undefined, platform.info.can.sandbox ? '无法强制 Codex 工人只读模式' : '无法设定 Codex 工人完全访问模式'],
   ['bad-model', 'gpt-6.1-sol', 'Codex 工人模型与配置不符'],
 ])('核验不过（%s）：失败、进程被杀、一个 prompt 都不发', async (scene, model, reason) => {
   const { f, codexLog } = setup('normal', scene, model);
@@ -176,7 +180,7 @@ it('额度卡的换工人候选：Codex 没登录不列；没有能派的工人�
   expect(present(listInbox(f.ledger)[0])).toMatchObject({ quota: { workers: [] } });
 });
 
-it('权限：push 出审批卡；联网/额外权限/越界或 .git 编辑一律拒（选 decline 不结束本轮）；worktree 内编辑和沙盒内命令放行', async () => {
+it.skipIf(!platform.info.can.sandbox)('权限：push 出审批卡；联网/额外权限/越界或 .git 编辑一律拒（选 decline 不结束本轮）；worktree 内编辑和沙盒内命令放行', async () => {
   const { f, codexLog } = setup('normal', 'permissions');
   const t = codexTicket(f); await f.auth(); await runOnly(f, t.id);
   const pending = () => f.ledger.db.prepare("SELECT id,action,detail FROM approvals WHERE status='pending'").get() as { id: string; action: string; detail: string } | undefined;

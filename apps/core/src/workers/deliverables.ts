@@ -1,20 +1,21 @@
 import { basename, extname, relative, resolve } from 'node:path';
+import { samePath, shellPath, slashed } from '../platform/paths.ts';
 
 const DOCS = new Set(['.md', '.markdown', '.txt', '.pdf', '.doc', '.docx', '.rtf', '.pages', '.odt']);
 const CODE = new Set(['.ts', '.tsx', '.js', '.jsx', '.py', '.css', '.sh', '.go', '.rs', '.java', '.swift', '.c', '.h', '.cpp', '.sql']);
 const SUPPORT = /(?:^|\/)(?:src|source|sources|repo|repos|vendor|node_modules|assets|materials|素材|源码|tmp|temp|intermediate|cache)(?:\/|$)/i;
-const REPO_DOC = /^(?:readme|changelog|license|contributing|agents|claude)(?:\.|$)/i;
+export const REPO_DOC = /^(?:readme|changelog|license|contributing|agents|claude)(?:\.|$)/i;
 
 export const IMAGE = /\.(?:png|jpe?g|gif|webp|svg)$/i;
 
 type File = { path: string; name?: string; rel?: string; rel_path?: string | null };
 /** 标记只选择本单已有的产物；无标记时仅把文档作为交付物。 */
 export function selectDeliverables<T extends File>(files: readonly T[], marked?: readonly string[], root?: string): T[] {
-  const selected = marked === undefined ? null : new Set(marked.map(p => root ? resolve(root, p) : p));
+  const selected = marked === undefined ? null : marked.map(p => root ? resolve(root, shellPath(p)) : p);
   return files.filter(f => {
-    const rel = root ? relative(root, f.path) : f.rel ?? f.rel_path ?? f.name ?? basename(f.path);
+    const rel = root ? slashed(relative(root, f.path)) : f.rel ?? f.rel_path ?? f.name ?? basename(f.path);
     if (SUPPORT.test(rel) || CODE.has(extname(rel).toLowerCase()) || REPO_DOC.test(basename(rel)) || extname(rel).toLowerCase() === '.log') return false;
-    return selected ? selected.has(f.path) : DOCS.has(extname(rel).toLowerCase()) && (!rel.includes('/') || /^(?:docs|documents|reports?|deliverables|output|文档|报告|调研|交付物|成品)\//i.test(rel));
+    return selected ? selected.some(p => p === f.path || samePath(p, f.path)) : DOCS.has(extname(rel).toLowerCase()) && (!rel.includes('/') || /^(?:docs|documents|reports?|deliverables|output|文档|报告|调研|交付物|成品)\//i.test(rel));
   });
 }
 

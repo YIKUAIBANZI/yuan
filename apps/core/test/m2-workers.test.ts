@@ -10,6 +10,7 @@ import { initDataDir } from '../src/init.ts';
 import { git, ensureWorktree, validateRepo } from '../src/workers/worktree.ts';
 import type { WorkerHandle, WorkerStart } from '@yuan/shared';
 import { jsonLines } from './helpers.ts';
+import { platform } from '../src/platform/index.ts';
 const dirs: string[] = []; const handles: WorkerHandle[] = []; const pids: number[] = [];
 function temp() { const dir = mkdtempSync(join(tmpdir(), 'yuan-worker-')); dirs.push(dir); return dir; }
 afterEach(async () => { for (const h of handles.splice(0)) await h.kill(); for (const pid of pids.splice(0)) expect(() => process.kill(pid, 0)).toThrow(); for (const d of dirs.splice(0)) rmSync(d, { recursive: true, force: true }); });
@@ -58,7 +59,7 @@ it('sandbox tier lets any command through except floor actions, deletes and back
   expect(permissionPolicy(request('Bash', { command: 'pnpm test', run_in_background: true }), cwd, [], 'sandbox').allow).toBe(false);
   for (const tool of ['Read', 'Write', 'Edit']) expect(permissionPolicy(request(tool, { file_path: join(outside, 'x') }), cwd, [], 'sandbox').allow).toBe(false);
 });
-it('新装的默认进沙盒；workers.yaml 里没写 sandbox 的老目录照旧不进；strict_dirs 两种都走严管档', () => {
+it.skipIf(platform.info.os === 'windows')('新装的默认进沙盒；workers.yaml 里没写 sandbox 的老目录照旧不进；strict_dirs 两种都走严管档', () => {
   const dir = temp(); initDataDir(dir); const file = join(dir, 'config/workers.yaml');
   const strict = join(dir, 'work'); const repo = join(strict, 'repo'); const other = join(dir, 'other'); mkdirSync(repo, { recursive: true }); mkdirSync(other);
   expect(workerTier(loadWorkers(file), repo)).toBe('sandbox'); expect(looseTier(loadWorkers(file))).toBe('sandbox');
@@ -121,6 +122,6 @@ it('silent worker stays alive and cancellable, crash rejects without fabricating
 
 it('resolves the locked ACP executable entry without launching the library or npx', () => {
   const command = adapterCommand(); expect(command.command).toBe(process.execPath);
-  expect(command.args[0]).toMatch(/claude-agent-acp\/dist\/index\.js$/);
+  expect(command.args[0]).toMatch(/claude-agent-acp[\\/]dist[\\/]index\.js$/);
   expect(readFileSync(command.args[0] ?? '', 'utf8')).toContain('serveAcp');
 });

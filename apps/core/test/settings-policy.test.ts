@@ -9,7 +9,7 @@ import { loadConfig, watchdogSchema } from '../src/config.ts';
 import { Ledger } from '../src/ledger/db.ts';
 import { evaluateCommand, evaluateToolCall, policyFloorAllowList } from '../src/policy/pdp.ts';
 import type { SettingsDeps } from '../src/settings/http.ts';
-import { fakeMac } from '../src/settings/mac-port.ts';
+import { fakeDesktop } from '../src/platform/fake.ts';
 import { mountPolicy } from '../src/settings/policy.ts';
 import { applySettings, getPermissionPolicy, type Live } from '../src/settings/store.ts';
 import { workersSchema } from '../src/workers/registry.ts';
@@ -29,7 +29,7 @@ function setup() {
   const state = live();
   applySettings(ledger, state);
   const events: string[] = [];
-  const deps = { dataDir, ledger, live: state, env: { HOME: root }, mac: fakeMac(), emit: (e: { type: string }) => { events.push(e.type); } } as unknown as SettingsDeps;
+  const deps = { dataDir, ledger, live: state, env: { HOME: root }, desktop: fakeDesktop(), emit: (e: { type: string }) => { events.push(e.type); } } as unknown as SettingsDeps;
   const app = new Hono();
   mountPolicy(app, deps);
   const req = async (method: string, body?: unknown) => {

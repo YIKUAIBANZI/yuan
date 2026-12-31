@@ -7,6 +7,7 @@ import { reconcileLedger } from '../src/ledger/reconcile.ts';
 import { listInbox } from '../src/ledger/inbox.ts';
 import { git } from '../src/workers/worktree.ts';
 import { stageReports } from '../src/ledger/reports.ts';
+import { platform } from '../src/platform/index.ts';
 const pending = (f: ReturnType<typeof fixture>) => f.ledger.db.prepare("SELECT * FROM approvals WHERE status='pending'").get() as {
   id: string;
   detail: string;
@@ -19,7 +20,7 @@ const nonce = async (f: ReturnType<typeof fixture>, id: string, auth?: string) =
 }, auth)).json()) as {
   nonce: string;
 };
-it('128 Mandate push：工人已尝试的审批卡保留拒绝与续跑路径', async () => {
+it.skipIf(!platform.info.can.sandbox)('128 Mandate push：工人已尝试的审批卡保留拒绝与续跑路径', async () => {
   const f = fixture('ask-push');
   f.ledger.db.prepare("UPDATE tickets SET mandate=json_set(mandate,'$.declared_actions',json('[\"local_commit\",\"push\"]'),'$.needs_approval',json('[\"push\"]')) WHERE id=?").run(f.ticket.id);
   const mandate = f.tickets.get(f.ticket.id)?.mandate;
@@ -118,7 +119,7 @@ it('声明了要批的对外发送但没执行器：不出卡，正常收尾', a
   expect(f.tickets.get(f.ticket.id)).toMatchObject({ status: 'ended', outcome: 'end' });
   expect(f.ledger.db.prepare('SELECT * FROM approvals').all()).toHaveLength(0);
 });
-it('ask permission hangs without allow, rejection returns reject plus explicit prohibition steer', async () => {
+it.skipIf(!platform.info.can.sandbox)('ask permission hangs without allow, rejection returns reject plus explicit prohibition steer', async () => {
   const f = fixture('ask-push');
   await f.auth();
   await f.execute('start_assignment');
@@ -190,7 +191,7 @@ it('forged, reused, cross-session and changed-digest nonces are refused, no appr
     }
   }
 });
-it('stop replies cancelled to pending permission and resolves card with reason', async () => {
+it.skipIf(!platform.info.can.sandbox)('stop replies cancelled to pending permission and resolves card with reason', async () => {
   const f = fixture('ask-push');
   await f.auth();
   await f.execute('start_assignment');
@@ -215,7 +216,7 @@ it('stop replies cancelled to pending permission and resolves card with reason',
     status: 'resolved'
   });
 });
-it('restart keeps pending card; rejection still records steer when ACP request no longer exists', async () => {
+it.skipIf(!platform.info.can.sandbox)('restart keeps pending card; rejection still records steer when ACP request no longer exists', async () => {
   const f = fixture('ask-push');
   await f.auth();
   await f.execute('start_assignment');
@@ -234,7 +235,7 @@ it('restart keeps pending card; rejection still records steer when ACP request n
     text: expect.stringContaining('不允许')
   });
 });
-it('pending card can still be rejected after recovery exhausts and the ticket ends', async () => {
+it.skipIf(!platform.info.can.sandbox)('pending card can still be rejected after recovery exhausts and the ticket ends', async () => {
   const f = fixture('ask-push');
   await f.auth();
   await f.execute('start_assignment');
@@ -335,7 +336,7 @@ it.each([['git push origin main', 'push'], ['git merge main', 'merge'], ['npm pu
     }
   })).toBe(action);
 });
-it('permission rejection is durable outbox work before ACP reply', async () => {
+it.skipIf(!platform.info.can.sandbox)('permission rejection is durable outbox work before ACP reply', async () => {
   const f = fixture('ask-push');
   await f.auth();
   await f.execute('start_assignment');

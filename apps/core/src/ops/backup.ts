@@ -1,6 +1,6 @@
 import { execFileSync } from 'node:child_process';
 import { createHash, randomInt } from 'node:crypto';
-import { closeSync, cpSync, existsSync, fsyncSync, lstatSync, mkdirSync, openSync, readSync, readdirSync, renameSync, rmSync, statSync, writeSync } from 'node:fs';
+import { closeSync, cpSync, existsSync, lstatSync, mkdirSync, openSync, readSync, readdirSync, rmSync, statSync, writeSync } from 'node:fs';
 import { dirname, join, relative } from 'node:path';
 import Database from 'better-sqlite3';
 import type { CoreEvent } from '@yuan/shared';
@@ -9,6 +9,7 @@ import { emitInbox } from '../ledger/inbox.ts';
 import { logMemory } from '../log.ts';
 import { zonedTimestamp } from '../memory/archive.ts';
 import { isPartialSnapshot } from '../memory/forget.ts';
+import { platform } from '../platform/index.ts';
 import { BackupError, isSnapshotName, takeBackupLock } from './backup-lock.ts';
 
 export { BackupError, isSnapshotName, takeBackupLock };
@@ -47,7 +48,6 @@ export function sha256(path: string): string {
   try { for (let n; (n = readSync(fd, chunk)) > 0;) hash.update(chunk.subarray(0, n)); } finally { closeSync(fd); }
   return hash.digest('hex');
 }
-export const syncPath = (path: string) => { const fd = openSync(path, 'r'); try { fsyncSync(fd); } finally { closeSync(fd); } };
 export function walkFiles(root: string): string[] {
   const out: string[] = [];
   const walk = (path: string) => {
@@ -80,7 +80,7 @@ export function createBackup(options: BackupOptions): BackupResult {
   let step = 'prepare';
   try {
     // 上次崩溃留下的半份目录先清掉；持锁时不会有别人在写。
-    for (const stale of readdirSync(root).filter(isPartialSnapshot)) rmSync(join(root, stale), { recursive: true, force: true });
+    for (const stale of readdirSync(root).filter(isPartialSnapshot)) rmSync(join(root, stale), { recursive: true, force: true, maxRetries: 10 });
     mkdirSync(tmp, { mode: 0o700 });
     step = 'ledger'; fault?.(step);
     const source = options.db ?? new Database(join(dataDir, 'ledger.db'), { readonly: true, fileMustExist: true });
@@ -118,20 +118,20 @@ export function createBackup(options: BackupOptions): BackupResult {
     const manifestPath = join(tmp, 'manifest.json'); const fd = openSync(manifestPath, 'wx', 0o600);
     try { const bytes = Buffer.from(`${JSON.stringify(manifest, null, 2)}\n`); let offset = 0; while (offset < bytes.length) offset += writeSync(fd, bytes, offset); } finally { closeSync(fd); }
     step = 'fsync'; fault?.(step);
-    for (const path of walkFiles(tmp)) syncPath(path);
+    for (const path of walkFiles(tmp)) platform.files.sync(path);
     const dirs = new Set<string>(); for (const path of walkFiles(tmp)) for (let d = dirname(path); d.startsWith(tmp); d = dirname(d)) dirs.add(d);
-    for (const d of dirs) syncPath(d);
+    for (const d of dirs) platform.files.sync(d);
     step = 'rename'; fault?.(step);
-    renameSync(tmp, dir); syncPath(root);
+    platform.files.rename(tmp, dir); platform.files.sync(root);
     // 新的一份落稳之后才删最早的，失败时旧的 7 份一个不少。
     step = 'prune';
     const pruned: string[] = [];
     const all = listSnapshots(dataDir);
-    for (const old of all.slice(0, Math.max(0, all.length - (options.keep ?? BACKUP_KEEP)))) { rmSync(join(root, old), { recursive: true, force: true }); pruned.push(old); }
-    if (pruned.length) syncPath(root);
+    for (const old of all.slice(0, Math.max(0, all.length - (options.keep ?? BACKUP_KEEP)))) { rmSync(join(root, old), { recursive: true, force: true, maxRetries: 10 }); pruned.push(old); }
+    if (pruned.length) platform.files.sync(root);
     return { ok: true, name, dir, manifest, pruned };
   } catch (error) {
-    try { rmSync(tmp, { recursive: true, force: true }); } catch { /* 下次备份开头再清 */ }
+    try { rmSync(tmp, { recursive: true, force: true, maxRetries: 10 }); } catch { /* 下次备份开头再清 */ }
     if (error instanceof BackupError) throw error;
     const code = error instanceof Error && 'code' in error ? (error as { code?: unknown }).code : undefined;
     if (code === 'ENOSPC' || (error instanceof Error && /SQLITE_FULL|database or disk is full|No space left/i.test(error.message))) throw new BackupError('disk_full', '磁盘空间不足，备份没做成', { cause: error });

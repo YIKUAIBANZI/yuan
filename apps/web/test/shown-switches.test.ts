@@ -7,6 +7,7 @@ vi.mock('react', async original => {
   const { fakeHooks } = await import('./intro-hooks.ts');
   return { ...actual, ...fakeHooks(actual) };
 });
+import { MAC } from '../src/machine.ts';
 import { FakeSource, mountBoard, source, stubBoard } from './board-harness.ts';
 import { click, text } from './intro-harness.ts';
 import { ChatLog } from '../src/chat-log.tsx';
@@ -42,7 +43,7 @@ it('两样各存各的：没存过是显示，关了读回来是关，存储坏�
 it('左栏搜索搜得到这两条，落在「通用」', () => {
   const items = SECTIONS.find(s => s.id === 'general')?.items;
   vi.stubGlobal('window', {});
-  const found = (query: string) => items?.({ channels: [] }).filter(i => matches(i.label, query)).map(i => i.label);
+  const found = (query: string) => items?.({ channels: [], machine: MAC }).filter(i => matches(i.label, query)).map(i => i.label);
   expect(found('来源模型')).toEqual([BRAIN]);
   expect(found('工具调用')).toEqual([STEPS]);
 });

@@ -1,6 +1,7 @@
 import { createHash, randomBytes, randomInt } from 'node:crypto';
-import { closeSync, constants, fstatSync, lstatSync, mkdirSync, openSync, readFileSync, renameSync, unlinkSync, writeFileSync } from 'node:fs';
+import { closeSync, constants, fstatSync, lstatSync, mkdirSync, openSync, readFileSync, unlinkSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
+import { platform } from './platform/index.ts';
 
 // 看板的主机名放在这里：命令行（chat、open）要用它拼地址，不该为一个常量加载整个看板。
 export const BOARD_HOST = 'yuan.localhost';
@@ -14,7 +15,7 @@ export function ensureSecretsDir(dataDir: string): void {
   try { mkdirSync(dir, { mode: 0o700 }); }
   catch (error) { if (!(error instanceof Error && 'code' in error && error.code === 'EEXIST')) throw error; }
   const stat = lstatSync(dir);
-  if (!stat.isDirectory() || stat.isSymbolicLink() || stat.uid !== process.getuid?.() || (stat.mode & 0o7777) !== 0o700) throw new Error('secrets 目录不安全');
+  if (!stat.isDirectory() || stat.isSymbolicLink() || !platform.files.sealed(stat, 0o700)) throw new Error('secrets 目录不安全');
 }
 export function createPairCode(dataDir: string, now = Date.now()): { code: string; expiresAt: string } {
   ensureSecretsDir(dataDir);
@@ -24,7 +25,7 @@ export function createPairCode(dataDir: string, now = Date.now()): { code: strin
   const temp = join(dataDir, 'secrets', `pair-code.${randomBytes(16).toString('hex')}.tmp`);
   try {
     writeFileSync(temp, JSON.stringify({ hash: createHash('sha256').update(normalizeCode(code)).digest('hex'), expires_at: expiresAt }), { mode: 0o600, flag: 'wx' });
-    renameSync(temp, join(dataDir, 'secrets/pair-code.json'));
+    platform.files.rename(temp, join(dataDir, 'secrets/pair-code.json'));
   } catch (error) {
     try { unlinkSync(temp); } catch (cleanup) { if (!missing(cleanup)) throw cleanup; }
     throw error;
@@ -40,10 +41,10 @@ export function readPairCode(dataDir: string): PairCode | undefined {
   let fd: number | undefined;
   try {
     const stat = lstatSync(file);
-    if (!stat.isFile() || stat.isSymbolicLink() || stat.uid !== process.getuid?.() || (stat.mode & 0o7777) !== 0o600) throw new Error('配对文件不安全');
-    fd = openSync(file, constants.O_RDONLY | constants.O_NOFOLLOW);
+    if (!stat.isFile() || stat.isSymbolicLink() || !platform.files.sealed(stat, 0o600)) throw new Error('配对文件不安全');
+    fd = openSync(file, constants.O_RDONLY | platform.files.noFollow);
     const opened = fstatSync(fd);
-    if (opened.ino !== stat.ino || opened.dev !== stat.dev || !opened.isFile() || opened.uid !== process.getuid?.() || (opened.mode & 0o7777) !== 0o600) throw new Error('配对文件不安全');
+    if (opened.ino !== stat.ino || opened.dev !== stat.dev || !opened.isFile() || !platform.files.sealed(opened, 0o600)) throw new Error('配对文件不安全');
     const value: unknown = JSON.parse(readFileSync(fd, 'utf8'));
     if (!value || typeof value !== 'object' || !('hash' in value) || typeof value.hash !== 'string' || !/^[a-f0-9]{64}$/.test(value.hash)
       || !('expires_at' in value) || typeof value.expires_at !== 'string' || !Number.isFinite(Date.parse(value.expires_at))) throw new Error('配对文件无效');

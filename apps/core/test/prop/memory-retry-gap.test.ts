@@ -2,8 +2,9 @@ import { expect, test, vi } from 'vitest';
 import { startLane } from '../../src/memory/lane.ts';
 import { memoryFixture } from '../memory-fixture.ts';
 import { forAll } from './kit.ts';
+import { SLOW } from '../slow.ts';
 
-vi.setConfig({ testTimeout: 30000 });
+vi.setConfig({ testTimeout: 30000 * SLOW });
 const MIN = 60_000;
 /** 上一次尝试之后过几分钟拍一下；中间的点专挑会提早放行的。 */
 const PROBES = [1, 4, 5, 14, 15, 29, 30, 59, 60, 90];

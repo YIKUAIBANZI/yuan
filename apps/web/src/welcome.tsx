@@ -6,6 +6,7 @@ import { imeKey } from './ime.ts';
 import type { Brain } from './brain.tsx';
 import { Cmd } from './cmd.tsx';
 import { Icon } from './icon.tsx';
+import { useMachine } from './machine.ts';
 import { ModelForm } from './model-form.tsx';
 import { ProviderIcon } from './provider-icon.tsx';
 import { Segmented } from './segmented.tsx';
@@ -158,9 +159,14 @@ function DrawLine({ read, data, at }: { read: BoardRead; data: BrainResponse; at
   const [error, setError] = useState<string | null>(null);
   const paid = data.brains.some(b => b.kind === 'api' && !b.off && !b.unavailable);
   const cap = usage.data?.limits.month.usd;
+  const { can } = useMachine();
+  // 关不进沙盒、又没有按量付费的模型：这一步没有可问的，直接去下一步。
+  const nothing = !can.sandbox && !paid;
+  useEffect(() => { if (nothing) at.next(); }, [nothing]);
+  if (nothing) return null;
   return <Screen step="limits" title="设置边界">
     <ul className="welcome-list">
-      {access.data && <li><div className="welcome-row"><label className="welcome-name" htmlFor="welcome-sandbox">在沙盒中执行任务</label>
+      {can.sandbox && access.data && <li><div className="welcome-row"><label className="welcome-name" htmlFor="welcome-sandbox">在沙盒中执行任务</label>
         <Switch id="welcome-sandbox" on={access.data.sandbox} onToggle={() => void access.send('/api/settings/access/sandbox', 'PUT', { on: !access.data?.sandbox }).then(setError)} /></div></li>}
       {paid && cap !== undefined && <li><div className="welcome-row"><span className="welcome-name">每月费用上限</span>
         <Segmented label="每月费用上限" options={at.month_caps.map(n => [String(n), n === null ? '不限' : usdAxis(n)] as const)} value={String(cap)}

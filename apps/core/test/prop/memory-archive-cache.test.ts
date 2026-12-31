@@ -1,10 +1,11 @@
-import { mkdtempSync, readFileSync, readdirSync, renameSync, unlinkSync, writeFileSync, existsSync } from 'node:fs';
+import { mkdtempSync, readFileSync, readdirSync, unlinkSync, writeFileSync, existsSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { expect, test, vi } from 'vitest';
 import { archiveView, readArchive, readArchiveLines } from '../../src/memory/archive.ts';
 import { MemoryWriter } from '../../src/memory/writer.ts';
 import { forAll } from './kit.ts';
+import { platform } from '../../src/platform/index.ts';
 
 const reads: string[] = [];
 let watching = false;
@@ -58,7 +59,7 @@ test('追加、改写、删文件、改返回的数组之后，读到的等于�
         else {
           const lines = readFileSync(file, 'utf8').split('\n').filter(Boolean);
           writeFileSync(`${file}.tmp`, lines.toSpliced(at % lines.length, 1).map(l => `${l}\n`).join(''));
-          renameSync(`${file}.tmp`, file); dirty.add(file);
+          platform.files.rename(`${file}.tmp`, file); dirty.add(file);
         }
       }
     }

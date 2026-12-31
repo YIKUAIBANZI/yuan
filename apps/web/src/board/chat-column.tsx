@@ -7,6 +7,8 @@ import { ChatLog } from '../chat-log.tsx';
 import { AgentCapsule, Composer } from '../composer.tsx';
 import { Icon } from '../icon.tsx';
 import { later } from '../later.tsx';
+import { useMachine } from '../machine.ts';
+import { micShown } from '../speech.ts';
 import type { BoardRead } from '../task-thread.tsx';
 import type { Signals } from '../signal.tsx';
 import { TurnDots } from '../turn-dots.tsx';
@@ -42,6 +44,7 @@ export function ChatColumn({ read, chat, log, data, composer, layout, go, turn, 
 }) {
   const { state, dispatch, conv, setError, io, outbox, logRef, composerRef, known, arrived } = chat;
   const { brain, agent, connected, meta, tasks, threads, convs, bots } = data;
+  const machine = useMachine();
   const { workspaceOpen, route, sideMode, bridge, openSettings, openSettingsAt } = layout;
   const { nav } = go;
   const { reply, steering, files, folders, speech, commands, drop } = composer;
@@ -110,7 +113,7 @@ export function ChatColumn({ read, chat, log, data, composer, layout, go, turn, 
         commandMenu={{ open: commands.open, listboxId: commands.listboxId, activeId: commands.activeId, activeIndex: commands.activeIndex, groups: commands.groups, onPick: composer.pickCommand, onHover: commands.hover }}
         ghost={commands.ghost}
         onPaste={(event) => { const pasted = pastedFiles(event); if (pasted.length === 0) return; event.preventDefault(); void composer.addFiles(pasted); }}
-        locating={composer.locating} over={composer.over} working={working} onStop={io.stop} onMic={speech.toggle} speechState={speech.state} speechPartial={speech.partial} speechLevelRef={speech.levelRef}
+        locating={composer.locating} over={composer.over} working={working} onStop={io.stop} mic={micShown(machine)} onMic={speech.toggle} speechState={speech.state} speechPartial={speech.partial} speechAround={speech.around} speechLevelRef={speech.levelRef}
         capsule={agentOf !== null ? <AgentCapsule agent={agentOf} refresh={brain.refreshClaude} onPick={pick => void convs.patch(conv, pick).catch(go.warn)} /> : null}
         error={chat.error} />
     </div>

@@ -6,6 +6,7 @@ import { taskTools } from '../src/agent/tools/tasks.ts';
 import { clearApprovalExecutors, registerApprovalExecutor } from '../src/ledger/approval-executors.ts';
 import { EffectDeferred } from '../src/ledger/effects.ts';
 import { APPROVED_REASON } from '../src/workers/runner.ts';
+import { platform } from '../src/platform/index.ts';
 afterEach(() => clearApprovalExecutors());
 type F = ReturnType<typeof fixture>;
 const pending = (f: F) => f.ledger.db.prepare("SELECT * FROM approvals WHERE status='pending'").get() as { id: string; detail: string; action: string } | undefined;
@@ -25,7 +26,7 @@ async function askPush(f: F) {
   await waitFor(() => !!pending(f));
   return present(pending(f));
 }
-it('批准：工人收到 reject_once 并记理由；运行中延后执行，停下后执行器只跑一次，重放不再执行', async () => {
+it.skipIf(!platform.info.can.sandbox)('批准：工人收到 reject_once 并记理由；运行中延后执行，停下后执行器只跑一次，重放不再执行', async () => {
   const calls = counter();
   const f = fixture('ask-push');
   const p = await askPush(f);
@@ -58,7 +59,7 @@ it('批准：工人收到 reject_once 并记理由；运行中延后执行，停
   // 再批一次：已不是 pending。
   expect((await nonce(f, p.id)).status).toBe(409);
 });
-it('执行器抛错：记原因、出告警卡、任务不能完成，也不重试', async () => {
+it.skipIf(!platform.info.can.sandbox)('执行器抛错：记原因、出告警卡、任务不能完成，也不重试', async () => {
   const calls = counter('远端拒绝');
   const f = fixture('ask-push');
   const p = await askPush(f);
@@ -78,7 +79,7 @@ it('执行器抛错：记原因、出告警卡、任务不能完成，也不重�
   expect(await f.runner.execute(effect)).toBe('执行失败：远端拒绝');
   expect(calls).toHaveLength(1);
 });
-it('上次执行中断（占位未落结果）：不重跑，按失败交给 Banz', async () => {
+it.skipIf(!platform.info.can.sandbox)('上次执行中断（占位未落结果）：不重跑，按失败交给 Banz', async () => {
   const calls = counter();
   const f = fixture('ask-push');
   const p = await askPush(f);
@@ -90,7 +91,7 @@ it('上次执行中断（占位未落结果）：不重跑，按失败交给 Ban
   expect(calls).toHaveLength(0);
   expect(JSON.parse(present(approval(f, p.id).exec_result)).ok).toBe(false);
 });
-it('无执行器：批准 409、账本不动、卡上 approvable=false、签发也 409', async () => {
+it.skipIf(!platform.info.can.sandbox)('无执行器：批准 409、账本不动、卡上 approvable=false、签发也 409', async () => {
   const f = fixture('ask-push');
   const p = await askPush(f);
   expect(listInbox(f.ledger).find(i => i.kind === 'approval')?.approvable).toBe(false);
@@ -105,7 +106,7 @@ it('无执行器：批准 409、账本不动、卡上 approvable=false、签发�
   // 拒绝 nonce 没被批准路由消耗，拒绝仍可用。
   expect((await f.req(`/api/privileged/approvals/${p.id}/reject`, { nonce: rn.nonce, confirm_method: 'session_nonce' })).status).toBe(200);
 });
-it('反例：拒绝 nonce 调批准 / 签发后 detail 变 / 无会话 / Origin 不对', async () => {
+it.skipIf(!platform.info.can.sandbox)('反例：拒绝 nonce 调批准 / 签发后 detail 变 / 无会话 / Origin 不对', async () => {
   counter();
   const f = fixture('ask-push');
   const p = await askPush(f);
@@ -143,7 +144,7 @@ it('旧账本里超范围补充的审批被批准：写 grants（带审批 id �
   expect(f.effects().filter(e => e.kind === 'execute_approval')).toHaveLength(0);
   expect(approval(f, p.id).executed_at).not.toBeNull();
 });
-it('taskTools 里没有任何工具能把审批变成已批准（ADR-032）', async () => {
+it.skipIf(!platform.info.can.sandbox)('taskTools 里没有任何工具能把审批变成已批准（ADR-032）', async () => {
   counter();
   const f = fixture('ask-push');
   const p = await askPush(f);

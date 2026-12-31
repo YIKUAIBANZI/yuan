@@ -7,7 +7,7 @@ import { nodes, text } from './intro-harness.ts';
 vi.mock('react', async importOriginal => {
   const hooks = await import('./intro-hooks.ts');
   return { ...await importOriginal<typeof import('react')>(),
-    useState: hooks.fakeUseState, useEffect: hooks.fakeUseEffect,
+    useState: hooks.fakeUseState, useEffect: hooks.fakeUseEffect, useContext: (context: { _currentValue: unknown }) => context._currentValue,
     useRef: (current: unknown) => hooks.fakeUseState({ current })[0],
   };
 });

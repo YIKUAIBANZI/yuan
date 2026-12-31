@@ -64,7 +64,7 @@ test('话筒和停止钮随便怎么点，焦点都留在输入框', async ({ pa
         await line.getByRole('button', { name: '语音输入', exact: true }).click(); clicks++;
         await expect(box(page)).toBeFocused();
         if (ready) await speak({ type: 'ready' });
-        const stop = line.locator('button.composer-listen');
+        const stop = line.getByRole('button', { name: /^(停止|取消)语音输入$/ });
         await expect(stop).toBeVisible();
         await stop.click(); clicks++;
         await expect(box(page)).toBeFocused();

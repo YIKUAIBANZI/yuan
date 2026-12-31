@@ -6,9 +6,10 @@ import { isMemoryPath } from '../src/http/memory.ts';
 import { createPairCode } from '../src/pairing.ts';
 import { boardClient } from './helpers.ts';
 import { contentHash, forgetFixture, ledgerContentHash } from './forget-fixture.ts';
+import { SLOW } from './slow.ts';
 
 const base = 'http://yuan.localhost:8765';
-vi.setConfig({ testTimeout: 30000 });
+vi.setConfig({ testTimeout: 30000 * SLOW });
 const headers = { Host: 'yuan.localhost:8765', Origin: base, 'Content-Type': 'application/json' };
 const post = (body: object): RequestInit => ({ method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) });
 it('privileged memory 前缀分发；pending 预览有计数、各类≤5摘要、脱敏和备份边界', async () => {

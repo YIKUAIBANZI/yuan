@@ -1,4 +1,4 @@
-import { taskTranscript } from '@yuan/shared';
+export { stepEntries } from '@yuan/shared';
 import type { TaskView, WorkerEvent } from '@yuan/shared';
 
 /** 同一任务换成新视图，新任务放最前（和 /api/tasks 的顺序一致）。 */
@@ -108,7 +108,3 @@ export function writingNow(events: readonly WorkerEvent[]): boolean {
   return start !== undefined && parse(start).kind === 'edit';
 }
 
-/** 工人的步骤，一行一步。折法只有任务详情那一份，这里只把步骤挑出来。 */
-export function stepEntries(events: readonly WorkerEvent[]): { key: number; text: string }[] {
-  return taskTranscript(events).flatMap((entry) => entry.kind === 'tools' ? entry.steps.map(({ id, text }) => ({ key: id, text })) : []);
-}

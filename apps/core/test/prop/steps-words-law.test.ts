@@ -4,15 +4,16 @@ import { expect, it, test } from 'vitest';
 import { doingText, stepSummary } from '@yuan/shared';
 import { describeStep } from '../../src/agent/steps.ts';
 import { everyOne, product } from './kit.ts';
+import { fileURLToPath } from 'node:url';
 
 // 注册表：源码里每个「name 跟着 label」的工具声明，新加的工具自动进来。浏览器和电脑那几家是外部服务的名字，不算。
 const SERVERS = new Set(['computer', 'browser', 'profile', 'chrome']);
 function registered(): string[] {
-  const root = new URL('../../src/', import.meta.url).pathname;
+  const root = fileURLToPath(new URL('../../src/', import.meta.url));
   const found = new Set(['read_file', 'write_file', 'bash']);
   for (const file of readdirSync(root, { recursive: true, encoding: 'utf8' })) {
-    // commands/ 里是斜杠命令，不是元的工具。
-    if (!file.endsWith('.ts') || file.startsWith('commands')) continue;
+    // commands/ 和终端界面里的是斜杠命令，不是元的工具。
+    if (!file.endsWith('.ts') || file.startsWith('commands') || file.startsWith(join('chat', 'tui'))) continue;
     for (const m of readFileSync(join(root, file), 'utf8').matchAll(/\bname:\s*'([a-z][a-z_]*)',\s*label:/g)) found.add(m[1] as string);
   }
   return [...found].filter(n => !SERVERS.has(n)).sort();

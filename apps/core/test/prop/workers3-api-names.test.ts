@@ -32,8 +32,8 @@ it('自定义模型怎么增删，还在的那些在各处给人看的字里都�
       });
       for (const m of added) if (m.remove) f.ledger.db.prepare('DELETE FROM brain_models WHERE id=?').run(m.id);
       const gone = added.filter((m) => m.remove).map((m) => m.id);
-      const usage = usageView({ ledger: f.ledger, live, apiModels: () => apiModels(config, models) }, { range: '7d', source: 'all' });
-      const labels = [...usage.quotas.map((q) => q.label), ...usage.families.map((x) => x.label), ...usage.breakdown.flatMap((b) => b.rows.map((row) => row.label))];
+      const usage = usageView({ ledger: f.ledger, live, apiModels: () => apiModels(config, models) }, { range: '7d' });
+      const labels = [...usage.quotas.map((q) => q.label), ...usage.families.map((x) => x.label), ...usage.models.map((m) => m.label), ...usage.roles.map((r) => r.label), ...usage.calendar.families.map((x) => x.label)];
       const texts: Record<string, string> = { 用量页: labels.join('\n') };
       for (const m of added.filter((x) => !x.remove)) {
         const shown = m.label || m.model;

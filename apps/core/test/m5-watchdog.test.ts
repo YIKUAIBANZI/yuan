@@ -300,14 +300,14 @@ it.each(['cancel', 'ignore-cancel', 'ignore-term', 'core-close', 'adapter-exit']
 });
 it('macOS 僵尸组长（killpg 回 EPERM）不误报清理失败，回收后确认退出', async () => {
   const { spawn } = await import('node:child_process');
-  const { terminateProcessGroup, processGroupExists } = await import('../src/workers/process-group.ts');
+  const { terminate, exists } = (await import('../src/platform/index.ts')).platform.proc;
   const child = spawn('sh', ['-c', 'exit 0'], { detached: true, stdio: 'ignore' });
   const pgid = present(child.pid);
   // 阻塞事件循环让子进程退出却不被回收，制造只剩僵尸的进程组。
   Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 300);
-  expect(() => processGroupExists(pgid)).not.toThrow();
-  await expect(terminateProcessGroup(pgid)).resolves.toBeUndefined();
-  expect(processGroupExists(pgid)).toBe(false);
+  expect(() => exists(pgid)).not.toThrow();
+  await expect(terminate(pgid)).resolves.toBeUndefined();
+  expect(exists(pgid)).toBe(false);
 });
 it('恢复清理仅杀已记录的独立工人组；PID复用不杀其他进程', () => {
   const f = setup(); const terminate = vi.fn(); const a = { ...f.a, pid: 123, process_group_id: 123, process_command: 'worker' };

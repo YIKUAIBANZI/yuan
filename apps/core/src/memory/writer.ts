@@ -1,4 +1,4 @@
-import { closeSync, existsSync, fstatSync, fsyncSync, lstatSync, mkdirSync, openSync, readdirSync, readFileSync, readSync, realpathSync, renameSync, rmdirSync, rmSync, unlinkSync, writeSync } from 'node:fs';
+import { closeSync, existsSync, fstatSync, fsyncSync, lstatSync, mkdirSync, openSync, readdirSync, readFileSync, readSync, realpathSync, rmdirSync, rmSync, unlinkSync, writeSync } from 'node:fs';
 import { randomBytes } from 'node:crypto';
 import { dirname, isAbsolute, join } from 'node:path';
 import type { AssistantMessage, BotProposal, BrainId, Handoff, MessageAbout, MessageEntity, ReplySplit, RoutineProposal, SkillCard, UserMessage, ToolSummary, TaskEvent } from '@yuan/shared';
@@ -9,7 +9,8 @@ import { clearArchiveIndex } from './search-index.ts';
 import { redact } from './redact.ts';
 import { MemoryRepo } from './repo.ts';
 import { computeForgetScope, ForgetError, forgetCounts, forgetHash, forgetLines, forgetMandate, forgetReferences, forgetScrub, freshForgetProposal, getForgetProposal, relinkConsolidations, unfinishedForgets, writtenForms, type ForgetConfirmation, type ForgetProposal } from './forget.ts';
-import { deleteCodexThread, forgetWorkerSessions, syncDir } from './worker-sessions.ts';
+import { platform } from '../platform/index.ts';
+import { deleteCodexThread, forgetWorkerSessions } from './worker-sessions.ts';
 import type { Ledger } from '../ledger/db.ts';
 import { newId } from '../ledger/ids.ts';
 import { keptRoot } from '../ledger/kept.ts';
@@ -79,7 +80,7 @@ export class MemoryWriter {
           while (offset < buffer.length) offset += writeSync(fd, buffer, offset);
           fsyncSync(fd);
         } finally { closeSync(fd); }
-        renameSync(temporary, path); syncDir(dirname(path));
+        platform.files.rename(temporary, path); platform.files.sync(dirname(path));
       }
       finally { if (existsSync(temporary)) unlinkSync(temporary); }
     };
@@ -109,17 +110,17 @@ export class MemoryWriter {
       // 最后一句也要删时留下它的编号：断在后面再重启，新来的话不能用回它的号，不然会被当成收过的。
       step = 'archive'; removeLines(scope.archive_lines, last && lastGone && { file: lastGone.file, text: seqMark(last.device_seq) });
       step = 'memory'; removeLines(scope.memory_items);
-      for (const card of scope.thread_cards) { const path = join(dataDir, card.file); unlinkSync(path); syncDir(dirname(path)); }
+      for (const card of scope.thread_cards) { const path = join(dataDir, card.file); unlinkSync(path); platform.files.sync(dirname(path)); }
       const tombstoneId = newId('tmb'); this.repo.forgetCommit(`forget ${tombstoneId}`);
       step = 'history'; this.repo.forgetFilterHistory(forms, scope.event_ids, scope.item_ids);
       relinkConsolidations(ledger, this.repo);
       step = 'backups';
       for (const backup of scope.backups) {
         const path = join(dataDir, backup.file);
-        if (!lstatSync(path).isDirectory()) { unlinkSync(path); syncDir(dirname(path)); continue; }
+        if (!lstatSync(path).isDirectory()) { unlinkSync(path); platform.files.sync(dirname(path)); continue; }
         // 整份快照：先改成隐藏名（一步原子地让它不再算一份备份），再整目录删掉。
         const doomed = join(dirname(path), `.forget-${randomBytes(6).toString('hex')}`);
-        renameSync(path, doomed); syncDir(dirname(path)); rmSync(doomed, { recursive: true, force: true }); syncDir(dirname(path));
+        platform.files.rename(path, doomed); platform.files.sync(dirname(path)); rmSync(doomed, { recursive: true, force: true, maxRetries: 10 }); platform.files.sync(dirname(path));
       }
       step = 'files';
       for (const { file, attachment, kept } of scope.files) {
@@ -127,9 +128,9 @@ export class MemoryWriter {
         if (kept) {
           unlinkSync(path); let dir = dirname(path);
           for (; dir !== keptRoot(dataDir) && !readdirSync(dir).length; dir = dirname(dir)) rmdirSync(dir);
-          syncDir(dir); continue;
+          platform.files.sync(dir); continue;
         }
-        if (attachment || !file.endsWith('.jsonl')) { unlinkSync(path); syncDir(dirname(path)); continue; }
+        if (attachment || !file.endsWith('.jsonl')) { unlinkSync(path); platform.files.sync(dirname(path)); continue; }
         atomic(path, forgetLines(readFileSync(path, 'utf8')).filter(raw => !forms.some(t => raw.includes(t))).join(''));
       }
       // 订阅 CLI 的会话记得忘掉的话：先清行（行在、文件没了会续接失败），再删各家落盘的会话；全是幂等删，重跑收敛。
@@ -143,7 +144,7 @@ export class MemoryWriter {
       // Claude 按 cwd 的真实路径把非字母数字换成 - 作目录名；只删元自己的 cwd 算出来的那几个。
       const { home } = this.options;
       if (home) for (const cwd of [...channels('claude'), ...channels('claude-acp')]) sessions.push(join(home, '.claude', 'projects', realpathSync(cwd).replace(/[^a-zA-Z0-9]/g, '-')));
-      for (const path of sessions) if (existsSync(path)) { rmSync(path, { recursive: true, force: true }); syncDir(dirname(path)); }
+      for (const path of sessions) if (existsSync(path)) { rmSync(path, { recursive: true, force: true, maxRetries: 10 }); platform.files.sync(dirname(path)); }
       const convOf = db.prepare('SELECT conv FROM inbound WHERE id=? AND conv IS NOT NULL');
       const doomedConvs = new Set(scope.event_ids.flatMap(id => (convOf.get(id) as { conv: string } | undefined)?.conv ?? []));
       forgetWorkerSessions(db, this.options.dataDir, forms, new Set(scope.mandates.map(m => m.id)), doomedConvs, home, this.options.deleteCodexThread ?? deleteCodexThread);
@@ -233,7 +234,7 @@ export class MemoryWriter {
         try {
           for (const [path, bytes] of [[finalization.memoryPath, finalization.memoryBytes], [finalization.archivePath, finalization.archiveBytes]] as const) {
             if (bytes !== null) atomic(path, bytes);
-            else if (existsSync(path)) { unlinkSync(path); syncDir(dirname(path)); }
+            else if (existsSync(path)) { unlinkSync(path); platform.files.sync(dirname(path)); }
           }
           this.repo.forgetRollbackTombstone(finalization.head); this.previous = finalization.previous;
         } catch { tombstoneRollbackFailed = true; }
@@ -308,10 +309,7 @@ export class MemoryWriter {
       fsyncSync(fd);
     } finally { closeSync(fd); }
     if (created) {
-      for (const path of new Set([dirname(file), ...newParents])) {
-        const dir = openSync(path, 'r');
-        try { fsyncSync(dir); } finally { closeSync(dir); }
-      }
+      for (const path of new Set([dirname(file), ...newParents])) platform.files.sync(path);
     }
     this.previous = event.event_id;
     return event;

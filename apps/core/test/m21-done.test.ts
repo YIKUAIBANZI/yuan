@@ -14,13 +14,14 @@ import { workersSchema } from '../src/workers/registry.ts';
 import { precheck } from '../src/policy/precheck.ts';
 import { classifyDenied } from '../src/workers/permission-policy.ts';
 import { deniedForNudge } from '../src/workers/completion.ts';
-import { pathWithoutXcrunShim } from '../src/workers/env.ts';
+import { pathWithoutXcrunShim } from '../src/platform/mac/shell.ts';
 import { MemoryWriter } from '../src/memory/writer.ts';
 import { taskTools } from '../src/agent/tools/tasks.ts';
 import { initDataDir } from '../src/init.ts';
 import type { CompletionEvidence, Drift } from '../src/workers/completion.ts';
 import type { runSandboxedTest } from '../src/workers/srt.ts';
 import { waitFor, present, testWorkers } from './helpers.ts';
+import { platform } from '../src/platform/index.ts';
 // 只替换 srt 的 CLI 入口来验证真实进程组取消；沙盒本身仍由 m21-sandbox 的真 srt 测试验收。
 const srtHarness = vi.hoisted(() => ({ script: '' }));
 vi.mock('node:child_process', async (original) => {
@@ -71,7 +72,7 @@ it('classifies only parsed denied Bash requests', () => {
   for (const [cmd,action] of [['git push origin main','push'],['git merge main','merge'],['npm publish','publish'],['pnpm publish','publish'],['security find-generic-password','credentials'],['git status',null],['git push && nope','push']]) expect(classifyDenied(request(present(cmd)))).toBe(action);
   expect(classifyDenied(null)).toBeNull(); expect(classifyDenied({ toolCall: { name: 'Read', rawInput: { command: 'git push' } } })).toBeNull();
 });
-it('all criteria pass: done, real test env/config and test-file facts; non-ask denial outside Mandate does not block', async () => {
+it.skipIf(!platform.info.can.sandbox)('all criteria pass: done, real test env/config and test-file facts; non-ask denial outside Mandate does not block', async () => {
   const f = fixture(); const cwd = await f.start(); writeFileSync(join(cwd,'a.test.ts'),'test'); git(cwd,['add','.']); commit(cwd);
   present(f.inputs[0]).onPermission(request('security find-generic-password'),true); present(f.inputs[0]).onPermission(request('pnpm test'),true); await f.end();
   expect(f.tickets.get(f.ticket.id)).toMatchObject({ status: 'ended', outcome: 'done' });
@@ -161,7 +162,7 @@ it('old Mandate without completion replays new_commit/clean_tree only', async ()
 it('replayed report for a nudged assignment cannot publish inbound or change the running ticket', async () => { const f = fixture(); await f.start(); await f.end(); const old = present(f.ledger.db.prepare("SELECT assignment_id FROM worker_events WHERE kind='nudge'").get() as { assignment_id: string }); f.runner.report(old.assignment_id,'duplicate delivery'); expect(f.ledger.pending()).toHaveLength(0); expect(f.tickets.get(f.ticket.id)?.status).toBe('running'); expect(f.wakes()).toBe(0); });
 it('non-completed workers still reconcile refs and report committed test files without running verification', async () => { const f = fixture(); const cwd = await f.start(); writeFileSync(join(cwd,'test_case.py'),'test'); git(cwd,['add','.']); commit(cwd); git(f.repo,['branch','failed-drift']); present(f.results[0])({ stopReason: 'refusal', lastMessage: 'failed' }); await waitFor(() => f.latest().status === 'failed'); expect(f.tickets.get(f.ticket.id)?.outcome).toBe('failed'); expect(f.facts().test_files_changed).toEqual(['test_case.py']); expect(f.facts().refs_drift.length).toBeGreaterThan(0); expect(f.runTest).not.toHaveBeenCalled(); });
 
-it('SRT AbortSignal kills the real process group, including a TERM-ignoring descendant (CLI transport harness)', async () => {
+it.skipIf(platform.info.os === 'windows')('SRT AbortSignal kills the real process group, including a TERM-ignoring descendant (CLI transport harness)', async () => {
   const { runSandboxedTest } = await import('../src/workers/srt.ts');
   const d = mkdtempSync(join(tmpdir(),'yuan-abort-')); const pidFile = join(d,'pids'); const controller = new AbortController(); let pids: { parent: number; child: number } | undefined;
   srtHarness.script = `const { spawn } = require('node:child_process'); const { writeFileSync } = require('node:fs'); const child = spawn(process.execPath,['-e',"process.on('SIGTERM',()=>{}); process.send('ready'); setInterval(()=>{},1000)"],{ stdio: ['ignore','ignore','ignore','ipc'] }); child.on('message',()=>writeFileSync(${JSON.stringify(pidFile)},JSON.stringify({parent:process.pid,child:child.pid}))); process.on('SIGTERM',()=>process.exit(0)); setInterval(()=>{},1000);`;
@@ -307,7 +308,7 @@ it('B10 cancel_task after waiting_user ends the ticket and removes its retained 
   expect((await cancel.execute('cancel',{ ticket_id: f.ticket.id })).details).toEqual({ text: '已确认停止' }); await new Promise<void>((resolve) => queueMicrotask(resolve));
   expect(f.tickets.get(f.ticket.id)).toMatchObject({ status: 'ended', outcome: 'cancelled' }); expect(existsSync(path)).toBe(false);
 });
-it('B13 chmod 500 deletion failure preserves outcome, records failure and still wakes Router', async () => {
+it.skipIf(platform.info.os === 'windows')('B13 chmod 500 deletion failure preserves outcome, records failure and still wakes Router', async () => {
   const f = fixture(); await f.start(); const locked = join(tmpOf(f),'locked'); mkdirSync(locked); writeFileSync(join(locked,'keep'),'data'); chmodSync(locked,0o500);
   cleanup.push(async () => { if (existsSync(locked)) chmodSync(locked,0o700); });
   present(f.results[0])({ stopReason: 'refusal', lastMessage: 'failed' }); await waitFor(() => f.latest().status === 'failed'); await reported(f);
@@ -372,12 +373,12 @@ it('denied summary is bounded and survives malformed rows', () => {
   expect(deniedForNudge([{ detail: 'not json' }])).toEqual([{ tool: '未知', action: '无法解析被拒请求', reason: '未知' }]);
 });
 // 第 70 条 B：不再把工人引向主仓库。
-it('first prompt points at the current directory CLAUDE.md and explains who refused', async () => {
+it.skipIf(!platform.info.can.sandbox)('first prompt points at the current directory CLAUDE.md and explains who refused', async () => {
   const f = fixture(); await f.start(); const prompt = present(f.inputs.at(-1)).prompt;
   expect(prompt).toContain('当前目录的 CLAUDE.md'); expect(prompt).not.toContain('仓库根目录'); expect(prompt).toContain('User refused permission'); expect(prompt).toContain('core 权限策略');
 });
 // 第 70 条 C：只盖 /usr/bin 的 xcrun 垫片，不盖过 Homebrew。
-it('PATH gets the developer dir right before /usr/bin only', () => {
+it.skipIf(platform.info.os === 'windows')('PATH gets the developer dir right before /usr/bin only', () => {
   const has = () => true;
   expect(pathWithoutXcrunShim('/opt/homebrew/bin:/usr/bin:/bin','/Library/Developer/CommandLineTools',has)).toBe('/opt/homebrew/bin:/Library/Developer/CommandLineTools/usr/bin:/usr/bin:/bin');
   expect(pathWithoutXcrunShim('/opt/homebrew/bin:/bin','/Library/Developer/CommandLineTools',has)).toBe('/opt/homebrew/bin:/bin');

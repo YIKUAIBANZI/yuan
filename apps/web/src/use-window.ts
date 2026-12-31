@@ -1,6 +1,7 @@
 import { useEffect, useRef } from 'react';
 import type { Dispatch, RefObject, SetStateAction } from 'react';
 import { imeKey } from './ime.ts';
+import { KEYS, pressed } from './keys.ts';
 import { covered } from './use-trap.ts';
 
 // 窄到这里左栏只能收着、悬停滑出，和 chat.css、workspace.css 的断点一致。
@@ -19,33 +20,26 @@ export function useWindowEvents({ setWorkspaceOpen, composerRef, boardRef, peek,
   setWorkspaceOpen: Setter<boolean>; composerRef: RefObject<HTMLTextAreaElement | null>; boardRef: RefObject<HTMLElement | null>;
   peek: boolean; setPeek: Setter<boolean>;
 }) {
-  // ⌃⌘S 开合左栏（系统给侧边栏的约定键）；⌘\ 开合右栏；⌘K 搜索、⌘N 旁聊、⇧⌘N 新建对话、⌘, 设置、⌘1…9 换到左栏第几条；Esc 从详情退回；在别处直接打字就落进输入框。
+  // 快捷键见 keys.ts；Esc 从详情退回；在别处直接打字就落进输入框。
   // Mac 壳的菜单发 yuan:command，和按键走同一个函数。
   const backRef = useRef<() => void>(() => undefined);
   const commandRef = useRef<Commands>({ search: () => undefined, side: () => undefined, sidebar: () => undefined, newConversation: () => undefined, settings: () => undefined, conv: () => undefined });
   useEffect(() => {
     const toggleWorkspace = () => { setWorkspaceOpen(open => !open); };
     const onKey = (event: globalThis.KeyboardEvent) => {
-      // ⌃⌘ 一起按的只有这一个；先认掉，别落进下面「⌘ 或 ⌃」的分支。
-      if (event.metaKey && event.ctrlKey && !event.altKey && !event.shiftKey && event.key.toLowerCase() === 's') {
-        if (!modalOpen()) { event.preventDefault(); commandRef.current.sidebar(); }
-        return;
-      }
-      if ((event.metaKey || event.ctrlKey) && !event.altKey && event.shiftKey && event.key.toLowerCase() === 'n') {
-        if (!modalOpen()) { event.preventDefault(); commandRef.current.newConversation(); }
-        return;
-      }
-      if ((event.metaKey || event.ctrlKey) && !event.altKey && !event.shiftKey) {
-        const key = event.key.toLowerCase();
-        const run = key === ',' ? commandRef.current.settings
-          : modalOpen() ? null
-          : key === '\\' ? toggleWorkspace
-          : key === 'k' ? commandRef.current.search
-          : key === 'n' ? commandRef.current.side
-          : /^[1-9]$/.test(key) ? () => commandRef.current.conv(Number(key))
-          : null;
-        if (run) { event.preventDefault(); run(); return; }
-      }
+      const press = pressed(event);
+      const commands = commandRef.current;
+      const nth = /^[1-9]$/.test(event.key) && press === KEYS.conv + event.key;
+      const run = press === KEYS.settings ? commands.settings
+        : modalOpen() ? null
+        : press === KEYS.workspace ? toggleWorkspace
+        : press === KEYS.search ? commands.search
+        : press === KEYS.side ? commands.side
+        : press === KEYS.newConversation ? commands.newConversation
+        : press === KEYS.sidebar ? commands.sidebar
+        : nth ? () => commands.conv(Number(event.key))
+        : null;
+      if (run) { event.preventDefault(); run(); return; }
       if (event.defaultPrevented || event.metaKey || event.ctrlKey || event.altKey || imeKey(event)) return;
       const target = event.target instanceof HTMLElement ? event.target : null;
       const typing = target !== null && (target.isContentEditable || ['INPUT', 'TEXTAREA', 'SELECT'].includes(target.tagName));

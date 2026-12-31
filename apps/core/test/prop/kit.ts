@@ -40,7 +40,8 @@ export async function forAll<T>(gen: (d: Draw) => T, check: (value: T) => unknow
   for (let run = 0; run < runs; run++) {
     const rnd = random(seed * 1_000_003 + run); let choices: number[] = [];
     const value = gen(drawer((bound) => { const c = Math.floor(rnd() * bound); choices.push(c); return c; }));
-    try { await check(value); continue; } catch { /* 往下收缩，再用最小的例子报 */ }
+    let first: unknown;
+    try { await check(value); continue; } catch (error) { first = error; /* 往下收缩，再用最小的例子报 */ }
     let worst = await attempt(choices); let budget = 2000;
     for (let moved = worst !== undefined; moved && budget > 0;) {
       moved = false;
@@ -54,7 +55,7 @@ export async function forAll<T>(gen: (d: Draw) => T, check: (value: T) => unknow
         if (failed) { worst = failed; choices = candidate; moved = true; break; }
       }
     }
-    if (!worst) throw new Error(`第 ${run} 个例子红了但重放不出来，被测的东西不确定：${show(value)}`);
+    if (!worst) throw new Error(`第 ${run} 个例子红了但重放不出来，被测的东西不确定：${show(value)}\n${first instanceof Error ? first.message : String(first)}`, { cause: first });
     throw new Error(`反例（第 ${run} 个，已收缩）：${show(worst.value)}\n${worst.error instanceof Error ? worst.error.message : String(worst.error)}`, { cause: worst.error });
   }
 }

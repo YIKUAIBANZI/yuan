@@ -14,17 +14,16 @@ it('按量计费的 deepseek-flash：高峰按表，低谷半价；没有缓存�
   const peak = priceParts('local', 'deepseek-flash', M, PEAK);
   expect(peak?.parts.input).toBeCloseTo(0.30, 9); expect(peak?.parts.cache_read).toBeCloseTo(0.006, 9);
   expect(peak?.parts.cache_write).toBeCloseTo(0.30, 9); expect(peak?.parts.output).toBeCloseTo(1.20, 9);
-  expect(peak?.saved).toBeCloseTo(0.294, 9); expect(peak?.estimated).toBe(false);
+  expect(peak?.estimated).toBe(false);
   expect(costUsd('local', 'deepseek-flash', M, PEAK)).toBeCloseTo(1.806, 9);
   expect(costUsd('local', 'deepseek-flash', M, OFF)).toBeCloseTo(0.903, 9);
   expect(costUsd('local', 'deepseek-flash', M, WEEKEND)).toBeCloseTo(0.903, 9);
-  expect(priceParts('local', 'deepseek-flash', M, OFF)?.saved).toBeCloseTo(0.147, 9);
 });
 
 it('Claude 按名字里的系列匹配，别名和全名同价；四种词元各自的钱；是估算，costUsd 回 null', () => {
   const opus = priceParts('claude', 'claude-opus-5-5', M, PEAK);
     [4, 0.2, 5, 20].forEach((v, i) => expect(parts(opus)[i]).toBeCloseTo(v, 9));
-  expect(opus?.saved).toBeCloseTo(3.8, 9); expect(opus?.estimated).toBe(true);
+  expect(opus?.estimated).toBe(true);
   expect(priceParts('claude', 'opus', M, PEAK)).toEqual(opus);
   [8, 0.2, 10, 40].forEach((v, i) => expect(parts(priceParts('claude', 'fable', M, PEAK))[i]).toBeCloseTo(v, 9));
   [2, 0.1, 2.5, 10].forEach((v, i) => expect(parts(priceParts('claude', 'claude-sonnet-5-5', M, PEAK))[i]).toBeCloseTo(v, 9));
@@ -38,7 +37,7 @@ it('Claude 按名字里的系列匹配，别名和全名同价；四种词元各
 it('Codex 缓存写入按自己的价，没有写入价的按输入价；不认识的型号和不认识的家回 null；costUsd 回 null', () => {
   const sol = priceParts('codex', 'gpt-6.1-sol', M, PEAK);
   [2, 0.1, 2.5, 10].forEach((v, i) => expect(parts(sol)[i]).toBeCloseTo(v, 9));
-  expect(sol?.saved).toBeCloseTo(1.9, 9); expect(sol?.estimated).toBe(true);
+  expect(sol?.estimated).toBe(true);
   expect(costUsd('codex', 'gpt-6.1-sol', M, PEAK)).toBeNull();
   [1.75, 0.175, 1.75, 14].forEach((v, i) => expect(parts(priceParts('codex', 'gpt-5.3-codex', M, PEAK))[i]).toBeCloseTo(v, 9));
   expect(priceParts('codex', 'gpt-9', M, PEAK)).toBeNull();

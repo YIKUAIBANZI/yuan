@@ -14,6 +14,7 @@ import { channelPage } from './channel-text.ts';
 import { DocPage } from './doc-page.tsx';
 import { Icon } from './icon.tsx';
 import { IntroGroup } from './intro.tsx';
+import { KEYS } from './keys.ts';
 import { later } from './later.tsx';
 import { LookPage } from './look-page.tsx';
 import { useYuanLook, type Mood } from './look.tsx';
@@ -322,7 +323,7 @@ export function Workspace({ open, route, detail, width, setWidth, boardRef, onCl
         </>}
       </div>
       {/* 列表页、详情页共用一个关闭钮：不跟着换页滑，位置永远在右上角。 */}
-      <button type="button" className="icon-btn ws-close" aria-label="收起右栏" title="收起右栏（⌘\）" onClick={onClose}><Icon name="close" /></button>
+      <button type="button" className="icon-btn ws-close" aria-label="收起右栏" title={`收起右栏（${KEYS.workspace}）`} onClick={onClose}><Icon name="close" /></button>
     </div>
   </aside>;
 }

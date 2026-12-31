@@ -1,4 +1,4 @@
-import { chmodSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
+import { mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -6,23 +6,23 @@ import Database from 'better-sqlite3';
 import { afterEach, expect, it } from 'vitest';
 import type { ConversationView, ConversationsResponse } from '@yuan/shared';
 import { createCore } from '../src/start.ts';
-import { fakeMac } from '../src/settings/mac-port.ts';
+import { fakeDesktop } from '../src/platform/fake.ts';
 import { createGate, startFakeLLM } from './fakes/fake-llm.ts';
-import { boardClient, testConfig, waitFor } from './helpers.ts';
+import { boardClient, fakeCommand, testConfig, waitFor } from './helpers.ts';
 
 type Msg = { type: string; text: string; side?: { conv: string; title: string }; steps?: { kind: string }[] };
 const cleanups: (() => Promise<void>)[] = [];
 afterEach(async () => { for (const c of cleanups.splice(0)) await c(); });
 
-async function boot(mac = fakeMac()) {
+async function boot(mac = fakeDesktop()) {
   const dir = mkdtempSync(join(tmpdir(), 'yuan-conv-'));
   const fake = await startFakeLLM();
   testConfig(dir, fake.baseUrl);
   // 本机「装了」kimi：扫描只看文件在不在、能不能执行；真正起的是假 agent。
-  const bin = join(dir, 'bin'); mkdirSync(bin); writeFileSync(join(bin, 'kimi'), '#!/bin/sh\n'); chmodSync(join(bin, 'kimi'), 0o755);
+  const bin = join(dir, 'bin'); mkdirSync(bin); fakeCommand(bin, 'kimi');
   const log = join(dir, 'rpc.jsonl');
   const core = await createCore({ dataDir: dir, env: { HOME: dir, PATH: process.env.PATH, YUAN_TEST_KEY: 'fake', ANTHROPIC_API_KEY: 'bait' }, port: 0, output: () => {}, retryDelaysMs: [0, 0, 0],
-    agentDirs: [bin], mac, workerCommand: { command: process.execPath, args: [fileURLToPath(new URL('./fake-acp-agent.ts', import.meta.url)), 'default', log] } });
+    agentDirs: [bin], desktop: mac, workerCommand: { command: process.execPath, args: [fileURLToPath(new URL('./fake-acp-agent.ts', import.meta.url)), 'default', log] } });
   cleanups.push(async () => { await core.close(); await fake.close(); rmSync(dir, { recursive: true, force: true }); });
   const client = await boardClient(dir, core.port);
   const json = async (path: string, method = 'GET', body?: unknown) => {
@@ -79,7 +79,7 @@ it('没说过话的旁聊收起时不回结论', async () => {
 
 it('直连对话：本机 agent 在选的文件夹里答，会话号存下，进程不带模型 key', async () => {
   const folder = mkdtempSync(join(tmpdir(), 'yuan-conv-work-')); cleanups.push(async () => { rmSync(folder, { recursive: true, force: true }); });
-  const { dir, log, json, messages } = await boot(fakeMac({ picks: [folder, null] }));
+  const { dir, log, json, messages } = await boot(fakeDesktop({ picks: [folder, null] }));
   const agents = ((await json('/api/conversations')).body as ConversationsResponse).agents;
   expect(agents.map((a) => a.id)).toEqual(['kimi']);
   // 看板选文件夹走 /api/folders/pick：选到回路径，取消 204。

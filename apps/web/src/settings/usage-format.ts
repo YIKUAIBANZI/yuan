@@ -1,4 +1,9 @@
-// 用量页的数字和时间写法：词元、美元、占比、几轮几张票、日期格子、读数多久了、多久后重置。
+// 用量页的数字和时间写法：词元、美元、占比、几轮几张票、日期、读数多久了、多久后重置。
+import type { UsageRangeId } from '@yuan/shared';
+
+export type Unit = 'usd' | 'tokens';
+export const RANGE_DAYS: Record<UsageRangeId, number> = { '7d': 7, '30d': 30, '90d': 90, '1y': 371 };
+
 const trim = (n: number) => String(Number(n.toFixed(n >= 100 ? 0 : 1)));
 /** 词元数写成好念的：1.2 亿、340 万、8,200。 */
 export const tokenText = (n: number) => n >= 1e8 ? `${trim(n / 1e8)} 亿` : n >= 1e4 ? `${trim(n / 1e4)} 万` : n.toLocaleString('en-US');
@@ -21,14 +26,17 @@ export const pctText = (part: number, whole: number) => {
 export const countText = (turns: number, tickets: number) =>
   [turns > 0 && `${turns} 轮`, tickets > 0 && `${tickets} 个任务`].filter(Boolean).join(' · ');
 
-/** 格子的起点：按天 YYYY-MM-DD，按小时 YYYY-MM-DDTHH。 */
-export const isHourly = (bucket: string) => bucket.includes('T');
-const dayOf = (bucket: string) => { const [, m, d] = bucket.slice(0, 10).split('-'); return `${Number(m)}月${Number(d)}日`; };
-const hourOf = (bucket: string) => `${Number(bucket.slice(11, 13))} 时`;
-/** 横轴上：按天写日期，按小时只写钟点。 */
-export const bucketTick = (bucket: string) => isHourly(bucket) ? hourOf(bucket) : dayOf(bucket);
-/** 提示里：按小时也带上日期。 */
-export const bucketText = (bucket: string) => isHourly(bucket) ? `${dayOf(bucket)} ${hourOf(bucket)}` : dayOf(bucket);
+type Amount = { tokens: number; usd: number | null };
+export const amountOf = (x: Amount, unit: Unit) => unit === 'usd' ? x.usd ?? 0 : x.tokens;
+/** 一页都是数，十块以上的金额不带零头：$674、$9.80。 */
+export const amountText = (x: Amount, unit: Unit) => unit === 'tokens' ? tokenText(x.tokens) : x.usd !== null && x.usd >= 10 ? `$${Math.round(x.usd).toLocaleString('en-US')}` : usdText(x.usd);
+
+export const WEEKDAYS = ['一', '二', '三', '四', '五', '六', '日'];
+/** 12月16日 周三。 */
+export function dayText(day: string) {
+  const d = new Date(`${day}T00:00:00Z`);
+  return `${d.getUTCMonth() + 1}月${d.getUTCDate()}日 周${WEEKDAYS[(d.getUTCDay() + 6) % 7]}`;
+}
 
 const MIN = 60_000;
 /** 读数多久了：刚刚、5 分钟前、3 小时前、2 天前。 */
@@ -46,5 +54,9 @@ export function untilText(at: string, now = Date.now()) {
   return h ? `${d} 天 ${h} 小时` : `${d} 天`;
 }
 
-/** 一家的数据色：tone 从 0 起，六种轮着用；没有 tone 的行用中性色。 */
-export const toneColor = (tone?: number) => tone === undefined ? 'var(--ink-3)' : `var(--data-${tone % 6 + 1})`;
+/** 一家的数据色：tone 从 0 起，头六家各一种；再往后的和没有 tone 的行都用中性色，不和别家撞。 */
+export const toneColor = (tone?: number) => tone === undefined || tone > 5 ? 'var(--ink-3)' : `var(--data-${tone + 1})`;
+
+const HEAT_LEVELS = 5;
+/** 热力图的深浅：0 是没用，1–5 越来越深。用量偏得厉害，先压一压（0.65 次方）再分档，平常的日子才不会全糊在最浅那档。 */
+export const heatLevel = (n: number, most: number) => n <= 0 || most <= 0 ? 0 : Math.min(HEAT_LEVELS, Math.ceil((n / most) ** 0.65 * HEAT_LEVELS));

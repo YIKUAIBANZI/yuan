@@ -1,10 +1,11 @@
-import { constants, existsSync, lstatSync, mkdirSync, readFileSync, realpathSync, renameSync, writeFileSync } from 'node:fs';
+import { constants, existsSync, lstatSync, mkdirSync, readFileSync, realpathSync, writeFileSync } from 'node:fs';
 import { open } from 'node:fs/promises';
 import { createRequire } from 'node:module';
 import { dirname, join } from 'node:path';
 import { shellQuote } from '../command.ts';
 import { WorkerSafetyError } from './acp-adapter.ts';
-import { pathWithoutXcrunShim, WORKER_ENV_KEYS } from './env.ts';
+import { npmPlatform, platform } from '../platform/index.ts';
+import { WORKER_ENV_KEYS } from './env.ts';
 import { PROTECTED_NAMES, tokenizeBash } from './permission-policy.ts';
 import type { buildSandboxConfig } from './sandbox.ts';
 import { gitLayout, srtSettings } from './sandbox.ts';
@@ -26,9 +27,11 @@ export const CODEX_HOME_DIR = '.yuan-codex';
 // 凭据存文件（钥匙串在沙盒里读不到）；不配任何 MCP。
 export const CODEX_CONFIG_TOML = 'cli_auth_credentials_store = "file"\n';
 
-const PLATFORM: Record<string, { pkg: string; triple: string }> = {
-  'darwin-arm64': { pkg: '@openai/codex-darwin-arm64', triple: 'aarch64-apple-darwin' },
-  'darwin-x64': { pkg: '@openai/codex-darwin-x64', triple: 'x86_64-apple-darwin' },
+const PLATFORM: Record<string, { pkg: string; triple: string; bin: string }> = {
+  'darwin-arm64': { pkg: '@openai/codex-darwin-arm64', triple: 'aarch64-apple-darwin', bin: 'codex' },
+  'darwin-x64': { pkg: '@openai/codex-darwin-x64', triple: 'x86_64-apple-darwin', bin: 'codex' },
+  'win32-x64': { pkg: '@openai/codex-win32-x64', triple: 'x86_64-pc-windows-msvc', bin: 'codex.exe' },
+  'win32-arm64': { pkg: '@openai/codex-win32-arm64', triple: 'aarch64-pc-windows-msvc', bin: 'codex.exe' },
 };
 const pkgVersion = (file: string): unknown => (JSON.parse(readFileSync(file, 'utf8')) as { version?: unknown }).version;
 export type CodexInstall = { entry: string; acpDir: string; binary: string; vendorDir: string; acpVersion: string; cliVersion: string };
@@ -39,15 +42,15 @@ export function codexInstall(): CodexInstall {
     const acpPkg = realpathSync(require.resolve(`${CODEX_ACP_NAME}/package.json`));
     const acpVersion = pkgVersion(acpPkg);
     if (acpVersion !== CODEX_ACP_VERSION) throw new Error(`codex-acp 版本 ${String(acpVersion)} 不是 ${CODEX_ACP_VERSION}`);
-    const platform = PLATFORM[`${process.platform}-${process.arch}`];
-    if (!platform) throw new Error(`不支持的平台 ${process.platform}-${process.arch}`);
+    const build = PLATFORM[npmPlatform];
+    if (!build) throw new Error(`不支持的平台 ${npmPlatform}`);
     const fromAcp = createRequire(acpPkg);
     const cliVersion = pkgVersion(realpathSync(fromAcp.resolve('@openai/codex/package.json')));
-    const vendorPkg = realpathSync(createRequire(fromAcp.resolve('@openai/codex/package.json')).resolve(`${platform.pkg}/package.json`));
+    const vendorPkg = realpathSync(createRequire(fromAcp.resolve('@openai/codex/package.json')).resolve(`${build.pkg}/package.json`));
     const vendorVersion = pkgVersion(vendorPkg);
-    if (cliVersion !== CODEX_CLI_VERSION || vendorVersion !== `${CODEX_CLI_VERSION}-${process.platform}-${process.arch}`) throw new Error(`codex 版本 ${String(cliVersion)}/${String(vendorVersion)} 不是 ${CODEX_CLI_VERSION}`);
-    const vendorDir = join(dirname(vendorPkg), 'vendor', platform.triple);
-    const binary = realpathSync(join(vendorDir, 'bin', 'codex'));
+    if (cliVersion !== CODEX_CLI_VERSION || vendorVersion !== `${CODEX_CLI_VERSION}-${npmPlatform}`) throw new Error(`codex 版本 ${String(cliVersion)}/${String(vendorVersion)} 不是 ${CODEX_CLI_VERSION}`);
+    const vendorDir = join(dirname(vendorPkg), 'vendor', build.triple);
+    const binary = realpathSync(join(vendorDir, 'bin', build.bin));
     const acpDir = dirname(acpPkg);
     const entry = realpathSync(join(acpDir, 'dist', 'index.js'));
     return { entry, acpDir, binary, vendorDir: realpathSync(vendorDir), acpVersion: CODEX_ACP_VERSION, cliVersion: CODEX_CLI_VERSION };
@@ -62,14 +65,14 @@ export function ensureCodexHome(home: string): string {
   try {
     try { mkdirSync(dir, { mode: 0o700 }); } catch (error) { if (!(error instanceof Error && 'code' in error && error.code === 'EEXIST')) throw error; }
     const st = lstatSync(dir);
-    if (!st.isDirectory() || st.isSymbolicLink() || st.uid !== process.getuid?.() || (st.mode & 0o077) !== 0) throw new Error('CODEX_HOME 必须是当前用户的真目录且只有本人可读写');
+    if (!st.isDirectory() || st.isSymbolicLink() || !platform.files.privateTo(st)) throw new Error('CODEX_HOME 必须是当前用户的真目录且只有本人可读写');
     const file = join(dir, 'config.toml');
     let current: string | undefined;
     try { const f = lstatSync(file); if (f.isFile() && !f.isSymbolicLink()) current = readFileSync(file, 'utf8'); } catch (error) { if (!(error instanceof Error && 'code' in error && error.code === 'ENOENT')) throw error; }
     if (current !== CODEX_CONFIG_TOML) {
       const tmp = join(dir, `.config.toml.${process.pid}`);
       writeFileSync(tmp, CODEX_CONFIG_TOML, { flag: 'w', mode: 0o600 });
-      renameSync(tmp, file);
+      platform.files.rename(tmp, file);
     }
     return realpathSync(dir);
   } catch (error) { if (error instanceof WorkerSafetyError) throw error; throw new WorkerSafetyError('无法准备 Codex 工人目录', { cause: error }); }
@@ -86,7 +89,6 @@ export const CODEX_DIRECT_CONFIG = { allow_login_shell: false, features: { shell
 export function buildCodexEnv(env: NodeJS.ProcessEnv, install: CodexInstall, home: string, ticketEnv: Record<string, string>, open = false, model?: string | null, effort?: string | null, direct = false): Record<string, string> {
   const result: Record<string, string> = {};
   for (const name of WORKER_ENV_KEYS) if (name !== 'CLAUDE_CONFIG_DIR' && name !== 'CODEX_HOME' && env[name] !== undefined) result[name] = env[name] as string;
-  if (result.PATH) result.PATH = pathWithoutXcrunShim(result.PATH, null);
   Object.assign(result, ticketEnv);
   result.CODEX_HOME = home;
   result.CODEX_PATH = install.binary;
@@ -129,7 +131,7 @@ export async function writeCodexSettings(dataDir: string, name: string, settings
   if (!/^[-a-zA-Z0-9_]+$/.test(name)) throw new WorkerSafetyError('无效的沙盒配置名');
   const dir = join(dataDir, 'sandbox'); mkdirSync(dir, { recursive: true, mode: 0o700 });
   const file = join(dir, `${prefix}-${name}.json`);
-  const fd = await open(file, constants.O_WRONLY | constants.O_CREAT | constants.O_TRUNC | constants.O_NOFOLLOW, 0o600);
+  const fd = await open(file, constants.O_WRONLY | constants.O_CREAT | constants.O_TRUNC | platform.files.noFollow, 0o600);
   try { await fd.chmod(0o600); await fd.writeFile(JSON.stringify(settings)); } finally { await fd.close(); }
   return file;
 }

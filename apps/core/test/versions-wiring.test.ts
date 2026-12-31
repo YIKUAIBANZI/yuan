@@ -19,8 +19,9 @@ import { yuanFixture } from './agent-helpers.ts';
 import { forgetFixture } from './forget-fixture.ts';
 import { boardClient, saveConfig, testConfig, waitFor } from './helpers.ts';
 import { memoryFixture } from './memory-fixture.ts';
+import { SLOW } from './slow.ts';
 
-vi.setConfig({ testTimeout: 30000 });
+vi.setConfig({ testTimeout: 30000 * SLOW });
 const filterAvailable = spawnSync('git', ['filter-repo', '--version'], { stdio: 'pipe' }).status === 0;
 const marks = (n: number) => ({ text: JSON.stringify({ lines: Array.from({ length: n }, (_, i) => ({ n: String(i + 1), basis: 'owner' })) }) });
 const draft = (body: string) => ({ toolCalls: [{ name: 'propose_skill', arguments: { name: '调研', description: '调研账号', domain: '内容', body } }] });

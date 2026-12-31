@@ -7,6 +7,7 @@ import { fileUrl, filesChanged } from './file-url.ts';
 import { useHoldPlace } from './hold-place.ts';
 import { Icon } from './icon.tsx';
 import { fileSize, previewKind } from './format.ts';
+import { useMachine } from './machine.ts';
 import { Markdown } from './markdown.tsx';
 import { useImageZoom } from './image-zoom.ts';
 import { joinLines } from './pdf-place.ts';
@@ -35,13 +36,15 @@ function framePick(data: unknown): Pick | null | undefined {
 }
 
 /**
- * 右栏文件预览。Markdown 排好版，别的文本原样等宽，网页放进沙盒里跑，PDF 一页接一页，图片和视频直接看，其余去访达。
+ * 右栏文件预览。Markdown 排好版，别的文本原样等宽，网页放进沙盒里跑，PDF 一页接一页，图片和视频直接看，其余去系统的文件管理器。
  * 能放大到盖住整个窗口；文本、PDF 和网页里选中一段能「加到对话」，带着评论和底下那句一起发给元。
  */
 export function FilePreview({ id, read, open, onBack, onSay, quotes, onQuotes }: {
   id: string; read: Read; open: boolean; onBack: () => void; onSay: (name: string, text: string) => void;
   quotes: Quote[]; onQuotes: (update: (quotes: Quote[]) => Quote[]) => void;
 }) {
+  const { files } = useMachine();
+  const show = `在${files}中显示`;
   const [got, setGot] = useState<FileView | 'fail' | null>(null);
   const [error, setError] = useState<string | null>(null);
   const file = got === 'fail' ? null : got;
@@ -171,7 +174,7 @@ export function FilePreview({ id, read, open, onBack, onSay, quotes, onQuotes }:
         {file && <p className="thread-sub" role={error ? 'alert' : undefined}>{file.exists ? error ?? `${fileSize(file.size)}${page ? ` · ${page.n} / ${page.total} 页` : ''}` : '已不存在'}</p>}
       </div>
       {file?.exists && <button type="button" className="icon-btn" aria-label={big ? '缩小' : '放大'} title={big ? '缩小' : '放大'} onClick={() => setBig(b => !b)}><Icon name={big ? 'shrink' : 'expand'} /></button>}
-      {file?.exists && <button type="button" className="icon-btn" aria-label="在访达中显示" title="在访达中显示" onClick={reveal}><Icon name="folder" /></button>}
+      {file?.exists && <button type="button" className="icon-btn" aria-label={show} title={show} onClick={reveal}><Icon name="folder" /></button>}
       {file?.archived_at === null && <button type="button" className="icon-btn" aria-label="归档" title="归档" onClick={archive}><Icon name="archive" /></button>}
     </header>
     <div className="preview-scroll" ref={scrollRef} data-kind={file?.exists && !refused ? kind : undefined}>
@@ -179,12 +182,12 @@ export function FilePreview({ id, read, open, onBack, onSay, quotes, onQuotes }:
       {file?.exists && kind === 'image' && text !== 'fail' && <img className="preview-image" src={fileUrl(id, '/raw')} alt={file.name} onError={() => setText('fail')} />}
       {file?.exists && (kind === 'none' || refused) && <div className="preview-note" role={refused ? 'alert' : undefined}>
         <p>{refused ?? '不支持预览此类文件'}</p>
-        <button type="button" className="btn" onClick={reveal}>在访达中显示</button>
+        <button type="button" className="btn" onClick={reveal}>{show}</button>
       </div>}
       {file?.exists && kind !== 'none' && text === 'fail' && <p className="preview-note" role="alert">读取失败</p>}
       {file?.exists && kind === 'text' && text && text !== 'fail' && <div ref={bodyRef} className={md ? 'preview' : 'preview preview-plain'}>
         {md ? <Markdown text={text.body} /> : text.body.match(LINES)}
-        {text.cut && <p className="preview-more">内容未完，请在访达中查看</p>}
+        {text.cut && <p className="preview-more">内容未完，请在{files}中查看</p>}
       </div>}
       {file?.exists && kind === 'pdf' && !refused && <PdfView url={fileUrl(id, '/raw')} box={scrollRef} root={bodyRef} onPage={setPage} onShift={() => setPick(null)} onFail={setRefused} />}
       {file?.exists && kind === 'video' && !refused && <video ref={videoRef} className="preview-video" aria-label={file.name} src={fileUrl(id, '/raw')} controls playsInline preload="metadata" style={{ '--ratio': ratio } as CSSProperties}

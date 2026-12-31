@@ -4,6 +4,7 @@ import { relative } from 'node:path';
 import type { AgentFile, DeliveryCheck, ReportTicket } from '@yuan/shared';
 import { imageSize } from '../agent/image-size.ts';
 import { IMAGE, selectDeliverables } from '../workers/deliverables.ts';
+import { slashed } from '../platform/paths.ts';
 import type { Ledger } from './db.ts';
 
 type Round = { deliverables?: string[]; deliverables_marked?: boolean; task_dir?: string; delivery?: DeliveryCheck[] };
@@ -19,7 +20,7 @@ export function deliveredFiles(ledger: Ledger, id: string): { artifacts: AgentFi
   // （runner 记的 deliverables 是筛过的结果，标没标看 deliverables_marked。）
   const root = rounds.at(-1)?.task_dir;
   const picked = new Set(selectDeliverables(artifacts, marked, root).map(f => f.id));
-  const pictures = !rounds.some(r => r.deliverables_marked) ? artifacts.filter(f => IMAGE.test(f.name) && !(root ? relative(root, f.path) : f.rel_path ?? f.name).includes('/')) : [];
+  const pictures = !rounds.some(r => r.deliverables_marked) ? artifacts.filter(f => IMAGE.test(f.name) && !(root ? slashed(relative(root, f.path)) : f.rel_path ?? f.name).includes('/')) : [];
   // 归档了的文档不列，到设置 → 归档里恢复。
   return { artifacts, docs: artifacts.filter(f => (picked.has(f.id) || pictures.includes(f)) && !f.archived_at), rounds };
 }

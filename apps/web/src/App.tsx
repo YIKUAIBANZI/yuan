@@ -26,6 +26,7 @@ import { useWelcome } from './use-welcome.ts';
 import { byUrgency, freshTasks, needsYou, teamOf, waitingItems, waitingOf } from './waiting.ts';
 import { Workspace, stackTop, widthStyle } from './workspace.tsx';
 import { LooksContext } from './look.tsx';
+import { MAC, MachineContext } from './machine.ts';
 import { YuanAvatar } from './yuan-avatar.tsx';
 
 const BridgeDesk = later(() => import('./bridge-mail.tsx').then(m => m.BridgeDesk));
@@ -136,7 +137,7 @@ export function Board({ onUnpaired, combined = false }: {
   const sheetUsed = useRef(false);
   sheetUsed.current ||= layout.sheetOpen;
 
-  return (<LooksContext value={looks}><TaskPanelProvider read={read} onItems={setPanelItems}>
+  return (<MachineContext value={meta?.machine ?? MAC}><LooksContext value={looks}><TaskPanelProvider read={read} onItems={setPanelItems}>
     <NotebookProvider read={read} turns={data.turns} schedules={schedules} refresh={data.setSchedules} open={id => nav.push({ kind: 'notebook', id }, 'tasks')}>
     <main ref={boardRef} className="board" data-side={sideMode} data-workspace={workspaceOpen ? 'open' : 'closed'} style={{ ...sideStyle(layout.sideWidth), ...widthStyle(layout.wsWidth, sideMode === 'open') }} {...(bridge ? {} : composer.drop.handlers)}>
       <Sidebar mode={sideMode} searchAsk={layout.searchAsk} onToggle={layout.sideToggle}
@@ -176,6 +177,6 @@ export function Board({ onUnpaired, combined = false }: {
       <NewBot open={layout.newBot} bots={bots} onClose={() => layout.setNewBot(false)} onCreated={view => void convs.refresh().then(() => go.landOn(view.conv))} />
       <NewConversation open={layout.newConv} convs={convs} read={read} onClose={() => layout.setNewConv(false)} onCreated={view => go.landOn(view.id)} />
     </main>
-    <DesktopNotices tasks={tasks} inbox={inbox} plans={plans} grouped={grouped} taskConvs={taskConvs} workerLabel={workerLabel} count={signals.waiting} onOpen={go.openNotice} /></NotebookProvider></TaskPanelProvider></LooksContext>
+    <DesktopNotices tasks={tasks} inbox={inbox} plans={plans} grouped={grouped} taskConvs={taskConvs} workerLabel={workerLabel} count={signals.waiting} onOpen={go.openNotice} /></NotebookProvider></TaskPanelProvider></LooksContext></MachineContext>
   );
 }

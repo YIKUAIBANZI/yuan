@@ -1,4 +1,5 @@
 import { basename } from 'node:path';
+import { platform } from '../platform/index.ts';
 import type { CorePushEvidence, PushReviewSection, PushTarget, Ticket, WorkerSession } from '@yuan/shared';
 import { choices } from '@yuan/shared/choices';
 import type { Ledger } from '../ledger/db.ts';
@@ -80,7 +81,7 @@ export function createPushExecutor(options: PushExecutorOptions): ApprovalExecut
     const base = bound ? bound.base : session.baseline;
     const remoteUrl = bound ? bound.remote_url : readRemoteUrl(cwd, remote);
     // 推送和查远端用 Banz 的 HOME（凭据、ssh agent），但不让 git 弹交互、不跑任何钩子。
-    const env: NodeJS.ProcessEnv = Object.fromEntries([...['PATH', 'HOME', 'USER', 'LOGNAME', 'SSH_AUTH_SOCK', 'TMPDIR'].flatMap(key => process.env[key] === undefined ? [] : [[key, process.env[key]]]), ['LANG', 'C.UTF-8'], ['GIT_TERMINAL_PROMPT', '0']]) as NodeJS.ProcessEnv;
+    const env: NodeJS.ProcessEnv = Object.fromEntries([...['PATH', 'HOME', 'USER', 'LOGNAME', 'SSH_AUTH_SOCK', 'TMPDIR', ...platform.shell.envKeys].flatMap(key => process.env[key] === undefined ? [] : [[key, process.env[key]]]), ['LANG', 'C.UTF-8'], ['GIT_TERMINAL_PROMPT', '0']]) as NodeJS.ProcessEnv;
     const timeoutMs = options.pushTimeoutMs ?? 60000;
     const evidence: CorePushEvidence = { approval_id: approval.id, session_id: session.id, remote, remote_url: remoteUrl, ref, sha, base, ls_remote_before: null, ls_remote_after: null, gitleaks: { version: null, exit_code: null }, pushed: false, verified: false, stderr_tail: '', ...(!bound && { bound_at_execution: true as const }) };
     const lsRemote = async (): Promise<string | null> => {

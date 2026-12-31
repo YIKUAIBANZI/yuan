@@ -16,8 +16,9 @@ import { handTools } from '../src/agent/hands/index.ts';
 import { yuanFixture } from './agent-helpers.ts';
 import { boardClient, waitFor } from './helpers.ts';
 import { fixture } from './m3-fixture.ts';
+import { SLOW } from './slow.ts';
 
-vi.setConfig({ testTimeout: 30000 });
+vi.setConfig({ testTimeout: 30000 * SLOW });
 
 const DAY = 24 * 3_600_000;
 const JSON_HEADERS = { 'Content-Type': 'application/json' };

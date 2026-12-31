@@ -8,6 +8,7 @@ import type { ReportTask, Steer } from '@yuan/shared';
 import { ACTION_CATEGORIES, actionLabel } from '@yuan/shared';
 import { planReport, statusText } from '../src/ledger/reports.ts';
 import { steerWording } from '../src/ledger/steers.ts';
+import { slashed } from '../src/platform/paths.ts';
 
 const BANNED = /(?<![A-Za-z_])(M3|M4|M5|Mandate|push|done|end)(?![A-Za-z_])/i;
 const CJK = /[一-鿿]/;
@@ -44,7 +45,7 @@ it('静态：core 源码里含中文的字面量 0 命中内部词（白名单�
   for (const f of files(SRC)) for (const { line, text } of literals(f)) {
     scanned++;
     if (!BANNED.test(text)) continue;
-    const rel = f.slice(SRC.length + 1); const allow = WORKER_ONLY.find(([af, m]) => af === rel && text.includes(m));
+    const rel = slashed(f.slice(SRC.length + 1)); const allow = WORKER_ONLY.find(([af, m]) => af === rel && text.includes(m));
     if (allow) usedAllow.add(allow.join('|')); else hits.push(`${rel}:${line} ${text.slice(0, 80)}`);
   }
   expect(scanned).toBeGreaterThan(200); // 扫不到东西就算失败

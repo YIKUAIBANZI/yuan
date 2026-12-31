@@ -1,6 +1,8 @@
 import { COMPLETION_CRITERIA, type CompletionCriterion } from '@yuan/shared';
 import { existsSync, readFileSync, rmSync } from 'node:fs';
 import { basename, isAbsolute, join, normalize } from 'node:path';
+import { platform } from '../platform/index.ts';
+import { slashed } from '../platform/paths.ts';
 import { git, noteSwap, undoSwap } from './worktree.ts';
 import { refsDrift, snapshotRefs, type RefChange, type RefsSnapshot } from './refs-snapshot.ts';
 import type { SandboxedTestResult } from './srt.ts';
@@ -75,7 +77,7 @@ export function scopedTestCommand(command: string, files: string[]): string {
 function e2eDir(cwd: string): string | null {
   const config = ['playwright.config.ts','playwright.config.mts','playwright.config.js','playwright.config.mjs'].map((f) => join(cwd,f)).find((f) => existsSync(f));
   const dir = config && /testDir\s*:\s*['"`]([^'"`]+)['"`]/.exec(readFileSync(config,'utf8'))?.[1];
-  const norm = dir ? normalize(dir).replace(/\/+$/,'') : '';
+  const norm = dir ? slashed(normalize(dir)).replace(/\/+$/,'') : '';
   return norm && norm !== '.' && !norm.startsWith('..') && !isAbsolute(norm) ? norm : null;
 }
 const hasE2eScript = (cwd: string): boolean => existsSync(join(cwd,'package.json')) && typeof (JSON.parse(readFileSync(join(cwd,'package.json'),'utf8')) as { scripts?: Record<string,unknown> }).scripts?.e2e === 'string';
@@ -129,7 +131,7 @@ async function proveTests(input: { cwd: string; baseline: string; testCommand: s
   const unit = files.filter((f) => !e2e.includes(f));
   if (e2e.length && !hasE2eScript(cwd)) return { status: 'unknown', reason: `没证明：${e2e.join('、')} 是 Playwright e2e，仓库测试命令收不到，package.json 也没有 e2e 脚本` };
   // 仓库认不出测试命令时，工人写的 unittest 文件直接交给 unittest 跑：运营仓库的测试放在 _工具/ 下，回放里两单都是这样。
-  const testCommand = input.testCommand ?? (unit.length && unit.every((f) => f.endsWith('.py') && readFileSync(join(cwd,f),'utf8').includes('unittest')) ? 'python3 -m unittest discover' : undefined);
+  const testCommand = input.testCommand ?? (unit.length && unit.every((f) => f.endsWith('.py') && readFileSync(join(cwd,f),'utf8').includes('unittest')) ? `${platform.shell.python} -m unittest discover` : undefined);
   if (unit.length && !testCommand) return { status: 'unknown', reason: '没证明：仓库没有测试命令' };
   // 两组接成一条：改动后两组都要过，改回改动前有一组不过就算证明了，和一条命令里点多个文件一样。
   const command = [...(unit.length && testCommand ? [scopedTestCommand(testCommand,unit)] : []), ...(e2e.length ? [e2eCommand(input.testCommand,e2e)] : [])].join(' && ');

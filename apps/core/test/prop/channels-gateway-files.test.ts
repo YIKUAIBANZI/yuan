@@ -11,8 +11,9 @@ import { dispatchMessage } from '../../src/commands/dispatch.ts';
 import { connectProviders, testConfig, testLive, testWorkers } from '../helpers.ts';
 import { forgetFixture } from '../forget-fixture.ts';
 import { everyOne, product } from './kit.ts';
+import { SLOW } from '../slow.ts';
 
-vi.setConfig({ testTimeout: 30_000 });
+vi.setConfig({ testTimeout: 30_000 * SLOW });
 
 it('任何渠道、任何来话形状带的附件都登记在那句话名下，忘掉后原文件不在', async () => {
   const f = forgetFixture();

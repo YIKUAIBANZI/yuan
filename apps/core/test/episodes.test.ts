@@ -18,8 +18,9 @@ import { yuanFixture } from './agent-helpers.ts';
 import { until } from './fakes/fake-sink.ts';
 import { boardClient } from './helpers.ts';
 import { memoryFixture } from './memory-fixture.ts';
+import { SLOW } from './slow.ts';
 
-vi.setConfig({ testTimeout: 30000 });
+vi.setConfig({ testTimeout: 30000 * SLOW });
 
 const DAY = 24 * 3_600_000;
 const JSON_HEADERS = { 'Content-Type': 'application/json' };

@@ -1,8 +1,12 @@
 // 电脑操控的几样手上功夫：看图点、点完说清变没变、右键和菜单、拖。
-import { expect, it } from 'vitest';
+import { beforeEach, expect, it } from 'vitest';
 import type { McpHub } from '../src/agent/mcp.ts';
 import { change, type SettingsDeps } from '../src/settings/http.ts';
 import { act, agentCall, chat, el, gate, live, MEMO, NOTES, refOf, rig, shotId, wechat, win, type Node } from './computer-rig.ts';
+import { platform } from '../src/platform/index.ts';
+
+// 电脑操控只有 Mac 上有。
+beforeEach(({ skip }) => skip(!platform.info.can.computer, '这台电脑上没有电脑操控'));
 
 const SAFARI = 'com.apple.Safari';
 const head = (text: string) => JSON.parse(text.split('\n')[0] as string) as { status?: string; changed?: boolean; note?: string; diff?: string[]; area?: string; menu?: { title: string }[] };

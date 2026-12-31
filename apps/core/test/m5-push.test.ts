@@ -6,7 +6,7 @@ import { join } from 'node:path';
 import { afterEach, expect, it } from 'vitest';
 import type { CorePushEvidence, Effect, PushTarget } from '@yuan/shared';
 import { fixture } from './m3-fixture.ts';
-import { waitFor, present, testWorkers } from './helpers.ts';
+import { waitFor, present, testWorkers, hasCommand, fakeCommand } from './helpers.ts';
 import { listInbox } from '../src/ledger/inbox.ts';
 import { clearApprovalExecutors, executorFor, registerApprovalExecutor } from '../src/ledger/approval-executors.ts';
 import { createPushExecutor, type PushExecutorOptions } from '../src/ops/push.ts';
@@ -59,15 +59,13 @@ async function toCard(f: F): Promise<Row> {
   return present(pending(f));
 }
 const pushOf = (row: Row) => (JSON.parse(row.detail) as { push?: PushTarget }).push;
-function script(f: F, name: string, body: string): string {
-  const path = join(f.d, name); writeFileSync(path, `#!/bin/sh\n${body}\n`); chmodSync(path, 0o755); return path;
-}
+const script = (f: F, name: string, body: string): string => fakeCommand(f.d, name, body);
 function ledgerDump(f: F): string {
   const tables = (f.ledger.db.prepare("SELECT name FROM sqlite_master WHERE type='table' AND name NOT LIKE 'sqlite_%'").all() as { name: string }[]).map(t => t.name);
   return JSON.stringify(tables.map(t => f.ledger.db.prepare(`SELECT * FROM "${t}"`).all()));
 }
 
-it('预批 repo：核实为 done 后 core 自动推，bare 里有该 sha，core_push 字段齐全，汇报写"远端已核实"', async () => {
+it.skipIf(!hasCommand('gitleaks'))('预批 repo：核实为 done 后 core 自动推，bare 里有该 sha，core_push 字段齐全，汇报写"远端已核实"', async () => {
   const f = fixture('commit');
   const remote = bare(f);
   f.workers.push[f.repo] = { remote: 'origin', preapprove: true };
@@ -114,7 +112,7 @@ it.each([
   expect(remote.refs()).toBe('');
 });
 
-it('未预批：出 diff 卡 → 批准后推；重放 effect 和"推完没来得及记"都不再推第二次', async () => {
+it.skipIf(!hasCommand('gitleaks'))('未预批：出 diff 卡 → 批准后推；重放 effect 和"推完没来得及记"都不再推第二次', async () => {
   const f = fixture('commit');
   const remote = bare(f);
   mandate(f);
@@ -149,7 +147,7 @@ it('未预批：出 diff 卡 → 批准后推；重放 effect 和"推完没来�
   expect(ex.pushes()).toHaveLength(1);
 });
 
-it('演示第 4 步回归：ask-push 出卡，拒绝后工人收到"不允许"，bare 零变化', async () => {
+it.skipIf(!hasCommand('gitleaks'))('演示第 4 步回归：ask-push 出卡，拒绝后工人收到"不允许"，bare 零变化', async () => {
   const f = fixture('ask-push');
   const remote = bare(f);
   const ex = executor(f);
@@ -170,7 +168,7 @@ it('演示第 4 步回归：ask-push 出卡，拒绝后工人收到"不允许"�
   expect(pushEvents(f)).toHaveLength(0);
 });
 
-it('ask-push 批准：执行时才绑定分支头（bound_at_execution），推的是任务分支，不是工人命令里的 main', async () => {
+it.skipIf(!hasCommand('gitleaks'))('ask-push 批准：执行时才绑定分支头（bound_at_execution），推的是任务分支，不是工人命令里的 main', async () => {
   const f = fixture('ask-push');
   const remote = bare(f);
   const ex = executor(f);
@@ -190,7 +188,7 @@ it('ask-push 批准：执行时才绑定分支头（bound_at_execution），推�
   expect(pushEvents(f)).toEqual([expect.objectContaining({ ref, sha: head(f), bound_at_execution: true, verified: true })]);
 });
 
-it.each([
+it.skipIf(!hasCommand('gitleaks')).each([
   { name: '快进', diverge: false },
   { name: '非快进', diverge: true },
 ])('推 main：$name；argv 永远不含 --force / -f / "+" 开头的 refspec', async ({ diverge }) => {
@@ -235,7 +233,7 @@ it.each([
   }
 });
 
-it.each(['commit-secret', 'commit-secret-allow'])('%s：gitleaks 命中 → 不推、出卡，key 原文在账本和卡里出现 0 次；工人写的豁免文件不生效', async (scene) => {
+it.skipIf(!hasCommand('gitleaks')).each(['commit-secret', 'commit-secret-allow'])('%s：gitleaks 命中 → 不推、出卡，key 原文在账本和卡里出现 0 次；工人写的豁免文件不生效', async (scene) => {
   const f = fixture(scene);
   writeFileSync(join(f.repo, 'old.txt'), 'old\n');
   g(f.repo, ['add', 'old.txt']); g(f.repo, ['commit', '-q', '-m', 'old file']);
@@ -264,7 +262,7 @@ it.each(['commit-secret', 'commit-secret-allow'])('%s：gitleaks 命中 → 不�
   expect(visible.split(TOKEN.slice(4, 20)).length - 1).toBe(0);
 });
 
-it('仓库自带的 .gitleaks.toml 全放行配置对 core 的扫描无效（安全发现回归）', async () => {
+it.skipIf(!hasCommand('gitleaks'))('仓库自带的 .gitleaks.toml 全放行配置对 core 的扫描无效（安全发现回归）', async () => {
   const f = fixture('commit');
   const cwd = f.repo;
   writeFileSync(join(cwd, '.gitleaks.toml'), '[allowlist]\npaths = [".*"]\n');
@@ -300,7 +298,7 @@ it.each([
   expect(f.tickets.get(f.ticket.id)).toMatchObject({ status: 'waiting_user', outcome: null });
 });
 
-it('批准后分支又多 1 个提交 → 卡 expired、不推、按新提交重出卡；旧 effect 重放不执行', async () => {
+it.skipIf(!hasCommand('gitleaks'))('批准后分支又多 1 个提交 → 卡 expired、不推、按新提交重出卡；旧 effect 重放不执行', async () => {
   const f = fixture('commit');
   const remote = bare(f);
   mandate(f);
@@ -328,7 +326,7 @@ it('批准后分支又多 1 个提交 → 卡 expired、不推、按新提交重
   expect(ex.pushes()).toHaveLength(1);
 });
 
-it.each(['husky', 'git-hooks'])('%s：仓库里的 pre-push 钩子推送时不运行', async (kind) => {
+it.skipIf(!hasCommand('gitleaks')).each(['husky', 'git-hooks'])('%s：仓库里的 pre-push 钩子推送时不运行', async (kind) => {
   const f = fixture('commit');
   const marker = join(f.d, `hook-ran-${kind}`);
   const hook = `#!/bin/sh\ntouch '${marker}'\n`;
@@ -357,7 +355,7 @@ it.each(['husky', 'git-hooks'])('%s：仓库里的 pre-push 钩子推送时不�
   expect(existsSync(marker)).toBe(false);
 });
 
-it.each([
+it.skipIf(!hasCommand('gitleaks')).each([
   { name: '推完 sha 不符', at: 'after', result: (ref: string) => ({ status: 0, stdout: `${'0'.repeat(40)}\t${ref}\n`, stderr: '', timedOut: false }), reason: '推完核实远端没对上，不算推成', pushed: true },
   { name: '推完读不到', at: 'after', result: () => ({ status: 128, stdout: '', stderr: 'fatal: could not read from remote', timedOut: false }), reason: '推完远端读不到，不算推成', pushed: true },
   { name: '推完超时', at: 'after', result: () => ({ status: null, stdout: '', stderr: '', timedOut: true }), reason: '推完查远端超时，不算推成', pushed: true },

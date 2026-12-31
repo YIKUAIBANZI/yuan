@@ -5,6 +5,8 @@ import { z } from 'zod';
 import { agentOf } from '../agent/brain/catalog.ts';
 import { shellQuote } from '../command.ts';
 import { loadYamlConfig } from '../config.ts';
+import { platform } from '../platform/index.ts';
+import { slashed } from '../platform/paths.ts';
 import { inside, tokenizeBash, type WorkerTier } from './permission-policy.ts';
 const text = z.string().refine((s) => s.trim().length > 0, '不能为空');
 export const workersSchema = z.strictObject({
@@ -28,7 +30,8 @@ export const workersSchema = z.strictObject({
 }).transform((w) => {
   const legacy = Object.values(w.workers ?? {}).find(v => v.adapter === 'claude-agent-acp')?.executable;
   delete w.repo_roots; delete w.workers;
-  return { ...w, claude: w.claude ?? (typeof legacy === 'string' && legacy.trim() ? legacy : 'claude'), workers: {} as Record<string, Worker> };
+  // 没有沙盒的系统上写了开也按关算。
+  return { ...w, sandbox: w.sandbox && platform.info.can.sandbox, claude: w.claude ?? (typeof legacy === 'string' && legacy.trim() ? legacy : 'claude'), workers: {} as Record<string, Worker> };
 });
 export type WorkersRegistry = z.infer<typeof workersSchema>;
 /** 派得了活的一家：名字 → 走哪个适配器、起哪个程序；model 只有子 agent 带（用哪个 API 模型）。 */
@@ -81,11 +84,11 @@ function pythonUnittest(repo: string): string | undefined {
       while (start !== dir && isPackage(start)) start = dirname(start);
       return start;
     }));
-    if (starts.size) return [...starts].sort().map((d) => `python3 -m unittest discover -s ${/^[\w./-]+$/.test(d) ? d : shellQuote(d)}${isPackage(d) ? ' -t .' : ''}`).join(' && ');
+    if (starts.size) return [...starts].map(slashed).sort().map((d) => `${platform.shell.python} -m unittest discover -s ${/^[\w./-]+$/.test(d) ? d : shellQuote(d)}${isPackage(d) ? ' -t .' : ''}`).join(' && ');
   }
   const root = readdirSync(repo).filter((f) => /^test_.*\.py$|_test\.py$/.test(f) && usesUnittest(join(repo, f)));
-  if (root.some((f) => f.startsWith('test_'))) return 'python3 -m unittest discover -p "test_*.py"';
-  if (root.length) return 'python3 -m unittest discover -p "*_test.py"';
+  if (root.some((f) => f.startsWith('test_'))) return `${platform.shell.python} -m unittest discover -p "test_*.py"`;
+  if (root.length) return `${platform.shell.python} -m unittest discover -p "*_test.py"`;
   return undefined;
 }
 

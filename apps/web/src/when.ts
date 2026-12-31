@@ -1,6 +1,7 @@
 // 墙上时间「YYYY-MM-DDTHH:MM」和日子「YYYY-MM-DD」的加减、快捷选项和读法。按 core 的时区算，不碰浏览器自己的时区。
+import { WEEKDAYS } from '@yuan/shared';
+export { WEEKDAYS };
 export type Wall = string;
-export const WEEKDAYS = ['日', '一', '二', '三', '四', '五', '六'] as const;
 const DAY = 86_400_000;
 const utc = (date: string) => Date.parse(`${date}T00:00:00Z`);
 const minutesOf = (at: Wall) => Date.parse(`${at}:00Z`) / 60_000;

@@ -9,6 +9,7 @@ import type { ChromeDesk } from '../chrome/desk.ts';
 import type { Profiles } from '../chrome/profiles.ts';
 import type { ChannelManager } from '../channels/manager.ts';
 import type { Ledger } from '../ledger/db.ts';
+import type { DesktopPort } from '../platform/index.ts';
 import type { RunSecurity } from '../secrets.ts';
 import { pulseView } from '../pulse/store.ts';
 import { mountAccess } from './access.ts';
@@ -19,7 +20,6 @@ import { mountDevices } from './devices.ts';
 import type { Phones } from '../phone/phones.ts';
 import { mountLooks } from './looks.ts';
 import { mountMac } from './mac.ts';
-import type { MacPort } from './mac-port.ts';
 import { mountMcp } from './mcp.ts';
 import { mountNotify } from './notify.ts';
 import { mountOwner } from './owner.ts';
@@ -33,7 +33,7 @@ import { mountUsage } from './usage.ts';
 
 export type SettingsDeps = {
   dataDir: string; ledger: Ledger; live: Live; env: NodeJS.ProcessEnv;
-  mcp: McpHub; channels: ChannelManager; mac: MacPort;
+  mcp: McpHub; channels: ChannelManager; desktop: DesktopPort;
   emit: (event: CoreEvent) => void;
   /** 搜索的 key 存哪；测试和看板 e2e 给假的，不给就是真钥匙串。 */
   runSecurity?: RunSecurity;

@@ -17,6 +17,7 @@ import { forgetFixture } from './forget-fixture.ts';
 import { handsEnv } from './hands-fixture.ts';
 import { present, testWorkers } from './helpers.ts';
 import { memoryFixture } from './memory-fixture.ts';
+import { SLOW } from './slow.ts';
 
 const filterAvailable = spawnSync('git', ['filter-repo', '--version'], { stdio: 'pipe' }).status === 0;
 const now = () => new Date('2026-11-29T08:00:00Z');
@@ -198,7 +199,7 @@ it('前台读不到：read_memory、remember 都拒绝，工人的读权限也�
 });
 
 it('忘掉一句原话：出处指向它的经验条目进范围、被删，别的条目留着', async () => {
-  vi.setConfig({ testTimeout: 30000 });
+  vi.setConfig({ testTimeout: 30000 * SLOW });
   const f = forgetFixture(); const repo = '/tmp/some-repo'; const file = repoNotesFile(repo);
   f.writer.writeRepoNotes(file, notesText(repo, [
     { id: 'rn1', text: '从那句原话学到的做法', src: [f.source.event_id] },
@@ -215,7 +216,7 @@ it('忘掉一句原话：出处指向它的经验条目进范围、被删，别�
 });
 
 it('忘掉一个只出现在某条经验里的词：只删那一条', async () => {
-  vi.setConfig({ testTimeout: 30000 });
+  vi.setConfig({ testTimeout: 30000 * SLOW });
   const f = forgetFixture(); const repo = '/tmp/some-repo'; const file = repoNotesFile(repo);
   f.writer.writeRepoNotes(file, notesText(repo, [
     { id: 'rn1', text: '用蓝莓这个内部代号的分支别动', src: [f.other.event_id] },

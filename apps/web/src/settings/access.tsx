@@ -1,9 +1,11 @@
 // 设置 → 权限：执行权限（三档挑一档，或者一项一项定）；能碰哪些文件夹；哪些仓库做完就自动推送；事先问我的规则。
 import { useState } from 'react';
 import type { DragEvent, ReactNode } from 'react';
-import type { AccessCard, AccessLevel, AccessResponse, PolicyEffect, PolicyResponse, PolicyUpdateRequest, RulesResponse } from '@yuan/shared';
+import type { AccessCard, AccessLevel, AccessResponse, MachineInfo, PolicyEffect, PolicyResponse, PolicyUpdateRequest, RulesResponse } from '@yuan/shared';
 import { droppedItems } from '../attach.tsx';
 import { Icon } from '../icon.tsx';
+import { useMachine } from '../machine.ts';
+import { lastPart } from '../paths.ts';
 import { Segmented } from '../segmented.tsx';
 import { AddRow, Fold, Group, InlineEdit, Pick, Row, Switch, Why } from './parts.tsx';
 import type { SettingsContext } from './sheet.tsx';
@@ -12,7 +14,9 @@ import { useFlash, useSettings } from './use-settings.ts';
 const POLICY = '/api/settings/policy';
 const ACCESS = '/api/settings/access';
 const RULES = '/api/settings/rules';
-export const ACCESS_ITEMS = { preset: '执行权限', custom: '自定义', 'tmp-delete': '临时目录允许直接删除', sandbox: '只能访问指定文件夹', rules: '规则' };
+const ACCESS_ITEMS = { preset: '执行权限', custom: '自定义', 'tmp-delete': '临时目录允许直接删除', sandbox: '只能访问指定文件夹', rules: '规则' };
+/** 搜得到的几条；这种电脑关不进沙盒，就没有那个开关。 */
+export const accessItems = ({ can }: MachineInfo): Record<string, string> => Object.fromEntries(Object.entries(ACCESS_ITEMS).filter(([id]) => id !== 'sandbox' || can.sandbox));
 
 export function AccessSection({ ctx, item }: { ctx: SettingsContext; item?: string }) {
   return <div className="set-groups">
@@ -25,6 +29,7 @@ export function AccessSection({ ctx, item }: { ctx: SettingsContext; item?: stri
 /** 平时只有三档，每档一句话说清；一项一项的开关收在「自定义」里。unfold：从搜索直接落到里面某一项，一来就摊开。 */
 function Policy({ ctx, unfold }: { ctx: SettingsContext; unfold: boolean }) {
   const { data, failed, send } = useSettings<PolicyResponse>(ctx.read, POLICY, ctx.stamp);
+  const { os } = useMachine();
   const [why, flash] = useFlash();
   const [open, setOpen] = useState(unfold);
   if (!data) return failed ? <p className="set-empty" role="alert">读取失败</p> : null;
@@ -45,7 +50,7 @@ function Policy({ ctx, unfold }: { ctx: SettingsContext; unfold: boolean }) {
           {a.locked ? <Locked>{data.effects.find(e => e.id === a.effect)?.label}</Locked>
             : <Segmented<PolicyEffect> label={a.label} options={effects} value={a.effect} onChange={effect => save({ action: a.id, effect })} />}
         </Row></li>)}
-        <li><Row setting="tmp-delete" label={ACCESS_ITEMS['tmp-delete']} line="/tmp 内的删除命令不需要确认" htmlFor="policy-tmp-delete">
+        <li><Row setting="tmp-delete" label={ACCESS_ITEMS['tmp-delete']} line={`${os === 'mac' ? '/tmp ' : '临时目录'}内的删除命令不需要确认`} htmlFor="policy-tmp-delete">
           <Switch id="policy-tmp-delete" on={policy.allow_tmp_delete} onToggle={() => save({ allow_tmp_delete: !policy.allow_tmp_delete })} />
         </Row></li>
       </ul>}
@@ -59,6 +64,7 @@ const Locked = ({ children }: { children: ReactNode }) => <span className="set-l
 
 function Folders({ ctx }: { ctx: SettingsContext }) {
   const { data, failed, send } = useSettings<AccessResponse>(ctx.read, ACCESS, ctx.stamp);
+  const { can } = useMachine();
   const [over, setOver] = useState(false);
   const [adding, setAdding] = useState(false);
   const [why, flash] = useFlash();
@@ -70,6 +76,7 @@ function Folders({ ctx }: { ctx: SettingsContext }) {
     void droppedItems(event.dataTransfer).folders.then(([d]) => { if (d) void add(() => send(`${ACCESS}/drop`, 'POST', d)); });
   };
   if (!data) return failed ? <p className="set-empty" role="alert">读取失败</p> : null;
+  const sandbox = can.sandbox && data.sandbox;
   const limit = <Row setting="sandbox" label={ACCESS_ITEMS.sandbox} htmlFor="access-sandbox">
     <Switch id="access-sandbox" on={data.sandbox} onToggle={() => void send(`${ACCESS}/sandbox`, 'PUT', { on: !data.sandbox }).then(flash)} />
   </Row>;
@@ -80,21 +87,21 @@ function Folders({ ctx }: { ctx: SettingsContext }) {
         onRemove={() => void send(`${ACCESS}/remove`, 'POST', { path: card.path }).then(flash)} />)}
     </ul>}
     <button type="button" className="set-add" disabled={adding} onClick={() => void add(() => send(`${ACCESS}/pick`, 'POST'))}>
-      <span className="set-add-mark">{adding ? <i className="spin-ring" aria-hidden="true" /> : <Icon name="plus" />}</span>{adding ? '添加中' : data.sandbox ? '添加文件夹' : '添加仓库'}
+      <span className="set-add-mark">{adding ? <i className="spin-ring" aria-hidden="true" /> : <Icon name="plus" />}</span>{adding ? '添加中' : sandbox ? '添加文件夹' : '添加仓库'}
     </button>
   </>;
   // 限着的时候列的是能进的文件夹，和开关是一回事，放同一张卡；没限着时只剩仓库的自动推送，另起一组。
   return <div className="set-groups access" data-over={over ? '' : undefined}
     onDragEnter={e => { hold(e); setOver(true); }} onDragOver={hold}
     onDragLeave={e => { e.stopPropagation(); if (!e.currentTarget.contains(e.relatedTarget as Node | null)) setOver(false); }} onDrop={drop}>
-    <Group title="文件夹" className={data.sandbox ? 'folders' : ''}>{limit}{data.sandbox && list}</Group>
-    {!data.sandbox && <Group title="任务完成后自动推送" className="folders">{list}</Group>}
+    {can.sandbox && <Group title="文件夹" className={sandbox ? 'folders' : ''}>{limit}{sandbox && list}</Group>}
+    {!sandbox && <Group title="任务完成后自动推送" className="folders">{list}</Group>}
     <Why text={why} />
   </div>;
 }
 
 function Folder({ card, onLevel, onRemove }: { card: AccessCard; onLevel: (level: AccessLevel) => void; onRemove: () => void }) {
-  const name = card.label.split('/').filter(Boolean).at(-1) ?? card.label;
+  const name = lastPart(card.label);
   const [only] = card.steps;
   return <li className="folder" data-path={card.path} data-level={card.level} data-kind={card.kind} data-missing={card.missing ? '' : undefined}>
     <span className="folder-icon"><Icon name="folder" /></span>

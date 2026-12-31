@@ -56,7 +56,7 @@ it('额度工具复用看板读数和今日预算，映射所有工人的额度�
   f.live.watchdog.budget.tokens = 500;
   const refresh = vi.fn(async () => {});
   const result = await f.tool(refresh).execute('q', { refresh: false });
-  const page = usageView(f.deps, { range: '7d', source: 'all' }, NOW);
+  const page = usageView(f.deps, { range: '7d' }, NOW);
   expect(result.details).toMatchObject({ checked_at: NOW.toISOString(), quotas: page.quotas, limits: page.limits, refresh: { requested: false, status: 'cached' } });
   expect(page.limits.day.used).toBe(200);
   expect(result.details).toMatchObject({ workers: [

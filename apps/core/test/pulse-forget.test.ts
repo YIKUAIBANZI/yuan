@@ -1,7 +1,8 @@
 import { expect, it, vi } from 'vitest';
 import { forgetFixture } from './forget-fixture.ts';
+import { SLOW } from './slow.ts';
 
-vi.setConfig({ testTimeout: 30000 });
+vi.setConfig({ testTimeout: 30000 * SLOW });
 
 it('忘掉：关键词在先做过的标题里，或 src_event_id 指着被忘的那句话，整行消失；不相干的还在', async () => {
   const f = forgetFixture();

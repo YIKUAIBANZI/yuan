@@ -1,24 +1,23 @@
-import { execFileSync } from 'node:child_process';
 import type { Assignment } from '@yuan/shared';
 import type { Ledger } from './db.ts';
 import { newId } from './ids.ts';
 import { retriesUsed } from './inbox-actions.ts';
 import { isPausing, settlePaused, switchTarget } from './pause.ts';
 import { Tickets } from './tickets.ts';
-import { processGroupExists, terminateProcessGroupSync } from '../workers/process-group.ts';
+import { platform } from '../platform/index.ts';
 export const MAX_RESUMES = 2;
 export type ExitCheck = (assignment: Assignment, terminate: boolean) => boolean;
-// pid 相同不等于同一个工人：命令行要对得上，未知时保留停止请求。脚本入口的工人起来后，系统在记下的命令前面加了解释器（node /path/auggie …）。
-const sameCommand = (current: string, recorded: string): boolean => current === recorded || current.endsWith(` ${recorded}`);
+// pid 相同不等于同一个工人：命令行要对得上，未知时保留停止请求。脚本入口的工人起来后，系统在记下的命令前面加了解释器（node /path/auggie …）。Windows 回的命令行里带空格的一段有引号，记的没有。
+const sameCommand = (current: string, recorded: string): boolean => { const [now, was] = [current, recorded].map((s) => s.replaceAll('"', '')) as [string, string]; return now === was || now.endsWith(` ${was}`); };
 export function processExitCheck(inspect: (pid: number) => string | null, terminateProcess?: (pid: number) => void): ExitCheck {
   return (a, terminate) => {
     if (!a.pid) return true;
     const command = () => inspect(a.pid ?? 0);
     const group = a.process_group_id === a.pid ? a.pid : null;
-    const gone = () => !group || !processGroupExists(group);
+    const gone = () => !group || !platform.proc.exists(group);
     const current = command(); if (current === '' && (!terminate || gone())) return true;
     if (current === '' && terminate && group) {
-      terminateProcessGroupSync(group);
+      platform.proc.terminateSync(group);
       const until = Date.now() + 1000;
       while (!gone() && Date.now() < until) Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 10);
       return gone();
@@ -26,7 +25,7 @@ export function processExitCheck(inspect: (pid: number) => string | null, termin
     if (current === null || !a.process_command) return false;
     if (!sameCommand(current, a.process_command)) return true;
     if (!terminate) return false;
-    try { if (terminateProcess) terminateProcess(a.pid); else if (group) terminateProcessGroupSync(group); else process.kill(a.pid, 'SIGKILL'); } catch { return command() === '' && gone(); }
+    try { if (terminateProcess) terminateProcess(a.pid); else if (group) platform.proc.terminateSync(group); else process.kill(a.pid, 'SIGKILL'); } catch { return command() === '' && gone(); }
     const end = Date.now() + 1000;
     while (Date.now() < end) {
       const next = command(); if ((next === '' && gone()) || (next !== null && next !== '' && !sameCommand(next, a.process_command))) return true;
@@ -37,8 +36,7 @@ export function processExitCheck(inspect: (pid: number) => string | null, termin
 }
 export const confirmProcessExit: ExitCheck = processExitCheck((pid) => {
   try { process.kill(pid, 0); } catch (error) { if ((error as NodeJS.ErrnoException).code === 'ESRCH') return ''; return null; }
-  try { return execFileSync('ps', ['-p', String(pid), '-o', 'command='], { encoding: 'utf8', timeout: 1000, stdio: ['ignore', 'pipe', 'ignore'] }).trim(); }
-  catch (error) { if (error && typeof error === 'object' && 'status' in error && error.status === 1) return ''; return null; }
+  return platform.proc.commandOf(pid);
 });
 export function recoverAssignment(tickets: Tickets, assignmentId: string, notify: (id: string, text: string) => void): void {
   const db = tickets.ledger.db; let a = tickets.assignment(assignmentId);

@@ -1,10 +1,10 @@
 // 子 agent 调模型的唯一出口：本票一个 unix socket，core 换上真地址和密钥再转出去，流式原样回传。
 // 工人进程里只有占位 key，真 key 不出 core（工人 env 不带任何模型 key）。
 import { randomBytes } from 'node:crypto';
-import { rmSync } from 'node:fs';
 import { createServer, type IncomingMessage, type ServerResponse } from 'node:http';
 import { pipeline, Readable } from 'node:stream';
 import type { ModelSpec } from '../agent/model.ts';
+import { platform } from '../platform/index.ts';
 
 // 这几个头不能原样转：认证由 core 换，长度和压缩由 fetch 重新处理。
 const DROP = new Set(['host', 'authorization', 'x-api-key', 'content-length', 'connection', 'transfer-encoding', 'accept-encoding']);
@@ -39,8 +39,7 @@ export async function openLlmPort(socket: string, spec: ModelSpec, apiKey: strin
     if (up.body) pipeline(Readable.fromWeb(up.body as import('node:stream/web').ReadableStream), res, () => {}); else res.end();
   };
   const server = createServer((req, res) => void serve(req, res).catch((error: unknown) => { failed(error); if (!res.headersSent) res.writeHead(502); res.end(); }));
-  // 上一轮崩掉留下的 socket 文件会让 listen 报 EADDRINUSE。
-  rmSync(socket, { force: true });
+  platform.ipc.clear(socket);
   await new Promise<void>((resolve, reject) => { server.once('error', reject); server.listen(socket, resolve); });
-  return { socket, token, close: () => { server.close(); server.closeAllConnections(); rmSync(socket, { force: true }); } };
+  return { socket, token, close: () => { server.close(); server.closeAllConnections(); platform.ipc.clear(socket); } };
 }

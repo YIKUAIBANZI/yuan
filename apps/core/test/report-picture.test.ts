@@ -103,7 +103,7 @@ it('worktree 里的图照收，工人写 $TMPDIR 也认；标在两处之外的�
   const linked = join(tmp, 'linked.png'); symlinkSync(outside, linked);
   png(join(input.cwd, 'shots', 'inside.png')); png(join(tmp, 'env.png'));
   await r.finish(f.ticket.id, marked(outside, linked, 'shots/inside.png', '$TMPDIR/env.png'));
-  expect(r.files().map((x) => x.rel_path)).toEqual([join('shots', 'inside.png'), 'env.png']);
+  expect(r.files().map((x) => x.rel_path)).toEqual(['shots/inside.png', 'env.png']);
   expect((await r.covers()).map((c) => c.name)).toEqual(['inside.png']);
 });
 

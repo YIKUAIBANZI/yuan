@@ -1,13 +1,9 @@
-import { execFileSync } from 'node:child_process';
-import { chmodSync, mkdtempSync, writeFileSync } from 'node:fs';
-import { tmpdir } from 'node:os';
-import { join } from 'node:path';
 import { expect, test, vi } from 'vitest';
 import { proposeTaste } from '../../src/taste/store.ts';
 import { breakLedger, forgetRig } from './memory-forget-rig.ts';
+import { SLOW } from '../slow.ts';
 
-vi.setConfig({ testTimeout: 30000 });
-const realGit = execFileSync('which', ['git'], { encoding: 'utf8' }).trim();
+vi.setConfig({ testTimeout: 30000 * SLOW });
 
 // 一句带关键词的话，加几样只靠来源挂着它、自己不带关键词的东西。
 function seed() {
@@ -35,10 +31,8 @@ test('忘掉失败后用同样的词重做，结果和一次做成的一样', ()
     const f = seed();
     let mend: () => void;
     if (step === 'history') {
-      const bin = mkdtempSync(join(tmpdir(), 'prop-git-'));
-      writeFileSync(join(bin, 'git'), `#!/bin/sh\ncase "$*" in *--version*) ;; *filter-repo*) exit 1;; esac\nexec ${realGit} "$@"\n`);
-      chmodSync(join(bin, 'git'), 0o755);
-      const path = process.env.PATH; process.env.PATH = `${bin}:${path}`; mend = () => { process.env.PATH = path; };
+      const spy = vi.spyOn(f.writer['repo'], 'forgetFilterHistory').mockImplementationOnce(() => { throw new Error('injected'); });
+      mend = () => spy.mockRestore();
     } else if (step === 'sessions') {
       f.ledger.db.prepare("INSERT INTO brain_sessions(brain,channel,session_id,updated_at) VALUES('claude','web','s',?)").run(new Date().toISOString());
       mend = breakLedger(f.ledger.db, 'DELETE ON brain_sessions');

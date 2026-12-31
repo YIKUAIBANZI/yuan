@@ -73,7 +73,7 @@ const emptyList = { list: [], ready: true, find: () => null, folded: () => false
 const boxes: Record<string, (r: Rig) => Promise<Box>> = {
   主输入框: async (r) => {
     const { core, open } = world();
-    core.hold = call => { r.log.push(`write ${call.path}`); return undefined; };
+    core.hold = call => { if (call.method !== 'GET') r.log.push(`write ${call.path}`); return undefined; }; // 后台对账的读请求不算这一下带出来的
     const board = await open();
     board.composer().onDraft('字'); await tick(board);
     const find = () => ({ props: { onKeyDown: (e: unknown) => board.composer().onKeyDown(e as never), value: board.composer().draft } }) as unknown as El;
@@ -204,7 +204,7 @@ it('每个输入框里，选词时的回车和 Esc 什么都不提交、不取�
     n++; await quiet(name, key, mark);
   }
   expect(n).toBe(Object.keys(boxes).length * 9);
-});
+}, 120_000);
 
 it('同样这些框，不在组字时的回车确实有动作', async () => {
   for (const name of Object.keys(boxes)) {
@@ -222,7 +222,7 @@ function escapeOnWindow(mark: Mark | null): number {
   const hook = renderHook(() => useWindowEvents({ setWorkspaceOpen() {}, composerRef: { current: null }, boardRef: { current: null }, peek: false, setPeek() {} }));
   hook.result.backRef.current = () => { backs++; };
   const how = mark ? marks[mark] : { isComposing: false, keyCode: 27 };
-  onKey({ key: 'Escape', target: null, defaultPrevented: false, metaKey: false, ctrlKey: false, altKey: false, ...how, preventDefault() {} });
+  onKey({ key: 'Escape', code: 'Escape', target: null, defaultPrevented: false, metaKey: false, ctrlKey: false, altKey: false, ...how, preventDefault() {} });
   return backs;
 }
 it('组字中的 Esc 到了整页上不退右栏，平常的 Esc 退', () => {
@@ -237,7 +237,7 @@ it('认不认得出选词只有 ime.ts 一处说了算', () => {
 
 it('源码里每个自己接按键提交的输入框所在文件，上面都覆盖到了', () => {
   const src = join(import.meta.dirname, '../../src');
-  const found = (readdirSync(src, { recursive: true }) as string[]).filter(f => f.endsWith('.tsx') && /key(\.| [!=]== ')['A-Za-z]*Enter/.test(readFileSync(join(src, f), 'utf8'))).sort();
+  const found = (readdirSync(src, { recursive: true }) as string[]).filter(f => f.endsWith('.tsx') && /key(\.| [!=]== ')['A-Za-z]*Enter/.test(readFileSync(join(src, f), 'utf8'))).map((f) => f.replaceAll('\\', '/')).sort();
   expect(found).toEqual(['agent-pane.tsx', 'bot-role.tsx', 'brain-page.tsx', 'bridge-mail.tsx', 'file-preview.tsx', 'notebook-form.tsx', 'run-page.tsx', 'settings/app-picker.tsx',
     'settings/connector-page.tsx', 'settings/owner.tsx', 'settings/parts.tsx', 'settings/sheet.tsx', 'side-rows.tsx', 'sidebar.tsx', 'tasks-pane.tsx', 'welcome.tsx']);
 });

@@ -4,6 +4,7 @@ import type { AgentFile, FileView } from '@yuan/shared';
 import { Icon } from './icon.tsx';
 import { fileIcon, fileSize, previewKind } from './format.ts';
 import { fileUrl } from './file-url.ts';
+import { useMachine } from './machine.ts';
 
 type Read = (path: string, init?: RequestInit) => Promise<Response>;
 export type CardFile = Pick<AgentFile, 'id' | 'name' | 'size'> & { exists?: boolean; error?: boolean };
@@ -14,6 +15,7 @@ export const revealFile = async (read: Read, id: string): Promise<boolean> => {
 
 /** 一张文件卡。聊天里 320 宽，右栏里撑满（由外层样式定）。exists 为假显示「不在了」。 */
 export function FileCard({ file, open, onOpen, onReveal, revealError }: { file: CardFile; open?: boolean; revealError?: boolean; onOpen: () => void; onReveal: () => void }) {
+  const show = `在${useMachine().files}中显示`;
   const gone = file.exists === false;
   const unavailable = gone || Boolean(file.error);
   const body = <>
@@ -27,7 +29,7 @@ export function FileCard({ file, open, onOpen, onReveal, revealError }: { file: 
   if (unavailable) return <div className="file-card" data-gone><div className="file-main">{body}</div></div>;
   return <div className="file-card" data-open={open || undefined}>
     <button type="button" className="file-main" onClick={onOpen}>{body}</button>
-    <button type="button" className="icon-btn file-reveal" title="在访达中显示" aria-label="在访达中显示" onClick={onReveal}><Icon name="folder" /></button>
+    <button type="button" className="icon-btn file-reveal" title={show} aria-label={show} onClick={onReveal}><Icon name="folder" /></button>
   </div>;
 }
 

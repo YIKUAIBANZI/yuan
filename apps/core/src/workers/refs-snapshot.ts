@@ -1,3 +1,4 @@
+import { resolve } from 'node:path';
 import { git } from './worktree.ts';
 export type RefsSnapshot = { refs: Record<string,string>; worktrees: Record<string,string> };
 export function snapshotRefs(repo: string): RefsSnapshot {
@@ -7,7 +8,7 @@ export function snapshotRefs(repo: string): RefsSnapshot {
   }
   let path = '';
   for (const line of git(repo,['worktree','list','--porcelain','-z'],Number.MAX_SAFE_INTEGER).split('\0')) {
-    if (line.startsWith('worktree ')) path = line.slice(9);
+    if (line.startsWith('worktree ')) path = resolve(line.slice(9)); // git 在 Windows 上印正斜杠
     else if (line.startsWith('HEAD ') && path) worktrees[path] = line.slice(5);
   }
   return { refs, worktrees };

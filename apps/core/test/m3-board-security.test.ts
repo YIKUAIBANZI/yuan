@@ -20,6 +20,7 @@ import { createCore } from '../src/start.ts';
 import { yuanCommand } from '../src/command.ts';
 import * as pairing from '../src/pairing.ts';
 import { present, saveConfig, testConfig, waitFor, testWorkers } from './helpers.ts';
+import { platform } from '../src/platform/index.ts';
 
 let dataDir: string;
 let core: Awaited<ReturnType<typeof createCore>> | undefined;
@@ -57,13 +58,13 @@ it('pair 单元：格式、规范化、五分钟、600 与只存哈希，新码�
   expect(first.code).toMatch(/^[0-9A-HJKMNP-TV-Z]{5}-[0-9A-HJKMNP-TV-Z]{5}$/);
   expect(normalizeCode(` \t${first.code.toLowerCase()}\n`)).toBe(first.code.replace('-', ''));
   expect(Date.parse(first.expiresAt)).toBe(now + PAIR_CODE_TTL_MS);
-  expect(statSync(pairFile()).mode & 0o7777).toBe(0o600);
+  expect(platform.files.sealed(statSync(pairFile()), 0o600)).toBe(true);
   expect(readPairCode(dataDir)).toEqual({ hash: sha(normalizeCode(first.code)), expires_at: first.expiresAt });
   const second = newCode(); expect(readPairCode(dataDir)?.hash).toBe(sha(normalizeCode(second.code)));
   expect(readdirSync(join(dataDir, 'secrets'))).toEqual(['pair-code.json']);
   clearPairCode(dataDir); clearPairCode(dataDir); expect(readPairCode(dataDir)).toBeUndefined();
 });
-it.each(['mode', 'symlink', 'json', 'fields', 'expiry', 'owner'])('pair 文件 %s 无效即删除，软链不改目标', (kind) => {
+const invalidPair = (kind: string) => {
   newCode(); const target = join(dataDir, 'target');
   if (kind === 'mode') chmodSync(pairFile(), 0o644);
   if (kind === 'symlink') { unlinkSync(pairFile()); writeFileSync(target, '保留'); symlinkSync(target, pairFile()); }
@@ -76,21 +77,26 @@ it.each(['mode', 'symlink', 'json', 'fields', 'expiry', 'owner'])('pair 文件 %
   }
   expect(readPairCode(dataDir)).toBeUndefined(); expect(existsSync(pairFile())).toBe(false);
   if (kind === 'symlink') expect(readFileSync(target, 'utf8')).toBe('保留');
-});
+};
+it.each(['symlink', 'json', 'fields', 'expiry'])('pair 文件 %s 无效即删除，软链不改目标', invalidPair);
+// 权限位和属主只有 Mac 认。
+it.skipIf(platform.info.os === 'windows').each(['mode', 'owner'])('pair 文件 %s 无效即删除', invalidPair);
 it('pair 文件非普通文件且删不掉就抛错；clear 的其他错误不吞掉', () => {
   mkdirSync(pairFile()); expect(() => readPairCode(dataDir)).toThrow(); expect(() => clearPairCode(dataDir)).toThrow();
 });
-it.each(['mode', 'symlink', 'file', 'owner'])('secrets %s 不安全则拒绝', (kind) => {
+const unsafeSecrets = (kind: string) => {
   const dir = join(dataDir, 'secrets');
   if (kind === 'mode') chmodSync(dir, 0o755);
   if (kind === 'symlink') { rmSync(dir, { recursive: true }); symlinkSync(join(dataDir, 'config'), dir); }
   if (kind === 'file') { rmSync(dir, { recursive: true }); writeFileSync(dir, '占位'); }
   if (kind === 'owner') vi.spyOn(process, 'getuid').mockReturnValue(present(process.getuid)() + 1);
   expect(() => ensureSecretsDir(dataDir)).toThrow('secrets 目录不安全'); expect(() => createPairCode(dataDir)).toThrow();
-});
+};
+it.each(['symlink', 'file'])('secrets %s 不安全则拒绝', unsafeSecrets);
+it.skipIf(platform.info.os === 'windows').each(['mode', 'owner'])('secrets %s 不安全则拒绝', unsafeSecrets);
 it('secrets 缺失时以 700 创建；Router 不能接触安全表或写审批', () => {
   rmSync(join(dataDir, 'secrets'), { recursive: true }); ensureSecretsDir(dataDir);
-  expect(statSync(join(dataDir, 'secrets')).mode & 0o7777).toBe(0o700);
+  expect(platform.files.sealed(statSync(join(dataDir, 'secrets')), 0o700)).toBe(true);
   for (const name of ['tools/tasks', 'yuan', 'view']) {
     const source = readFileSync(fileURLToPath(new URL(`../src/agent/${name}.ts`, import.meta.url)), 'utf8');
     for (const forbidden of ['accepted_at', 'card_nonces', 'board_sessions', 'board_audit', 'INTO approvals', 'UPDATE approvals']) expect(source).not.toContain(forbidden);
@@ -235,13 +241,15 @@ describe('真 createCore、port:0 与 node:http 安全路由', () => {
     const response = await request('/api/pair', { method: 'POST', headers: { Host: `YUAN.LOCALHOST:${port}` }, body: { code } });
     expect(response.status).toBe(200); secrets.push(present(response.headers['set-cookie']?.[0]).split(';')[0]?.slice(`${COOKIE()}=`.length) ?? 'missing-token');
   });
-  it.each(['mode', 'symlink'])('pair 的 %s 文件失败关闭', async (kind) => {
+  const unsafePair = async (kind: string) => {
     const { code } = newCode(); const target = join(dataDir, 'pair-target');
     if (kind === 'mode') chmodSync(pairFile(), 0o644);
     else { writeFileSync(target, readFileSync(pairFile()), { mode: 0o600 }); unlinkSync(pairFile()); symlinkSync(target, pairFile()); }
     expect((await request('/api/pair', { method: 'POST', body: { code } })).status).toBe(401); expect(existsSync(pairFile())).toBe(false);
     expect(present(ledger).db.prepare('SELECT * FROM board_sessions').all()).toEqual([]);
-  });
+  };
+  it('pair 的 symlink 文件失败关闭', () => unsafePair('symlink'));
+  it.skipIf(platform.info.os === 'windows')('pair 的 mode 文件失败关闭', () => unsafePair('mode'));
   it('消费配对码失败返回 500，不发 cookie 或会话', async () => {
     const { code } = newCode();
     vi.spyOn(pairing, 'clearPairCode').mockImplementationOnce(() => { throw new Error('模拟删除失败'); });
@@ -507,7 +515,7 @@ describe('进程内看板安全', () => {
   it('没会话时 GET /api/pair 只给打开看板的命令，别的接口照旧 401', async () => {
     const response = await api('/api/pair'); expect(response.status).toBe(200);
     const { open } = await response.json() as { open: string };
-    expect(open).toBe(yuanCommand(dataDir, 'open')); expect(open).toMatch(/^node \S+\/apps\/core\/bin\/yuan\.mjs --data-dir \S+ open$/);
+    expect(open).toBe(yuanCommand(dataDir, 'open')); expect(open).toMatch(/^node \S+[\\/]apps[\\/]core[\\/]bin[\\/]yuan\.mjs --data-dir \S+ open$/);
     expect((await api('/api/session')).status).toBe(401); expect((await api('/api/messages')).status).toBe(401);
   });
   it('cookie 名带端口：同一台机器上两个 core 的会话不串', async () => {

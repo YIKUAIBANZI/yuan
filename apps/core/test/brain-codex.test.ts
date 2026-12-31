@@ -1,6 +1,6 @@
 import { mkdtempSync, readFileSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
-import { join } from 'node:path';
+import { join, basename } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import Database from 'better-sqlite3';
 import { afterEach, describe, expect, it, vi } from 'vitest';
@@ -132,7 +132,7 @@ describe('CodexBrain', () => {
   it('构造时调用公共孤儿回收，再清 pid', async () => {
     const f = fixture(); await f.brain.startTurn(f.input()).done;
     const pid = f.store.get('web')?.pid, reap = vi.spyOn(proc, 'reapStale').mockImplementation(() => {});
-    try { f.reopen(); expect(reap).toHaveBeenCalledWith(pid, process.execPath.split('/').at(-1)); expect(f.store.get('web')?.pid).toBeNull(); }
+    try { f.reopen(); expect(reap).toHaveBeenCalledWith(pid, basename(process.execPath)); expect(f.store.get('web')?.pid).toBeNull(); }
     finally { reap.mockRestore(); }
   });
   it('中途崩溃保留账本，下一轮起进程 resume', async () => {

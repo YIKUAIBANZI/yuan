@@ -1,4 +1,4 @@
-import { chmodSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, expect, it, vi } from 'vitest';
@@ -23,7 +23,7 @@ import { codexHome } from '../src/workers/codex.ts';
 import { parseWorkerQuota, WorkerQuotaError } from '../src/workers/quota.ts';
 import { WorkerRunner } from '../src/workers/runner.ts';
 import { ticketTmpPath } from '../src/workers/sandbox.ts';
-import { present, testConfig, testWorkers, waitFor } from './helpers.ts';
+import { fakeCommand, present, testConfig, testWorkers, waitFor } from './helpers.ts';
 
 // 工人停了由水平相近的顶上：进程内假工人记下实际开工的型号；元走 dispatch_task / takeover_task，看板走 HTTP。
 const cleanup: (() => Promise<void>)[] = [];
@@ -46,7 +46,7 @@ function fixture() {
   const d = mkdtempSync(join(tmpdir(), 'yuan-peers-')); initDataDir(d);
   // 第三方 agent 只认装没装：放两个空壳命令。
   const bin = join(d, '.local', 'bin'); mkdirSync(bin, { recursive: true });
-  for (const name of ['agy', 'hermes']) { writeFileSync(join(bin, name), '#!/bin/sh\n'); chmodSync(join(bin, name), 0o755); }
+  for (const name of ['agy', 'hermes']) fakeCommand(bin, name);
   mkdirSync(codexHome(d), { recursive: true }); writeFileSync(join(codexHome(d), 'auth.json'), '{}');
   const env = { HOME: d, PATH: process.env.PATH };
   // 模型页次序故意和同档次序错开：Antigravity(neon) 排在 Codex(astra) 前面。

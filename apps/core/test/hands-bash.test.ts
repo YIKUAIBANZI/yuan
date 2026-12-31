@@ -8,6 +8,7 @@ import { afterAll, beforeAll, expect, it } from 'vitest';
 import { bashSandbox, bashTool } from '../src/agent/hands/bash.ts';
 import { runSandboxed } from '../src/agent/hands/sandbox.ts';
 import { call, handsEnv } from './hands-fixture.ts';
+import { platform } from '../src/platform/index.ts';
 
 const { dataDir, env } = handsEnv({ hostEnv: { YUAN_FAKE_KEY: 'sk-fake', TELEGRAM_BOT_TOKEN: 'tg-fake' } });
 const tools = [bashTool(env)];
@@ -27,19 +28,19 @@ beforeAll(async () => {
 });
 afterAll(() => { server.close(); });
 
-it('cwd 是 workspace，桌面能读，workspace 里能写', async () => {
+it.skipIf(platform.info.os === 'windows')('cwd 是 workspace，桌面能读，workspace 里能写', async () => {
   expect((await sh('pwd')).out).toContain(join(dataDir, 'workspace'));
   expect((await sh(`ls ${join(homedir(), 'Desktop')} > /dev/null && echo listed`)).out).toContain('listed');
   expect((await sh('echo hi > a.txt && cat a.txt')).out).toContain('hi');
 });
 
-it('workspace 以外写不进去', async () => {
+it.skipIf(platform.info.os === 'windows')('workspace 以外写不进去', async () => {
   const r = await sh(`echo x > ${outside}/x`);
   expect(r.ok).toBe(false);
   expect(existsSync(join(outside, 'x'))).toBe(false);
 });
 
-it('每次调用各带各的可写范围，互不串', async () => {
+it.skipIf(platform.info.os === 'windows')('每次调用各带各的可写范围，互不串', async () => {
   const other = handsEnv();
   const t2 = [bashTool(other.env)];
   const mine = join(dataDir, 'workspace/mine');
@@ -64,14 +65,14 @@ it('模型 key 和渠道凭据不在手的环境里', async () => {
   expect(out).not.toContain('TELEGRAM_BOT_TOKEN');
 });
 
-it('数据目录里的 secrets 和钥匙串读不了', async () => {
+it.skipIf(platform.info.os === 'windows')('数据目录里的 secrets 和钥匙串读不了', async () => {
   mkdirSync(join(dataDir, 'secrets'), { recursive: true });
   writeFileSync(join(dataDir, 'secrets/x'), 's');
   expect((await sh(`cat ${join(dataDir, 'secrets/x')}`)).ok).toBe(false);
   expect((await sh(`ls ${join(homedir(), 'Library/Keychains')}`)).ok).toBe(false);
 });
 
-it('超时：说清是超时，接了 tail 也交回已有的输出，后面的命令不再跑', async () => {
+it.skipIf(platform.info.os === 'windows')('超时：说清是超时，接了 tail 也交回已有的输出，后面的命令不再跑', async () => {
   const run = call(tools, 'bash', { command: '(echo 第一步好了; exec sleep 60) 2>&1 | tail -40; touch after', timeout: 1 });
   await expect(run).rejects.toThrow(/第一步好了[\s\S]*timed out after 1 seconds/);
   expect(existsSync(join(dataDir, 'workspace/after'))).toBe(false);
@@ -87,7 +88,7 @@ it('abort 后 sleep 一秒内结束', async () => {
   expect(Date.now() - t0).toBeLessThan(3500);
 });
 
-it('网络是通的', async () => {
+it.skipIf(platform.info.os === 'windows')('网络是通的', async () => {
   expect((await sh(`curl -s http://127.0.0.1:${port}/`)).out).toContain('pong');
 });
 
@@ -111,7 +112,7 @@ it('碰凭据的命令被拒并说明', async () => {
   expect(r.out).toContain('凭据只有主人自己处理');
 });
 
-it('沙盒本身也看不到钥匙串（用不存在的服务名探）', async () => {
+it.skipIf(platform.info.os === 'windows')('沙盒本身也看不到钥匙串（用不存在的服务名探）', async () => {
   const box = bashSandbox(env);
   const run = async (command: string) => {
     let out = '';

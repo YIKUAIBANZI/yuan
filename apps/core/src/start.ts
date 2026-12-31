@@ -5,7 +5,7 @@ import { mountBridge, reviewNext } from './agent-bridge/desk.ts';
 import { Timers } from './timers.ts';
 import { TaskPanel } from './ledger/task-panel.ts';
 import { execFile } from 'node:child_process';
-import { closeSync, constants, existsSync, fstatSync, fsyncSync, openSync, readFileSync, renameSync, statSync, unlinkSync, writeFileSync, writeSync } from 'node:fs';
+import { closeSync, constants, existsSync, fstatSync, fsyncSync, openSync, readFileSync, statSync, unlinkSync, writeFileSync, writeSync } from 'node:fs';
 import { homedir } from 'node:os';
 import { fileURLToPath } from 'node:url';
 import { join } from 'node:path';
@@ -46,7 +46,7 @@ import type { BlobStore, ModelKeys, RunSecurity } from './secrets.ts';
 import { cleanupOrphanTmp } from './workers/tmp-cleanup.ts';
 import { pruneAgentSessions } from './workers/agent-sessions.ts';
 import { startLane } from './memory/lane.ts';
-import { logMemory, logTmpCleanup, pruneLogs } from './log.ts';
+import { logFailure, logMemory, logTmpCleanup, pruneLogs } from './log.ts';
 import { sweepEpisodes } from './episodes/episodes.ts';
 import { scanEdits } from './feedback/index.ts';
 import { dbWritable, healthReport } from './health.ts';
@@ -119,10 +119,8 @@ import { quotaTools } from './agent/tools/quota.ts';
 import { mountSettings } from './settings/http.ts';
 import { startKeepAwake } from './settings/mac.ts';
 import { applySettings, getPermissionPolicy, getSetting, type Live } from './settings/store.ts';
-import { fakeMac, type MacPort } from './settings/mac-port.ts';
-import { realFolders } from './settings/folder-pick.ts';
-import { realPower } from './settings/mac-power.ts';
-import { realBrowser, realChrome } from './settings/mac-chrome.ts';
+import { fakeDesktop } from './platform/fake.ts';
+import { platform, type DesktopPort } from './platform/index.ts';
 import { BrainPermits } from './agent/brain/permits.ts';
 import { agentDirs, bundledCodex, findIn, loadAgents, makeAgent, scanAgents } from './agent/brain/catalog.ts';
 import { agentRegistry, fetchIcon, fetchRegistry, iconStore } from './agent/brain/registry.ts';
@@ -135,6 +133,9 @@ import type { BrainId } from '@yuan/shared';
 // WhatsApp 靠 baileys，它的依赖 libsignal 是 GPL，装给别人的包里不带；没有它就没有这个渠道。
 const hasWhatsapp = existsSync(new URL('../node_modules/baileys', import.meta.url));
 
+// Windows 重启后很快又用到同样的小编号：锁里那个 pid 活着，却早已是别的程序。
+const reused = (pid: number) => platform.info.os === 'windows' && !/\bnode(?:\.exe)?\b/i.test(platform.proc.commandOf(pid) ?? 'node');
+
 export function takeLock(dataDir: string): () => void {
   const file = join(dataDir, 'run/core.lock');
   let fd: number;
@@ -143,12 +144,10 @@ export function takeLock(dataDir: string): () => void {
     if (!(error instanceof Error && 'code' in error && error.code === 'EEXIST')) throw new Error('无法获取 core 锁，请先运行 yuan init', { cause: error });
     const pid = Number(readFileSync(file, 'utf8').trim());
     if (!Number.isSafeInteger(pid) || pid <= 0) throw new Error('core 锁内容无效，请检查 run/core.lock', { cause: error });
-    try { process.kill(pid, 0); }
-    catch (probeError) {
-      if (probeError instanceof Error && 'code' in probeError && probeError.code === 'ESRCH') {
-        unlinkSync(file); return takeLock(dataDir);
-      }
-    }
+    let stale: boolean;
+    try { process.kill(pid, 0); stale = reused(pid); }
+    catch (probeError) { stale = probeError instanceof Error && 'code' in probeError && probeError.code === 'ESRCH'; }
+    if (stale) { unlinkSync(file); return takeLock(dataDir); }
     throw new Error('已有 core 正在运行', { cause: error });
   }
   const ino = fstatSync(fd).ino;
@@ -208,8 +207,8 @@ type CoreOptions = {
   front?: () => void;
   /** 搜连接器用的 MCP 登记处；测试和看板 e2e 给假的，不给就是官方那个。 */
   mcpRegistry?: string;
-  /** 设置里碰这台 Mac 的口子（开机自启、不休眠、选文件夹）；测试和看板 e2e 传假的，Vitest 下默认就是假的。 */
-  mac?: MacPort;
+  /** 碰这台电脑桌面的口子（开机自启、不休眠、选文件夹、打开文件）；测试和看板 e2e 传假的，Vitest 下默认就是假的。 */
+  desktop?: DesktopPort;
   /** 每日指标汇总、额度到点续做用的钟，和每日汇总的检查间隔；测试传假钟、调短间隔。 */
   now?: () => Date;
   dailyIntervalMs?: number;
@@ -299,7 +298,8 @@ export async function createCore(options: CoreOptions): Promise<{ port: number; 
     // 主人在设置里改过的值盖过 yaml：要赶在任何人读配置之前。
     const live: Live = { config, workers, watchdog: watchdogConfig };
     applySettings(ledger, live);
-    const mac = options.mac ?? (process.env.VITEST ? fakeMac() : { folders: realFolders(env), power: realPower({ dataDir, env }), chrome: realChrome, browser: realBrowser });
+    const desktop = options.desktop ?? (process.env.VITEST ? fakeDesktop() : platform.desktop({ dataDir, env }));
+    const show = (how: 'folder' | 'reveal') => (path: string) => { void desktop.open[how](path).catch((error: unknown) => logFailure(dataDir, config.timezone, 'open_failed', error, { path })); };
     const activeLedgerForBeat = ledger;
     const pruned = pruneLogs(dataDir, config.timezone);
     if (pruned.removed.length || pruned.errors.length) logMemory(dataDir, config.timezone, { type: 'log_cleanup', removed: pruned.removed, errors: pruned.errors });
@@ -309,14 +309,14 @@ export async function createCore(options: CoreOptions): Promise<{ port: number; 
       // db_writable 让 yuan status 不连端口也能看到数据库是否可写。
       const writable = activeLedgerForBeat ? dbWritable(activeLedgerForBeat, dataDir) : false;
       writeFileSync(`${file}.tmp`, JSON.stringify({ at: new Date().toISOString(), pid: process.pid, db_writable: writable }) + '\n', { mode: 0o600 });
-      renameSync(`${file}.tmp`, file);
+      platform.files.rename(`${file}.tmp`, file);
     };
     // 头一拍写不进去就别启动。
     heartbeat();
     timers.start('heartbeat', { everyMs: 30_000, run: heartbeat,
       failed: () => { logMemory(dataDir, config.timezone, { type: 'heartbeat_error', reason: '心跳写入失败' }); output('心跳写入失败，请检查运行日志'); } });
-    // 单独注入启动清扫根，不改变工人 TMPDIR 的测试机制；Vitest 默认也绝不扫描真实 /tmp。
-    const orphanTmpRoot = options.orphanTmpRoot ?? (process.env.VITEST ? join(dataDir, 'run/orphan-tmp') : '/tmp');
+    // 单独注入启动清扫根，不改变工人 TMPDIR 的测试机制；Vitest 默认也绝不扫描真的临时目录。
+    const orphanTmpRoot = options.orphanTmpRoot ?? (process.env.VITEST ? join(dataDir, 'run/orphan-tmp') : platform.files.tmpRoot());
     logTmpCleanup(dataDir, config.timezone, cleanupOrphanTmp(ledger, orphanTmpRoot));
     const oldSessions = pruneAgentSessions(ledger, dataDir);
     if (oldSessions) logMemory(dataDir, config.timezone, { type: 'agent_session_cleanup', removed: oldSessions });
@@ -372,9 +372,9 @@ export async function createCore(options: CoreOptions): Promise<{ port: number; 
     const activeLane = lane;
     // 回调地址按实际监听的端口取；绑端口之前（启动时连已授权的服务）退回配置的端口。
     let bound = 0;
-    options.profiles?.start({ ledger, mac: mac.chrome, port: () => bound, log: (entry) => logMemory(dataDir, config.timezone, entry) });
+    options.profiles?.start({ ledger, chrome: desktop.chrome, port: () => bound, log: (entry) => logMemory(dataDir, config.timezone, entry) });
     mcp = openMcp({ dataDir, env, log: (entry) => logMemory(dataDir, config.timezone, { type: 'mcp', ...entry }), approve: permits.approve,
-      openUrl: (url) => mac.browser.open(url),
+      openUrl: (url) => desktop.open.url(url),
       callbackUrl: () => `http://localhost:${bound || (options.port ?? config.http.port)}${OAUTH_CALLBACK_PATH}`,
       changed: () => hub.publish({ type: 'settings.changed', data: { key: 'mcp' } }),
       pushDenied: () => policy().rules.push === 'deny',
@@ -480,7 +480,7 @@ export async function createCore(options: CoreOptions): Promise<{ port: number; 
       port: () => bound, changed: () => hub.publish({ type: 'settings.changed', data: { key: 'devices' } }), log: (text) => logMemory(dataDir, config.timezone, { type: 'phone', text }) });
     const app = createHttpApp({ dataDir, config, ledger, writer, yuan, hub, convs, port: () => bound, wakeEffects: () => dispatcher?.kick(), revoked: (id) => phones?.revoked(id), commands: commandExtras,
       health: () => healthReport({ dataDir, ledger: activeLedger, lastModelCall: () => activeYuan.lastModelCall, runningWorkers: () => activeRunner.activeCount }),
-      mount: (a) => { mountSkills(a, { dataDir, ledger: activeLedger, botsChanged }); mountTaste(a, { ledger: activeLedger, timezone: config.timezone }); mountLearned(a, { ledger: activeLedger, dataDir, writer: activeWriter }); mountVersions(a, { dataDir, ledger: activeLedger }); mountMetrics(a, { ledger: activeLedger }); a.get('/lab/skills', (c) => c.html(readFileSync(fileURLToPath(new URL('../lab/skills.html', import.meta.url)), 'utf8'))); mountSchedules(a, { ledger: activeLedger, scheduler: activeScheduler, timezone: config.timezone }); mountPulse(a, { ledger: activeLedger, live, emit: (event) => hub.publish(event), pulse: activePulse }); mountIntro(a, { intro: activeIntro }); mountRecents(a, { ledger: activeLedger, timezone: config.timezone }); mountSuggestions(a, { ledger: activeLedger, emit: (event) => hub.publish(event) }); mountChannels(a, { ledger: activeLedger, manager: activeChannels, security: { env, ...(runSecurity && { runSecurity }) }, proxy: config.proxy, apis: options.channelApis, log }); mountAgentPage(a, { dataDir, config, ledger: activeLedger, emit: (event) => hub.publish(event), skills: () => skillsOverview(dataDir, activeLedger).live.map(({ name, description, version }) => ({ name, description, ...(version !== undefined && { version }) })) });
+      mount: (a) => { mountSkills(a, { dataDir, ledger: activeLedger, botsChanged }); mountTaste(a, { ledger: activeLedger, timezone: config.timezone }); mountLearned(a, { ledger: activeLedger, dataDir, writer: activeWriter }); mountVersions(a, { dataDir, ledger: activeLedger }); mountMetrics(a, { ledger: activeLedger }); a.get('/lab/skills', (c) => c.html(readFileSync(fileURLToPath(new URL('../lab/skills.html', import.meta.url)), 'utf8'))); mountSchedules(a, { ledger: activeLedger, scheduler: activeScheduler, timezone: config.timezone }); mountPulse(a, { ledger: activeLedger, live, emit: (event) => hub.publish(event), pulse: activePulse }); mountIntro(a, { intro: activeIntro }); mountRecents(a, { ledger: activeLedger, timezone: config.timezone }); mountSuggestions(a, { ledger: activeLedger, emit: (event) => hub.publish(event) }); mountChannels(a, { ledger: activeLedger, manager: activeChannels, security: { env, ...(runSecurity && { runSecurity }) }, proxy: config.proxy, apis: options.channelApis, log }); mountAgentPage(a, { reveal: show('reveal'), openDir: show('folder'), dataDir, config, ledger: activeLedger, emit: (event) => hub.publish(event), skills: () => skillsOverview(dataDir, activeLedger).live.map(({ name, description, version }) => ({ name, description, ...(version !== undefined && { version }) })) });
         brainDesk = mountBrain(a, { chain: activeYuan.chain, models: activeYuan.models, permits, ledger: activeLedger, live, security: { env, ...(runSecurity && { runSecurity }) }, registry, icon, installer,
           modelsChanged: (id, list) => {
             directCatalog.replace(id, list); activeYuan.catalogs.replace(id, list);
@@ -488,20 +488,20 @@ export async function createCore(options: CoreOptions): Promise<{ port: number; 
           },
           warm: () => { void activeYuan.warm(activeLedger.lastVia()).catch((error: unknown) => logMemory(dataDir, config.timezone, { type: 'brain_warm_failed', text: error instanceof Error ? error.message : String(error) })); },
           changed: () => { hub.publish({ type: 'brain.changed', data: {} }); activeYuan.retryWaiting(); activeYuan.kick(); } });
-        mountFolders(a, { folders: mac.folders, ledger: activeLedger });
+        mountFolders(a, { folders: desktop.folders, ledger: activeLedger });
         mountConversations(a, convs);
-        mountBots(a, activeBots);
+        mountBots(a, activeBots, show('folder'));
         mountFollow(a, activeBots, activeFollow);
         mountActivities(a, { ledger: activeLedger, emit: (event) => hub.publish(event) });
         mountRoutines(a, activeRoutines);
         mountBridge(a, dataDir, () => gmailReady(activeMcp));
         mountArchive(a, { ledger: activeLedger, convs, bots: activeBots, emit: (event) => hub.publish(event) });
-        mountSettings(a, { dataDir, ledger: activeLedger, live, env, ...(runSecurity && { runSecurity }), mcp: activeMcp, channels: activeChannels, mac, emit: (event) => hub.publish(event),
+        mountSettings(a, { dataDir, ledger: activeLedger, live, env, ...(runSecurity && { runSecurity }), mcp: activeMcp, channels: activeChannels, desktop, emit: (event) => hub.publish(event),
           ...(options.browserWindow && { browserWindow: options.browserWindow }), ...(options.chrome && { chrome: options.chrome }), ...(options.profiles && { profiles: options.profiles }),
           ...(options.front && { front: options.front }), ...(options.mcpRegistry && { mcpRegistry: options.mcpRegistry }), ...(phones && { phones }),
           apiModels: () => activeYuan.apiModels(),
           quota, ...(!fake && { balance: () => deepseekBalance(activeYuan) }) });
-        stopKeepAwake = startKeepAwake({ ledger: activeLedger, mac }); } });
+        stopKeepAwake = startKeepAwake({ ledger: activeLedger, desktop }); } });
     const backup = (reason: 'daily' | 'after_forget') => backupInCore({ dataDir, timezone: config.timezone, reason, ledger: activeLedger, emit: (event) => hub.publish(event) });
     const memoryApp = createMemoryApp({ dataDir, config, ledger, writer, yuan, port: () => bound, afterForget: () => { backup('after_forget'); hub.publish({ type: 'forgets.changed', data: {} }); } });
     const port = await new Promise<number>((resolve, reject) => {

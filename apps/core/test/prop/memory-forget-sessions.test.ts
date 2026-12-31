@@ -9,8 +9,9 @@ import { MemoryWriter } from '../../src/memory/writer.ts';
 import { agentSessionFile } from '../../src/workers/agent-sessions.ts';
 import { everyOne, forAll, type Draw } from './kit.ts';
 import { forgetRig } from './memory-forget-rig.ts';
+import { SLOW } from '../slow.ts';
 
-vi.setConfig({ testTimeout: 30000 });
+vi.setConfig({ testTimeout: 30000 * SLOW });
 const TERM = '外贸';
 const dataDir = mkdtempSync(join(tmpdir(), 'yuan-prop-sessions-'));
 const ledger = new Ledger(dataDir);

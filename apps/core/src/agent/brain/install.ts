@@ -1,12 +1,11 @@
 // 登记处只给安装包（distribution.binary）的 agent：点「添加」时现下现装到 <dir>/<登记处 id>/<版本>/。
 // 下载边下边核 sha256，对不上不装；先装进同级临时目录，全成了才改名成最终目录，不留半截。
-import { execFile } from 'node:child_process';
 import { createHash, randomBytes } from 'node:crypto';
 import { createWriteStream } from 'node:fs';
-import { chmod, mkdir, open, readdir, realpath, rename, rm, stat } from 'node:fs/promises';
+import { chmod, mkdir, open, readdir, realpath, rm, stat } from 'node:fs/promises';
 import { dirname, join, relative, resolve, isAbsolute } from 'node:path';
 import { pipeline } from 'node:stream/promises';
-import { promisify } from 'node:util';
+import { platform } from '../../platform/index.ts';
 
 export type AgentPackage = { archive: string; sha256: string; cmd: string };
 type Failure = '下载不了' | '校验值对不上' | '包里没有它的可执行文件';
@@ -23,8 +22,7 @@ export type AgentInstaller = {
   keepOnly(id: string, version: string): Promise<void>;
 };
 
-const run = promisify(execFile);
-// gzip、bzip2、xz、zip、zstd：macOS 的 bsdtar 都认。都不是就当裸的可执行文件。
+// gzip、bzip2、xz、zip、zstd：bsdtar 都认。都不是就当裸的可执行文件。
 const MAGIC = [[0x1f, 0x8b], [0x42, 0x5a, 0x68], [0xfd, 0x37, 0x7a, 0x58, 0x5a, 0x00], [0x50, 0x4b, 0x03, 0x04], [0x28, 0xb5, 0x2f, 0xfd]];
 async function isArchive(file: string): Promise<boolean> {
   const handle = await open(file);
@@ -59,15 +57,15 @@ export function agentInstaller(o: { dir: string; download: (url: string) => Prom
         await mkdir(temp);
         const exe = resolve(temp, pkg.cmd);
         if (!inside(temp, exe)) throw new InstallError('包里没有它的可执行文件');
-        if (await isArchive(file)) await run('/usr/bin/tar', ['-xf', file, '-C', temp]);
-        else { await mkdir(dirname(exe), { recursive: true }); await rename(file, exe); }
+        if (await isArchive(file)) await platform.files.unpack(file, temp);
+        else { await mkdir(dirname(exe), { recursive: true }); platform.files.rename(file, exe); }
         // 包里的 cmd 可能是链接：顺着链接走到的那个文件也得在包里。
         const real = await realpath(exe).catch(() => undefined);
         const s = real && inside(await realpath(temp), real) ? await stat(real) : undefined;
         if (!s?.isFile()) throw new InstallError('包里没有它的可执行文件');
         await chmod(real as string, (s.mode & 0o7777) | 0o111);
         await rm(final, { recursive: true, force: true });
-        await rename(temp, final);
+        platform.files.rename(temp, final);
         return join(final, relative(temp, exe));
       } finally {
         await rm(file, { force: true });

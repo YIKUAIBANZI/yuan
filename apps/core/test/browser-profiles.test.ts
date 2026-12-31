@@ -2,19 +2,20 @@ import { mkdirSync, mkdtempSync, readFileSync, statSync, utimesSync, writeFileSy
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { expect, it } from 'vitest';
+import { platform } from '../src/platform/index.ts';
 import { profileScanner } from '../src/settings/browser-profiles.ts';
+import { installBrowsers, browserApp, browserBundle } from './helpers.ts';
 
-// 假的 home：应用装在 home/Applications，资料在 home/Library/Application Support。
+// 假的 home：照这个系统放浏览器和它们的资料。
 function fakeHome(apps: string[], states: Record<string, unknown>) {
   const home = mkdtempSync(join(tmpdir(), 'yuan-bp-'));
-  for (const app of apps) mkdirSync(join(home, 'Applications', `${app}.app`), { recursive: true });
-  const file = (data: string) => join(home, 'Library/Application Support', data, 'Local State');
+  const file = installBrowsers(home, apps);
   for (const [data, state] of Object.entries(states)) {
     mkdirSync(dirname(file(data)), { recursive: true });
     writeFileSync(file(data), typeof state === 'string' ? state : JSON.stringify(state));
   }
   const log: { type: string; browser: string; reason: string }[] = [];
-  return { file, log, scan: profileScanner((e) => log.push(e), home, [join(home, 'Applications')]) };
+  return { home, file, log, scan: profileScanner((e) => log.push(e), platform.desktop({ dataDir: home, env: {} }).chrome, home) };
 }
 const cache = (info_cache: unknown) => ({ profile: { info_cache } });
 
@@ -24,10 +25,10 @@ it('多个浏览器多个 Profile：目录名、显示名、邮箱（没有就�
     'Microsoft Edge': cache({ Default: { name: 'Edge 个人' } }),
   });
   expect(h.scan()).toStrictEqual([
-    { id: 'chrome/Default', group: 'Chrome', app: 'Google Chrome', bundle: 'com.google.Chrome', dir: 'Default', name: '个人', email: 'me@example.com' },
-    { id: 'chrome/Profile 2', group: 'Chrome', app: 'Google Chrome', bundle: 'com.google.Chrome', dir: 'Profile 2', name: '工作' },
-    { id: 'chrome/Profile 10', group: 'Chrome', app: 'Google Chrome', bundle: 'com.google.Chrome', dir: 'Profile 10', name: '十号' },
-    { id: 'edge/Default', group: 'Edge', app: 'Microsoft Edge', bundle: 'com.microsoft.edgemac', dir: 'Default', name: 'Edge 个人' },
+    { id: 'chrome/Default', group: 'Chrome', app: browserApp(h.home, 'Google Chrome'), bundle: browserBundle('com.google.Chrome'), dir: 'Default', name: '个人', email: 'me@example.com' },
+    { id: 'chrome/Profile 2', group: 'Chrome', app: browserApp(h.home, 'Google Chrome'), bundle: browserBundle('com.google.Chrome'), dir: 'Profile 2', name: '工作' },
+    { id: 'chrome/Profile 10', group: 'Chrome', app: browserApp(h.home, 'Google Chrome'), bundle: browserBundle('com.google.Chrome'), dir: 'Profile 10', name: '十号' },
+    { id: 'edge/Default', group: 'Edge', app: browserApp(h.home, 'Microsoft Edge'), bundle: browserBundle('com.microsoft.edgemac'), dir: 'Default', name: 'Edge 个人' },
   ]);
   expect(h.log).toEqual([]);
 });

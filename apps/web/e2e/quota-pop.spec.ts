@@ -75,12 +75,11 @@ test('点一下图标钉住，再点松开', async ({ page, yuan }) => {
   await expect(left(page, 'Claude')).toHaveText('剩余 60%');
 });
 
-test('「管理用量」关掉小窗，落到 设置·用量 的「额度」页', async ({ page, yuan }) => {
+test('「管理用量」关掉小窗，落到 设置·用量 的「各家用量」', async ({ page, yuan }) => {
   await openPop(page, yuan);
   await pop(page).getByRole('button', { name: '管理用量' }).click();
   await expect(pop(page)).toBeHidden();
-  const views = sectionOf(page, 'usage').getByRole('group', { name: '查看内容' });
-  await expect(views.getByRole('button', { name: '额度', exact: true })).toHaveAttribute('aria-pressed', 'true');
+  await expect(sectionOf(page, 'usage').locator('[data-setting="quota"]')).toBeInViewport();
 });
 
 test('「添加额度」菜单：每家一个链接，开在新标签页', async ({ page, yuan }) => {

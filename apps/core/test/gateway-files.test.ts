@@ -13,8 +13,9 @@ import { Ledger } from '../src/ledger/db.ts';
 import { MemoryWriter } from '../src/memory/writer.ts';
 import { connectProviders, testConfig, testLive, testWorkers } from './helpers.ts';
 import { forgetFixture } from './forget-fixture.ts';
+import { SLOW } from './slow.ts';
 
-vi.setConfig({ testTimeout: 30000 });
+vi.setConfig({ testTimeout: 30000 * SLOW });
 const dirs: string[] = [];
 const cleanups: (() => Promise<void> | void)[] = [];
 afterEach(async () => {

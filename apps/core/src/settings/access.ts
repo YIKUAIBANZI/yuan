@@ -3,11 +3,12 @@
 // 沙盒关着时元读写哪里都不拦，「看」「改」都没有约束力：只剩仓库的「推」（工人做完自动推）。新加的仓库记在 hands.read，没点亮「推」也留在页面上。
 import { existsSync, readdirSync, realpathSync, statSync } from 'node:fs';
 import { homedir } from 'node:os';
-import { isAbsolute, join, relative, resolve, sep, basename } from 'node:path';
+import { basename, dirname, isAbsolute, join, relative, resolve, sep } from 'node:path';
 import type { Context, Hono } from 'hono';
 import { z } from 'zod';
 import type { AccessCard, AccessLevel, AccessResponse } from '@yuan/shared';
 import { realish } from '../agent/hands/paths.ts';
+import { expandHome, showPath, within } from '../platform/paths.ts';
 import { change, type SettingsDeps } from './http.ts';
 import type { SettingValues } from './store.ts';
 
@@ -19,7 +20,7 @@ const STEPS: Record<'on' | 'off', Record<AccessCard['kind'], AccessLevel[]>> = {
   off: { repo: ['push'], repos: [], folder: [] },
 };
 
-const inside = (root: string, p: string) => p === root || p.startsWith(root + sep);
+const inside = (root: string, p: string) => within(p, root);
 
 function places(deps: SettingsDeps) {
   const home = realish(deps.env.HOME ?? homedir());
@@ -27,7 +28,7 @@ function places(deps: SettingsDeps) {
   const workspace = join(dataDir, 'workspace');
   // 配置里可能写成 ~/x 或相对工作区的路径（resolveHands 就这么认），统一成绝对的真实路径再比。
   const norm = (p: string) => {
-    const abs = resolve(workspace, p === '~' ? home : p.startsWith('~/') ? join(home, p.slice(2)) : p);
+    const abs = resolve(workspace, expandHome(p, home));
     return existsSync(abs) ? realpathSync(abs) : abs;
   };
   return { home, dataDir, workspace, norm, builtin: BUILTIN.map((d) => join(home, d)).filter((d) => existsSync(d)).map((d) => realpathSync(d)) };
@@ -66,9 +67,7 @@ function cards(deps: SettingsDeps): AccessCard[] {
       : !sandbox ? 'read'
       : parentOf(deps, path) !== undefined || has(v.write, path) ? 'write' : 'read';
     const ids = STEPS[sandbox ? 'on' : 'off'][kind];
-    const rel = relative(at.home, path);
-    const label = path === at.home ? '~' : inside(at.home, path) ? `~/${rel}` : path;
-    return { path, label, kind, level, steps: ids.map((id) => ({ id, label: STEP_LABEL[id] })), ...flags, ...(missing && { missing: true as const }) };
+    return { path, label: showPath(path, at.home), kind, level, steps: ids.map((id) => ({ id, label: STEP_LABEL[id] })), ...flags, ...(missing && { missing: true as const }) };
   };
   const fixed = [...at.builtin.map((p) => card(p, { builtin: true })), card(at.workspace, { locked: true })];
   const seen = new Set(fixed.map((c) => c.path));
@@ -88,12 +87,12 @@ function save(deps: SettingsDeps, next: Values): void {
 
 /** 不能交给元的地方；能加回 null。 */
 function refuse(at: Places, path: string): string | null {
-  if (path === '/') return '不能授权整台电脑';
+  if (dirname(path) === path) return '不能授权整台电脑';
   if (path === at.home) return '不能授权整个个人文件夹，请选择其中的文件夹';
   if (inside(at.dataDir, path)) return '这是元自己的数据目录';
   if (path === '/Volumes') return '请选择磁盘中的文件夹';
   const top = inside(at.home, path) ? relative(at.home, path).split(sep)[0] ?? '' : '';
-  if (top.startsWith('.') || top === 'Library') return '此处存有密钥和登录信息，不能授权';
+  if (top.startsWith('.') || top === 'Library' || top === 'AppData') return '此处存有密钥和登录信息，不能授权';
   return null;
 }
 
@@ -115,7 +114,7 @@ function add(deps: SettingsDeps, c: Context, raw: string) {
 }
 
 async function pickAndAdd(deps: SettingsDeps, c: Context) {
-  const path = await deps.mac.folders.pick();
+  const path = await deps.desktop.folders.pick();
   return path === null ? c.body(null, 204) : add(deps, c, path);
 }
 
@@ -165,7 +164,7 @@ export function mountAccess(app: Hono, deps: SettingsDeps): void {
   // 浏览器拖进来的只有名字和里面头几十个条目：按名字找同名文件夹，留下里面东西对得上的；认不准就让主人点一下。
   app.post('/api/settings/access/drop', async (c) => {
     const input = await body(c, dropBody); if (!input) return c.json({ error: '参数无效' }, 400);
-    const found = (await deps.mac.folders.find(input.name))
+    const found = (await deps.desktop.folders.find(input.name))
       .filter((p) => 'path' in admit(deps, p) && input.children.every((n) => existsSync(join(p, n))));
     const [only] = found;
     return found.length === 1 && only ? add(deps, c, only) : pickAndAdd(deps, c);

@@ -3,8 +3,9 @@ import { consolidate } from '../../src/memory/consolidate.ts';
 import { parseMemory } from '../../src/memory/format.ts';
 import { memoryFixture } from '../memory-fixture.ts';
 import { forAll, type Draw } from './kit.ts';
+import { SLOW } from '../slow.ts';
 
-vi.setConfig({ testTimeout: 30000 });
+vi.setConfig({ testTimeout: 30000 * SLOW });
 function setup() {
   const f = memoryFixture(); f.writer.ensureMemoryRepo();
   const run = async (actions: unknown[]) => {

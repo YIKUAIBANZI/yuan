@@ -1,8 +1,7 @@
-import { execFileSync, spawnSync } from 'node:child_process';
+import { spawnSync } from 'node:child_process';
 import { chmodSync, mkdirSync, mkdtempSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { delimiter, dirname, join } from 'node:path';
-import { fileURLToPath } from 'node:url';
 import { afterEach, expect, test } from 'vitest';
 import { discardBranch } from '../../src/ledger/task-files.ts';
 import { confirmProcessExit } from '../../src/ledger/reconcile.ts';
@@ -10,7 +9,9 @@ import { AcpAdapter } from '../../src/workers/acp-adapter.ts';
 import { ensureWorktree, git } from '../../src/workers/worktree.ts';
 import { waitFor } from '../helpers.ts';
 import { rig } from './ledger-rig.ts';
+import { platform } from '../../src/platform/index.ts';
 
+const windows = platform.info.os === 'windows';
 const cleanups: (() => void)[] = [];
 afterEach(() => { for (const c of cleanups.splice(0).reverse()) c(); });
 function tmp(): string {
@@ -28,12 +29,13 @@ test('核实中途进程被杀，工人的工作区和核实前一样', () => {
   const head = git(tree.cwd, ['rev-parse', 'HEAD']);
   const child = join(d, 'verify.ts');
   // 第二次跑测试是改回基线的那一遍，在那一刻硬杀自己。
-  writeFileSync(child, `import { verifyCompletion } from ${JSON.stringify(fileURLToPath(new URL('../../src/workers/completion.ts', import.meta.url)))};
+  writeFileSync(child, `import { verifyCompletion } from ${JSON.stringify(new URL('../../src/workers/completion.ts', import.meta.url).href)};
 let n = 0;
 await verifyCompletion({ criteria: ['tests_prove'], cwd: ${JSON.stringify(tree.cwd)}, baseline: ${JSON.stringify(tree.baseline)}, branch: ${JSON.stringify(tree.branch)}, ignore: [], testCommand: 'node --test', signal: new AbortController().signal,
   run: async () => { if (++n === 2) process.kill(process.pid, 'SIGKILL'); return { result: 'pass', exitCode: 0, outputTail: '' }; } });
 `);
-  expect(spawnSync(process.execPath, ['--no-warnings', child], { timeout: 8000 }).signal).toBe('SIGKILL');
+  // Windows 没有信号，硬杀看到的是退出码 1；跑完了的话是 0。
+  expect(spawnSync(process.execPath, ['--no-warnings', child], { timeout: 8000 })).toMatchObject(windows ? { status: 1, signal: null } : { signal: 'SIGKILL' });
   // 重启后续跑走的就是这一步。
   ensureWorktree(d, 'tkt-1', 'task', repo, tree);
   expect(git(tree.cwd, ['rev-parse', 'HEAD'])).toBe(head);
@@ -54,14 +56,15 @@ test('排着等开工、要接着某分支做的票，开工前那条分支丢�
   expect(failed).toBe('');
 });
 
-const ps = (pid: number) => execFileSync('ps', ['-p', String(pid), '-o', 'command='], { encoding: 'utf8' }).trim();
+const ps = (pid: number) => platform.proc.commandOf(pid) ?? '';
 /** 用真适配器起一个第三方工人（脚本入口），拿它记进账本的那两样。 */
 async function spawned(script: string) {
-  const d = tmp(); const bin = join(d, 'auggie');
+  // Windows 不认 shebang，脚本入口带后缀才起得来。
+  const d = tmp(); const bin = join(d, windows ? 'auggie.js' : 'auggie');
   writeFileSync(bin, script); chmodSync(bin, 0o755);
   const env = { HOME: d, PATH: [d, dirname(process.execPath), '/usr/bin', '/bin'].join(delimiter) };
   let seen: { pid: number; command: string } | undefined;
-  const adapter = new AcpAdapter({ env, startupTimeoutMs: 1500 });
+  const adapter = new AcpAdapter({ env, startupTimeoutMs: windows ? 10_000 : 1500 }); // Windows 上查一次进程命令行就要一秒。
   const starting = adapter.start({ adapter: 'acp', agent: 'auggie', executable: bin, cwd: d, env, prompt: 'p', onSpawn: (pid: number, command: string) => { seen = { pid, command }; }, onSession: () => {}, onEvent: () => {}, onPermission: async () => ({ allow: false, reason: '' }) } as never).catch(() => {});
   await waitFor(() => seen !== undefined && ps(seen.pid).includes('node'), 1000);
   const { pid, command } = seen as unknown as { pid: number; command: string };

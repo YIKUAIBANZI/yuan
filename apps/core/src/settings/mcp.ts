@@ -1,5 +1,4 @@
 // 设置页「连接器」：目录里点一下就去网页登录，自己加的贴链接、命令或 JSON；每个工具在「允许」「每次询问」「禁止」之间选。
-import { basename } from 'node:path';
 import type { Hono } from 'hono';
 import { z } from 'zod';
 import type { McpAddError, McpAddResponse, McpCatalogItem, McpConnectResponse, McpForm, McpResponse, McpSearchResponse, McpServerView, McpToolView } from '@yuan/shared';
@@ -8,6 +7,7 @@ import { entryIn, hostOf, seatOf, type CatalogEntry } from '../agent/mcp-catalog
 import { gateOf, readsAfter } from '../agent/mcp-gate.ts';
 import { OAUTH_CALLBACK_PATH } from '../http/board.ts';
 import { logMemory } from '../log.ts';
+import { programName } from '../platform/paths.ts';
 import type { SettingsDeps } from './http.ts';
 import { callbackPage } from './mcp-callback.ts';
 import { inlineLogo, logoOf, readLogo } from './mcp-logos.ts';
@@ -25,7 +25,7 @@ const MODES: McpResponse['modes'] = [{ id: 'direct', label: '允许' }, { id: 'a
 const callbackQuery = z.object({ state: z.string().min(1), code: z.string().min(1).optional(), error: z.string().optional(), error_description: z.string().optional() })
   .refine((q) => q.code !== undefined || q.error !== undefined);
 
-const via = (spec: PastedSpec) => ('command' in spec ? basename(spec.command) : new URL(spec.url).host);
+const via = (spec: PastedSpec) => ('command' in spec ? programName(spec.command) : new URL(spec.url).host);
 
 // 只给名字、命令名或主机、状态和工具：参数、环境变量、请求头里可能有令牌，一律不回。
 function serverView(s: McpServerInfo, entry: CatalogEntry | undefined): McpServerView {

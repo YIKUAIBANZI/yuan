@@ -1,6 +1,6 @@
 // 元自带的子 agent：一个讲 ACP 的子进程，循环用 pi-agent-core，模型经 core 开的本票 socket 调。
 // 进程里没有真 key；每次动手前照 Claude Code 的形状问 core，只有 allow_once 才执行。
-import { existsSync, mkdirSync, readFileSync, renameSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { request } from 'node:http';
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
@@ -12,7 +12,8 @@ import type { AgentMessage, StreamFn } from '@earendil-works/pi-agent-core';
 import { isContextOverflow, type Usage } from '@earendil-works/pi-ai';
 import { modelFor, type ModelSpec } from '../../agent/model.ts';
 import { compact, compactAt, contextTokens, windowOf } from './compact.ts';
-import { claudeInput, KIND, killGroup, portTools, toolTitle, workerTools, type Port, type Shell } from './tools.ts';
+import { platform } from '../../platform/index.ts';
+import { claudeInput, KIND, portTools, toolTitle, workerTools, type Port, type Shell } from './tools.ts';
 
 // sessions：会话历史的目录，在 core 的数据目录里，票结束、换进程、重启都还在。
 type Meta = { sessions?: string; settings: string; spec: ModelSpec; llm: { socket: string; token: string }; tools?: Port };
@@ -34,6 +35,7 @@ const repoRules = (cwd: string) => {
   return files.length ? [`动手前先读 ${files.join('、')}，照这个仓库的规矩做；里面点到的别的文档，用得上再读。`] : [];
 };
 
+platform.proc.warm();
 const send = (v: Rpc) => process.stdout.write(`${JSON.stringify({ jsonrpc: '2.0', ...v })}\n`);
 let nextId = 0;
 const waiting = new Map<number, (v: Rpc) => void>();
@@ -60,12 +62,12 @@ function socketFetch(llm: Meta['llm']): typeof fetch {
 type Session = { id: string; agent: Agent; file: string; cancelled: boolean; shrink: (messages: AgentMessage[], signal?: AbortSignal) => Promise<AgentMessage[] | undefined> };
 let session: Session | undefined;
 const shell: Shell = { settings: '', env: process.env, groups: new Set() };
-const killAll = () => { for (const pid of shell.groups) killGroup(pid); };
+const killAll = () => { for (const pid of shell.groups) platform.proc.kill(pid); };
 
 // 本文件每次派活现读，core 要重启才换新：还没重启的旧 core 不传 sessions，照旧放本票临时目录。
 const sessionFile = (meta: Meta, id: string) => join(meta.sessions ?? join(tmpdir(), 'yuan-agent'), `${id}.json`);
 // 先写旁边再换名：写到一半被杀，留下的还是上一份完整的。
-const save = (file: string, messages: AgentMessage[]) => { writeFileSync(`${file}.tmp`, JSON.stringify(messages), { mode: 0o600 }); renameSync(`${file}.tmp`, file); };
+const save = (file: string, messages: AgentMessage[]) => { writeFileSync(`${file}.tmp`, JSON.stringify(messages), { mode: 0o600 }); platform.files.rename(`${file}.tmp`, file); };
 
 // 工具口每轮新开、令牌会变：新建和续跑都重新取一遍口子上的工具。
 async function open(id: string, cwd: string, meta: Meta, messages: AgentMessage[]): Promise<Session> {

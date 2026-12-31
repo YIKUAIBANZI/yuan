@@ -5,10 +5,10 @@
 import { randomUUID } from 'node:crypto';
 import { existsSync, realpathSync, statSync } from 'node:fs';
 import { homedir } from 'node:os';
-import { join } from 'node:path';
 import { ToolPort, type ToolOutcome } from '../agent/brain/tool-port.ts';
 import type { YuanTool } from '../agent/types.ts';
 import type { Holder, McpHub, McpToolInfo } from '../agent/mcp.ts';
+import { platform } from '../platform/index.ts';
 import { ApprovalNotSent, type ApprovalExecutor, type ExecResult } from '../ledger/approval-executors.ts';
 import type { Ledger } from '../ledger/db.ts';
 import { addApproval, expireApproval } from '../ledger/inbox.ts';
@@ -57,7 +57,7 @@ export class WorkerTools {
     // 收工关口时把还在路上的搜索、抓取一起停掉。
     const stop = new AbortController();
     const web = new Map((input.web?.(stop.signal) ?? []).map((t) => [WEB_NAMES[t.name] ?? t.name, t]));
-    const socket = join(input.tmp, 'tools.sock');
+    const socket = platform.ipc.path(input.tmp, 'tools');
     const port = new ToolPort({
       failed: (error) => this.o.failed?.(error),
       tools: () => [

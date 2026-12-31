@@ -1,5 +1,6 @@
 import { Avatar } from './avatar.tsx';
 import { Icon } from './icon.tsx';
+import { KEYS } from './keys.ts';
 import { useEffect, useState } from 'react';
 import type { ReactNode, WheelEvent } from 'react';
 import type { AgentStatus } from '@yuan/shared';
@@ -54,7 +55,7 @@ export function ChatHead({ who, name, state, avatar, mood, status: settled, aski
         </div>}
     </div>
     <div className="chat-head-tools">
-      <button type="button" className="icon-btn head-toggle" aria-label="任务" title={['任务（⌘\\）', signalText(tasks.signals)].filter(Boolean).join(' · ')} aria-pressed={tasks.pressed} aria-controls="workspace" onClick={tasks.onToggle}>
+      <button type="button" className="icon-btn head-toggle" aria-label="任务" title={[`任务（${KEYS.workspace}）`, signalText(tasks.signals)].filter(Boolean).join(' · ')} aria-pressed={tasks.pressed} aria-controls="workspace" onClick={tasks.onToggle}>
         <Icon name="tasks" />
         <Signal {...tasks.signals} />
       </button>
