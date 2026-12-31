@@ -9,6 +9,7 @@ import type { SettingsDeps } from '../src/settings/http.ts';
 import { mountOwner } from '../src/settings/owner.ts';
 import { FACTORY } from '../src/soul.ts';
 import { testConfig, testLive } from './helpers.ts';
+import { platform } from '../src/platform/index.ts';
 
 const ledgers: Ledger[] = [];
 afterEach(() => { for (const l of ledgers.splice(0)) l.close(); });
@@ -22,7 +23,8 @@ function rig() {
   const put = (body: unknown) => app.request('/api/settings/owner', { method: 'PUT', headers: { 'content-type': 'application/json' }, body: JSON.stringify(body) });
   return { dataDir, ledger, get, put, soul: () => readSoul(dataDir, ledger).soul };
 }
-const factory = readFileSync(join(FACTORY, 'soul', 'SOUL.md'), 'utf8').trim();
+// 出厂那份写的是 Mac，别的系统上换个说法。
+const factory = readFileSync(join(FACTORY, 'soul', 'SOUL.md'), 'utf8').trim().replace('他的 Mac 上', platform.info.os === 'mac' ? '他的 Mac 上' : '他的电脑上');
 
 it('称呼：存了读得回来、去掉首尾空白；超过 20 个字回 400 带人话，原来的不变', async () => {
   const r = rig();

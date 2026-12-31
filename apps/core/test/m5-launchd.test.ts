@@ -5,7 +5,7 @@ import { createServer } from 'node:net';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, expect, it } from 'vitest';
-import { renderPlist, plistEnv, launchdPath, LAUNCHD_LABEL } from '../src/launchd.ts';
+import { renderPlist, plistEnv, launchdPath, LAUNCHD_LABEL } from '../src/platform/mac/launchd.ts';
 import { stopCore, looksLikeCore } from '../src/stop.ts';
 import { pruneLogs } from '../src/log.ts';
 import { dbWritable } from '../src/health.ts';
@@ -14,6 +14,8 @@ import { createCore } from '../src/start.ts';
 import { Ledger } from '../src/ledger/db.ts';
 import { startFakeLLM } from './fakes/fake-llm.ts';
 import { boardClient, present, saveConfig, testConfig, waitFor } from './helpers.ts';
+import { platform } from '../src/platform/index.ts';
+import { SLOW } from './slow.ts';
 
 const closers: (() => unknown)[] = [];
 afterEach(async () => { for (const close of closers.splice(0).reverse()) await close(); });
@@ -33,7 +35,9 @@ const plutilJson = (text: string) => {
   return { lint: lint.status, value: JSON.parse(json.stdout) as Record<string, unknown> };
 };
 
-it('launchd plist：plutil 校验通过、全是绝对路径、不含 ~、不带任何 key，带账号密码的代理不写入', () => {
+// 假进程也要按这个系统的办法听「停」。
+const IMPORT_PLATFORM = `import { platform } from ${JSON.stringify(new URL('../src/platform/index.ts', import.meta.url).href)};`;
+it.skipIf(platform.info.os === 'windows')('launchd plist：plutil 校验通过、全是绝对路径、不含 ~、不带任何 key，带账号密码的代理不写入', () => {
   const home = mkdtempSync(join(tmpdir(), 'yuan-launchd-home-'));
   const r = cli(['--data-dir', 'rel-data', 'launchd', 'plist'], { HOME: home, ANTHROPIC_API_KEY: 'sk-should-not-appear', YUAN_TEST_KEY: 'k-should-not-appear',
     HTTPS_PROXY: 'http://127.0.0.1:7897', HTTP_PROXY: 'http://user:pass@127.0.0.1:7897', PATH: `~/bin:relative:${process.env.PATH}` });
@@ -54,7 +58,7 @@ it('launchd plist：plutil 校验通过、全是绝对路径、不含 ~、不带
   expect(env.HOME).toBe(home); expect(path.split(':').every(d => d.startsWith('/'))).toBe(true);
   expect(path.split(':')).toContain('/usr/bin');
 });
-it('launchd plist：--label 可改且校验；只能配 launchd plist；renderPlist 拒相对路径和 ~', () => {
+it.skipIf(platform.info.os === 'windows')('launchd plist：--label 可改且校验；只能配 launchd plist；renderPlist 拒相对路径和 ~', () => {
   const ok = cli(['launchd', 'plist', '--label', 'com.banz.yuan-drill-1']); expect(ok.status).toBe(0); expect(plutilJson(ok.stdout).value.Label).toBe('com.banz.yuan-drill-1');
   expect(cli(['launchd', 'plist', '--label', 'bad label']).status).toBe(2);
   expect(cli(['status', '--label', 'x']).status).toBe(2);
@@ -97,18 +101,18 @@ it('yuan stop：刚拿到运行锁、还在装配时就停，装配完照常停�
 });
 it('装配卡住时连按两次停：第二下直接退出（143）并放掉锁', async () => {
   const { dir, child, exited } = await startChild((_out, d) => existsSync(join(d, 'run/core.lock')),
-    (d) => writeFileSync(join(d, 'config/mcp.yaml'), "servers:\n  hang:\n    command: /bin/sleep\n    args: ['60']\n"));
-  child.kill('SIGTERM');
+    (d) => writeFileSync(join(d, 'config/mcp.yaml'), `servers:\n  hang:\n    command: ${JSON.stringify(process.execPath)}\n    args: ['-e', 'setTimeout(()=>{},60000)']\n`));
+  await platform.service.requestStop(dir, present(child.pid));
   await new Promise(resolve => setTimeout(resolve, 500));
-  child.kill('SIGTERM');
-  const code = await Promise.race([exited, new Promise<string>(resolve => setTimeout(() => resolve('超时'), 5000))]);
+  await platform.service.requestStop(dir, present(child.pid));
+  const code = await Promise.race([exited, new Promise<string>(resolve => setTimeout(() => resolve('超时'), 5000 * SLOW))]);
   expect(code).toBe(143);
   expect(existsSync(join(dir, 'run/core.lock'))).toBe(false);
 });
 it('yuan stop：命令行里是 restart 的进程（没装自启时 restart 就地前台起的 core）也认，并能停掉', async () => {
   const dir = mkdtempSync(join(tmpdir(), 'yuan-stop-restart-')); mkdirSync(join(dir, 'run'));
   const script = join(dir, 'yuan.mjs'); const lock = join(dir, 'run/core.lock');
-  writeFileSync(script, `import { unlinkSync } from 'node:fs'; process.on('SIGTERM', () => { unlinkSync(${JSON.stringify(lock)}); process.exit(0); }); setInterval(() => {}, 1000); console.log('ready');`);
+  writeFileSync(script, `import { unlinkSync } from 'node:fs'; ${IMPORT_PLATFORM} const stop = () => { unlinkSync(${JSON.stringify(lock)}); process.exit(0); }; process.on('SIGTERM', stop); platform.service.onStopRequest(${JSON.stringify(dir)}, stop); setInterval(() => {}, 1000); console.log('ready');`);
   const child = spawn(process.execPath, [script, '--data-dir', dir, 'restart'], { stdio: ['ignore', 'pipe', 'ignore'] }); closers.push(() => { if (child.exitCode === null) child.kill('SIGKILL'); });
   const exited = new Promise<number | null>(resolve => child.once('exit', code => resolve(code)));
   await new Promise(resolve => child.stdout.once('data', resolve));
@@ -132,7 +136,7 @@ it('yuan stop：陈旧锁、无效锁、锁里是别的进程，一律不发信�
 });
 it('yuan stop：进程不肯退出时超时报没有确认停下，非 0', async () => {
   const dir = mkdtempSync(join(tmpdir(), 'yuan-stop-stubborn-')); mkdirSync(join(dir, 'run'));
-  const child = spawn(process.execPath, ['-e', "process.on('SIGTERM',()=>{});setInterval(()=>{},1000);console.log('ready')"], { stdio: ['ignore', 'pipe', 'ignore'] }); closers.push(() => child.kill('SIGKILL'));
+  const child = spawn(process.execPath, ['--input-type=module', '-e', `${IMPORT_PLATFORM} process.on('SIGTERM',()=>{}); platform.service.onStopRequest(${JSON.stringify(dir)}, () => {}); setInterval(()=>{},1000); console.log('ready')`], { stdio: ['ignore', 'pipe', 'ignore'] }); closers.push(() => child.kill('SIGKILL'));
   await new Promise(resolve => child.stdout.once('data', resolve));
   writeFileSync(join(dir, 'run/core.lock'), String(child.pid));
   const r = await stopCore(dir, { timeoutMs: 500, identify: () => true });

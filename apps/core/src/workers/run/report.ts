@@ -39,6 +39,7 @@ import { monthFull } from '../../metrics/month.ts';
 import { completionBlockers, passed, reviewLines, shouldForwardQuestion, shouldNudgeQuestion, type Evidence } from './completion-gate.ts';
 import { changedSince, handedByOthers, roundBaseline } from './round.ts';
 import { choicesOf, forBot } from '../../ledger/worker-choices.ts';
+import { samePath, shellPath } from '../../platform/paths.ts';
 import { ticketTmpPath } from '../sandbox.ts';
 import { keepPictures } from './pictures.ts';
 import { dbSteersPending } from './steer.ts';
@@ -70,7 +71,7 @@ export function handedIn(run: RunnerState, ticket: Ticket, assignmentId: string,
   const baseline = roundBaseline(run.options.ledger, ticket);
   if (baseline) {
     // 工人点名要交的旧文件，这张票自己交过的才认。
-    const marked = new Set((markedDeliverables(said) ?? []).map((p) => resolve(dir, p)));
+    const marked = new Set((markedDeliverables(said) ?? []).map((p) => resolve(dir, shellPath(p))));
     const own = new Set(run.options.ledger.db.prepare('SELECT path FROM agent_files WHERE ticket_id=?').pluck().all(ticket.id) as string[]);
     const others = handedByOthers(run.options.ledger, ticket);
     const mine = (f: Artifact) => changedSince(baseline, f) && !(f.mtimeMs <= (others.get(f.path) ?? 0));
@@ -295,7 +296,7 @@ export function report(run: RunnerState, assignmentId: string, text: string, las
       }
     }
     // 主人要看的先后照工人标的来。
-    const order = (path: string) => { const at = marks?.findIndex(m => resolve(plainDir ?? '', m) === path) ?? -1; return at < 0 ? Infinity : at; };
+    const order = (path: string) => { const at = marks?.findIndex(m => samePath(resolve(plainDir ?? '', shellPath(m)), path)) ?? -1; return at < 0 ? Infinity : at; };
     const choices = forBot(ticket) ? choicesOf(run.options.ledger, ticket.id) : [];
     const facts = plainDir !== null
       ? { report_managed: true, ticket_id: ticket.id, assignment_id: a.id, status: a.status, outcome, result: text, ...(notes.length && { notes }), ...(choices.length && { choices }), task_dir: plainDir, deliverables: selectDeliverables(artifacts, marks, plainDir).map(f => f.path).sort((x, y) => order(x) === order(y) ? 0 : order(x) - order(y)), ...(marks !== undefined && { deliverables_marked: true }), artifacts: artifacts.map(({ path, name, size }) => ({ path, name, size })), ...(delivery && { delivery }), ...(handed?.touched.length && { refs_touched: handed.touched }), ...(unfinished && { redo_failed: unfinished.reason }), worker_said: lastMessage.replace(/^YUAN_DELIVERABLES:.*$/gm, '').trim().slice(0, 4000) || null, denied_actions: denied, pending_approvals: pending, criteria, verification: [], test_output_tail: '', test_files_changed: [], tests_not_run: testsNotRunText(mandate), blocked_actions, nudged, worker_claim: workerClaim(lastMessage.slice(-16000)), executed_actions: done }

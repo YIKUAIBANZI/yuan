@@ -13,7 +13,7 @@ it('0077：旧账本升上来，还开着的「试用时被纠正、要不要归
   put.run('skill:周报', '「周报」试用时被你纠正过，要不要归档', null, null);
   put.run('skill:旧技能', '「旧技能」90 天没用过，要不要归档', null, null);
   put.run('skill:月报', '「月报」试用时被你纠正过，要不要归档', 'then', 'approve');
-  old.exec('DROP TABLE ticket_versions; DROP INDEX events_quota; DROP INDEX tickets_bot; DROP INDEX inbound_assign; DROP INDEX tickets_uses; ALTER TABLE bots DROP COLUMN folder; ALTER TABLE plans DROP COLUMN project_dir'); old.pragma('user_version = 76'); old.close();
+  old.exec('DROP TABLE ticket_versions; DROP INDEX events_quota; DROP INDEX tickets_bot; DROP INDEX inbound_assign; DROP INDEX tickets_uses; ALTER TABLE bots DROP COLUMN folder; ALTER TABLE plans DROP COLUMN project_dir; DROP INDEX events_usage'); old.pragma('user_version = 76'); old.close();
 
   const ledger = new Ledger(d);
   const rows = ledger.db.prepare('SELECT artifact,settled_at,settled_as FROM learned ORDER BY id').all() as { artifact: string; settled_at: string | null; settled_as: string | null }[];

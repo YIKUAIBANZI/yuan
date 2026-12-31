@@ -1,12 +1,12 @@
 // 元认得的本机 agent：命令名、怎么连、没登录时让主人跑哪条命令。看板上「找到的」「连上的」都从这张表来。
 // 表里的第三方只收装进 PATH 的可执行文件和它自己的 ACP 参数；每行注明参数出处。主人自己加的（填命令或从 ACP 登记处加）另存在设置里，见 AddedAgent。
-import { statSync } from 'node:fs';
-import { basename, delimiter, dirname, isAbsolute, join } from 'node:path';
+import { basename, delimiter, dirname, isAbsolute } from 'node:path';
 import type Database from 'better-sqlite3';
 import type { BrainId, BrainTransport } from '@yuan/shared';
 import { getSetting } from '../../settings/store.ts';
+import { platform } from '../../platform/index.ts';
 import { codexInstall } from '../../workers/codex.ts';
-import { AcpBrain } from './acp.ts';
+import { AcpBrain, toPaste } from './acp.ts';
 import { linkModeOf } from './chain.ts';
 import { ClaudeCodeBrain, type CliBrainOptions } from './claude.ts';
 import { CodexBrain } from './codex.ts';
@@ -75,14 +75,13 @@ let added: Agent[] = [];
 /** 加进来的排在表前面：从登记处加的可能和表里同名（表里那家本机没装，用 npx 起）。 */
 export const agentOf = (id: BrainId): Agent | undefined => added.find((a) => a.id === id) ?? AGENTS.find((a) => a.id === id);
 export const addedAgents = (db: Database.Database): AddedAgent[] => getSetting({ db }, 'brain.agents') ?? [];
-const SAFE_ARG = /^[\w./:@+=-]+$/;
-const shellQuote = (s: string) => SAFE_ARG.test(s) ? s : `'${s.replace(/'/g, `'\\''`)}'`;
+const nameOf = (command: string) => basename(command).replace(/\.(cmd|exe)$/i, '');
 export function loadAgents(db: Database.Database): void {
   added = addedAgents(db).map((a) => ({ id: a.id, label: a.label, command: a.command, args: a.args, transports: ['acp'],
     // 没登录时让主人照着敲的那条：填的命令原样；登记处下载到安装目录的二进制不在 PATH 里，留完整路径；npx/uvx 走短命令名。
-    login: a.typed ?? (a.registry && isAbsolute(a.command) && basename(a.command) !== 'npx' && basename(a.command) !== 'uvx'
-      ? [a.command, ...a.args].map(shellQuote).join(' ')
-      : [basename(a.command), ...a.args].join(' ')),
+    login: a.typed ?? (a.registry && isAbsolute(a.command) && nameOf(a.command) !== 'npx' && nameOf(a.command) !== 'uvx'
+      ? toPaste([a.command, ...a.args])
+      : [nameOf(a.command), ...a.args].join(' ')),
     ...(a.env && { env: a.env }), ...(a.registry && { registry: a.registry.id }) }));
 }
 /** 图标经 core 转一道（见 registry.ts 的 fetchIcon）：登记处的 CDN 不给图片跨域头，看板拿它当遮罩取不到。 */
@@ -94,20 +93,14 @@ export const iconOf = (id: BrainId): string | undefined => {
 
 /** 除了 PATH 再看几个常见的用户安装目录：launchd 起的 core 拿到的 PATH 很短。 */
 export function agentDirs(env: NodeJS.ProcessEnv): string[] {
-  const home = env.HOME ?? '';
-  const extra = home ? ['.local/bin', '.npm-global/bin', '.bun/bin', '.cargo/bin', '.openclaw/bin'].map((d) => join(home, d)) : [];
-  return [...new Set([...(env.PATH ?? '').split(delimiter).filter(Boolean), ...extra, '/opt/homebrew/bin', '/usr/local/bin'])];
+  return [...new Set([...(env.PATH ?? '').split(delimiter).filter(Boolean), ...platform.shell.extraDirs(env.HOME ?? '')])];
 }
-const runnable = (path: string) => { const s = statSync(path, { throwIfNoEntry: false }); return s?.isFile() === true && (s.mode & 0o111) !== 0; };
 /** 一个命令在这几个目录里的绝对路径；给的就是绝对路径时只看它自己。只看文件在不在、能不能执行，不跑它。 */
-export function findIn(dirs: string[], command: string): string | undefined {
-  if (isAbsolute(command)) return runnable(command) ? command : undefined;
-  return command.includes('/') ? undefined : dirs.map((dir) => join(dir, command)).find(runnable);
-}
+export const findIn = (dirs: string[], command: string): string | undefined => platform.shell.find(command, dirs);
 /** 本机装了的：id → 可执行文件的绝对路径。加进来的在后面，和表里同名时盖过表里的（agentOf 也是它优先）。 */
 export function scanAgents(dirs: string[]): Map<BrainId, string> {
   const out = new Map<BrainId, string>();
-  for (const a of [...AGENTS, ...added]) { const path = findIn(dirs, a.command); if (path) out.set(a.id, path); }
+  for (const a of [...AGENTS, ...added]) { const path = findIn(dirs, a.command) ?? platform.shell.inApp(a.command); if (path) out.set(a.id, path); }
   return out;
 }
 
@@ -139,5 +132,7 @@ export function makeAgent(id: BrainId, base: CliBrainOptions, path?: string): Br
   }
   if (id === 'pi') return new PiBrain(own);
   if (!a.args) return undefined;
-  return new AcpBrain({ ...base, env, kind: { id, command, args: a.args, login: a.login, ...(a.env && { env: a.env }) } });
+  // 命令行在应用自己目录里的，光写命令名主人敲不出来。
+  const login = path !== undefined && path === platform.shell.inApp(a.command) ? toPaste([path, ...a.login.split(' ').slice(1)]) : a.login;
+  return new AcpBrain({ ...base, env, kind: { id, command, args: a.args, login, ...(a.env && { env: a.env }) } });
 }

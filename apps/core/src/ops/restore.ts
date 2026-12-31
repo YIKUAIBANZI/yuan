@@ -1,8 +1,10 @@
 import { randomBytes } from 'node:crypto';
-import { cpSync, existsSync, mkdirSync, readFileSync, readdirSync, renameSync, rmSync, statSync } from 'node:fs';
+import { cpSync, existsSync, mkdirSync, readFileSync, readdirSync, rmdirSync, rmSync, statSync } from 'node:fs';
 import { basename, dirname, join, resolve } from 'node:path';
 import Database from 'better-sqlite3';
-import { BACKUP_FORMAT, git, sha256, syncPath, tableCounts, walkFiles } from './backup.ts';
+import { platform } from '../platform/index.ts';
+import { slashed, within } from '../platform/paths.ts';
+import { BACKUP_FORMAT, git, sha256, tableCounts, walkFiles } from './backup.ts';
 import type { BackupManifest } from './backup.ts';
 
 export type RestoreResult = { ok: true; target: string; manifest: BackupManifest };
@@ -34,7 +36,7 @@ export function restoreBackup(backupDir: string, targetDir: string): RestoreResu
   const backup = resolve(backupDir); const target = resolve(targetDir);
   if (!existsSync(backup) || !statSync(backup).isDirectory()) throw new RestoreError(`找不到备份：${backup}`);
   if (existsSync(target) && !isEmptyDir(target)) throw new RestoreError(`目标目录不是空的，拒绝覆盖：${target}`);
-  if (target === backup || target.startsWith(`${backup}/`) || backup.startsWith(`${target}/`)) throw new RestoreError('目标目录不能和备份目录互相包含');
+  if (within(target, backup) || within(backup, target)) throw new RestoreError('目标目录不能和备份目录互相包含');
   const manifest = readManifest(backup);
   verifyFiles(backup, manifest);
   if (!manifest.files.some(f => f.path === 'ledger.db')) throw new RestoreError('备份里没有账本');
@@ -69,10 +71,11 @@ export function restoreBackup(backupDir: string, targetDir: string): RestoreResu
       if (Number(git(staging, repo, ['rev-list', '--all', '--count'])) !== manifest.memory.commits) throw new RestoreError('恢复后的记忆提交数和清单不一致');
       if (git(staging, repo, ['rev-parse', 'HEAD']) !== manifest.memory.head) throw new RestoreError('恢复后的记忆版本和清单不一致');
     }
-    for (const path of walkFiles(staging)) if (!path.includes('/memory/.git/')) syncPath(path);
-    syncPath(staging);
-    // 空目录可以被 rename 覆盖；目标不存在时直接改名。
-    renameSync(staging, target); syncPath(dirname(target));
+    for (const path of walkFiles(staging)) if (!slashed(path).includes('/memory/.git/')) platform.files.sync(path);
+    platform.files.sync(staging);
+    // 目标在的话是空的，先拿掉：Windows 不让改名盖过已有的目录。
+    if (existsSync(target)) rmdirSync(target);
+    platform.files.rename(staging, target); platform.files.sync(dirname(target));
     return { ok: true, target, manifest };
   } catch (error) {
     try { rmSync(staging, { recursive: true, force: true }); } catch { /* 暂存目录是隐藏的，不影响目标 */ }

@@ -20,7 +20,7 @@ async function rig() {
   f.yuan.chain.setChain(['claude', 'codex', 'deepseek']);
   const bots = new Bots({ ledger: f.ledger, dataDir: f.dataDir, workers: loadWorkers(join(f.dataDir, 'config/workers.yaml')), model: async () => '[]', stop: async () => undefined, emit: () => {} });
   const bot = await bots.create({ name: '记账', role: '帮主人记账。' }) as BotView;
-  const app = new Hono(); mountBots(app, bots);
+  const app = new Hono(); mountBots(app, bots, () => {});
   const patch = (body: unknown) => app.request(`/api/bots/${bot.id}`, { method: 'PATCH', headers: { 'content-type': 'application/json' }, body: JSON.stringify(body) });
   const listed = async () => ((await (await app.request('/api/bots')).json()) as { bots: BotView[] }).bots.find((b) => b.id === bot.id);
   return { f, bots, bot, patch, listed };

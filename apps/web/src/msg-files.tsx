@@ -3,6 +3,7 @@ import { LocalImage, isImage } from './attach.tsx';
 import { FileCards } from './file-card.tsx';
 import { fileIcon, fileSize } from './format.ts';
 import { Icon } from './icon.tsx';
+import { lastPart } from './paths.ts';
 
 type Read = (path: string, init?: RequestInit) => Promise<Response>;
 
@@ -42,7 +43,7 @@ function FolderCards({ folders }: { folders: FolderRef[] }) {
     {folders.map(f => <div key={f.path} className="file-card" data-kind="folder" title={f.path}>
       <div className="file-main">
         <span className="file-icon" aria-hidden="true"><Icon name="folder" /></span>
-        <span className="file-meta"><span className="file-name">{f.path.split('/').filter(Boolean).at(-1) ?? f.label}</span><span className="file-size">{f.label}</span></span>
+        <span className="file-meta"><span className="file-name">{lastPart(f.path)}</span><span className="file-size">{f.label}</span></span>
       </div>
     </div>)}
   </div>;

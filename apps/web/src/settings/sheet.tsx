@@ -1,26 +1,27 @@
 import { useEffect, useRef, useState } from 'react';
 import type { KeyboardEvent, ReactNode, RefObject } from 'react';
-import type { ArchiveResponse, ChannelView } from '@yuan/shared';
+import type { ArchiveResponse, ChannelView, MachineInfo } from '@yuan/shared';
 import { imeKey } from '../ime.ts';
 import { getJson } from '../get-json.ts';
 import type { useProfile } from '../agent-pane.tsx';
 import { DUTIES, type useBrain } from '../brain.tsx';
 import { Icon, type IconName } from '../icon.tsx';
 import { channelPage } from '../channel-text.ts';
+import { useMachine } from '../machine.ts';
 import { navigate } from '../nav.ts';
 import { Sheet, SheetHead } from '../sheet.tsx';
 import { readLocal, writeLocal, type ColorChoice, type ThemeChoice } from '../ui-state.ts';
-import { ACCESS_ITEMS, AccessSection } from './access.tsx';
+import { AccessSection, accessItems } from './access.tsx';
 import { ArchiveSection } from './archive.tsx';
 import { CHANNEL_ITEMS, ChannelPage, ChannelsSection } from './channels.tsx';
 import { ConnectorPage } from './connector-page.tsx';
 import { ConnectorsSection } from './connectors.tsx';
-import { DESKTOP_APIS, DESKTOP_ITEMS, DesktopSection } from './desktop.tsx';
+import { DESKTOP_APIS, DesktopSection, desktopItems } from './desktop.tsx';
 import { GeneralSection, generalItems } from './general.tsx';
 import { ModelPage, ModelsSection } from './models.tsx';
 import { SkillsSection } from './skills.tsx';
 import { LIMITS_LABEL } from './usage-limits.tsx';
-import { UsageSection } from './usage.tsx';
+import { UsageSection, WEEK_LABEL, WeekPage } from './usage.tsx';
 
 type Brain = ReturnType<typeof useBrain>;
 const SECTION_KEY = 'yuan.settings';
@@ -43,12 +44,13 @@ export type SettingsNav = { under?: string; push: (page: string) => void; swap: 
 /** 搜得到的一条设置：id 是页面上那一处的 data-setting，名字和页面上画的是同一份；page 是它自己有一页的。 */
 export type SettingItem = { id: string; label: string; page?: string };
 const listed = (names: Record<string, string>): SettingItem[] => Object.entries(names).map(([id, label]) => ({ id, label }));
+type FindIn = { channels: ChannelView[]; machine: MachineInfo };
 export type Section = {
   id: string; label: string; icon: IconName;
   /** item：从搜索直接落到这一条；那一处平时收着的，分区据此先摊开。 */
   render: (ctx: SettingsContext, nav: SettingsNav, item?: string) => ReactNode;
   /** 这个分区里搜得到的几条；眼下没画出来的不列。 */
-  items?: (ctx: Pick<SettingsContext, 'channels'>) => SettingItem[];
+  items?: (ctx: FindIn) => SettingItem[];
   /** 推进来的页；页名是 render 里 push 的那个。 */
   page?: (ctx: SettingsContext, page: string, nav: SettingsNav) => ReactNode;
   /** 不一定有的分区：开卡时问一下，有才出。 */
@@ -60,14 +62,15 @@ const BLOCKS: Section[][] = [
   [
     { id: 'general', label: '通用', icon: 'settings', render: ctx => <GeneralSection ctx={ctx} />, items: () => listed(generalItems()) },
     { id: 'models', label: '模型', icon: 'models', render: (ctx, nav) => <ModelsSection ctx={ctx} nav={nav} />, page: (ctx, page, nav) => <ModelPage ctx={ctx} page={page} nav={nav} />, items: () => listed(DUTIES) },
-    { id: 'usage', label: '用量', icon: 'usage', render: (ctx, _nav, item) => <UsageSection ctx={ctx} item={item} />, items: () => listed({ limits: LIMITS_LABEL }) },
+    { id: 'usage', label: '用量', icon: 'usage', render: (ctx, nav) => <UsageSection ctx={ctx} nav={nav} />, page: (ctx, _page, nav) => <WeekPage ctx={ctx} nav={nav} />,
+      items: () => [...listed({ limits: LIMITS_LABEL }), { id: 'week', label: WEEK_LABEL, page: 'week' }] },
   ],
   [
     { id: 'connectors', label: '连接器', icon: 'connectors', render: (ctx, nav) => <ConnectorsSection ctx={ctx} nav={nav} />, page: (ctx, page, nav) => <ConnectorPage ctx={ctx} page={page} nav={nav} /> },
-    { id: 'desktop', label: '浏览器与电脑', icon: 'computer', render: ctx => <DesktopSection ctx={ctx} />, items: () => listed(DESKTOP_ITEMS),
+    { id: 'desktop', label: '浏览器与电脑', icon: 'computer', render: ctx => <DesktopSection ctx={ctx} />, items: ({ machine }) => listed(desktopItems(machine)),
       probe: async read => (await Promise.all(DESKTOP_APIS.map(api => getJson(read, api)))).some(got => got.ok) },
     { id: 'skills', label: '技能', icon: 'skills', render: ctx => <SkillsSection ctx={ctx} /> },
-    { id: 'access', label: '权限', icon: 'access', render: (ctx, _nav, item) => <AccessSection ctx={ctx} item={item} />, items: () => listed(ACCESS_ITEMS) },
+    { id: 'access', label: '权限', icon: 'access', render: (ctx, _nav, item) => <AccessSection ctx={ctx} item={item} />, items: ({ machine }) => listed(accessItems(machine)) },
   ],
   [
     { id: 'channels', label: '渠道', icon: 'channels', render: (ctx, nav) => <ChannelsSection ctx={ctx} nav={nav} />, page: (ctx, page, nav) => <ChannelPage ctx={ctx} page={page} nav={nav} />,
@@ -79,6 +82,8 @@ const BLOCKS: Section[][] = [
   ],
 ];
 export const SECTIONS: Section[] = BLOCKS.flat();
+/** 操作不了电脑的系统上，这个分区里只有浏览器。 */
+const labelOf = (s: Section, machine: MachineInfo) => s.id === 'desktop' && !machine.can.computer ? '浏览器' : s.label;
 const isSection = (v: unknown): v is string => typeof v === 'string' && SECTIONS.some(s => s.id === v);
 const areSections = (v: unknown): v is string[] => Array.isArray(v) && v.every(isSection);
 
@@ -94,9 +99,9 @@ export type SettingsAt = { section: string; page?: string; item?: string } | nul
 export type SettingHit = { key: string; text: string; icon: IconName; note?: string; at: NonNullable<SettingsAt> };
 
 /** 分区和里面的每一条里搜：左栏的总搜索和设置里的搜索是同一份。found 是 probeSections 问到的。 */
-export const findSettings = (found: string[], channels: ChannelView[], hit: (text: string) => boolean): SettingHit[] => SECTIONS.filter(s => !s.probe || found.includes(s.id)).flatMap(s => [
+export const findSettings = (found: string[], ctx: FindIn, hit: (text: string) => boolean): SettingHit[] => SECTIONS.filter(s => !s.probe || found.includes(s.id)).map(s => ({ ...s, label: labelOf(s, ctx.machine) })).flatMap(s => [
   ...hit(s.label) ? [{ key: s.id, text: s.label, icon: s.icon, at: { section: s.id } }] : [],
-  ...(s.items?.({ channels }) ?? []).filter(i => hit(i.label)).map(({ id, label, page }) => ({
+  ...(s.items?.(ctx) ?? []).filter(i => hit(i.label)).map(({ id, label, page }) => ({
     key: `${s.id}:${id}`, text: label, icon: s.icon, note: s.label, at: page === undefined ? { section: s.id, item: id } : { section: s.id, page },
   })),
 ]);
@@ -134,6 +139,7 @@ export function SettingsSheet({ open, at, onClose, ctx }: { open: boolean; at: S
 }
 
 function SettingsBody({ at, ctx, onClose }: { at: SettingsAt; ctx: SettingsContext; onClose: () => void }) {
+  const machine = useMachine();
   const [id, setId] = useState(() => at && isSection(at.section) ? at.section : readLocal(SECTION_KEY, SECTIONS[0]?.id ?? '', isSection));
   useEffect(() => { writeLocal(SECTION_KEY, id); }, [id]);
   // 卡里推进来的页，最上面那页在最后；换分区就清空。
@@ -176,12 +182,12 @@ function SettingsBody({ at, ctx, onClose }: { at: SettingsAt; ctx: SettingsConte
   }, [stack.length, top]);
   if (!section) return null;
   return <div className="settings-sheet">
-    <SettingsMenu current={section.id} has={has} find={hit => findSettings(found, ctx.channels, hit)} onGo={go} />
-    <section className="settings-main" aria-label={section.label} data-section={section.id}>
+    <SettingsMenu current={section.id} has={has} find={hit => findSettings(found, { channels: ctx.channels, machine }, hit)} onGo={go} />
+    <section className="settings-main" aria-label={labelOf(section, machine)} data-section={section.id}>
       <div ref={page} className="settings-page" tabIndex={-1}>
         {/* 推页时底下这一页不卸：退回来还停在原来的位置，展开的还展开着。 */}
         <div key={`${section.id}:${spot.n}`} className="settings-root" hidden={top !== undefined}>
-          <SheetHead title={section.label} onClose={onClose} />
+          <SheetHead title={labelOf(section, machine)} onClose={onClose} />
           <div className="sheet-body">{section.render(ctx, nav, spot.item)}</div>
         </div>
         {top !== undefined && <div className="settings-pushed" key={top}>
@@ -195,6 +201,7 @@ function SettingsBody({ at, ctx, onClose }: { at: SettingsAt; ctx: SettingsConte
 
 /** 左栏：一格搜索，下面三段分区；搜着的时候换成搜到的几条，↑↓ 挑、回车去。 */
 function SettingsMenu({ current, has, find, onGo }: { current: string; has: (s: Section) => boolean; find: (hit: (text: string) => boolean) => SettingHit[]; onGo: (to: NonNullable<SettingsAt>) => void }) {
+  const machine = useMachine();
   const [query, setQuery] = useState('');
   const [at, setAt] = useState(0);
   const q = query.trim().toLowerCase();
@@ -218,7 +225,7 @@ function SettingsMenu({ current, has, find, onGo }: { current: string; has: (s: 
     </div>
       : BLOCKS.map(block => <div key={block[0]?.id} className="settings-block">
         {block.filter(has).map(s => <button key={s.id} type="button" className="settings-tab" aria-current={s.id === current ? 'page' : undefined} onClick={() => onGo({ section: s.id })}>
-          <span className="settings-tile" data-tile={s.id}><Icon name={s.icon} /></span><span>{s.label}</span>
+          <span className="settings-tile" data-tile={s.id}><Icon name={s.icon} /></span><span>{labelOf(s, machine)}</span>
         </button>)}
       </div>)}
   </nav>;

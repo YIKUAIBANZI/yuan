@@ -5,6 +5,7 @@ import { expect, it } from 'vitest';
 import { bashTool } from '../src/agent/hands/bash.ts';
 import { filesTools } from '../src/agent/hands/files.ts';
 import { call, handsEnv } from './hands-fixture.ts';
+import { slashed } from '../src/platform/paths.ts';
 
 // 沙盒开关关着时元自己的手：bash 直接跑，读写只剩黑名单；地板和数据目录的单写入者照旧。
 const { dataDir, env } = handsEnv({ sandbox: false });
@@ -13,7 +14,7 @@ const files = filesTools(env);
 const outside = realpathSync(mkdtempSync(join(tmpdir(), 'yuan-hands-open-')));
 
 it('bash 能写系统临时目录等 workspace 以外的地方', async () => {
-  const out = await call(bash, 'bash', { command: `echo hi > ${outside}/x && cat ${outside}/x` });
+  const out = await call(bash, 'bash', { command: `echo hi > '${slashed(outside)}/x' && cat '${slashed(outside)}/x'` });
   expect(out).toContain('hi');
   expect(readFileSync(join(outside, 'x'), 'utf8')).toBe('hi\n');
 });

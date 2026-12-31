@@ -1,7 +1,7 @@
 // 后一单用前几单的产物：派工的拒与收、任务书里的路径、随后一单一起验收。
 import { mkdtempSync, realpathSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
-import { join } from 'node:path';
+import { join, isAbsolute } from 'node:path';
 import { afterEach, expect, it } from 'vitest';
 import { Ledger } from '../src/ledger/db.ts';
 import { MemoryWriter } from '../src/memory/writer.ts';
@@ -9,7 +9,7 @@ import { taskTools } from '../src/agent/tools/tasks.ts';
 import { initDataDir } from '../src/init.ts';
 import { Tickets } from '../src/ledger/tickets.ts';
 import { acceptFromChat, awaitingTickets } from '../src/ledger/accept.ts';
-import { present, testWorkers } from './helpers.ts';
+import { present, putFiles, testWorkers } from './helpers.ts';
 
 const cleanup: (() => void)[] = [];
 afterEach(() => { for (const fn of cleanup.splice(0).reverse()) fn(); });
@@ -41,10 +41,11 @@ function fixture() {
   return { d, ledger, tickets, dispatch, end, file, mandate, repoTicket, done };
 }
 
-it('inputs 派工：不认识、没做完、没做成、分支已丢，各拒各的，不建票', async () => {
+it('inputs 派工：不认识、没做完、没做成（目录里只有依赖也算）、分支已丢，各拒各的，不建票', async () => {
   const f = fixture();
   const running = (await f.dispatch({ title: '没完', goal: 'g' })).ticket_id;
   const failed = await f.done('失败'); f.end(failed, 'failed');
+  putFiles(present(f.mandate(failed).task_dir), 'env-py/pyvenv.cfg', 'env-py/bin/python', 'node_modules/x/index.js');
   const cancelled = await f.done('取消'); f.end(cancelled, 'cancelled');
   const discarded = await f.done('丢了'); f.ledger.db.prepare("UPDATE tickets SET branch_discarded_at='x' WHERE id=?").run(discarded);
   const before = (f.ledger.db.prepare('SELECT COUNT(*) AS n FROM tickets').get() as { n: number }).n;
@@ -66,7 +67,7 @@ it('inputs 派工：没仓库的前一单交绝对路径（按路径排序），
   expect(r.ok).toBe(true);
   expect(r.text).toContain('用的是「做表」的产物，它们随这一单一起验收');
   expect(f.mandate(r.ticket_id).inputs).toEqual([{ ticket_id: a, title: '做表', dir, files: [`${dir}/a.csv`, `${dir}/b.csv`] }]);
-  expect(dir.startsWith('/')).toBe(true);
+  expect(isAbsolute(dir)).toBe(true);
 });
 
 it('inputs 派工：带仓库的前一单交仓库和分支', async () => {

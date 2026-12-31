@@ -3,6 +3,7 @@ import { promisify } from 'node:util';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import { keychainEntry, keychainModelKeys } from '../../src/secrets.ts';
 import { forAll } from './kit.ts';
+import { platform } from '../../src/platform/index.ts';
 
 // 内存钥匙串，绝不碰真的。hold 开着时，读到值之后扣住不返回，由测试决定谁先回来。
 const mem = vi.hoisted(() => ({ items: new Map<string, string>(), finds: 0, hold: false, held: [] as (() => void)[] }));
@@ -40,7 +41,7 @@ const ids = ['a', 'b'] as const;
 let round = 0;
 const fresh = () => { round++; mem.items.clear(); mem.finds = 0; mem.hold = false; mem.held.length = 0; return (id: string) => `r${round}${id}`; };
 
-it('任意读写删和走时里，读到的是钥匙串现值或一分钟内读过的旧值，且这一分钟内不再问钥匙串', async () => {
+it.skipIf(platform.info.os === 'windows')('任意读写删和走时里，读到的是钥匙串现值或一分钟内读过的旧值，且这一分钟内不再问钥匙串', async () => {
   const seen = { stale: 0, cached: 0, changed: 0 };
   await forAll((d) => d.list((x) => ({ op: x.pick(['get', 'get', 'get', 'set', 'delete', 'outside', 'wait']), id: x.pick(ids), v: x.pick(['1', '2', '3']), ms: x.pick([1000, 30_000, 59_999, 60_000, 90_000]) }), 0, 20), async (ops) => {
     const name = fresh();
@@ -64,7 +65,7 @@ it('任意读写删和走时里，读到的是钥匙串现值或一分钟内读�
   expect(Math.min(seen.stale, seen.cached, seen.changed)).toBeGreaterThan(30);
 });
 
-it('读和写删任意交错、任意先后返回，写完之后发起的读一定拿到新值', async () => {
+it.skipIf(platform.info.os === 'windows')('读和写删任意交错、任意先后返回，写完之后发起的读一定拿到新值', async () => {
   let late = 0;
   await forAll((d) => ({ ops: d.list((x) => ({ op: x.pick(['read', 'read', 'release', 'set', 'delete', 'entrySet']), v: x.pick(['1', '2', '3']), pick: x.int(0, 3) }), 1, 14) }), async ({ ops }) => {
     const id = fresh()('c'); const item = `yuan/model-${id}`;

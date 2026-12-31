@@ -174,7 +174,8 @@ rl.on('line', (line) => {
     }
     // hold:<文件>:<词>：提示里有这个词的那一单等到文件出现才做完，别的单直接做完。
     if (scene.startsWith('hold:')) {
-      const [, file = '', word = ''] = scene.split(':');
+      // 文件路径里可能有冒号（C:），词取最后一段。
+      const cut = scene.lastIndexOf(':'); const file = scene.slice(5, cut); const word = scene.slice(cut + 1);
       if ((msg.params?.prompt as { text?: string }[] | undefined)?.some((p) => p.text?.includes(word))) { const tick = setInterval(() => { if (existsSync(file)) { clearInterval(tick); complete(); } }, 20); return; }
     }
     if (scene === 'loop') {

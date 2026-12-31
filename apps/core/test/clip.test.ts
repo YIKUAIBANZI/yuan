@@ -11,8 +11,9 @@ import { Ledger } from '../src/ledger/db.ts';
 import { dailyRetention } from '../src/ledger/retention.ts';
 import { createBackup } from '../src/ops/backup.ts';
 import { forgetFixture } from './forget-fixture.ts';
+import { SLOW } from './slow.ts';
 
-vi.setConfig({ testTimeout: 30000 });
+vi.setConfig({ testTimeout: 30000 * SLOW });
 const filterAvailable = spawnSync('git', ['filter-repo', '--version'], { stdio: 'pipe' }).status === 0;
 const open: Ledger[] = [];
 afterEach(() => { for (const l of open.splice(0)) l.close(); });

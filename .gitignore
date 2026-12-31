@@ -7,6 +7,7 @@ test-results
 # 假大脑替身在当前目录记的调用日志
 fake-log.jsonl
 apps/mac/build
+apps/win/build
 
 # Obsidian 本地界面状态
 docs/.obsidian/

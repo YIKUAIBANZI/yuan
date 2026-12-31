@@ -1,7 +1,7 @@
-import { spawn } from 'node:child_process';
 import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
+import { platform } from '../platform/index.ts';
 import { redact } from '../memory/redact.ts';
 
 // 推送前扫密钥（ADR-040）：用 gitleaks 8.30.1（MIT）扫 base..sha 这几个提交。
@@ -16,10 +16,10 @@ export const runCommand: RunCommand = (command, args, { cwd, env, timeoutMs }) =
   let stdout = ''; let stderr = ''; let timedOut = false; let settled = false;
   const done = (result: RunResult) => { if (!settled) { settled = true; clearTimeout(timer); resolve(result); } };
   // 单独成进程组：超时连孙进程一起杀；孙进程占着管道也不等，杀完就按超时返回。
-  const child = spawn(command, args, { cwd, env, stdio: ['ignore', 'pipe', 'pipe'], detached: true });
+  const child = platform.proc.startGroup(command, args, { cwd, env, stdio: ['ignore', 'pipe', 'pipe'] });
   const timer = setTimeout(() => {
     timedOut = true;
-    try { if (child.pid) process.kill(-child.pid, 'SIGKILL'); } catch { child.kill('SIGKILL'); }
+    if (child.pid) platform.proc.kill(child.pid);
     child.stdout.destroy(); child.stderr.destroy();
     done({ status: null, stdout, stderr, timedOut });
   }, timeoutMs);
@@ -66,7 +66,8 @@ export async function scanCommits(options: { worktree: string; binary?: string; 
     } catch { return { ok: false, version, exitCode: 1, hits: [], reason: '扫到了疑似密钥，但报告读不出' }; }
     return { ok: false, version, exitCode: 1, hits, reason: `扫到疑似密钥：${describeHits(hits)}` };
   } finally {
-    rmSync(scratch, { recursive: true, force: true });
+    // Windows 上刚杀掉的进程还占着它一会儿；删不掉抛出去会盖住扫出来的结果。
+    rmSync(scratch, { recursive: true, force: true, maxRetries: 10 });
   }
 }
 

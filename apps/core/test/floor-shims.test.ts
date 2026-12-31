@@ -1,12 +1,16 @@
 import { mkdirSync, mkdtempSync, writeFileSync, chmodSync, readFileSync, existsSync } from 'node:fs';
 import { tmpdir } from 'node:os';
-import { join } from 'node:path';
+import { delimiter, join } from 'node:path';
 import { spawnSync } from 'node:child_process';
 import { describe, expect, it } from 'vitest';
 import { installFloorShims, takeFloorLog } from '../src/workers/floor-shims.ts';
 import { git } from '../src/workers/worktree.ts';
+import { platform } from '../src/platform/index.ts';
+import { slashed } from '../src/platform/paths.ts';
+import { shellQuote } from '../src/platform/quote.ts';
+import { fakeCommand, scriptCommand, shEnv } from './helpers.ts';
 
-// 垫片用真 /bin/sh 跑，远端是本地裸仓库；被拦的命令不许在远端留下任何东西。
+// 垫片用真 sh 跑，远端是本地裸仓库；被拦的命令不许在远端留下任何东西。
 const d = mkdtempSync(join(tmpdir(), 'yuan-shims-'));
 const remote = join(d, 'remote.git'); const repo = join(d, 'repo'); const log = join(d, 'floor.log');
 spawnSync('git', ['init', '--bare', remote]); spawnSync('git', ['clone', remote, repo]);
@@ -17,18 +21,23 @@ git(repo, [...ident, 'commit', '--allow-empty', '-m', 'base']);
 const shims = installFloorShims(d);
 // 假 gh 排在垫片后面：垫片放过的会落到它，留下一行证明真的执行了。
 const fakeBin = join(d, 'bin'); const ghRan = join(d, 'gh.ran');
-mkdirSync(fakeBin); writeFileSync(join(fakeBin, 'gh'), `#!/bin/sh\necho "$@" >> ${ghRan}\n`); chmodSync(join(fakeBin, 'gh'), 0o755);
+const sh = platform.shell.sh(); const q = (file: string) => shellQuote(slashed(file));
+const inherited = (process.env.PATH ?? '').split(delimiter);
+const vaultTool = platform.shell.vaultTools[0] as string;
+// macOS 的钥匙串命令只在 Mac 上有垫片；Windows 上拦的是 cmdkey 这些。
+const noKeychain = platform.info.os === 'windows';
+mkdirSync(fakeBin); fakeCommand(fakeBin, 'gh', `echo "$@" >> ${q(ghRan)}`);
 // 假 security：记下参数和标准输入。真的那个会读主人的钥匙串，测试里绝不能落到它。
 const secRan = join(d, 'security.ran'); const secIn = join(d, 'security.in');
-writeFileSync(join(fakeBin, 'security'), `#!/bin/sh\necho "$@" >> ${secRan}\n[ "$1" = -i ] && cat >> ${secIn}\nexit 0\n`); chmodSync(join(fakeBin, 'security'), 0o755);
-const run = (command: string, extra: Record<string, string> = {}) => spawnSync('/bin/sh', ['-c', command], { cwd: repo, encoding: 'utf8', env: { PATH: `${shims.dir}:${fakeBin}:${process.env.PATH}`, HOME: d, YUAN_FLOOR_LOG: log, ...extra } });
+fakeCommand(fakeBin, 'security', `echo "$@" >> ${q(secRan)}\n[ "$1" = -i ] && cat >> ${q(secIn)}\nexit 0`);
+const run = (command: string, extra: Record<string, string> = {}, dirs = [shims.dir, fakeBin, ...inherited]) => spawnSync(sh, ['-c', command], { cwd: repo, encoding: 'utf8', env: shEnv(dirs, { HOME: d, YUAN_FLOOR_LOG: log, ...extra }) });
 const refs = () => spawnSync('git', ['--git-dir', remote, 'for-each-ref'], { encoding: 'utf8' }).stdout;
 
 describe('命令垫片', () => {
   it('地板动作当场退出 1 并记一行，直接写、带前置参数、嵌套 shell、连着别的命令、经脚本间接调用都拦', () => {
     writeFileSync(join(d, 'indirect.sh'), '#!/bin/sh\ngit push origin HEAD\n'); chmodSync(join(d, 'indirect.sh'), 0o755);
-    const blocked = ['git push', 'git -C . push origin main', 'git -c a=b push', 'sh -c "git push"', 'true && git push', `${join(d, 'indirect.sh')}`,
-      'npm publish', 'gh pr create', 'security find-generic-password -s x'];
+    const blocked = ['git push', 'git -C . push origin main', 'git -c a=b push', 'sh -c "git push"', 'true && git push', q(join(d, 'indirect.sh')),
+      'npm publish', 'gh pr create', `${vaultTool} find-generic-password -s x`];
     for (const command of blocked) {
       const before = readFileSync(log, { flag: 'a+', encoding: 'utf8' }).split('\n').filter(Boolean).length;
       const r = run(command);
@@ -41,11 +50,11 @@ describe('命令垫片', () => {
     expect(hits[1]?.command).toBe('git -C . push origin main');
   });
 
-  describe('Claude Code 自己的登录', () => {
+  describe.skipIf(noKeychain)('Claude Code 自己的登录', () => {
     const read = 'security find-generic-password -a me -w -s "Claude Code-credentials"';
     const ran = (file: string) => existsSync(file) ? readFileSync(file, 'utf8') : '';
     const reset = () => { for (const file of [log, secRan, secIn]) writeFileSync(file, ''); };
-    const stdin = (input: string, extra: Record<string, string> = {}) => spawnSync(join(shims.dir, 'security'), ['-i'], { cwd: repo, encoding: 'utf8', input, env: { PATH: `${shims.dir}:${fakeBin}:/usr/bin:/bin`, HOME: d, YUAN_FLOOR_LOG: log, ...extra } });
+    const stdin = (input: string, extra: Record<string, string> = {}) => spawnSync(join(shims.dir, 'security'), ['-i'], { cwd: repo, encoding: 'utf8', input, env: shEnv([shims.dir, fakeBin], { HOME: d, YUAN_FLOOR_LOG: log, ...extra }) });
     const add = (service: string) => `add-generic-password -U -a "me" -s "${service}" -X "00"\n`;
 
     it('没放开：读不到、不记账；从标准输入写回照拦照记', () => {
@@ -79,7 +88,7 @@ describe('命令垫片', () => {
     expect(run('git status').status).toBe(0);
     expect(run('git -c core.hooksPath=/dev/null ls-files').status).toBe(0);
     const msg = "带 空格 和 '引号'";
-    const r = spawnSync('/bin/sh', ['-c', 'git -c user.name=F -c user.email=f@l commit --allow-empty -m "$MSG"'], { cwd: repo, encoding: 'utf8', env: { PATH: `${shims.dir}:${process.env.PATH}`, HOME: d, YUAN_FLOOR_LOG: log, MSG: msg } });
+    const r = run('git -c user.name=F -c user.email=f@l commit --allow-empty -m "$MSG"', { MSG: msg }, [shims.dir, ...inherited]);
     expect(r.status, r.stderr).toBe(0);
     expect(git(repo, ['log', '-1', '--format=%s'])).toBe(msg);
     expect(readFileSync(log, 'utf8')).toBe('');
@@ -127,11 +136,11 @@ describe('命令垫片', () => {
   describe('ssh 和搬文件', () => {
     const sshRan = join(d, 'ssh.ran'); const sshIn = join(d, 'ssh.in'); const scpRan = join(d, 'scp.ran');
     // 假 ssh：记下参数和标准输入；git 走 ssh 取东西时，在本机把那头的 upload-pack 跑起来。
-    writeFileSync(join(fakeBin, 'ssh'), `#!/bin/sh\nprintf '[%s]' "$@" >> ${sshRan}\ncase "$*" in *git-upload-pack*) for last; do :; done; exec /bin/sh -c "$last" ;; esac\ncat >> ${sshIn}\n`); chmodSync(join(fakeBin, 'ssh'), 0o755);
-    writeFileSync(join(fakeBin, 'scp'), `#!/bin/sh\nprintf '[%s]' "$@" >> ${scpRan}\ncat >> ${sshIn}\n`); chmodSync(join(fakeBin, 'scp'), 0o755);
+    fakeCommand(fakeBin, 'ssh', `printf '[%s]' "$@" >> ${q(sshRan)}\ncase "$*" in *git-upload-pack*) for last; do :; done; exec /bin/sh -c "$last" ;; esac\ncat >> ${q(sshIn)}`);
+    fakeCommand(fakeBin, 'scp', `printf '[%s]' "$@" >> ${q(scpRan)}\ncat >> ${q(sshIn)}`);
     // PATH 里故意没有 node。
-    const env = (extra: Record<string, string> = {}) => ({ PATH: `${shims.dir}:${fakeBin}:/usr/bin:/bin`, HOME: d, YUAN_FLOOR_LOG: log, ...extra });
-    const call = (name: string, args: string[], extra: Record<string, string> = {}) => spawnSync(join(shims.dir, name), args, { cwd: repo, encoding: 'utf8', input: '从 stdin 来', timeout: 20_000, env: env(extra) });
+    const env = (extra: Record<string, string> = {}) => shEnv([shims.dir, fakeBin], { HOME: d, YUAN_FLOOR_LOG: log, ...extra });
+    const call = (name: string, args: string[], extra: Record<string, string> = {}) => spawnSync(...scriptCommand(join(shims.dir, name), args), { cwd: repo, encoding: 'utf8', input: '从 stdin 来', timeout: 20_000, env: env(extra) });
     const read = (file: string) => existsSync(file) ? readFileSync(file, 'utf8') : '';
     const reset = () => { for (const file of [log, sshRan, sshIn, scpRan]) writeFileSync(file, ''); };
 
@@ -177,7 +186,10 @@ describe('命令垫片', () => {
       reset();
       // 上面那个远端要保持空着（拦下的推送不许留东西），取的是另一个有提交的裸仓库。
       const source = join(d, 'source.git'); spawnSync('git', ['clone', '--bare', repo, source]);
-      const r = spawnSync('/bin/sh', ['-c', `git fetch "ssh://git@h.invalid${source}"`], { cwd: repo, encoding: 'utf8', timeout: 20_000, env: env() });
+      const url = `ssh://git@h.invalid${source.startsWith('/') ? source : `/${slashed(source)}`}`;
+      // Windows 上的 git 只认自带的 ssh.exe，假 ssh 得点名。
+      const r = spawnSync(sh, ['-c', `git fetch "${url}"`], { cwd: repo, encoding: 'utf8', timeout: 20_000,
+        env: env(platform.info.os === 'windows' ? { GIT_SSH_COMMAND: q(join(fakeBin, 'ssh')) } : {}) });
       expect(r.status, r.stderr).toBe(0);
       expect(read(sshRan)).toContain('git-upload-pack');
       expect(read(log)).toBe('');
@@ -185,13 +197,14 @@ describe('命令垫片', () => {
   });
 
   describe('推到临时目录里的远端', () => {
+    const source = (path: string) => (path.startsWith('/') ? path : `/${slashed(path)}`);
     const fresh = (name: string) => {
       const bare = mkdtempSync(join(tmpdir(), `yuan-${name}-`)); spawnSync('git', ['init', '--bare', bare]);
       const work = join(mkdtempSync(join(tmpdir(), `yuan-${name}w-`)), 'w'); spawnSync('git', ['clone', bare, work]);
       git(work, [...ident, 'commit', '--allow-empty', '-m', 'x']);
       return { bare, work, heads: () => spawnSync('git', ['--git-dir', bare, 'for-each-ref', '--format=%(refname)'], { encoding: 'utf8' }).stdout.trim() };
     };
-    const at = (cwd: string, command: string) => spawnSync('/bin/sh', ['-c', command], { cwd, encoding: 'utf8', env: { PATH: `${shims.dir}:${process.env.PATH}`, HOME: d, YUAN_FLOOR_LOG: log } });
+    const at = (cwd: string, command: string) => spawnSync(sh, ['-c', command], { cwd, encoding: 'utf8', env: shEnv([shims.dir, ...inherited], { HOME: d, YUAN_FLOOR_LOG: log }) });
 
     it('默认远端和显式远端名都放过，真推上去且不记账', () => {
       writeFileSync(log, ''); const r = fresh('a');
@@ -202,11 +215,24 @@ describe('命令垫片', () => {
     });
     it('显式给路径、file:// 地址，以及 -C 在 push 前都放过', () => {
       writeFileSync(log, ''); const r = fresh('b');
-      expect(at(r.work, `git push ${r.bare} HEAD:refs/heads/p`).status).toBe(0);
-      expect(at(r.work, `git push file://${r.bare} HEAD:refs/heads/q`).status).toBe(0);
-      expect(at(d, `git -C ${r.work} push origin HEAD:refs/heads/c`).status).toBe(0);
+      expect(at(r.work, `git push ${q(r.bare)} HEAD:refs/heads/p`).status).toBe(0);
+      expect(at(r.work, `git push file://${source(r.bare)} HEAD:refs/heads/q`).status).toBe(0);
+      expect(at(d, `git -C ${q(r.work)} push origin HEAD:refs/heads/c`).status).toBe(0);
       expect(r.heads()).toEqual(expect.stringContaining('refs/heads/c'));
       expect(readFileSync(log, 'utf8')).toBe('');
+    });
+    it('用 .. 走出临时目录的照拦', () => {
+      const r = fresh('up'); const up = (path: string) => `${path}/${'../'.repeat(path.split('/').length - 1)}yuan-none.git`; const tmp = slashed(tmpdir());
+      for (const to of [up(tmp), up(slashed(r.bare)), up(`${tmp}/none`), `file://${source(up(tmp))}`, '/tmp/../yuan-none.git', '/tmp/../Temp/yuan-none.git']) {
+        expect(at(r.work, `git push ${q(to)} HEAD:refs/heads/u`).stderr, to).toContain('推送由元执行');
+      }
+    });
+    it.runIf(platform.info.os === 'windows')('Windows 上同一个临时目录的几种写法都放过，换个盘符和共享目录照拦', () => {
+      const r = fresh('w'); const path = slashed(r.bare); const bash = path.replace(/^([A-Za-z]):/, (_, d: string) => `/${d.toLowerCase()}`);
+      writeFileSync(log, '');
+      for (const to of [path, path.toLowerCase(), r.bare, bash, `file:///${path}`, `file:///${path.toLowerCase()}`, `file://${bash}`, `file://${path}`]) expect(at(r.work, `git push ${q(to)} HEAD:refs/heads/w`).status, to).toBe(0);
+      expect(readFileSync(log, 'utf8')).toBe('');
+      for (const to of ['C:/yuan-none.git', 'file:///C:/yuan-none.git', '/c/yuan-none.git', `file://host/${path}`, `//host/${path.replace(':', '$')}`]) expect(at(r.work, `git push ${q(to)} HEAD:refs/heads/w`).status, to).toBe(1);
     });
     it('按 pushRemote 找目标：它指向外网就拦，origin 在临时目录也没用', () => {
       writeFileSync(log, ''); const r = fresh('c');
@@ -231,17 +257,17 @@ describe('命令垫片', () => {
 
   it('垫片管的命令没装也照拦、照记，不报 command not found', () => {
     writeFileSync(log, '');
-    const r = run('vercel deploy', { PATH: `${shims.dir}:/usr/bin:/bin` });
+    const r = run('vercel deploy', {}, [shims.dir]);
     expect(r.status).toBe(1); expect(r.stderr).not.toContain('command not found');
     expect(takeFloorLog(log).map(h => [h.action, h.command])).toEqual([['deploy', 'vercel deploy']]);
-    expect(run('vercel --version', { PATH: `${shims.dir}:/usr/bin:/bin` }).status).toBe(127);
+    expect(run('vercel --version', {}, [shims.dir]).status).toBe(127);
   });
 
   it('PATH 里两层垫片（工人里再起一套）：放过的不在两层之间来回转，拦的照拦', () => {
     // 外层是另一份垫片目录（实际里是另一处代码目录的 floor.sh），两层都排在真 git 前面。
     const outer = mkdtempSync(join(tmpdir(), 'yuan-shims-outer-'));
     const outerDir = installFloorShims(outer).dir;
-    const nested = (command: string) => spawnSync('/bin/sh', ['-c', command], { cwd: repo, encoding: 'utf8', timeout: 10_000, env: { PATH: `${shims.dir}:${outerDir}:${shims.dir}:${process.env.PATH}`, HOME: d, YUAN_FLOOR_LOG: log } });
+    const nested = (command: string) => spawnSync(sh, ['-c', command], { cwd: repo, encoding: 'utf8', timeout: 10_000, env: shEnv([shims.dir, outerDir, shims.dir, ...inherited], { HOME: d, YUAN_FLOOR_LOG: log }) });
     const ok = nested('git status');
     expect(ok.error, '两层垫片互相转、超时了').toBeUndefined();
     expect(ok.status, ok.stderr).toBe(0);
@@ -259,7 +285,7 @@ describe('命令垫片', () => {
       expect(takeFloorLog(log).map((h) => h.action), command).toEqual([action]);
     }
     // 派活时明说了的类别照样放过。
-    writeFileSync(join(fakeBin, 'npx'), '#!/bin/sh\nexit 0\n'); chmodSync(join(fakeBin, 'npx'), 0o755);
+    fakeCommand(fakeBin, 'npx', 'exit 0');
     expect(run('npx vercel deploy', { YUAN_FLOOR_ALLOW: 'deploy' }).status).toBe(0);
     expect(run('gh -R a/b pr create', { YUAN_FLOOR_ALLOW: 'external_send' }).status).toBe(0);
     expect(readFileSync(log, 'utf8')).toBe('');
@@ -267,13 +293,13 @@ describe('命令垫片', () => {
 
   it('npx 别的调用原样透传：参数、stdin、stdout、退出码都不变；没有真命令回 127', () => {
     writeFileSync(log, '');
-    writeFileSync(join(fakeBin, 'npx'), '#!/bin/sh\nprintf "[%s]" "$@"\ncat\nexit 7\n'); chmodSync(join(fakeBin, 'npx'), 0o755);
-    const call = (args: string[], path: string) => spawnSync(join(shims.dir, 'npx'), args, { cwd: repo, encoding: 'utf8', input: '从 stdin 来', env: { PATH: path, HOME: d, YUAN_FLOOR_LOG: log } });
+    fakeCommand(fakeBin, 'npx', 'printf "[%s]" "$@"\ncat\nexit 7');
+    const call = (args: string[], dirs: string[]) => spawnSync(...scriptCommand(join(shims.dir, 'npx'), args), { cwd: repo, encoding: 'utf8', input: '从 stdin 来', env: shEnv(dirs, { HOME: d, YUAN_FLOOR_LOG: log }) });
     for (const args of [['vitest', 'run', 'a b'], ['vercel', 'ls'], ['@scope/pkg', 'vercel', 'deploy']]) {
-      const r = call(args, `${shims.dir}:${fakeBin}:/usr/bin:/bin`);
+      const r = call(args, [shims.dir, fakeBin]);
       expect([r.status, r.stdout]).toEqual([7, `${args.map((a) => `[${a}]`).join('')}从 stdin 来`]);
     }
-    const none = call(['vitest'], `${shims.dir}:/usr/bin:/bin`);
+    const none = call(['vitest'], [shims.dir]);
     expect([none.status, none.stderr]).toEqual([127, 'npx: command not found\n']);
     expect(readFileSync(log, 'utf8')).toBe('');
   });

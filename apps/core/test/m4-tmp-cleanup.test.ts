@@ -9,6 +9,7 @@ import { newId } from '../src/ledger/ids.ts';
 import { cleanupOrphanTmp } from '../src/workers/tmp-cleanup.ts';
 import { createCore } from '../src/start.ts';
 import { saveConfig, testConfig } from './helpers.ts';
+import { platform } from '../src/platform/index.ts';
 
 vi.mock('node:fs', async original => ({ ...await original<typeof import('node:fs')>() }));
 vi.mock('@hono/node-server', () => ({ serve: (_options: unknown, listening: (info: { port: number }) => void) => {
@@ -43,7 +44,7 @@ it('only ended tickets are removed; running/waiting, tickets unknown to this led
   expect(result.removed).toBe(1); expect(result.skipped).toBe(5);
   expect(result.details).toEqual(expect.arrayContaining([expect.objectContaining({ reason: 'ticket_active' }), expect.objectContaining({ reason: 'ticket_unknown' }), expect.objectContaining({ reason: 'unparseable' }), expect.objectContaining({ reason: 'symlink' })]));
 });
-it('files and directories owned by another uid are skipped', () => {
+it.skipIf(platform.info.os === 'windows')('files and directories owned by another uid are skipped', () => {
   const file = pathFor(newId('tkt')); fs.writeFileSync(file, 'keep');
   const foreign = pathFor(newId('tkt')); fs.mkdirSync(foreign);
   const lstat = fs.lstatSync;

@@ -4,6 +4,7 @@ import type { CSSProperties, KeyboardEvent, MouseEvent, PointerEvent, ReactNode,
 import { MAIN_CONV } from '@yuan/shared';
 import type { BrainResponse, ChannelView, ConversationView, FilesResponse, OutputFile, TaskView, ThreadView } from '@yuan/shared';
 import { imeKey } from './ime.ts';
+import { KEYS } from './keys.ts';
 import { getJson } from './get-json.ts';
 import { convTitle, layout, type Conversations } from './conversations.ts';
 import { Icon } from './icon.tsx';
@@ -49,7 +50,7 @@ export function Sidebar({ team, onTasks, mode, searchAsk, onToggle, resize, avat
   read, brain, tasks, onSearch, schedules, threads, channels, onTask, onFile, onSchedule, onThread, onMessage, onSettings }: {
   team: Team; onTasks: () => void;
   mode: SideMode;
-  /** ⌘K 的次数：变了就把焦点放进搜索框、全选旧查询。 */
+  /** 按了几次搜索的快捷键：变了就把焦点放进搜索框、全选旧查询。 */
   searchAsk: number;
   onToggle: (() => void) | null;
   resize: SideResize;
@@ -244,7 +245,7 @@ export function Sidebar({ team, onTasks, mode, searchAsk, onToggle, resize, avat
     </section>}
     <div className="side-dock">
       <QuotaPop read={read} brain={brain} beat={last?.at ?? null} onManage={() => onSettings({ section: 'usage', item: 'quota' })} />
-      <button type="button" className="icon-btn" aria-label="设置" title="设置（⌘,）" onClick={() => onSettings()}><Icon name="settings" /></button>
+      <button type="button" className="icon-btn" aria-label="设置" title={`设置（${KEYS.settings}）`} onClick={() => onSettings()}><Icon name="settings" /></button>
     </div>
   </nav>;
 }

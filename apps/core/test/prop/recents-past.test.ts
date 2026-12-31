@@ -2,8 +2,9 @@ import { expect, test, vi } from 'vitest';
 import { applyJot } from '../../src/recents/jot.ts';
 import { yuanFixture } from '../agent-helpers.ts';
 import { forAll } from './kit.ts';
+import { SLOW } from '../slow.ts';
 
-vi.setConfig({ testTimeout: 30000 });
+vi.setConfig({ testTimeout: 30000 * SLOW });
 const TZ = 'Asia/Shanghai';
 const now = new Date('2026-12-10T20:00:00+08:00');
 

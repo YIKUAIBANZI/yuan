@@ -4,6 +4,7 @@ import type { BrainId, BrainModelPrefs, BrainPick, BrowserSites, ChannelId, Comp
 import { DEFAULT_PERMISSION_POLICY, normalizePermissionPolicy } from '@yuan/shared';
 import type { AddedAgent } from '../agent/brain/catalog.ts';
 import { JEV_KEY } from '../config.ts';
+import { platform } from '../platform/index.ts';
 import type { Config, WatchdogConfig } from '../config.ts';
 import type { Ledger } from '../ledger/db.ts';
 import type { WorkersRegistry } from '../workers/registry.ts';
@@ -103,7 +104,7 @@ export function applySettings(ledger: Ledger, live: Live): void {
   const read = getSetting(ledger, 'hands.read'); if (read) config.hands.read = read;
   const write = getSetting(ledger, 'hands.write'); if (write) config.hands.write = write;
   const push = getSetting(ledger, 'workers.push'); if (push) workers.push = push;
-  const sandbox = getSetting(ledger, 'workers.sandbox'); if (sandbox !== undefined) workers.sandbox = sandbox;
+  const sandbox = getSetting(ledger, 'workers.sandbox'); if (sandbox !== undefined) workers.sandbox = sandbox && platform.info.can.sandbox;
   const mode = getSetting(ledger, 'report.mode'); if (mode) config.report.default_mode = mode;
   const name = getSetting(ledger, 'agent.name'); if (name) config.agent.name = name;
   const budget = getSetting(ledger, 'budget'); if (budget) watchdog.budget.tokens = budget.ticket_tokens;

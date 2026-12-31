@@ -5,9 +5,11 @@ import { tokenizeBash } from '../../src/workers/permission-policy.ts';
 import { buildCodexEnv, normalizeCodexPermission, unwrapShellScript, type CodexInstall } from '../../src/workers/codex.ts';
 import { deniedForNudge } from '../../src/workers/completion.ts';
 import { selectDeliverables } from '../../src/workers/deliverables.ts';
-import { buildWorkerEnv, pathWithoutXcrunShim } from '../../src/workers/env.ts';
+import { pathWithoutXcrunShim } from '../../src/platform/mac/shell.ts';
+import { buildWorkerEnv } from '../../src/workers/env.ts';
 import { renderBrief, type BriefPack } from '../../src/workers/brief.ts';
 import { everyOne, forAll, product, type Draw } from './kit.ts';
+import { platform } from '../../src/platform/index.ts';
 
 const PIECES = ['git', ' ', ' ', 'grep', '-n', "'", '"', '^', '$', '(', ')', ';', '|', '&', '`', '\\', '.', '中', '\n'] as const;
 // 一个脚本按 shell 规则引起来的任意写法：逐字挑单引号或双引号段，相邻同类并成一段。
@@ -32,7 +34,7 @@ it('整段带引号的脚本拆一层后逐字等于原脚本，本该拒的照�
     if (samples.length < 40) samples.push([script, quoted]);
   }, { runs: 400 });
   // 引法本身由真 sh 担保：它读回来的就是原脚本。
-  const out = execFileSync('/bin/sh', ['-c', samples.map(([, q]) => `printf '%s\\0' ${q}`).join('\n')], { encoding: 'utf8' });
+  const out = execFileSync(platform.shell.sh(), ['-c', samples.map(([, q]) => `printf '%s\\0' ${q}`).join('\n')], { encoding: 'utf8' });
   expect(out.split('\0').slice(0, -1)).toEqual(samples.map(([s]) => s));
   expect(seen.refused).toBeGreaterThan(100);
   expect(seen.unwrapped - seen.refused).toBeGreaterThan(50);
@@ -112,7 +114,8 @@ it('不管父进程环境和模型怎么配，工人环境里后台任务都是�
   expect(n).toBe(40);
 });
 
-it('换掉 git 垫片只在第一个 /usr/bin 前插一段，别的段和顺序不动，再做一遍不变', async () => {
+// xcrun 垫片只有 Mac 有。
+it.skipIf(process.platform === 'win32')('换掉 git 垫片只在第一个 /usr/bin 前插一段，别的段和顺序不动，再做一遍不变', async () => {
   const seen = { inserted: 0, same: 0 };
   const SEG = ['/usr/bin', '/usr/bin', '/bin', '/opt/homebrew/bin', '/dev/usr/bin', '/usr/bin/x', '', '/a'];
   await forAll((d) => ({ path: d.list(() => d.pick(SEG), 0, 6).join(':'), dev: d.pick(['/dev', '/dev', '/other', null]), has: d.pick([true, true, false]) }), ({ path, dev, has }) => {

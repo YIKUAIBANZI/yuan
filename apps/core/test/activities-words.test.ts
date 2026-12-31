@@ -9,8 +9,9 @@ import { yuanFixture } from './agent-helpers.ts';
 import { createGate } from './fakes/fake-llm.ts';
 import { forgetFixture } from './forget-fixture.ts';
 import { waitFor } from './helpers.ts';
+import { SLOW } from './slow.ts';
 
-vi.setConfig({ testTimeout: 30_000 });
+vi.setConfig({ testTimeout: 30_000 * SLOW });
 const bash = { text: '', toolCalls: [{ name: 'bash', arguments: { command: 'echo ok' } }] };
 const ASK = '帮我看看磁盘为什么满了。看完告诉我';
 const run = async (more: Parameters<typeof yuanFixture>[0]) => {

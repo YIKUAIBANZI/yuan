@@ -2,12 +2,13 @@
 // 和设置「文件夹」页同一套找法，Spotlight 按名字找、留下里面东西对得上的，认不准就弹系统面板让主人点一下。
 import { existsSync, realpathSync, statSync } from 'node:fs';
 import { homedir } from 'node:os';
-import { isAbsolute, join, sep } from 'node:path';
+import { isAbsolute, join } from 'node:path';
 import type { Hono } from 'hono';
 import { z } from 'zod';
 import type { FolderRef, RecentFoldersResponse } from '@yuan/shared';
 import type { Ledger } from '../ledger/db.ts';
-import type { FolderPort } from '../settings/mac-port.ts';
+import type { FolderPort } from '../platform/index.ts';
+import { showPath } from '../platform/paths.ts';
 
 /** 存在的目录给真实路径，否则 null。 */
 export function realFolder(path: string): string | null {
@@ -15,7 +16,7 @@ export function realFolder(path: string): string | null {
 }
 
 export function folderRef(path: string, home = process.env.HOME ?? homedir()): FolderRef {
-  return { path, label: path === home ? '~' : path.startsWith(home + sep) ? `~${path.slice(home.length)}` : path };
+  return { path, label: showPath(path, home) };
 }
 
 const locateBody = z.strictObject({ name: z.string().min(1), children: z.array(z.string()) });

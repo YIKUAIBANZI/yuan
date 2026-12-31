@@ -1,6 +1,6 @@
 import { execFileSync } from 'node:child_process';
 import { existsSync, readFileSync, symlinkSync } from 'node:fs';
-import { join } from 'node:path';
+import { join, delimiter } from 'node:path';
 import { expect, it } from 'vitest';
 import { installFloorShims } from '../../src/workers/floor-shims.ts';
 import { product } from './kit.ts';
@@ -24,7 +24,7 @@ let n = 0;
 /** GIT_ALLOW_PROTOCOL=file：放过去的推送由真 git 自己说它是不是要连外网，一个字节都发不出去。 */
 async function push(args: string[]) {
   const log = join(d, `log${n++}`);
-  const r = await sh(join(shims, 'git'), args, { PATH: `${shims}:${process.env.PATH}`, HOME: d, GIT_CONFIG_NOSYSTEM: '1', GIT_ALLOW_PROTOCOL: 'file', GIT_TERMINAL_PROMPT: '0', YUAN_FLOOR_LOG: log }, { cwd: work });
+  const r = await sh(join(shims, 'git'), args, { PATH: [shims, process.env.PATH].join(delimiter), HOME: d, GIT_CONFIG_NOSYSTEM: '1', GIT_ALLOW_PROTOCOL: 'file', GIT_TERMINAL_PROMPT: '0', YUAN_FLOOR_LOG: log }, { cwd: work });
   return { blocked: existsSync(log) && readFileSync(log, 'utf8').startsWith('push\t'), leaked: /transport 'https' not allowed/.test(r.stderr), status: r.status, stderr: r.stderr };
 }
 

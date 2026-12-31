@@ -17,8 +17,9 @@ import { yuanFixture } from './agent-helpers.ts';
 import { waitFor } from './helpers.ts';
 import { until } from './fakes/fake-sink.ts';
 import { memoryFixture } from './memory-fixture.ts';
+import { SLOW } from './slow.ts';
 
-vi.setConfig({ testTimeout: 30000 });
+vi.setConfig({ testTimeout: 30000 * SLOW });
 const realFetch = globalThis.fetch;
 
 // 假 Jev：响应形状照官方示例（choice 带 confidence、probabilities；noul 只有概率）。

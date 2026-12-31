@@ -2,8 +2,9 @@ import { expect, it } from 'vitest';
 import { computerGuard } from '../../src/agent/mcp-computer.ts';
 import { forAll, product } from './kit.ts';
 import { computerRig } from './mcp-computer-rig.ts';
+import { platform } from '../../src/platform/index.ts';
 
-it('探到系统选择框时，任意坐标、按键、打字、声明的后果都被挡下并指向交给主人', async () => {
+it.skipIf(!platform.info.can.computer)('探到系统选择框时，任意坐标、按键、打字、声明的后果都被挡下并指向交给主人', async () => {
   const { guard } = computerGuard({ name: () => '微信', closeMenu: () => undefined, probe: () => JSON.stringify({ panel: true }) }, { list: () => [], allow: () => {} });
   let n = 0;
   await forAll((d) => ({ tool: d.pick(['click', 'key', 'type_text']), args: { app: 'a.b', x: d.int(0, 5000), y: d.int(0, 5000), combo: d.pick(['return', 'tab', 'cmd+v', 'space', 'escape', 'a']),
@@ -17,7 +18,7 @@ it('探到系统选择框时，任意坐标、按键、打字、声明的后果�
   expect(n).toBe(1000);
 });
 
-it('选择框开关着随便换，开着时每种输入动作都不落到界面上，回话让它交给主人', async () => {
+it.skipIf(!platform.info.can.computer)('选择框开关着随便换，开着时每种输入动作都不落到界面上，回话让它交给主人', async () => {
   const c = await computerRig();
   const seen = new Map<string, number>();
   const tools = ['click', 'key', 'type_text', 'scroll', 'click_element', 'type_into'];

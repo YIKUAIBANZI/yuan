@@ -3,8 +3,9 @@ import { forgetLines } from '../../src/memory/forget.ts';
 import { parseMemory } from '../../src/memory/format.ts';
 import { everyOne, product } from './kit.ts';
 import { forgetRig } from './memory-forget-rig.ts';
+import { SLOW } from '../slow.ts';
 
-vi.setConfig({ testTimeout: 30000 });
+vi.setConfig({ testTimeout: 30000 * SLOW });
 const ITEM = '- a <!-- m:A src:evt-1 at:d by:yuan -->';
 const UNITS = [ITEM, '\n', '\r', '\r\n', 'x'];
 function* texts(units: string[]) { for (let n = 0; n <= 6; n++) for (const t of product(...Array.from({ length: n }, () => units))) yield t.join(''); if (units.length === 0) yield ''; }

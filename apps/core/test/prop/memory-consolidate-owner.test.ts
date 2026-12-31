@@ -2,8 +2,9 @@ import { expect, test, vi } from 'vitest';
 import { consolidate } from '../../src/memory/consolidate.ts';
 import { parseMemory } from '../../src/memory/format.ts';
 import { memoryFixture } from '../memory-fixture.ts';
+import { SLOW } from '../slow.ts';
 
-vi.setConfig({ testTimeout: 30000 });
+vi.setConfig({ testTimeout: 30000 * SLOW });
 function setup() {
   const f = memoryFixture(); f.writer.ensureMemoryRepo();
   const said = f.writer.user('旧话'); const fresh = f.writer.user('新话');

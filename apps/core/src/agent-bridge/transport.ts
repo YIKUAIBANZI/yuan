@@ -1,6 +1,7 @@
 import { execFile } from 'node:child_process';
 import { existsSync } from 'node:fs';
 import type { McpHub } from '../agent/mcp.ts';
+import { platform } from '../platform/index.ts';
 import { bridgePath } from './desk.ts';
 import { collectFiles } from './files.ts';
 import { packet, type Cloud, type Delivery } from './delivery.ts';
@@ -79,9 +80,9 @@ export function transport(mcp:Pick<McpHub,'servers'|'call'>, dataDir:string, war
     relay(op,item) {
       // The remote command and host are fixed. Neither tokens nor content enter argv.
       return new Promise((resolve,reject)=>{
-        const child=execFile('/usr/bin/ssh',['-T','-o','BatchMode=yes','-o','StrictHostKeyChecking=yes','-o','ConnectTimeout=6','yuan',
+        const child=execFile(platform.net.ssh,['-T','-o','BatchMode=yes','-o','StrictHostKeyChecking=yes','-o','ConnectTimeout=6','yuan',
           'sudo -n curl --max-time 5 -sS --unix-socket /run/yuan-relay/control.sock --data-binary @- http://localhost/'+item.provider+'/'+op],
-          {timeout:14000,maxBuffer:150000},(err,stdout)=>{
+          {windowsHide:true,timeout:14000,maxBuffer:150000},(err,stdout)=>{
             if(err)return reject(Error('relay_unavailable',{cause:err}));
             try { resolve(relayAnswer(op,stdout)); } catch(e) { reject(e); }
           });

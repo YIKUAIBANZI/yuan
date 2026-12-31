@@ -1,4 +1,3 @@
-import { spawn } from 'node:child_process';
 import { existsSync, lstatSync } from 'node:fs';
 import { randomUUID } from 'node:crypto';
 import { createRequire } from 'node:module';
@@ -20,7 +19,7 @@ import { claudeQuota, parseApiQuota, parseCodexQuota, parseThirdQuota, parseWork
 import { buildCodexEnv, CODEX_ACP_NAME, CODEX_ACP_VERSION, CODEX_MODE, CODEX_OPEN_MODE, codexCommand, codexGitWritePaths, codexInstall, codexSrtSettings, ensureCodexHome, normalizeCodexPermission, ownCodexHome, rejectOption, writeCodexSettings, type CodexMcpCall } from './codex.ts';
 import type { buildSandboxConfig } from './sandbox.ts';
 import { agentSessionDir } from './agent-sessions.ts';
-import { terminateProcessGroup } from './process-group.ts';
+import { platform } from '../platform/index.ts';
 import { codexRetry, upstreamRetry, watchAntigravity, type UpstreamRetry } from './upstream.ts';
 import { readableDirs } from './task-dir.ts';
 export const WORKER_TOOLS = ['Read', 'Edit', 'Write', 'Bash', 'Glob', 'Grep', 'WebSearch', 'WebFetch', 'TodoWrite'];
@@ -170,14 +169,14 @@ export class AcpAdapter implements WorkerAdapter {
       command = this.options.command ?? adapterCommand();
       env = { ...buildWorkerEnv(this.options.env, input.executable, input.model, direct), ...input.env };
     }
-    const child = spawn(command.command, command.args, { cwd: input.cwd, env, detached: true, stdio: ['pipe', 'pipe', 'pipe'] });
+    const child = platform.proc.startGroup(command.command, command.args, { cwd: input.cwd, env, stdio: ['pipe', 'pipe', 'pipe'] });
     let stderr = '';
     child.stderr.setEncoding('utf8').on('data', (chunk: string) => { stderr = (stderr + chunk).slice(-2000); });
     const stderrEnd = new Promise<void>((resolve) => { child.stderr.once('close', resolve); });
     let exited = false;
     const exit = new Promise<void>((resolve) => { child.once('exit', () => { exited = true; resolve(); }); child.once('error', () => { exited = true; resolve(); }); });
     let killing: Promise<void> | undefined;
-    const kill = (): Promise<void> => killing ??= (async () => { if (child.pid) await terminateProcessGroup(child.pid); await exit; })();
+    const kill = (): Promise<void> => killing ??= (async () => { if (child.pid) await platform.proc.terminate(child.pid); await exit; })();
     if (!child.pid) { await kill(); throw new Error('无法启动工人'); }
     const pid = child.pid; const processCommand = [command.command, ...command.args].join(' ');
     // 断线类的报错自己说不出原因，补上进程最后的 stderr；工人明说的 RPC 错误补上 data 里那句。
@@ -290,7 +289,7 @@ export class AcpAdapter implements WorkerAdapter {
         throw invalid;
       }
       // 模型口按回合开：这一轮结束就关，进程里只拿到 socket 路径和一次性令牌。
-      if (picked) llm = await openLlmPort(join(input.env.TMPDIR as string, 'llm.sock'), picked.spec, picked.apiKey, (error) => this.note('worker_llm_port_failed', error));
+      if (picked) llm = await openLlmPort(platform.ipc.path(input.env.TMPDIR as string, 'llm'), picked.spec, picked.apiKey, (error) => this.note('worker_llm_port_failed', error));
       if (codex && (init.agentInfo?.name !== CODEX_ACP_NAME || init.agentInfo.version !== CODEX_ACP_VERSION)) {
         invalid = new WorkerSafetyError('Codex 工人版本与锁定版本不符');
         input.onEvent('init_rejected', { reason: invalid.message, agent: init.agentInfo ?? null });

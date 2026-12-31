@@ -2,6 +2,7 @@ import { afterEach, expect, it } from 'vitest';
 import { browserRig, rules } from '../browser-rig.ts';
 import { product } from './kit.ts';
 import { APP, computerRig } from './mcp-computer-rig.ts';
+import { platform } from '../../src/platform/index.ts';
 
 afterEach(() => { delete process.env.FAKE_PROBE; });
 
@@ -36,7 +37,7 @@ it('浏览器：审批以后页面、参数、设置变了或叫停了，这一�
   await b.hub.close();
 });
 
-it('电脑操控：审批以后窗口、焦点、截图、参数变了或叫停了，这一下不投递', async () => {
+it.skipIf(!platform.info.can.computer)('电脑操控：审批以后窗口、焦点、截图、参数变了或叫停了，这一下不投递', async () => {
   const c = await computerRig();
   const CHANGES = ['不变', '换窗口', '焦点换了', '重新截图', '改参数', '丢掉绑定', '叫停'] as const;
   let checked = 0, delivered = 0;

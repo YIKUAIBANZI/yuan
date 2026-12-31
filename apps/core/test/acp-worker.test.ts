@@ -1,5 +1,5 @@
 // 模型页连上的第三方 agent 当工人：接活、交回报告；连上就进工人表、手上有活不让断；模型页的默认模型和档位落到开工上。
-import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { fileURLToPath } from 'node:url';
 import { join } from 'node:path';
@@ -16,7 +16,7 @@ import { Tickets } from '../src/ledger/tickets.ts';
 import { setSetting } from '../src/settings/store.ts';
 import { yuanFixture } from './agent-helpers.ts';
 import { ScriptedBrain } from './fakes/scripted-brain.ts';
-import { fakeKeychain, present, testLive, waitFor } from './helpers.ts';
+import { fakeCommand, fakeKeychain, present, testLive, waitFor } from './helpers.ts';
 import { fixture } from './m3-fixture.ts';
 import { AcpAdapter } from '../src/workers/acp-adapter.ts';
 
@@ -108,7 +108,7 @@ it('档位回读和派的不一致就不开工', async () => {
 
 it('模型页连上一家就进工人表；它手上有活时断不开，活完了才断得开、工人跟着没了', async () => {
   const bin = mkdtempSync(join(tmpdir(), 'yuan-bin-'));
-  writeFileSync(join(bin, 'hermes'), '#!/bin/sh\n'); chmodSync(join(bin, 'hermes'), 0o755);
+  fakeCommand(bin, 'hermes');
   const found = scanAgents([bin]);
   const shelf: AgentShelf = { installed: () => [...found.keys()], rescan: () => {}, make: (id) => id === 'hermes' ? new ScriptedBrain(id, () => '好') : undefined,
     path: (id) => found.get(id), find: (c) => findIn([bin], c) };

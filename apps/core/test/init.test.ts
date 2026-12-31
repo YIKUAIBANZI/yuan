@@ -4,6 +4,7 @@ import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import { initDataDir } from '../src/init.ts';
+import { platform } from '../src/platform/index.ts';
 
 let home: string;
 let dataDir: string;
@@ -37,7 +38,7 @@ it('首次初始化原样复制模板，创建所需空目录，不生成未来�
     expect(statSync(join(dataDir, dir)).isDirectory()).toBe(true);
     expect(readdirSync(join(dataDir, dir))).toEqual([]);
   }
-  expect(statSync(join(dataDir, 'secrets')).mode & 0o7777).toBe(0o700);
+  expect(platform.files.sealed(statSync(join(dataDir, 'secrets')), 0o700)).toBe(true);
   expect(existsSync(join(dataDir, 'ledger.db'))).toBe(false);
 });
 

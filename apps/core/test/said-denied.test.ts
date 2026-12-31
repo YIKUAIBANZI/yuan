@@ -8,6 +8,7 @@ import type { YuanApi } from '../src/agent/types.ts';
 import { setSetting } from '../src/settings/store.ts';
 import { fixture } from './m3-fixture.ts';
 import { present, waitFor } from './helpers.ts';
+import { platform } from '../src/platform/index.ts';
 
 type F = ReturnType<typeof fixture>;
 const g = (cwd: string, args: string[]) => execFileSync('git', ['-c', 'user.name=T', '-c', 'user.email=t@localhost', '-c', 'core.hooksPath=/dev/null', ...args], { cwd, encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'] }).trim();
@@ -31,7 +32,7 @@ describe('放开档工人真跑 git merge', () => {
     const cwd = present(f.tickets.session(f.latest().session_id).cwd);
     // 用工人进程实际拿到的环境，照它的 Bash 那样先 source 垫片再跑。
     const env = present(f.rows().find((r) => r.kind === 'env')).env as NodeJS.ProcessEnv;
-    const r = spawnSync('/bin/sh', ['-c', '. "$CLAUDE_ENV_FILE"; git merge --no-edit side'], { cwd, env, encoding: 'utf8' });
+    const r = spawnSync(platform.shell.sh(), ['-c', '. "$CLAUDE_ENV_FILE"; git merge --no-edit side'], { cwd, env, encoding: 'utf8' });
     expect(r.status === 0, r.stderr).toBe(merged);
     expect(g(cwd, ['log', '--format=%H']).split('\n').includes(side)).toBe(merged);
     expect((env.YUAN_FLOOR_ALLOW ?? '').split(',').includes('merge')).toBe(merged);

@@ -1,7 +1,6 @@
-import { execFileSync } from 'node:child_process';
 import { existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import type { AddressInfo } from 'node:net';
-import { join } from 'node:path';
+import { join, delimiter } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { serve } from '@hono/node-server';
 import { McpServer } from '@modelcontextprotocol/sdk/server/mcp.js';
@@ -17,6 +16,8 @@ import { logoOf } from '../src/settings/mcp-logos.ts';
 import { startFakeBearerMcp } from './fakes/fake-bearer-mcp.ts';
 import { startFakeOauthMcp } from './fakes/fake-oauth-mcp.ts';
 import { bootMcp, HEADER, mcpData, toolEnv, type McpData } from './mcp-settings-rig.ts';
+import { fakeCommand, commandLines } from './helpers.ts';
+import { slashed } from '../src/platform/paths.ts';
 
 const SLOW = fileURLToPath(new URL('./fakes/fake-slow-mcp.ts', import.meta.url));
 const NOTES = fileURLToPath(new URL('./fakes/fake-notes-mcp.ts', import.meta.url));
@@ -154,7 +155,7 @@ async function slow() {
   const d = mcpData();
   const gate = join(d.dataDir, 'answer');
   const c = await start(d, { catalog: [{ id: 'slow', name: '慢', blurb: '-', category: '甲', fields: [], spec: () => ({ command: process.execPath, args: [SLOW, gate], env: {} }) }] });
-  const alive = () => execFileSync('/bin/ps', ['-axo', 'command'], { encoding: 'utf8' }).split('\n').filter((line) => line.includes(gate)).length;
+  const alive = () => commandLines().filter((line) => line.includes(gate)).length;
   const began = () => vi.waitFor(() => expect(alive()).toBe(1), { timeout: 5000 });
   const gone = () => vi.waitFor(() => expect(alive()).toBe(0), { timeout: 5000 });
   return { ...c, d, alive, began, gone, answer: () => writeFileSync(gate, ''), mute: () => rmSync(gate) };
@@ -333,8 +334,8 @@ it('元调「每次询问」的工具：先出卡，没批不执行，批了才�
 it('贴 docker run -e KEY=值：密钥不会成了服务名，接口返回和日志里也没有', async () => {
   const s = setup();
   const bin = join(s.dataDir, 'bin'); mkdirSync(bin);
-  writeFileSync(join(bin, 'docker'), `#!/bin/sh\nFAKE_NOTES_LOG=${s.calls} exec ${process.execPath} ${NOTES}\n`, { mode: 0o755 });
-  const c = await start(s, { env: { PATH: `${bin}:${process.env.PATH}`, HOME: s.dataDir } });
+  fakeCommand(bin, 'docker', `FAKE_NOTES_LOG='${slashed(s.calls)}' exec '${slashed(process.execPath)}' '${slashed(NOTES)}'`);
+  const c = await start(s, { env: { PATH: [bin, process.env.PATH].join(delimiter), HOME: s.dataDir } });
   const added = await c.req('POST', '', { text: `docker run -i --rm -e NOTES_TOKEN=${SECRET} mcp/notes` });
   expect(added.body.added).toEqual(['notes']);
   expect(added.body.servers).toMatchObject([{ name: 'notes', state: 'on' }]);

@@ -1,3 +1,4 @@
+import { sep } from 'node:path';
 import type { Steer, Ticket } from '@yuan/shared';
 import { LOGIN_APPS, actionLabel } from '@yuan/shared';
 import { workerSteerText } from '../../ledger/steers.ts';
@@ -7,6 +8,7 @@ import { ROUTE } from '../../agent/device-notes.ts';
 import { renderBrief, type BriefPack } from '../brief.ts';
 import { WorkerSafetyError } from '../acp-adapter.ts';
 import { DELIVERY_RULE } from '../deliverables.ts';
+import { platform } from '../../platform/index.ts';
 import { CHOICE_RULE, MARK_RULE, REPO_SHOT, askRule, PAUSE_NOTE, PLAIN_RULES, PLAIN_RULES_SUBAGENT, OPEN_REPO_RULES, OPEN_PLAIN_RULES, REPORT_FORMAT, PLAIN_RESUME, PLAIN_STEER_RESUME } from '../task-dir.ts';
 import type { WorkersRegistry } from '../registry.ts';
 import { rulesBlock } from '../../settings/rules.ts';
@@ -42,7 +44,7 @@ export function promptNotes(run: RunnerState, turn: { grant: ToolGrant | null; a
 // 补充的包头写着「不扩张任何权限」，所以放开了什么由 core 在这里说，不靠补充里那句话。
 function accessNote(run: RunnerState, turn: { extra: TaskGrant[]; reads: string[]; tier: WorkerTier }): string {
   const got = turn.extra.map(({ target: g, scope }) => {
-    const what = g.can === 'read' ? turn.reads.includes(g.dir ? `${g.path}/` : g.path) ? `只读 ${g.path}` : `${g.path} 批过，但它现在变了，没放开`
+    const what = g.can === 'read' ? turn.reads.includes(g.dir ? g.path + sep : g.path) ? `只读 ${g.path}` : `${g.path} 批过，但它现在变了，没放开`
       : g.can === 'login' ? `命令里能用主人的 ${LOGIN_APPS[g.app]} 登录，直接跑；别把登录内容读出来、写进文件或汇报`
       : g.site ? `用 browser 打开 ${g.site}（只这一个网站，别的网站不行）${g.files ? `，可以直接上传 ${g.files.join('、')}` : ''}` : `用 ${g.tool}`;
     return `- ${what}${scope === 'once' ? '；只管这一轮' : ''}`;
@@ -86,6 +88,6 @@ export function composePrompt(run: RunnerState, turn: { id: string; ticket: Tick
   // open 档用 task-dir 里那两份短规矩；下面这些只给沙盒档和 strict 档。
   const sandboxRules = plain ? worker.adapter === 'yuan-agent' ? PLAIN_RULES_SUBAGENT : PLAIN_RULES : `固定规矩：开工前先读当前目录的 ${worker.adapter === 'codex-acp' ? 'AGENTS.md 和 CLAUDE.md（有哪个读哪个，用 git show HEAD:<文件名> 读；搜内容用 git grep -n <词> -- <路径>，不要加 --no-index）' : 'CLAUDE.md'}；只在当前目录工作；每条命令单独执行；完成后本地 commit；push 由元执行，提交完就停。提交时 git 可能打印一行 packed-refs.lock: Operation not permitted，这是沙盒不让动别的分支的引用，提交本身照常成功，用 git log -1 确认一下就行，不用重试，也不用写进汇报。\n只做任务目标里要的，没要求改的现有行为不要动；觉得还该改别的，不要动手，在最后的交代里用「> [!NOTE]」单列「另外发现：」留给主人定；为完成任务不得不动到别处的，也照样单列「另外改了：」写明原因。\n${CHOICE_RULE}${askRule('提交')}${MARK_RULE}${REPORT_FORMAT}一共不超过 600 字。${REPO_SHOT}${DELIVERY_RULE}\nBash 在沙盒里，只能写 worktree 和 $TMPDIR，网络只放行包仓库；被拒就如实汇报，不要绕过。${tier === 'strict' ? '' : worker.adapter === 'yuan-agent' ? '查资料用 WebSearch 和 WebFetch 这两个工具（命令行里连不出去）；' : '查资料用自带的搜索和读网页（命令行里连不出去）；'}查到的结论在最后的交代里带上来源链接。工具返回 User refused permission 是 core 权限策略拒了这一次的命令或路径，不是主人拒绝，也不代表整件事被禁。\n${bashRule}`;
   const fixedRules = open ? plain ? OPEN_PLAIN_RULES : OPEN_REPO_RULES : sandboxRules;
-  const prompt = `${nudgePrompt}${supplement}${results}${retryEvidence}${resumeNote}${brief}${fixedRules}${saidNote}${toolNote}${nativeNote}${accessNote}${ruleNote}`;
+  const prompt = `${nudgePrompt}${supplement}${results}${retryEvidence}${resumeNote}${brief}${fixedRules}${target ? platform.shell.workerNote : ''}${saidNote}${toolNote}${nativeNote}${accessNote}${ruleNote}`;
   return { steerRows, prompt };
 }

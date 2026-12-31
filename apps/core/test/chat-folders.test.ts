@@ -1,17 +1,19 @@
 import { mkdirSync, mkdtempSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
-import { tmpdir } from 'node:os';
+import { tmpdir, homedir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { MessagesResponse } from '@yuan/shared';
 import { createHttpApp, StreamHub } from '../src/http/server.ts';
 import { createCore } from '../src/start.ts';
-import { cancelled, lines, pickedPath, spotlightQuery } from '../src/settings/folder-pick.ts';
-import { fakeMac } from '../src/settings/mac-port.ts';
+import { cancelled, lines, pickedPath, spotlightQuery } from '../src/platform/mac/folders.ts';
+import { fakeDesktop } from '../src/platform/fake.ts';
 import { startFakeLLM } from './fakes/fake-llm.ts';
 import { yuanFixture } from './agent-helpers.ts';
 import { boardClient, testConfig } from './helpers.ts';
+import { showPath } from '../src/platform/paths.ts';
+import { SLOW } from './slow.ts';
 
-vi.setConfig({ testTimeout: 30000 });
+vi.setConfig({ testTimeout: 30000 * SLOW });
 
 const json = (body: unknown) => ({ method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(body) });
 
@@ -23,31 +25,31 @@ describe('POST /api/folders/locate', () => {
     fake = await startFakeLLM(); testConfig(dataDir, fake.baseUrl);
   });
   afterEach(async () => { await core?.close(); core = undefined; await fake.close(); rmSync(dataDir, { recursive: true, force: true }); rmSync(root, { recursive: true, force: true }); });
-  const open = async (mac: ReturnType<typeof fakeMac>) => {
-    core = await createCore({ dataDir, env: { YUAN_TEST_KEY: 'fake-loc-key' }, port: 0, retryDelaysMs: [0, 0, 0], output: () => {}, mac });
+  const open = async (mac: ReturnType<typeof fakeDesktop>) => {
+    core = await createCore({ dataDir, env: { YUAN_TEST_KEY: 'fake-loc-key' }, port: 0, retryDelaysMs: [0, 0, 0], output: () => {}, desktop: mac });
     return boardClient(dataDir, core.port);
   };
   const dir = (name: string, ...children: string[]) => { const p = join(root, name); mkdirSync(p, { recursive: true }); for (const c of children) writeFileSync(join(p, c), 'x'); return p; };
 
   it('名字只对上一个、里面的东西也对得上：直接给路径，不弹面板', async () => {
-    const mac = fakeMac({ found: { 项目: [dir('a/项目', 'x.md')] }, picks: [dir('不该选到')] });
+    const mac = fakeDesktop({ found: { 项目: [dir('a/项目', 'x.md')] }, picks: [dir('不该选到')] });
     const client = await open(mac);
     const res = await client('/api/folders/locate', json({ name: '项目', children: ['x.md'] }));
     expect(res.status).toBe(200);
-    expect(await res.json()).toEqual({ path: join(root, 'a/项目'), label: join(root, 'a/项目') });
+    expect(await res.json()).toEqual({ path: join(root, 'a/项目'), label: showPath(join(root, 'a/项目'), homedir()) });
   });
 
   it('同名的多个按里面的条目名筛：筛到一个就是它；筛不出来弹面板', async () => {
     const one = dir('a/proj', 'only-here.txt'); const two = dir('b/proj', 'other.txt');
     const picked = dir('c/picked');
-    const client = await open(fakeMac({ found: { proj: [one, two] }, picks: [picked] }));
+    const client = await open(fakeDesktop({ found: { proj: [one, two] }, picks: [picked] }));
     expect(await (await client('/api/folders/locate', json({ name: 'proj', children: ['only-here.txt'] }))).json()).toMatchObject({ path: one });
     expect(await (await client('/api/folders/locate', json({ name: 'proj', children: [] }))).json()).toMatchObject({ path: picked });
   });
 
   it('面板三种结果：点了目录给路径；取消 204；点到的不是目录 400', async () => {
     const picked = dir('p/chosen'); const file = join(root, 'a-file'); writeFileSync(file, 'x');
-    const client = await open(fakeMac({ picks: [picked, null, file] }));
+    const client = await open(fakeDesktop({ picks: [picked, null, file] }));
     expect(await (await client('/api/folders/locate', json({ name: '没有', children: [] }))).json()).toMatchObject({ path: picked });
     expect((await client('/api/folders/locate', json({ name: '没有', children: [] }))).status).toBe(204);
     const bad = await client('/api/folders/locate', json({ name: '没有', children: [] }));
@@ -56,7 +58,7 @@ describe('POST /api/folders/locate', () => {
   });
 
   it('参数不对 400', async () => {
-    const client = await open(fakeMac());
+    const client = await open(fakeDesktop());
     expect((await client('/api/folders/locate', json({ name: '', children: [] }))).status).toBe(400);
     expect((await client('/api/folders/locate', json({ name: 'x' }))).status).toBe(400);
   });
@@ -93,7 +95,7 @@ describe('聊天里的文件夹和 client_id', () => {
     const { event_id } = await res.json() as { event_id: string };
     expect(r.inboundBody(event_id)).toContain(`[收到文件夹] ${p}`);
     const m = (await r.history()).messages.find((x) => x.event_id === event_id);
-    expect(m).toMatchObject({ text: '看看这个', folders: [{ path: p, label: p }] });
+    expect(m).toMatchObject({ text: '看看这个', folders: [{ path: p, label: showPath(p, homedir()) }] });
     expect(m?.text).not.toContain('收到文件夹');
   });
 

@@ -1,6 +1,6 @@
 import { execFileSync } from 'node:child_process';
 import { createHash, randomBytes } from 'node:crypto';
-import { existsSync, lstatSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, realpathSync, renameSync, rmdirSync, unlinkSync, writeFileSync } from 'node:fs';
+import { existsSync, lstatSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, realpathSync, rmdirSync, unlinkSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { dirname, isAbsolute, join, relative, resolve, sep } from 'node:path';
 import type { ConsolidationRun, MemoryBatchEdit, MemoryBatchMeta, MemoryChange, MemoryEdit, MemoryEditMeta, MemoryEditResult, MemoryOp, MemorySnapshot } from '@yuan/shared/memory';
@@ -9,6 +9,7 @@ import { isMemoryStatus, itemComment, itemLine, memoryId, parseMemory, serialize
 import type { MemoryItem } from './format.ts';
 import { redact } from './redact.ts';
 import { ForgetError, wholeId } from './forget.ts';
+import { platform } from '../platform/index.ts';
 
 export class MemoryConflict extends Error {
   constructor() { super('记忆内容已变化，请重新读取'); this.name = 'MemoryConflict'; }
@@ -270,7 +271,7 @@ export class MemoryRepo {
     const temporary = `${path}.tmp-${randomBytes(6).toString('hex')}`;
     writeFileSync(temporary, text, { flag: 'wx', mode: 0o600 });
     // 写临时文件后再验证路径，rename 不会跟随目标文件软链。
-    this.path(file); renameSync(temporary, path);
+    this.path(file); platform.files.rename(temporary, path);
   }
 
   /** 写文件和提交是一步：提交不成就把文件放回去，不然下次会当成主人手改交上去，重做又多出一份。调用前都先 commitHumanEdits。 */

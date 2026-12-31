@@ -231,8 +231,9 @@ it('HTTP persist/limits/404; changes truncated and missing worktree', async () =
     truncated: true
   });
   expect(Buffer.byteLength(changes.diff)).toBeLessThanOrEqual(200000);
+  await f.restart(); // 工人还开着时目录是它的工作目录，Windows 上删不掉。
   rmSync(cwd, {
-    recursive: true, force: true
+    recursive: true, force: true, maxRetries: 20
   });
   expect(await (await f.req(`/api/tasks/${f.ticket.id}/changes`)).json()).toMatchObject({
     available: false

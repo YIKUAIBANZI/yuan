@@ -6,8 +6,9 @@ import { FORGET_NO_CONTENT, FORGET_SPECIAL, FORGET_TEXT_COLUMNS } from '../../sr
 import type { Ledger } from '../../src/ledger/db.ts';
 import { everyOne } from './kit.ts';
 import { forgetRig } from './memory-forget-rig.ts';
+import { SLOW } from '../slow.ts';
 
-vi.setConfig({ testTimeout: 30000 });
+vi.setConfig({ testTimeout: 30000 * SLOW });
 type Column = { name: string; type: string; notnull: number; pk: number; dflt_value: unknown };
 const info = (ledger: Ledger, table: string) => ledger.db.prepare(`PRAGMA table_info("${table}")`).all() as Column[];
 const textual = (c: Column) => c.type === '' || /CHAR|CLOB|TEXT|BLOB/i.test(c.type);

@@ -3,7 +3,6 @@ import { z } from 'zod';
 import type { Routines } from '../bots/routines.ts';
 import type { Bots, BotError } from '../bots/service.ts';
 import type { Follow } from '../pulse/follow.ts';
-import { openFolder } from './agent-page.ts';
 import { lookBody } from '../settings/looks.ts';
 
 const create = z.strictObject({ name: z.string().max(20), role: z.string().max(4000).optional() });
@@ -16,7 +15,7 @@ const patch = z.strictObject({
 });
 const failed = (r: unknown): r is BotError => typeof r === 'object' && r !== null && 'error' in r;
 
-export function mountBots(app: Hono, bots: Bots, openDir: (path: string) => void = openFolder): void {
+export function mountBots(app: Hono, bots: Bots, openDir: (path: string) => void): void {
   app.get('/api/bots', (c) => c.json(bots.list()));
   app.post('/api/bots', async (c) => {
     const p = create.safeParse(await c.req.json().catch(() => null));

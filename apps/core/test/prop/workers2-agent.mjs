@@ -18,7 +18,9 @@ function work() {
   for (const text of spec.chunks ?? []) say(text);
   if (!spec.pids) return end();
   // 孩子自己再起一个孙子；忽略信号的设置由孙子继承。
-  spawn('/bin/sh', ['-c', `${spec.ignoreTerm ? "trap '' TERM; " : ''}echo $$ >> "$0"; ${spec.depth > 1 ? 'sleep 30 & echo $! >> "$0"; wait' : 'exec sleep 30'}`, spec.pids], { stdio: 'ignore' });
+  // Git Bash 的 $$ 是它自己的编号，系统认的在 /proc 里。
+  const pid = 'pid() { cat /proc/$1/winpid 2>/dev/null || echo $1; }; ';
+  spawn(spec.sh, ['-c', `${pid}${spec.ignoreTerm ? "trap '' TERM; " : ''}pid $$ >> "$0"; ${spec.depth > 1 ? 'sleep 30 & pid $! >> "$0"; wait' : 'exec sleep 30'}`, spec.pids], { stdio: 'ignore' });
   const wait = () => lines() >= spec.depth ? end() : setTimeout(wait, 5);
   wait();
 }

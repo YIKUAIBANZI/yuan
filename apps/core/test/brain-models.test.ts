@@ -18,9 +18,10 @@ import { createCore } from '../src/start.ts';
 import { startFakeAnthropic, UPSTREAM_TEXT } from './fakes/fake-anthropic.ts';
 import { startFakeLLM } from './fakes/fake-llm.ts';
 import { boardClient, fakeKeychain, testConfig, testLive } from './helpers.ts';
+import { SLOW } from './slow.ts';
 
 // 主人在模型页加自己的 API 模型：试通才存、密钥只进钥匙串（这里是内存替身）、排到最前就由它答话。
-vi.setConfig({ testTimeout: 30000 });
+vi.setConfig({ testTimeout: 30000 * SLOW });
 const KEY = 'sk-test-SECRET-9f8e7d6c';
 const NEW_KEY = 'sk-test-ROTATED-1a2b3c4d';
 const cleanups: (() => Promise<void>)[] = [];

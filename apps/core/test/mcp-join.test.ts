@@ -1,6 +1,6 @@
-import { chmodSync, mkdirSync, mkdtempSync, writeFileSync } from 'node:fs';
+import { mkdirSync, mkdtempSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
-import { join } from 'node:path';
+import { join, delimiter } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { load } from 'js-yaml';
 import { afterEach, expect, it } from 'vitest';
@@ -8,6 +8,8 @@ import { CATALOG, type CatalogClient, type CatalogEntry, type FilledEntry, type 
 import { startFakeBearerMcp } from './fakes/fake-bearer-mcp.ts';
 import { startFakeOauthMcp } from './fakes/fake-oauth-mcp.ts';
 import { bootMcp, mcpData } from './mcp-settings-rig.ts';
+import { fakeCommand } from './helpers.ts';
+import { platform } from '../src/platform/index.ts';
 
 const NOTES = fileURLToPath(new URL('./fakes/fake-notes-mcp.ts', import.meta.url));
 const KEY = 'pat-correct-5d8f1';
@@ -135,18 +137,17 @@ it('填对的值也不会回给看板、不进日志；目录那行只带格子�
   expect(raw).not.toContain('"url":"http:');
 });
 
-// 假的 gh：logged 时吐令牌，否则和没登录一样退出。
+// 假的 gh：logged 时吐令牌，否则和没登录一样退出。Windows 上元用 execFile 起 gh，脚本替身起不了，下面三条跳过。
 function fakeGh(token: string | undefined) {
   const home = mkdtempSync(join(tmpdir(), 'yuan-ghhome-'));
   mkdirSync(join(home, '.config/gh'), { recursive: true });
   writeFileSync(join(home, '.config/gh/hosts.yml'), 'github.com:\n');
   const bin = join(home, 'bin'); mkdirSync(bin);
-  writeFileSync(join(bin, 'gh'), `#!/bin/sh\n${token ? `echo ${token}` : 'echo not-logged-in >&2\nexit 1'}\n`);
-  chmodSync(join(bin, 'gh'), 0o755);
-  return { PATH: `${bin}:${process.env.PATH}`, HOME: home };
+  fakeCommand(bin, 'gh', token ? `echo ${token}` : 'echo not-logged-in >&2\nexit 1');
+  return { PATH: [bin, process.env.PATH].join(delimiter), HOME: home };
 }
 
-it('本机 gh 登录过：那一家点一下就连上，令牌不进文件、接口和日志；重启后还连着', async () => {
+it.skipIf(platform.info.os === 'windows')('本机 gh 登录过：那一家点一下就连上，令牌不进文件、接口和日志；重启后还连着', async () => {
   const s = await setup(); const env = fakeGh(KEY); const c = await boot(s, env);
   expect((await c.row('gh'))?.quick).toBe(true);
   expect(await c.row('keyed')).not.toHaveProperty('quick');
@@ -161,18 +162,18 @@ it('本机 gh 登录过：那一家点一下就连上，令牌不进文件、接
   expect((await (await boot(s, env)).server('gh'))?.state).toBe('on');
 });
 
-it('gh 换了令牌：下一次调用自己重连、照样做成', async () => {
+it.skipIf(platform.info.os === 'windows')('gh 换了令牌：下一次调用自己重连、照样做成', async () => {
   const s = await setup();
   const home = fakeGh(KEY); const c = await boot(s, home);
   await c.connect('gh');
   s.remote.rotate('pat-rotated-02');
-  writeFileSync(join(home.HOME, 'bin/gh'), '#!/bin/sh\necho pat-rotated-02\n');
+  fakeCommand(join(home.HOME, 'bin'), 'gh', 'echo pat-rotated-02');
   expect(await c.hub.call('gh', 'whoami', {})).toMatchObject({ isError: false, text: '主人' });
   expect(s.remote.seen.at(-1)?.auth).toBe('Bearer pat-rotated-02');
   expect((await c.server('gh'))?.state).toBe('on');
 });
 
-it('gh 用不了：原因挂在那一行，能再点；什么都不存；这台电脑没有 gh 的登录记录时不给 quick', async () => {
+it.skipIf(platform.info.os === 'windows')('gh 用不了：原因挂在那一行，能再点；什么都不存；这台电脑没有 gh 的登录记录时不给 quick', async () => {
   const s = await setup(); const before = s.file();
   const c = await boot(s, fakeGh(undefined));
   expect(await c.connect('gh')).toMatchObject({ status: 400, body: { error: 'gh 还没有登录' } });

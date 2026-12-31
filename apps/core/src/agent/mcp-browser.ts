@@ -8,6 +8,7 @@ import { basename, dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import type { Page } from 'playwright';
 import type { BrowserSites, SiteMode } from '@yuan/shared';
+import { platform } from '../platform/index.ts';
 import { uploadsDir } from '../workers/sandbox.ts';
 import { helperOf } from '../computer/helper.ts';
 import { browserOrder } from './device-notes.ts';
@@ -35,8 +36,11 @@ const SIGNING_IN = '主人正在元的浏览器里登录，关了窗口再用';
 
 export const profileOf = (dataDir: string) => join(dataDir, 'browser', 'banzmolt');
 
+// 主人没装 Chrome 时，Windows 上用 Edge。
+const channel = () => platform.desktop({ dataDir: '', env: process.env }).chrome.channel();
+
 // 两边都读系统钥匙串，才能解开主人在 Chrome 里已有的 cookies；不能用 Playwright 默认的假钥匙串。
-const launchOptions = { channel: 'chrome', headless: false, ignoreDefaultArgs: ['--use-mock-keychain', '--password-store=basic'] };
+const launchOptions = { headless: false, ignoreDefaultArgs: ['--use-mock-keychain', '--password-store=basic'] };
 
 /** 主人去登录的那扇窗：有窗口的 Chrome，和元的浏览器同一个资料夹、同样的系统钥匙串设置。 */
 export type BrowserWindow = {
@@ -54,7 +58,7 @@ export type Launch = (profileDir: string, urls: (now: string[]) => void) => Prom
 // 用 Playwright 管窗口的关闭和资料夹释放，启动参数与 MCP 共用系统钥匙串设置。
 const chrome: Launch = async (dir, urls) => {
   const { chromium } = await import('playwright');
-  const ctx = await chromium.launchPersistentContext(dir, { ...launchOptions, viewport: null, ignoreDefaultArgs: ['--enable-automation', ...launchOptions.ignoreDefaultArgs] });
+  const ctx = await chromium.launchPersistentContext(dir, { ...launchOptions, channel: channel(), viewport: null, ignoreDefaultArgs: ['--enable-automation', ...launchOptions.ignoreDefaultArgs] });
   // mac 上关掉最后一个窗口 Chrome 不退，资料夹一直占着：最后一页关了就当主人关了窗口。
   const tell = () => urls(ctx.pages().map((p) => p.url()));
   const watch = (p: Page) => {
@@ -172,10 +176,10 @@ export function browserBuiltin(dataDir: string, sites: () => BrowserSites, windo
 ${quoted(process.execPath)} ${quoted(fileURLToPath(new URL('../computer/build.ts', import.meta.url)))} ${quoted(dataDir)} >/dev/null 2>&1 && exec ${quoted(helperOf(dataDir)[0] as string)} "$@"
 exec '/Applications/Google Chrome.app/Contents/MacOS/Google Chrome' "$@"
 `, { mode: 0o755 });
-  writeFileSync(config, JSON.stringify({ browser: { launchOptions: { ...launchOptions, ...(process.platform === 'darwin' && { executablePath: starter }) } } }));
+  writeFileSync(config, JSON.stringify({ browser: { launchOptions: { ...launchOptions, channel: channel(), ...(platform.info.os === 'mac' && { executablePath: starter }) } } }));
   return {
     name: 'browser', label: '浏览器', page: true, solo: true, command: process.execPath,
-    args: [cli, 'mcp', '--browser', 'chrome', '--config', config, '--user-data-dir', profileOf(dataDir), '--output-dir', outputDir,
+    args: [cli, 'mcp', '--browser', channel(), '--config', config, '--user-data-dir', profileOf(dataDir), '--output-dir', outputDir,
       '--init-script', fileURLToPath(new URL('../computer/page-cursor.js', import.meta.url))],
     guard: browserGuard(sites, window),
     about: () => ({ browser_navigate: browserOrder(profile()) }),

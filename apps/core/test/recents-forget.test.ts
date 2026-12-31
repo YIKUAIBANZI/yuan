@@ -1,8 +1,9 @@
 import { expect, it, vi } from 'vitest';
 import { addRecent } from '../src/recents/store.ts';
 import { forgetFixture } from './forget-fixture.ts';
+import { SLOW } from './slow.ts';
 
-vi.setConfig({ testTimeout: 30000 });
+vi.setConfig({ testTimeout: 30000 * SLOW });
 
 const NOW = new Date('2026-12-02T02:00:00.000Z');
 

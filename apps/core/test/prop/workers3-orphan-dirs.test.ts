@@ -8,17 +8,20 @@ import { cleanupOrphanTmp } from '../../src/workers/tmp-cleanup.ts';
 import { validateRepo } from '../../src/workers/worktree.ts';
 import { forAll } from './kit.ts';
 import { scratch } from './workers3-shim-rig.ts';
+import { platform } from '../../src/platform/index.ts';
 
 it('清 /tmp 只删名字对得上、自己的真目录、且本账本里同后缀的票都结束了的', async () => {
   const d = scratch(); mkdirSync(join(d, 'data')); const ledger = new Ledger(join(d, 'data'));
   const root = join(d, 'tmp'); const outside = join(d, 'outside'); mkdirSync(outside); writeFileSync(join(outside, 'keep'), 'x');
   const uid = process.getuid?.() as number;
+  // 文件归谁只有 Mac 认，Windows 上造不出「别人的」。
+  const owned = platform.info.os !== 'windows';
   const seen = { removed: 0, active: 0, unknown: 0, link: 0, foreign: 0, collide: 0 };
   const SUFFIX = ['0123abcd', 'zzzzzzzz', 'a1b2c3d4'];
   await forAll((g) => ({
     tickets: g.list(() => ({ suffix: g.pick(SUFFIX), status: g.pick(['ended', 'ended', 'running', 'waiting_user', 'open']), upper: g.bool() }), 0, 4),
     entries: g.list(() => ({ name: g.pick([...SUFFIX.map((s) => `yuan-${s}`), 'yuan-0123abcd9', 'yuan-0123ABCD', 'yuan-t-abc', 'yuan-', 'other-0123abcd', '0123abcd', 'yuan-iiiiiiii']), kind: g.pick(['dir', 'dir', 'dir', 'file', 'link']) }), 1, 5),
-    foreign: g.int(0, 4) === 0,
+    foreign: g.int(0, 4) === 0 && owned,
   }), ({ tickets, entries, foreign }) => {
     rmSync(root, { recursive: true, force: true }); mkdirSync(root);
     ledger.db.prepare('DELETE FROM tickets').run();
@@ -41,24 +44,24 @@ it('清 /tmp 只删名字对得上、自己的真目录、且本账本里同后�
       }
     }
     // 造不出别人的文件：改成让清理以为自己是另一个人。
-    const spy = vi.spyOn(process, 'getuid').mockReturnValue(foreign ? uid + 1 : uid);
+    const spy = owned ? vi.spyOn(process, 'getuid').mockReturnValue(foreign ? uid + 1 : uid) : undefined;
     try {
       const result = cleanupOrphanTmp(ledger, root);
       for (const name of made.values()) expect(existsSync(join(root, name)), name).toBe(!want.has(name));
       expect(result.removed).toBe(want.size);
       seen.removed += want.size;
-    } finally { spy.mockRestore(); }
+    } finally { spy?.mockRestore(); }
     expect(existsSync(join(outside, 'keep'))).toBe(true);
   }, { runs: 300, seed: 1 });
   ledger.close();
-  for (const [name, count] of Object.entries(seen)) expect(count, name).toBeGreaterThan(5);
+  for (const [name, count] of Object.entries(seen)) if (owned || name !== 'foreign') expect(count, name).toBeGreaterThan(5);
 });
 
 const git = (...args: string[]) => execFileSync('git', args, { env: { PATH: process.env.PATH, HOME: homedir(), GIT_CONFIG_NOSYSTEM: '1' }, stdio: 'pipe' });
-const realHome = process.env.HOME;
-afterAll(() => { process.env.HOME = realHome; });
+const { HOME, USERPROFILE } = process.env;
+afterAll(() => { Object.assign(process.env, { HOME, ...(USERPROFILE && { USERPROFILE }) }); });
 function tree() {
-  const home = realpathSync(scratch()); process.env.HOME = home;
+  const home = realpathSync(scratch()); process.env.HOME = home; process.env.USERPROFILE = home; // Windows 上 os.homedir() 认后一个。
   const repos = ['code/a', 'code/b', 'code/c', 'code/d', 'code/中 文', 'solo'];
   for (const r of repos) git('init', '-q', join(home, r));
   for (const dir of ['code/plain', 'code/a/sub/deep', 'empty', 'one/inner']) mkdirSync(join(home, dir), { recursive: true });

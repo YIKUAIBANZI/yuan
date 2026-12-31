@@ -4,6 +4,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import type { MessagesResponse, StreamEvent } from '@yuan/shared';
+import { platform } from '../src/platform/index.ts';
 import { Ledger } from '../src/ledger/db.ts';
 import { createCore } from '../src/start.ts';
 import { StreamHub, isLoopback } from '../src/http/server.ts';
@@ -45,7 +46,7 @@ it('415、400、413、错误 Host 403；202 前先落盘，meta 只给 key 状�
   for (const host of ['yuan.localhost', 'localhost', '127.0.0.1:7788', '127.0.0.2:7788', '[::1]:7788']) {
     expect(await hostStatus(host)).toBe(403);
   }
-  expect(await (await client(`/api/meta`)).json()).toEqual({ name: '元', model_configured: true, key_present: false, timezone: 'Asia/Shanghai' });
+  expect(await (await client(`/api/meta`)).json()).toEqual({ name: '元', model_configured: true, key_present: false, timezone: 'Asia/Shanghai', machine: platform.info });
   const response = await post('中文已记录'); expect(response.status).toBe(202);
   const recorded = await response.json() as { event_id: string; status: string };
   expect(recorded).toMatchObject({ event_id: 'evt-mac-000001', status: 'recorded' });

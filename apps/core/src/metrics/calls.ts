@@ -10,7 +10,8 @@ export type CallRow = {
   at?: string;
 };
 
-export const CALL_KEEP_DAYS = 90;
+// 用量日历要画满 53 周，多留一个月。
+export const CALL_KEEP_DAYS = 400;
 
 // model_calls.role 的全部取值：主循环是 brain，其余按用途命名。
 export const ROLES = {

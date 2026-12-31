@@ -1,6 +1,5 @@
 // 前台大脑的 ACP 那条路：原生流式连不上时，同一家（Claude Code、Codex）退到它的官方 ACP 适配器；只会 ACP 的本机 agent（Hermes 等）也走这里。
 // 和原生一样：每个渠道一个活进程一个会话，账本是真相，每轮只补会话没见过的那段；元的工具从本机 HTTP MCP 端点进来。
-import { spawn } from 'node:child_process';
 import { randomUUID } from 'node:crypto';
 import { mkdirSync } from 'node:fs';
 import { basename, join } from 'node:path';
@@ -16,7 +15,8 @@ import { codexHomeEnv } from './codex.ts';
 import { cliEnv, reapStale, runOnce, STOP_GRACE_MS } from './proc.ts';
 import { claudeLabel, ClaudeModels, INSTALL_CLAUDE } from './claude-models.ts';
 import { ToolPort } from './tool-port.ts';
-import { BUNDLED_CLI } from '../../launchd.ts';
+import { BUNDLED_CLI } from '../../platform/entry.ts';
+import { platform } from '../../platform/index.ts';
 import { evaluateToolCall, extractCommand } from '../../policy/pdp.ts';
 import { getPermissionPolicy } from '../../settings/store.ts';
 import { zeroUsage } from './types.ts';
@@ -24,7 +24,6 @@ import type { Availability, BrainAbout, BrainFailure, BrainLogin, BrainModel, Br
 import { adapterCommand, configOptionOf, configValues, type AgentCommand } from '../../workers/acp-adapter.ts';
 import { codexInstall, rejectOption } from '../../workers/codex.ts';
 import { resolveExecutable } from '../../workers/env.ts';
-import { terminateProcessGroup } from '../../workers/process-group.ts';
 import { claudeQuota, usageQuota, type ClaudeRateLimit, type QuotaReading } from '../../workers/quota.ts';
 import type { YuanTool } from '../types.ts';
 
@@ -46,6 +45,11 @@ function promptUsage(u: PromptResponse['usage']): BrainTurnResult['usage'] {
 
 const SAFE_ARG = /^[\w./:@+=-]+$/;
 const shellQuote = (s: string) => SAFE_ARG.test(s) ? s : `'${s.replace(/'/g, `'\\''`)}'`;
+/** 主人粘贴进这个系统的终端就能跑的一行。 */
+export function toPaste(words: string[], env: Record<string, string> = {}): string {
+  if (platform.info.os === 'windows') return [...Object.entries(env).map(([k, v]) => `$env:${k}='${v.replaceAll("'", "''")}';`), platform.service.typed(words, '')].join(' ');
+  return [...Object.entries(env).map(([k, v]) => `${k}=${shellQuote(v)}`), ...words.map(shellQuote)].join(' ');
+}
 const authErrorText = (error: unknown, stderr: string): string => {
   const e = error as { message?: string; data?: { message?: string } };
   const raw = (typeof e.data?.message === 'string' && e.data.message.trim())
@@ -158,9 +162,7 @@ export class AcpBrain implements BrainProvider {
     return list.map((m): BrainAuthMethod => {
       const desc = typeof m.description === 'string' && m.description.trim() ? m.description.trim() : undefined;
       if ('type' in m && m.type === 'terminal') {
-        const envParts = Object.entries(m.env ?? {}).map(([k, v]) => `${k}=${shellQuote(v)}`);
-        const cmdParts = [resolved, ...agent.args, ...(m.args ?? [])].map(shellQuote);
-        return { id: m.id, name: m.name, ...(desc && { description: desc }), type: 'terminal', command: [...envParts, ...cmdParts].join(' ') };
+        return { id: m.id, name: m.name, ...(desc && { description: desc }), type: 'terminal', command: toPaste([resolved, ...agent.args, ...(m.args ?? [])], m.env) };
       }
       return { id: m.id, name: m.name, ...(desc && { description: desc }), type: 'agent' };
     });
@@ -393,7 +395,7 @@ export class AcpBrain implements BrainProvider {
   /** 起一个适配器进程并握手；不进活会话表，调用方决定。 */
   private spawn(channel: string, backgroundText?: (text: string) => void, commands?: (names: string[]) => void): Live {
     const { command, args, env } = this.launch();
-    const child = spawn(command, args, { cwd: this.cwd(channel), env, detached: true, stdio: ['pipe', 'pipe', 'pipe'] });
+    const child = platform.proc.startGroup(command, args, { cwd: this.cwd(channel), env, stdio: ['pipe', 'pipe', 'pipe'] });
     // 写进已退出的进程会 EPIPE；结果由 exit 报。
     child.stdin.on('error', () => {});
     child.stderr.setEncoding('utf8');
@@ -401,7 +403,7 @@ export class AcpBrain implements BrainProvider {
     const pid = child.pid ?? -1;
     const live = { pid, exit, dead: false, stderr: '', sessionId: '', stable: '', listed: '', fresh: false, used: false, options: [], tools: [],
       call: <T>(p: Promise<T>) => Promise.race([p, exit.then(() => { throw new Error(live.stderr || 'ACP 适配器退出了'); })]),
-      stop: async () => { live.conn.close(); if (pid > 1) await terminateProcessGroup(pid, STOP_GRACE_MS); await exit; } } as unknown as Live;
+      stop: async () => { live.conn.close(); if (pid > 1) await platform.proc.terminate(pid, STOP_GRACE_MS); await exit; } } as unknown as Live;
     child.stderr.on('data', (c: string) => { live.stderr = (live.stderr + c).slice(-2000); });
     void exit.then(() => { live.dead = true; live.conn.close(); });
     const app = client({ name: 'yuan' })

@@ -1,15 +1,17 @@
 #!/bin/sh
 # open 档的命令垫片：工人不进沙盒，推送、合并、发布、部署、对外发评论、碰钥匙串在这里当场拦下。
-# 以 git、npm、npx 等名字软链在 <数据目录>/run/shims/，排在工人 PATH 最前；分类和 apps/core/src/policy/pdp.ts 一致。
+# 以 git、npm、npx 等名字软链在 <数据目录>/run/shims/（Windows 上是同名小文件 source 它，见 platform/windows/shell.ts），排在工人 PATH 最前；分类和 apps/core/src/policy/pdp.ts 一致。
 # 不拦的交给 PATH 里下一个同名命令，PATH 原样传下去，这样 npm 脚本、git 别名里再调的命令也过垫片。
-name=${0##*/}
+# 从 PowerShell 来的 $0 是反斜杠写的。
+name=${0##*[/\\]}
 
-here=${0%/*}
+here=${0%[/\\]*}
 phys=$(cd "$here" && pwd -P)
 # PATH 里可能有好几层垫片（工人里再起一套带垫片的 core，比如跑 yuan 自己的测试）。
 # 只躲自己这层的话，两层会互相交给对方、永远停不下；所以凡是垫片都跳过，直接找真命令。
 # 判断出这层已经拦过了，外层是同一份脚本、同一套环境变量，跳过不漏拦。
-shim() { [ -f "$1" ] && case $(sed -n 2p "$1" 2>/dev/null) in *'open 档的命令垫片'*) return 0 ;; esac; return 1; }
+# Windows 上真命令是 .exe，第二行里有空字节，bash 会为它在标准错误上多嘴。
+shim() { [ -f "$1" ] && case $(sed -n '2{p;q;}' "$1") in *'open 档的命令垫片'*) return 0 ;; esac; return 1; } 2>/dev/null
 rest=
 set -f
 saved_ifs=$IFS; IFS=:
@@ -19,13 +21,14 @@ done
 IFS=$saved_ifs
 set +f
 # 装没装都先判类别：没装的 vercel deploy 也照样记一笔、照样拦。
-real=$(PATH=$rest; command -v "$name")
+real=$(PATH=$rest; command -v "$name" || command -v "$name.cmd")
 
 quote() { printf "'%s' " "$(printf '%s' "$1" | sed "s/'/'\\\\''/g")"; }
 
 # 绝对路径去掉 .. 和软链后真正指着哪；还不存在的那截照原样接上。认不出就失败。
 real_path() {
   p=$1 tail=
+  case $p in [A-Za-z]:[/\\]*) p=$(cygpath -u "$p") || return 1 ;; esac
   case $p in /*) ;; *) return 1 ;; esac
   while [ ! -d "$p" ]; do
     [ ! -L "$p" ] || return 1
@@ -33,7 +36,10 @@ real_path() {
     tail=/${p##*/}$tail; p=${p%/*}; p=${p:-/}
   done
   at=$(cd "$p" && pwd -P) || return 1
-  printf '%s%s' "${at%/}" "$tail"
+  at=${at%/}$tail
+  # Windows 上同一处有 /c/x、/tmp/x、C:/x 几种写法，又不分大小写，都换成 c:/x 那种再比。
+  [ ! -x /usr/bin/cygpath ] || at=$(cygpath -m "$at" | tr '[:upper:]' '[:lower:]')
+  printf '%s' "$at"
 }
 
 # 推送的每个目标都在临时目录里（测试造的假远端、临时裸仓库）就不算推送：地板管的是推出这台机器的提交。
@@ -71,11 +77,19 @@ temp_push() {
   fi
   urls=$(eval "\"\$real\" $pre remote get-url --push --all \"\$remote\"" 2>/dev/null) || urls=$remote
   tmp=$(real_path "${TMPDIR:-/tmp}") || tmp=/tmp
+  # Git Bash 的 /tmp 是最先起来的那个 bash 的 TEMP，不一定是自己的，两处都认。
+  mine=/tmp shared=/tmp
+  if [ -x /usr/bin/cygpath ]; then
+    mine=$(real_path "${TEMP:-/tmp}") || mine=/tmp
+    shared=$(real_path /tmp) || shared=/tmp
+  fi
   for url in $urls; do
     # file:// 里的 %2e 会被 git 还原成点。
     case $url in file://*%*) return 1 ;; esac
-    url=$(real_path "${url#file://}") || return 1
-    case $url in "$tmp"/*|/tmp/*|/private/tmp/*|/var/folders/*|/private/var/folders/*) ;; *) return 1 ;; esac
+    # Windows 上 git 把 file:///C:/x 和 file://C:/x 都当成本机的 C:/x。
+    case $url in file:///[A-Za-z]:[/\\]*) url=${url#file:///} ;; *) url=${url#file://} ;; esac
+    url=$(real_path "$url") || return 1
+    case $url in "$tmp"/*|"$mine"/*|"$shared"/*|/tmp/*|/private/tmp/*|/var/folders/*|/private/var/folders/*) ;; *) return 1 ;; esac
   done
 }
 
@@ -151,6 +165,7 @@ claude_item() {
 shared='--registry --tag --access --otp'
 category=
 case $name in
+  cmdkey|vaultcmd) category=credentials ;;
   security)
     category=credentials
     case ",${YUAN_FLOOR_LOGIN-}," in *,claude,*) login=1 ;; *) login= ;; esac
@@ -204,8 +219,8 @@ case $name in
     esac ;;
   # 远端那层引号 sh 拆不准，交给 pdp.ts 判。标准输入是工人要送过去的数据，不能让 node 吃掉。
   ssh|scp|sftp|rsync)
-    script=$(readlink "$0")
-    category=$(NODE_OPTIONS= "$here/.node" --no-warnings "${script%/*}/remote.ts" "$name" "$@" </dev/null) || exit 1 ;;
+    script=${floor_script:-$(readlink "$0")}
+    category=$(NODE_OPTIONS= "${floor_node:-$here/.node}" --no-warnings "${script%/*}/remote.ts" "$name" "$@" </dev/null) || exit 1 ;;
 esac
 
 # 主人派活时明说了的类别（core 按任务写进 YUAN_FLOOR_ALLOW）照常放过；推送不看这张名单，永远由元来推。

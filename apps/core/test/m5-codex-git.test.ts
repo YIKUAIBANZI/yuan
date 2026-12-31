@@ -8,6 +8,7 @@ import { codexGitWritePaths, codexInstall, codexSrtSettings, srtCli } from '../s
 import { resolveSandbox } from '../src/workers/sandbox.ts';
 import { ensureWorktree, git } from '../src/workers/worktree.ts';
 import { shortTmp } from './helpers.ts';
+import { platform } from '../src/platform/index.ts';
 
 const cleanups: (() => void)[] = [];
 afterEach(() => { for (const c of cleanups.splice(0)) c(); });
@@ -26,7 +27,7 @@ function setup(withGit: boolean) {
   return { repo, w, run, rev };
 }
 
-it('放行本票 git 几处：srt 里 git add/commit 成功，恰好 1 个新提交', () => {
+it.skipIf(platform.info.os === 'windows')('放行本票 git 几处：srt 里 git add/commit 成功，恰好 1 个新提交', () => {
   const { w, run, rev } = setup(true);
   writeFileSync(join(w.cwd, 'cx.txt'), '你好\n');
   const add = run('git add cx.txt'); expect(add.status, add.stderr).toBe(0);
@@ -35,7 +36,7 @@ it('放行本票 git 几处：srt 里 git add/commit 成功，恰好 1 个新提
   expect(execFileSync('git', ['status', '--porcelain'], { cwd: w.cwd, encoding: 'utf8' })).toBe('');
 }, 60000);
 
-it('放行后仍写不了：别的分支、tags、主仓库 config', () => {
+it.skipIf(platform.info.os === 'windows')('放行后仍写不了：别的分支、tags、主仓库 config', () => {
   const { repo, run, rev } = setup(true);
   const before = rev('other');
   expect(run('git update-ref refs/heads/other HEAD~0^{tree}').status).not.toBe(0);
@@ -47,7 +48,7 @@ it('放行后仍写不了：别的分支、tags、主仓库 config', () => {
   expect(spawnSync('git', ['config', '--get', 'core.hooksPath'], { cwd: repo, encoding: 'utf8' }).stdout.trim()).toBe('');
 }, 60000);
 
-it('不放行（修复前）：git add 拿不到 index.lock', () => {
+it.skipIf(platform.info.os === 'windows')('不放行（修复前）：git add 拿不到 index.lock', () => {
   const { w, run } = setup(false);
   writeFileSync(join(w.cwd, 'cx.txt'), '你好\n');
   const add = run('git add cx.txt');

@@ -1,18 +1,16 @@
-import { spawnSync } from 'node:child_process';
 import { accessSync, constants, existsSync, readFileSync, statSync } from 'node:fs';
-import { join, resolve } from 'node:path';
+import { join } from 'node:path';
 import { loadWorkers } from './workers/registry.ts';
 import { CODEX_ACP_VERSION, CODEX_CLI_VERSION, CODEX_HOME_DIR, codexInstall, codexLoggedIn, srtCli } from './workers/codex.ts';
 import { yuanCommand } from './command.ts';
 import { ConfigError, loadConfig, MODEL_TIERS } from './config.ts';
-import { BUNDLED_CLI, plistFile } from './launchd.ts';
+import { BUNDLED_CLI } from './platform/entry.ts';
+import { platform, type CheckResult, type ProcessPort, type RunCommand } from './platform/index.ts';
 import type { Config } from './config.ts';
 import { lastBackupAt } from './ops/backup.ts';
 import { PROBE_ENV_KEYS } from './workers/env.ts';
 
-export type CheckResult = { name: string; level: 'ok' | 'warn' | 'fail'; detail: string; hint?: string };
-export type CommandResult = { status: number | null; stdout: string; stderr?: string; timedOut?: boolean };
-export type RunCommand = (command: string, args: string[], env: NodeJS.ProcessEnv) => CommandResult;
+export type { CheckResult, CommandResult, RunCommand } from './platform/index.ts';
 
 export function buildProbeEnv(env: NodeJS.ProcessEnv): NodeJS.ProcessEnv {
   const result: NodeJS.ProcessEnv = {};
@@ -23,10 +21,7 @@ export function buildProbeEnv(env: NodeJS.ProcessEnv): NodeJS.ProcessEnv {
 }
 
 export const runCommand: RunCommand = (command, args, env) => {
-  const result = spawnSync(command, args, {
-    env: buildProbeEnv(env), encoding: 'utf8', timeout: 5000, shell: false,
-    stdio: ['ignore', 'pipe', 'pipe'],
-  });
+  const result = platform.proc.runSync(command, args, { env: buildProbeEnv(env), timeout: 5000, input: '' });
   return {
     status: result.status,
     stdout: result.stdout ?? '',
@@ -47,12 +42,13 @@ function atLeast(actual: number[], minimum: number[]): boolean {
   return true;
 }
 
-export function doctor({ nodeVersion, env, runCommand: run, dataDir, now = new Date() }: {
+export function doctor({ nodeVersion, env, runCommand: run, dataDir, now = new Date(), portHolders = platform.proc.portHolders }: {
   nodeVersion: string;
   env: NodeJS.ProcessEnv;
   runCommand: RunCommand;
   dataDir: string;
   now?: Date;
+  portHolders?: ProcessPort['portHolders'];
 }): { results: CheckResult[]; exitCode: 0 | 1 } {
   const results: CheckResult[] = [];
   const probeEnv = buildProbeEnv(env);
@@ -68,7 +64,7 @@ export function doctor({ nodeVersion, env, runCommand: run, dataDir, now = new D
     name: 'git', level: gitOk ? 'ok' : 'fail',
     detail: gitOk ? '版本满足 >=2.5' : git.timedOut ? '命令超时，版本未知'
       : git.status !== 0 ? 'git 缺失或无法运行' : gitVersion ? 'git 版本低于 2.5' : '无法解析 git 版本',
-    ...(!gitOk && { hint: '在终端里运行 xcode-select --install，装上系统的命令行工具；没有 git 元记不住东西，也派不了活' }),
+    ...(!gitOk && { hint: platform.doctor.installHint('git', BUNDLED_CLI !== null) }),
   });
 
   const rg = run('rg', ['--version'], probeEnv);
@@ -76,7 +72,7 @@ export function doctor({ nodeVersion, env, runCommand: run, dataDir, now = new D
   // 只有「忘掉」用它找原话在哪；没有它「忘掉」当场报错停下，不会漏删，别的都照常，所以只告警。
   results.push({ name: 'ripgrep', level: rgOk ? 'ok' : 'warn',
     detail: rgOk ? '可用' : rg.timedOut ? '命令超时，状态未知' : 'ripgrep（rg）缺失或无法运行，「忘掉」会用不了（报错停下，什么都不删）',
-    ...(!rgOk && { hint: '请安装 ripgrep（brew install ripgrep）' }),
+    ...(!rgOk && { hint: platform.doctor.installHint('rg', BUNDLED_CLI !== null) }),
   });
 
   // 推送前扫密钥要用 gitleaks（ADR-040）；缺了只是推不了代码，别的照常。
@@ -84,7 +80,7 @@ export function doctor({ nodeVersion, env, runCommand: run, dataDir, now = new D
   const leaksVersion = leaks.status === 0 && !leaks.timedOut ? /\d+\.\d+\.\d+/.exec(leaks.stdout)?.[0] ?? null : null;
   results.push({ name: 'gitleaks', level: leaksVersion ? 'ok' : 'warn',
     detail: leaksVersion ? `版本 ${leaksVersion}` : leaks.timedOut ? '命令超时，状态未知' : leaks.status === 0 ? '无法解析 gitleaks 版本' : 'gitleaks 缺失或无法运行，推送代码会一律失败',
-    ...(!leaksVersion && { hint: '请安装 gitleaks（brew install gitleaks）' }),
+    ...(!leaksVersion && { hint: platform.doctor.installHint('gitleaks', BUNDLED_CLI !== null) }),
   });
 
   const initHint = BUNDLED_CLI ? `请运行 ${yuanCommand(dataDir, 'init')}` : `请运行 yuan init --data-dir ${JSON.stringify(dataDir)}`;
@@ -130,17 +126,20 @@ export function doctor({ nodeVersion, env, runCommand: run, dataDir, now = new D
   const filterOk = filterRepo.status === 0 && !filterRepo.timedOut;
   results.push({ name: 'git-filter-repo', level: filterOk ? 'ok' : 'warn',
     detail: filterOk ? '可用' : filterRepo.timedOut ? '命令超时，状态未知' : '未安装或无法运行',
-    ...(!filterOk && { hint: BUNDLED_CLI ? '在终端里运行 xcode-select --install：它要用命令行工具里的 python3' : 'brew install git-filter-repo' }),
+    ...(!filterOk && { hint: platform.doctor.installHint('git-filter-repo', BUNDLED_CLI !== null) }),
   });
 
-  // 真起一次最小的沙盒，规则用它自带的默认。
-  const srt = run(process.execPath, [srtCli(), '-c', 'true'], probeEnv);
-  const srtOk = srt.status === 0 && !srt.timedOut;
-  results.push({ name: '沙盒', level: srtOk ? 'ok' : 'warn',
-    detail: srtOk ? '能起' : srt.timedOut ? '命令超时，状态未知' : `起不来：${srt.stderr?.trim().split('\n').at(-1) || `退出码 ${String(srt.status)}`}`,
-    ...(!srtOk && { hint: '开着沙盒时工人开不了工；可以在看板 设置 › 权限 里关掉「只能访问指定文件夹」' }),
-  });
-  if (config) results.push(portCheck(config.http.port, dataDir, run, probeEnv));
+  if (platform.info.can.sandbox) {
+    // 真起一次最小的沙盒，规则用它自带的默认。
+    const srt = run(process.execPath, [srtCli(), '-c', 'true'], probeEnv);
+    const srtOk = srt.status === 0 && !srt.timedOut;
+    results.push({ name: '沙盒', level: srtOk ? 'ok' : 'warn',
+      detail: srtOk ? '能起' : srt.timedOut ? '命令超时，状态未知' : `起不来：${srt.stderr?.trim().split('\n').at(-1) || `退出码 ${String(srt.status)}`}`,
+      ...(!srtOk && { hint: '开着沙盒时工人开不了工；可以在看板 设置 › 权限 里关掉「只能访问指定文件夹」' }),
+    });
+  }
+  results.push(...platform.doctor.extra());
+  if (config) results.push(portCheck(config.http.port, dataDir, portHolders));
 
   let workers: { command: string; loginArgs: string[]; loginHint: string }[] = [];
   const workersPath = join(configDir, 'workers.yaml');
@@ -223,61 +222,30 @@ export function doctor({ nodeVersion, env, runCommand: run, dataDir, now = new D
         if (key.source === 'env') {
           if (!env[key.name]?.trim()) problems.push(`模型 key 缺失：${name}（${key.name}）`);
         } else {
-          const result = run('security', ['find-generic-password', '-s', key.service, '-a', key.account, '-w'], probeEnv);
-          if (result.timedOut) problems.push(`模型 key 状态未知：${name}（${key.service}/${key.account}），命令超时`);
-          else if (result.status !== 0 || !result.stdout.trim()) problems.push(`模型 key 缺失：${name}（${key.service}/${key.account}）`);
+          const has = platform.doctor.hasKey(key.service, key.account, { run, env: probeEnv });
+          if (has === 'unknown') problems.push(`模型 key 状态未知：${name}（${key.service}/${key.account}），命令超时`);
+          else if (has === 'no') problems.push(`模型 key 缺失：${name}（${key.service}/${key.account}）`);
         }
       }
       results.push({ name: '模型 key', level: problems.length ? 'warn' : 'ok', detail: problems.length ? problems.join('；') : '引用的模型 key 均可用' });
     }
   }
-  if (env.HOME) results.push(launchdCheck(plistFile(env.HOME), dataDir, run, probeEnv));
+  if (env.HOME) results.push(platform.doctor.autostart({ dataDir, home: env.HOME, run, env: probeEnv }));
   results.push(backupCheck(dataDir, now));
   return { results, exitCode: results.some((r) => r.level === 'fail') ? 1 : 0 };
 }
 
 /** 端口空着，或占着它的就是这份数据的元。 */
-function portCheck(port: number, dataDir: string, run: RunCommand, probeEnv: NodeJS.ProcessEnv): CheckResult {
+function portCheck(port: number, dataDir: string, portHolders: ProcessPort['portHolders']): CheckResult {
   const name = '端口';
-  // -Fpc 一行一个字段：p 是进程号，c 是程序名。没人占时 lsof 以 1 退出、什么都不印。
-  const r = run('/usr/sbin/lsof', ['-nP', `-iTCP:${port}`, '-sTCP:LISTEN', '-Fpc'], probeEnv);
-  if (r.timedOut || r.status === null) return { name, level: 'warn', detail: `查不了 ${port} 有没有被占`, hint: `在终端里跑 lsof -nP -iTCP:${port} -sTCP:LISTEN 看一眼` };
-  const pid = /^p(\d+)$/m.exec(r.stdout)?.[1];
-  if (!pid) return { name, level: 'ok', detail: `${port} 空着` };
+  const holders = portHolders(port);
+  if (!holders) return { name, level: 'warn', detail: `查不了 ${port} 有没有被占`, hint: platform.doctor.portHint(port) };
+  const [holder] = holders;
+  if (!holder) return { name, level: 'ok', detail: `${port} 空着` };
   const lock = join(dataDir, 'run/core.lock');
-  if (existsSync(lock) && readFileSync(lock, 'utf8').trim() === pid) return { name, level: 'ok', detail: `${port} 上是正在跑的元` };
-  return { name, level: 'fail', detail: `${port} 被别的程序占着：${/^c(.+)$/m.exec(r.stdout)?.[1] ?? '不认识的程序'}（进程 ${pid}）`,
+  if (existsSync(lock) && readFileSync(lock, 'utf8').trim() === String(holder.pid)) return { name, level: 'ok', detail: `${port} 上是正在跑的元` };
+  return { name, level: 'fail', detail: `${port} 被别的程序占着：${holder.name || '不认识的程序'}（进程 ${holder.pid}）`,
     hint: `退掉它，或把 ${join(dataDir, 'config/yuan.yaml')} 里 http 的 port 换一个` };
-}
-
-const runnable = (file: unknown): boolean => {
-  if (typeof file !== 'string' || !file.startsWith('/')) return false;
-  try { accessSync(file, constants.X_OK); return statSync(file).isFile(); } catch { return false; }
-};
-const AUTOSTART_REDO = '在看板 设置 › 通用 里把「开机时自动启动」关掉再打开';
-// SPEC §5.8：装了开机自启时，核对 plist 里的 node、入口、PATH 里的 rg 和 git 还在；没装只告警。
-function launchdCheck(file: string, dataDir: string, run: RunCommand, probeEnv: NodeJS.ProcessEnv): CheckResult {
-  const name = '开机自启';
-  if (!existsSync(file)) return { name, level: 'warn', detail: `没有安装（${file}）`, hint: '在看板 设置 › 通用 里打开「开机时自动启动」' };
-  const parsed = run('plutil', ['-convert', 'json', '-o', '-', file], probeEnv);
-  let plist: { ProgramArguments?: unknown; EnvironmentVariables?: { PATH?: unknown } };
-  try {
-    if (parsed.timedOut || parsed.status !== 0) throw new Error('unreadable');
-    plist = JSON.parse(parsed.stdout) as typeof plist;
-  } catch { return { name, level: 'fail', detail: `${file} 无法解析`, hint: AUTOSTART_REDO }; }
-  const args = Array.isArray(plist.ProgramArguments) ? plist.ProgramArguments as unknown[] : [];
-  const problems: string[] = [];
-  if (!runnable(args[0])) problems.push(`node 不存在或不可执行：${String(args[0] ?? '未写')}`);
-  if (typeof args[1] !== 'string' || !existsSync(args[1])) problems.push(`入口文件不存在：${String(args[1] ?? '未写')}`);
-  const path = typeof plist.EnvironmentVariables?.PATH === 'string' ? plist.EnvironmentVariables.PATH.split(':') : [];
-  const missing = ['git', 'rg'].filter(tool => !path.some(dir => runnable(join(dir, tool))));
-  if (missing.includes('git')) problems.push('plist 的 PATH 里找不到 git');
-  if (problems.length) return { name, level: 'fail', detail: problems.join('；'), hint: AUTOSTART_REDO };
-  if (missing.length) return { name, level: 'warn', detail: 'plist 的 PATH 里找不到 rg，自启的元用不了「忘掉」', hint: AUTOSTART_REDO };
-  const dirAt = args.indexOf('--data-dir');
-  const plistData = dirAt >= 0 && typeof args[dirAt + 1] === 'string' ? resolve(args[dirAt + 1] as string) : undefined;
-  if (plistData !== resolve(dataDir)) return { name, level: 'warn', detail: `已安装，但它用的数据目录是 ${plistData ?? '默认目录'}，和这次检查的 ${dataDir} 不同` };
-  return { name, level: 'ok', detail: `已安装，node、入口、rg、git 都在（${file}）` };
 }
 
 // SPEC §5.8：报告最近一次备份时间；没有备份或超过 3 天告警（备份和数据在同一块盘，不承诺外部备份）。

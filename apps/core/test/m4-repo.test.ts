@@ -1,6 +1,6 @@
 import { mkdtempSync, mkdirSync, realpathSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
-import { join } from 'node:path';
+import { join, resolve } from 'node:path';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import { Ledger } from '../src/ledger/db.ts';
 import { Tickets } from '../src/ledger/tickets.ts';
@@ -34,7 +34,7 @@ it('dispatch ~/x stores the expanded path and ensureWorktree uses the same repos
   const mandate = JSON.parse(ticket.mandate) as { repo: string };
   expect(mandate.repo).toBe(repo);
   const tree = ensureWorktree(dir, ticket.id, ticket.title, mandate.repo);
-  expect(git(tree.cwd, ['rev-parse', '--git-common-dir'])).toBe(join(repo, '.git'));
+  expect(resolve(git(tree.cwd, ['rev-parse', '--git-common-dir']))).toBe(join(repo, '.git'));
 });
 it('bare ~ expands to homedir, while ~user remains unsupported', () => {
   home.path = repo;

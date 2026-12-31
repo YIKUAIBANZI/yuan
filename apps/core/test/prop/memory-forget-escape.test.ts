@@ -3,8 +3,9 @@ import { readArchiveLines } from '../../src/memory/archive.ts';
 import { computeForgetScope } from '../../src/memory/forget.ts';
 import { forAll } from './kit.ts';
 import { forgetRig } from './memory-forget-rig.ts';
+import { SLOW } from '../slow.ts';
 
-vi.setConfig({ testTimeout: 30000 });
+vi.setConfig({ testTimeout: 30000 * SLOW });
 const PLAIN = ['a', 'B', '7', '中', '文', ' ', '/', ':', '-', '.'];
 const ESCAPED = ['"', '\\', '\t', '\u0001'];
 

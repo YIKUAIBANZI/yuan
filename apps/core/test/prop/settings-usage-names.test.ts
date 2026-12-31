@@ -1,4 +1,4 @@
-import { mkdtempSync, readdirSync, readFileSync, rmSync } from 'node:fs';
+import { existsSync, mkdtempSync, readdirSync, readFileSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -19,9 +19,11 @@ const deps = { dataDir: dir, ledger, live: { config, workers: testWorkers({}), w
 
 /** Claude 的命令行可能报哪些窗口：照它自带 SDK 的类型声明读，不照我们的表抄。 */
 function claudeWindows(): string[] {
-  const store = fileURLToPath(new URL('../../../../node_modules/.pnpm/', import.meta.url));
-  const own = readdirSync(store).find((n) => n.startsWith('@anthropic-ai+claude-agent-sdk@')) as string;
-  const sdk = join(store, own, 'node_modules/@anthropic-ai/claude-agent-sdk');
+  // pnpm 的布局两种：默认进 .pnpm，hoisted 装法直接在根 node_modules 下。
+  const modules = fileURLToPath(new URL('../../../../node_modules/', import.meta.url));
+  const hoisted = join(modules, '@anthropic-ai/claude-agent-sdk');
+  const sdk = existsSync(hoisted) ? hoisted
+    : join(modules, '.pnpm', readdirSync(join(modules, '.pnpm')).find((n) => n.startsWith('@anthropic-ai+claude-agent-sdk@')) as string, 'node_modules/@anthropic-ai/claude-agent-sdk');
   const types = readdirSync(sdk).filter((n) => n.endsWith('.d.ts')).map((n) => readFileSync(join(sdk, n), 'utf8')).join('\n');
   const union = /rateLimitType\??:\s*([^;]+);/.exec(types)?.[1] ?? '';
   return [...union.matchAll(/'([a-z_]+)'/g)].map((m) => m[1] as string);
@@ -38,7 +40,7 @@ it('Claude 的每个窗口都用它命令行的叫法，带不带时长都一样
   const n = everyOne(windows.flatMap((w) => [[w, null], [w, 300], [w, 10080]] as const), ([window, mins]) => {
     ledger.db.exec('DELETE FROM quota_samples');
     add('brain:claude', window, mins);
-    const label = usageView(deps, { range: '7d', source: 'all' }).quotas[0]?.quotas[0]?.label ?? '';
+    const label = usageView(deps, { range: '7d' }).quotas[0]?.quotas[0]?.label ?? '';
     expect(CLI_NAMES[window], `CLI 新报了一个窗口 ${window}`).toBeDefined();
     expect(label).toMatch(CLI_NAMES[window] as RegExp);
   });
@@ -48,14 +50,14 @@ it('Claude 的每个窗口都用它命令行的叫法，带不带时长都一样
 it('不管出现哪几家，Codex 固定一种颜色、Claude 固定另一种，任何两家不撞色', async () => {
   const FAMILIES = ['claude', 'codex', 'aaa', 'anthropic', 'b', 'deepseek', 'local', 'zzz', 'antigravity'];
   let both = 0; let earlier = 0;
-  await forAll((d) => ({ called: d.list((e) => e.pick(FAMILIES), 0, 6), quota: d.list((e) => e.pick(FAMILIES), 0, 4), range: d.pick(['24h', '7d', '90d'] as const), source: d.pick(['all', 'yuan', 'workers'] as const) }), ({ called, quota, range, source }) => {
+  await forAll((d) => ({ called: d.list((e) => e.pick(FAMILIES), 0, 6), quota: d.list((e) => e.pick(FAMILIES), 0, 4), range: d.pick(['7d', '90d', '1y'] as const) }), ({ called, quota, range }) => {
     ledger.db.exec('DELETE FROM quota_samples; DELETE FROM model_calls');
     const at = new Date(Date.now() - 60_000).toISOString();
     for (const family of called) ledger.db.prepare(`INSERT INTO model_calls (role,provider,model,attempt,input_tokens,cache_hit_tokens,cache_miss_tokens,output_tokens,at) VALUES ('brain',?,'m',1,10,0,10,1,?)`).run(family, at);
     for (const family of quota) add(`brain:${family}`, 'five_hour', 300);
-    const u = usageView(deps, { range, source });
+    const u = usageView(deps, { range });
     const tones = new Map<string, number>();
-    for (const g of [...u.families, ...u.quotas]) { expect(tones.get(g.id) ?? g.tone).toBe(g.tone); tones.set(g.id, g.tone); }
+    for (const g of [...u.families, ...u.calendar.families, ...u.quotas]) { expect(tones.get(g.id) ?? g.tone).toBe(g.tone); tones.set(g.id, g.tone); }
     if (tones.has('codex')) expect(tones.get('codex')).toBe(0);
     if (tones.has('claude')) expect(tones.get('claude')).toBe(1);
     expect(new Set(tones.values()).size).toBe(tones.size);

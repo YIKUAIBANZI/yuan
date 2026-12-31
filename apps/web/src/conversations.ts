@@ -1,26 +1,17 @@
 import { useCallback, useRef, useState } from 'react';
-import { MAIN_CONV } from '@yuan/shared';
+import { byPosition, inTop, MAIN_CONV, ownWords } from '@yuan/shared';
 import type { ConversationPatch, ConversationView, ConversationsResponse, NewConversation } from '@yuan/shared';
 import { reportLine } from './conclusion.ts';
-import { ownWords } from './quote-body.ts';
 import type { BoardRead } from './task-thread.tsx';
 import { readLocal, writeLocal } from './ui-state.ts';
+
+// 摆法、先后和叫法和终端共用。
+export { convTitle, layout, visibleOrder } from '@yuan/shared';
 
 const SEEN_KEY = 'yuan.conv-seen';
 const FOLD_KEY = 'yuan.conv-folded';
 const isStrings = (v: unknown): v is Record<string, string> => typeof v === 'object' && v !== null && !Array.isArray(v) && Object.values(v).every(x => typeof x === 'string');
 const isIds = (v: unknown): v is string[] => Array.isArray(v) && v.every(x => typeof x === 'string');
-const byPosition = (a: ConversationView, b: ConversationView) => a.position - b.position;
-
-// bot 的对话永远在上区，和固定的直连对话一起按 position 排。
-const inTop = (c: ConversationView) => c.kind === 'bot' || (c.kind === 'agent' && c.pinned);
-
-/** 左栏的摆法：上区是 bot 和固定的直连对话，下区是没固定的；旁聊按挂在谁下面分。 */
-export function layout(list: readonly ConversationView[]) {
-  const sides = new Map<string, ConversationView[]>();
-  for (const c of list.filter(c => c.kind === 'side').sort(byPosition)) if (c.parent !== null) sides.set(c.parent, [...sides.get(c.parent) ?? [], c]);
-  return { top: list.filter(inTop).sort(byPosition), bottom: list.filter(c => c.kind === 'agent' && !c.pinned).sort(byPosition), sides };
-}
 
 /** 摆好之后要改哪几条：bot 只在上区里换次序，往下区放不动。 */
 export function placeChanges(list: readonly ConversationView[], id: string, pinned: boolean, index: number): [string, ConversationPatch][] {
@@ -32,16 +23,6 @@ export function placeChanges(list: readonly ConversationView[], id: string, pinn
     const p: ConversationPatch = { ...(c.position !== i && { position: i }), ...(c.pinned !== pinned && { pinned }) };
     return Object.keys(p).length > 0 ? [[c.id, p]] : [];
   });
-}
-
-/** 没起名的：旁聊叫「新旁聊」，直连对话叫那一家的名字；bot 的对话 title 就是它的名字。 */
-export const convTitle = (c: ConversationView) => c.title || (c.kind === 'side' ? '新旁聊' : c.agent?.label ?? '');
-export const folderName = (cwd: string) => cwd.replace(/\/+$/, '').split('/').at(-1) ?? cwd;
-
-/** 左栏从上往下看得见的那几条（折起来的旁聊不算）：⌘1…9 按这个数。 */
-export function visibleOrder(list: readonly ConversationView[], folded: (id: string) => boolean) {
-  const { top, bottom, sides } = layout(list);
-  return [MAIN_CONV, ...top.map(c => c.id), ...bottom.map(c => c.id)].flatMap(id => [id, ...folded(id) ? [] : (sides.get(id) ?? []).map(c => c.id)]);
 }
 
 export type Conversations = ReturnType<typeof useConversations>;

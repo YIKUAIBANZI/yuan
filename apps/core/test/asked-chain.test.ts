@@ -5,7 +5,7 @@ import { join } from 'node:path';
 import { afterEach, expect, it } from 'vitest';
 import type { Effect } from '@yuan/shared';
 import { fixture } from './m3-fixture.ts';
-import { present, waitFor } from './helpers.ts';
+import { present, waitFor, hasCommand } from './helpers.ts';
 import { clearApprovalExecutors, registerApprovalExecutor } from '../src/ledger/approval-executors.ts';
 import { createPushExecutor } from '../src/ops/push.ts';
 import { runCommand } from '../src/ops/secret-scan.ts';
@@ -37,7 +37,7 @@ it('放开档：仓库在哪都行，照样开工、提交、做完', async () =
   expect(g(present(f.tickets.session(f.latest().session_id).cwd), ['log', '--format=%s'])).not.toBe('base');
 });
 
-it('主人明说了要推：workers.yaml 没预批也自动推，不出待批卡，审批记录写着他的原话', async () => {
+it.skipIf(!hasCommand('gitleaks'))('主人明说了要推：workers.yaml 没预批也自动推，不出待批卡，审批记录写着他的原话', async () => {
   const f = fixture('commit+push');
   f.workers.sandbox = false;
   const remote = bare(f);

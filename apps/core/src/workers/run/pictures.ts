@@ -1,5 +1,6 @@
 import { copyFileSync, existsSync, mkdirSync, realpathSync, statSync } from 'node:fs';
 import { basename, dirname, join, relative, resolve, sep } from 'node:path';
+import { shellPath, slashed } from '../../platform/paths.ts';
 import { IMAGE } from '../deliverables.ts';
 import type { Artifact } from '../task-dir.ts';
 
@@ -10,11 +11,11 @@ export const picturesDir = (dataDir: string): string => join(dataDir, 'pictures'
 export function keepPictures(o: { dataDir: string; ticketId: string; cwd: string; tmp: string; marked: readonly string[] }): Artifact[] {
   const roots = [o.cwd, o.tmp].filter(d => existsSync(d)).map(d => realpathSync(d));
   return o.marked.flatMap((mark) => {
-    const given = resolve(o.cwd, mark.replace(/^\$(?:TMPDIR\b|\{TMPDIR\})/, () => o.tmp));
+    const given = resolve(o.cwd, shellPath(mark.replace(/^\$(?:TMPDIR\b|\{TMPDIR\})/, () => o.tmp)));
     if (!existsSync(given)) return [];
     const from = realpathSync(given); const root = roots.find(r => from.startsWith(r + sep));
     if (root === undefined || !IMAGE.test(from) || !statSync(from).isFile()) return [];
-    const rel = relative(root, from); const path = join(picturesDir(o.dataDir), o.ticketId, rel);
+    const rel = slashed(relative(root, from)); const path = join(picturesDir(o.dataDir), o.ticketId, rel);
     mkdirSync(dirname(path), { recursive: true, mode: 0o700 });
     copyFileSync(from, path);
     const { size, mtimeMs } = statSync(path);

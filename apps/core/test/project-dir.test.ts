@@ -17,7 +17,7 @@ import { MemoryWriter } from '../src/memory/writer.ts';
 import { initDataDir } from '../src/init.ts';
 import { ticketTmpPath } from '../src/workers/sandbox.ts';
 import { dirName, listArtifacts, projectDirs, taskFileEffects } from '../src/workers/task-dir.ts';
-import { present, waitFor, testWorkers } from './helpers.ts';
+import { present, putFiles, waitFor, testWorkers } from './helpers.ts';
 
 const cleanup: (() => Promise<void> | void)[] = [];
 afterEach(async () => { for (const fn of cleanup.splice(0).reverse()) await fn(); });
@@ -83,6 +83,17 @@ it('listArtifacts：不传 o 全列；since 只要改过的；skip 的子目录�
   expect(rels({ since: Date.now() - 60_000, skip: [join(dir, 'keep')] })).toEqual(['new.md', 'old.md']);
 });
 
+it('listArtifacts：依赖目录和虚拟环境整个不列；传进来的目录自己是虚拟环境时，成品照列', () => {
+  const dir = tmp('yuan-art-');
+  putFiles(dir, 'env-py/pyvenv.cfg', 'env-py/bin/python', 'env-py/lib/python3.15/site-packages/numpy/f2py/tests/src/common/block.f');
+  putFiles(dir, 'site/index.html', 'site/node_modules/x/index.js', 'vendor/site-packages/six.py', 'tool.py', '__pycache__/tool.cpython-315.pyc');
+  const rels = () => listArtifacts(dir).map((a) => a.rel).sort();
+  expect(rels()).toEqual(['site/index.html', 'tool.py']);
+  // python -m venv . 直接建在任务目录里
+  putFiles(dir, 'pyvenv.cfg', 'report.md');
+  expect(rels()).toContain('report.md');
+});
+
 type Facts = { artifacts?: { path: string; name: string }[] };
 async function fixture() {
   const d = realpathSync(mkdtempSync(join(tmpdir(), 'yuan-project-'))); initDataDir(d);
@@ -146,6 +157,17 @@ it('接着做：两单共用项目目录，第二单任务书里第一单的文�
   const sends = taskFileEffects(f.ledger, [f.workerInbound(b.ticket_id)]);
   expect(sends).toHaveLength(1);
   expect(sends[0]?.payload.files).toEqual([join(dir, 'a.md')]);
+});
+
+it('工人在任务目录里建了虚拟环境、装了 node_modules：收工只登记他自己做的文件', async () => {
+  const f = await fixture();
+  const a = await f.dispatch({ title: '做报告' });
+  await f.start();
+  const dir = f.mandate(a.ticket_id).task_dir;
+  putFiles(dir, 'env-py/pyvenv.cfg', 'env-py/bin/python', 'node_modules/x/index.js', 'report.md');
+  await f.end(a.ticket_id);
+  expect(f.files(a.ticket_id)).toEqual([join(dir, 'report.md')]);
+  expect(f.facts(a.ticket_id).artifacts?.map((x) => x.path)).toEqual([join(dir, 'report.md')]);
 });
 
 it('新项目不按修改时间筛：解压出来带旧时间的文件也算这一单的成品', async () => {

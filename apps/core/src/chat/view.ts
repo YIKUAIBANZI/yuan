@@ -1,10 +1,11 @@
 // 终端聊天的纯函数：卡片、任务、收工怎么印成行，一行输入是什么动作。措辞和看板共用 @yuan/shared，动作照看板（apps/web 的 task-thread）。
 import { describeApproval, inboxSentence, questionPills } from '@yuan/shared';
-import type { InboxItem, PlanView, TaskView, WaitView } from '@yuan/shared';
+import type { BrainResponse, BrainView, InboxItem, PlanStepStatus, PlanView, TaskView, WaitView } from '@yuan/shared';
 
-/** 一个动作要打的接口；nonce 有值时先取确认令牌再打。 */
-export type Call = { method: 'GET' | 'POST'; path: string; body?: object; nonce?: { card_kind: string; card_id: string } };
-export type Key = { key: string; label: string; call: (arg: string) => Call | null };
+/** 一个动作要打的接口；nonce 有值时先取确认令牌再打：哪张卡，或者领令牌的接口。 */
+export type Call = { method: 'GET' | 'POST'; path: string; body?: object; nonce?: { card_kind: string; card_id: string } | string };
+/** 要带一个参数的动作：picks 是能选的几样，says 是要写一句话；逐行敲的那种把它们写在 label 的尖括号里。 */
+export type Key = { key: string; label: string; call: (arg: string) => Call | null; picks?: { arg: string; label: string }[]; says?: true };
 /** blocks：主人不处理就收不了工的卡（待你处理里的都是）；汇报下面的验收不算。 */
 export type Card = { ref: string; title: string; detail: string[]; keys: Key[]; answer?: (text: string) => Call; blocks: boolean };
 
@@ -26,7 +27,7 @@ export function inboxCard(item: InboxItem, workerName = (id: string) => id): Car
     const workers = item.quota.workers;
     const keys: Key[] = [{ key: 'w', label: '等待', call: () => ({ method: 'POST', path: at('/quota'), body: { choice: 'wait' } }) }];
     if (workers.length === 1) keys.push({ key: 's', label: `换给 ${workerName(workers[0] as string)}`, call: () => ({ method: 'POST', path: at('/quota'), body: { choice: 'switch', worker: workers[0] } }) });
-    if (workers.length > 1) keys.push({ key: 's', label: `换工人 <${workers.join('|')}>`, call: (arg) => workers.includes(arg) ? { method: 'POST', path: at('/quota'), body: { choice: 'switch', worker: arg } } : null });
+    if (workers.length > 1) keys.push({ key: 's', label: `换工人 <${workers.join('|')}>`, picks: workers.map(w => ({ arg: w, label: `换给 ${workerName(w)}` })), call: (arg) => workers.includes(arg) ? { method: 'POST', path: at('/quota'), body: { choice: 'switch', worker: arg } } : null });
     return card([], keys);
   }
   if (item.recovery) {
@@ -59,7 +60,7 @@ export function verdictCard(ticket: { id: string; title: string }): Card {
     ref: `verdict:${ticket.id}`, title: `${ticket.title} · 待你确认`, detail: [], blocks: false,
     keys: [
       { key: 'y', label: '验收', call: () => ({ method: 'POST', path: `/api/privileged/tasks/${ticket.id}/accepted`, body: {}, nonce: { card_kind: 'accepted', card_id: ticket.id } }) },
-      { key: 'q', label: '质疑 <话>', call: (text) => text.trim() ? { method: 'POST', path: '/api/messages', body: { text: text.trim(), thread_id: `thr-${ticket.id}` } } : null },
+      { key: 'q', label: '质疑 <话>', says: true, call: (text) => text.trim() ? { method: 'POST', path: '/api/messages', body: { text: text.trim(), thread_id: `thr-${ticket.id}` } } : null },
     ],
   };
 }
@@ -74,6 +75,17 @@ export const paint = (color: boolean): Paint => (tone, text) => color ? `\x1b[${
 export function cardLines(n: number, card: Card, p: Paint): string[] {
   const keys = [...card.keys.map(k => `${k.key} ${k.label}`), ...(card.answer ? ['<话> 回答'] : [])];
   return [`${p('num', `[${n}]`)} ${card.title}`, ...card.detail.map(d => `    ${d}`), `    ${p('dim', keys.join(' · '))}`];
+}
+
+export const bareLabel = (key: Key): string => key.label.replace(/ <.*>$/, '');
+
+export type Action = { label: string; call: Call } | { label: string; says: (text: string) => Call | null };
+/** 选着点的界面用：每个动作一行，要挑一样的按能挑的摊开，要写话的另给。 */
+export function cardActions(card: Card): Action[] {
+  return card.keys.flatMap((key): Action[] => {
+    if (key.says) return [{ label: bareLabel(key), says: key.call }];
+    return (key.picks ?? [{ arg: '', label: key.label }]).flatMap(({ arg, label }) => { const call = key.call(arg); return call ? [{ label, call }] : []; });
+  });
 }
 
 export type Input =
@@ -97,7 +109,7 @@ export function parseLine(line: string, open: ReadonlyMap<number, Card>, used: n
   const key = card.keys.find(k => k.key === word);
   if (key) {
     const call = key.call(rest.slice(word.length).trim());
-    return call ? { kind: 'act', n, label: key.label.replace(/ <.*>$/, ''), call } : { kind: 'keys', n };
+    return call ? { kind: 'act', n, label: bareLabel(key), call } : { kind: 'keys', n };
   }
   return card.answer ? { kind: 'act', n, label: '回答', call: card.answer(rest) } : { kind: 'keys', n };
 }
@@ -122,14 +134,37 @@ export function doneLine(ms: number, cards: number, tasks: { title: string; word
 
 const STEP_MARK = { passed: '✓', running: '…', judging: '…', pending: '·', stopped: '✗', dropped: '' } as const;
 const PLAN_END = { active: '', done: ' · 做完了', stopped: ' · 停了' } as const;
-/** 一张清单印成几行：头一行标题和过了几步，下面每步一行；等着的写等谁。 */
-export function planLines(plan: PlanView): string[] {
+export type PlanRow = { status: PlanStepStatus; title: string; who: string; /** 等哪几步，或者为什么停了。 */ why: string };
+/** 一张清单要给人看的几样：过了几步、怎么收的场、每步谁做、等谁。 */
+export function planRows(plan: PlanView, workerName: (id: string) => string = id => id): { passed: number; end: string; rows: PlanRow[] } {
   const steps = plan.steps.filter(s => s.status !== 'dropped');
   const title = new Map(steps.map(s => [s.key, s.title]));
-  const end = plan.stop_reason === 'cancelled' ? ' · 取消了' : PLAN_END[plan.status];
-  return [`· 清单「${plan.title}」 ${steps.filter(s => s.status === 'passed').length}/${steps.length}${end}`, ...steps.map(s => {
-    const who = [s.bot?.name ?? s.worker, s.model, s.effort].filter(Boolean).join(' · ');
+  return { passed: steps.filter(s => s.status === 'passed').length, end: plan.stop_reason === 'cancelled' ? ' · 取消了' : PLAN_END[plan.status], rows: steps.map(s => {
     const waits = s.status === 'pending' ? s.after.filter(k => steps.some(o => o.key === k && o.status !== 'passed')).map(k => title.get(k) ?? k) : [];
-    return `    ${STEP_MARK[s.status]} ${s.title}${who ? `（${who}）` : ''}${waits.length ? ` — 等 ${waits.join('、')}` : ''}${s.status === 'stopped' && s.note ? ` — ${s.note}` : ''}`;
-  })];
+    return { status: s.status, title: s.title, who: [s.bot?.name ?? (s.worker && workerName(s.worker)), s.model, s.effort].filter(Boolean).join(' · '),
+      why: waits.length ? `等 ${waits.join('、')}` : s.status === 'stopped' ? s.note ?? '' : '' };
+  }) };
+}
+/** 一张清单印成几行：头一行标题和过了几步，下面每步一行；等着的写等谁。 */
+export function planLines(plan: PlanView): string[] {
+  const { passed, end, rows } = planRows(plan);
+  return [`· 清单「${plan.title}」 ${passed}/${rows.length}${end}`, ...rows.map(r => `    ${STEP_MARK[r.status]} ${r.title}${r.who ? `（${r.who}）` : ''}${r.why ? ` — ${r.why}` : ''}`)];
+}
+
+/** 这会儿的大脑：哪家、什么型号、什么档位；用不了的写为什么。和看板「模型」页那行同一个取法。 */
+export function brainWords(r: BrainResponse): string[] {
+  const first = r.brains.find(b => b.id === r.chain[0]);
+  if (!first) return ['未设置'];
+  if (first.unavailable) return [first.label, first.unavailable.reason];
+  return pickWords(first, first.brain_pick ?? first.pick);
+}
+function pickWords(b: BrainView, using: { model: string; effort: string | null } | undefined): string[] {
+  const words = [b.label, b.models.find(m => m.id === using?.model)?.label ?? using?.model, using?.effort];
+  return [...new Set(words.filter((w): w is string => Boolean(w)))];
+}
+/** 某一家当工人、当直连对话、当 bot 大脑时用的：没单独挑过型号就是它在模型页的默认。没有这一家返回 null。 */
+export function houseWords(r: BrainResponse, id: string, pick: { model: string | null; effort: string | null } = { model: null, effort: null }): string[] | null {
+  const b = r.brains.find(x => x.id === id);
+  if (!b) return null;
+  return pickWords(b, pick.model === null ? b.pick && { ...b.pick, effort: pick.effort ?? b.pick.effort } : { model: pick.model, effort: pick.effort ?? b.models.find(m => m.id === pick.model)?.defaultEffort ?? null });
 }

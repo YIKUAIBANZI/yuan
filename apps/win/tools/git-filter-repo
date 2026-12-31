@@ -1,0 +1,4 @@
+#!/bin/sh
+# git 用自己带的 sh 跑它；python 是包里那份。
+here=${0%[\\/]*}
+exec "$here/../runtime/python/python.exe" "$here/git-filter-repo.py" "$@"

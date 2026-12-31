@@ -4,8 +4,9 @@ import { ownerPreferences } from '../../src/workers/brief.ts';
 import { parseMemory } from '../../src/memory/format.ts';
 import { boardClient } from '../helpers.ts';
 import { forgetRig } from './memory-forget-rig.ts';
+import { SLOW } from '../slow.ts';
 
-vi.setConfig({ testTimeout: 30000 });
+vi.setConfig({ testTimeout: 30000 * SLOW });
 function replaced(file = 'profile.md') {
   const f = forgetRig();
   const add = (text: string, src: string) => f.writer.editMemory(file, () => [{ type: 'add', section: '档案', status: 'stated', text, src: [src], at: '2026-11-07' }], { by: 'yuan', message: 'm', srcEventIds: [src] }).itemIds[0] as string;

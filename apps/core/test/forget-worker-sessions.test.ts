@@ -7,8 +7,9 @@ import { forgetPreview } from '../src/memory/forget.ts';
 import { Tickets } from '../src/ledger/tickets.ts';
 import { agentSessionFile } from '../src/workers/agent-sessions.ts';
 import { forgetFixture } from './forget-fixture.ts';
+import { SLOW } from './slow.ts';
 
-vi.setConfig({ testTimeout: 30000 });
+vi.setConfig({ testTimeout: 30000 * SLOW });
 
 const dirs: string[] = [];
 const tmp = (name: string) => { const d = mkdtempSync(join(tmpdir(), name)); dirs.push(d); return d; };

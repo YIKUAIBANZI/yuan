@@ -9,8 +9,9 @@ import { yuanFixture } from './agent-helpers.ts';
 import { assign, boot, job, make, route, until } from './bots-assign-rig.ts';
 import { createGate } from './fakes/fake-llm.ts';
 import { present, waitFor } from './helpers.ts';
+import { SLOW } from './slow.ts';
 
-vi.setConfig({ testTimeout: 30_000 });
+vi.setConfig({ testTimeout: 30_000 * SLOW });
 const bash = { text: '', toolCalls: [{ name: 'bash', arguments: { command: 'echo ok' } }] };
 const listOf = (f: ReturnType<typeof yuanFixture>) => listActivities(f.ledger, 'main').items;
 const fail = Array.from({ length: 4 }, () => ({ status: 400 }));

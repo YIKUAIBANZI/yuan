@@ -38,7 +38,7 @@ export type ActivityRound = {
   /** 主人那句或定时那次的来话号，跳回对话用；没有就不能跳。conv 是它在哪条对话。 */
   jump: { event_id: string; conv: string } | null;
   steps: import('./agent.ts').AgentStep[]; files: import('./agent.ts').AgentFile[];
-  /** 用的哪个模型，显示名或型号；记录过了 90 天就没了。 */
+  /** 用的哪个模型，显示名或型号；记录过了 400 天就没了。 */
   model: string | null;
 };
 /** GET /api/activities/:id */

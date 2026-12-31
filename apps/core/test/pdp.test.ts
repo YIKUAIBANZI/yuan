@@ -1,6 +1,8 @@
 import { describe, expect, it } from 'vitest';
 import { DEFAULT_PERMISSION_POLICY, normalizePermissionPolicy, policyFromPreset } from '@yuan/shared';
 import { classifyCommandActions, evaluateCommand, evaluateToolCall, isYuanMcpToolCall, pushDirs } from '../src/policy/pdp.ts';
+import { resolve } from 'node:path';
+import { platform } from '../src/platform/index.ts';
 
 describe('unified PDP', () => {
   it('默认 balanced 档：日常只读和常规开发命令静默放行，不触发审批', () => {
@@ -48,17 +50,17 @@ describe('unified PDP', () => {
   it('/tmp 豁免：allow_tmp_delete=true 时仅删除 /tmp 内具体路径直接放行，越界或含变量仍拦截', () => {
     const ok = [
       'rm -rf /tmp/yuan-shot && echo ok',
-      'rm -f /private/tmp/cache.txt',
       'rm -f foo.txt', // cwd is /tmp/sub
     ];
     expect(evaluateCommand(ok[0] as string, DEFAULT_PERMISSION_POLICY, { cwd: '/repo' }).effect).toBe('allow');
-    expect(evaluateCommand(ok[1] as string, DEFAULT_PERMISSION_POLICY, { cwd: '/repo' }).effect).toBe('allow');
-    expect(evaluateCommand(ok[2] as string, DEFAULT_PERMISSION_POLICY, { cwd: '/tmp/sub' }).effect).toBe('allow');
+    expect(evaluateCommand(ok[1] as string, DEFAULT_PERMISSION_POLICY, { cwd: '/tmp/sub' }).effect).toBe('allow');
 
     // 越界、删 /tmp 自身、含通配符/变量、混入非 /tmp 目标：全部 fail-safe 拦截
     for (const bad of [
       'rm -rf /tmp',
       'rm -rf /tmp/../Users/me',
+      'rm -rf /tmp/../Temp/x',
+      'cd /tmp/.. && rm -rf Temp/x',
       'rm -rf /tmp/$DIR',
       'rm -rf /tmp/ok /Users/me/real.txt',
       'rm -rf /tmp/*',
@@ -69,6 +71,11 @@ describe('unified PDP', () => {
     // 关掉 allow_tmp_delete 后，连 /tmp 也要问
     const noTmp = { ...DEFAULT_PERMISSION_POLICY, allow_tmp_delete: false };
     expect(evaluateCommand('rm -rf /tmp/yuan-shot', noTmp, { cwd: '/repo' }).effect).toBe('ask');
+  });
+
+  // /private/tmp 是 Mac 上 /tmp 的真身。
+  it.skipIf(platform.info.os === 'windows')('/tmp 豁免认 /private/tmp', () => {
+    expect(evaluateCommand('rm -f /private/tmp/cache.txt', DEFAULT_PERMISSION_POLICY, { cwd: '/repo' }).effect).toBe('allow');
   });
 
   it('严格遵守 deny > ask > allow 优先级，且 credentials 永远锁定 deny', () => {
@@ -185,11 +192,16 @@ describe('ssh 后面的命令', () => {
 
   it('不误伤：登录、开隧道、日常命令照旧放行；本机的 ri 不是删除', () => {
     for (const cmd of [
-      'ssh h', 'ssh -N -L 8080:localhost:80 h', 'ssh h ls', 'ssh h "git status"', `ssh git@github.com "git-upload-pack 'a/b.git'"`, 'ri String',
+      'ssh h', 'ssh -N -L 8080:localhost:80 h', 'ssh h ls', 'ssh h "git status"', `ssh git@github.com "git-upload-pack 'a/b.git'"`,
       'git status', "git commit -m 'push the button'", 'echo git push',
     ]) expect(evaluateCommand(cmd, DEFAULT_PERMISSION_POLICY, { cwd: '/repo' }).effect, cmd).toBe('allow');
-    expect(actions('ri String')).toEqual(['write_cmd']);
     expect(actions('ssh h')).toEqual(['write_cmd']);
+  });
+
+  // Windows 上 ri 是 PowerShell 删除命令的别名，照删除问。
+  it.skipIf(platform.info.os === 'windows')('本机的 ri 是 Ruby 的文档命令，不算删除', () => {
+    expect(evaluateCommand('ri String', DEFAULT_PERMISSION_POLICY, { cwd: '/repo' }).effect).toBe('allow');
+    expect(actions('ri String')).toEqual(['write_cmd']);
   });
 
   it('只收紧：本机在 /tmp 下，远端删除照样要问；严格档下远端只读也要问', () => {
@@ -201,10 +213,10 @@ describe('ssh 后面的命令', () => {
   it("pushDirs：推送藏在 ssh 里回 'remote'，本机推送不变", () => {
     expect(pushDirs('ssh h git push', '/w', '/home/h')).toBe('remote');
     expect(pushDirs('bash -c "ssh h git push"', '/w', '/home/h')).toBe('remote');
-    expect(pushDirs('git push', '/w', '/home/h')).toEqual(['/w']);
-    expect(pushDirs('cd a && git push', '/w', '/home/h')).toEqual(['/w/a']);
+    expect(pushDirs('git push', resolve('/w'), '/home/h')).toEqual([resolve('/w')]);
+    expect(pushDirs('cd a && git push', resolve('/w'), '/home/h')).toEqual([resolve('/w/a')]);
     expect(pushDirs('ssh h ls', '/w', '/home/h')).toEqual([]);
     for (const cmd of ['ssh h <<EOF\ncd r\ngit push\nEOF', "ssh h 'bash -s' <<'EOF'\ngit push\nEOF", 'cat <<EOF | ssh h\ngit push\nEOF']) expect(pushDirs(cmd, '/w', '/home/h'), cmd).toBe('remote');
-    expect(pushDirs('ssh h ls && git push', '/w', '/home/h')).toEqual(['/w']);
+    expect(pushDirs('ssh h ls && git push', resolve('/w'), '/home/h')).toEqual([resolve('/w')]);
   });
 });

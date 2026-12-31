@@ -3,7 +3,7 @@ import type { AgentStatus, ConversationView, MetaResponse } from '@yuan/shared';
 import { plainReply } from '@yuan/shared/choices';
 import type { ChatState, LocalMessage } from '../chat-state.ts';
 import { reportLine } from '../conclusion.ts';
-import { folderName } from '../conversations.ts';
+import { lastPart } from '../paths.ts';
 import { ownWords } from '../quote-body.ts';
 import { AVATAR_STATUS } from '../ui-state.ts';
 
@@ -50,7 +50,7 @@ export function mainLastSaid(state: ChatState, onMain: boolean, main: Conversati
 export function idleWord(convView: ConversationView | null): string {
   if (convView === null) return '';
   const { agent, bot } = convView;
-  if (convView.kind === 'side') return agent ? `旁聊 · ${folderName(agent.cwd)}` : bot ? `旁聊 · ${bot.name}` : '旁聊';
-  if (agent) return convView.title === '' ? folderName(agent.cwd) : `${agent.label} · ${folderName(agent.cwd)}`;
+  if (convView.kind === 'side') return agent ? `旁聊 · ${lastPart(agent.cwd)}` : bot ? `旁聊 · ${bot.name}` : '旁聊';
+  if (agent) return convView.title === '' ? lastPart(agent.cwd) : `${agent.label} · ${lastPart(agent.cwd)}`;
   return bot ? AVATAR_STATUS.idle.text : '';
 }

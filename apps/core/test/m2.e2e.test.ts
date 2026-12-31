@@ -12,6 +12,7 @@ import { initDataDir } from '../src/init.ts';
 import { loadWorkers } from '../src/workers/registry.ts';
 import { git } from '../src/workers/worktree.ts';
 import { jsonLines, present, waitFor } from './helpers.ts';
+import { platform } from '../src/platform/index.ts';
 let dir: string; let children: ChildProcess[]; let logs: string[];
 beforeEach(() => {
   dir = mkdtempSync(join(tmpdir(), 'yuan-m2-e2e-')); initDataDir(dir); children = []; logs = [];
@@ -40,7 +41,7 @@ it('F2 real SIGKILL AFTER Ticket/effect transaction: restart executes exactly on
   expect(query('SELECT kind,status,attempts FROM effects')).toEqual([{ kind: 'start_assignment', status: 'done', attempts: 1 }]);
   expect(jsonLines(run.log).filter((r) => r.method === 'session/new')).toHaveLength(1);
   expect(git(join(dir,'repo'), ['worktree','list','--porcelain']).match(/worktree /g)).toHaveLength(2);
-  await kill(run.child,'SIGTERM'); expect(existsSync(join(dir,'run/core.lock'))).toBe(false);
+  { const exited = once(run.child,'exit'); await platform.service.requestStop(dir, run.child.pid as number); await exited; } expect(existsSync(join(dir,'run/core.lock'))).toBe(false);
 });
 it('F3 real SIGKILL while worker running: unknown old Assignment, resume same session/worktree and report', async () => {
   const seed = launch('seed'); await waitFor(() => seed.output.text.includes('COMMITTED:')); await kill(seed.child,'SIGKILL');

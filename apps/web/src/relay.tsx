@@ -4,6 +4,7 @@ import { Avatar } from './avatar.tsx';
 import { useHoldPlace } from './hold-place.ts';
 import { Icon } from './icon.tsx';
 import { Markdown } from './markdown.tsx';
+import { lastPart } from './paths.ts';
 import { nextPinned } from './stick.ts';
 import { judgingWord } from './ui-state.ts';
 import type { WorkerLabel } from './workers.ts';
@@ -107,7 +108,7 @@ export function RelayLog({ plan, name, files, workerLabel, onFile, onTask }: {
           </div>
           {hand?.outputs.map(o => {
             const file = files.find(f => f.path === o.path);
-            const text = o.path.split('/').at(-1);
+            const text = lastPart(o.path);
             return <Fragment key={o.path}>{file
               ? <button type="button" className="relay-file" data-row-file={file.id} onClick={() => onFile(file.id)}><Icon name="file" />{text}</button>
               : <span className="relay-file"><Icon name="file" />{text}</span>}</Fragment>;

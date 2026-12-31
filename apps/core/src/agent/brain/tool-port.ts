@@ -1,9 +1,9 @@
 // 元的工具给外部 agent 的入口：本机 HTTP MCP 端点。只听 127.0.0.1、随机端口、每次起 core 换一个令牌；路径是渠道名。
 // 给了 socket 就改听这个 unix socket、不听 TCP：工人在沙盒里连不了本机端口，只能按路径放开单个 socket。
 import { randomBytes } from 'node:crypto';
-import { rmSync } from 'node:fs';
 import { createServer, type IncomingMessage, type Server, type ServerResponse } from 'node:http';
 import type { AddressInfo } from 'node:net';
+import { platform } from '../../platform/index.ts';
 import type { YuanTool } from '../types.ts';
 import { toolSpecs } from './cli.ts';
 
@@ -33,8 +33,7 @@ export class ToolPort {
       this.http = server;
       server.once('error', reject);
       const socket = this.socket;
-      // 上一轮崩掉留下的 socket 文件会让 listen 报 EADDRINUSE。
-      if (socket) { rmSync(socket, { force: true }); server.listen(socket, () => resolve('http://localhost')); }
+      if (socket) { platform.ipc.clear(socket); server.listen(socket, () => resolve('http://localhost')); }
       else server.listen(0, '127.0.0.1', () => resolve(`http://127.0.0.1:${(server.address() as AddressInfo).port}`));
     });
   }
@@ -61,7 +60,7 @@ export class ToolPort {
   close(): void {
     this.http?.close();
     // 工人那头的长连接一起断掉，这一轮收工后不能再调。
-    if (this.socket) { this.http?.closeAllConnections(); rmSync(this.socket, { force: true }); }
+    if (this.socket) { this.http?.closeAllConnections(); platform.ipc.clear(this.socket); }
     this.http = undefined; this.base = undefined;
   }
 }

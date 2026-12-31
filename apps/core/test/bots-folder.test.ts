@@ -4,11 +4,14 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { expect, it, vi } from 'vitest';
 import type { BotFolder, BotView } from '@yuan/shared';
-import { openFolder } from '../src/http/agent-page.ts';
 import { boot, botReqs, call, mainReqs, make, replied, route, type Rig } from './bots-assign-rig.ts';
 
 // 打开文件夹换成假的：测试里绝不能真的弹访达。
-vi.mock('../src/http/agent-page.ts', async (original) => ({ ...await original<object>(), openFolder: vi.fn() }));
+const openFolder = vi.hoisted(() => vi.fn<(path: string) => Promise<void>>(async () => {}));
+vi.mock('../src/platform/fake.ts', async (original) => {
+  const actual = await original<typeof import('../src/platform/fake.ts')>();
+  return { ...actual, fakeDesktop: () => { const desktop = actual.fakeDesktop(); return { ...desktop, open: { ...desktop.open, folder: openFolder } }; } };
+});
 
 const bots = (r: Rig) => join(realpathSync(r.dir), 'workspace', 'bots');
 const patch = async (r: Rig, id: string, body: object) => {
@@ -36,13 +39,12 @@ it('改名：默认目录里还没东西就跟着新名字走，已经建了就�
 });
 
 it('打开：默认目录没有就先建；指过的那个不在了回 404', async () => {
-  expect(vi.isMockFunction(openFolder)).toBe(true);
   const r = await boot(); const b = await make(r, '记账'); const path = join(bots(r), '记账');
   expect((await r.json(`/api/bots/${b.id}/folder`, 'POST', {})).status).toBe(204);
   expect(existsSync(path)).toBe(true);
   expect(openFolder).toHaveBeenLastCalledWith(path);
   const dir = elsewhere(); await patch(r, b.id, { folder: dir }); rmSync(dir, { recursive: true });
-  vi.mocked(openFolder).mockClear();
+  openFolder.mockClear();
   expect((await r.json(`/api/bots/${b.id}/folder`, 'POST', {})).status).toBe(404);
   expect(openFolder).not.toHaveBeenCalled();
 });

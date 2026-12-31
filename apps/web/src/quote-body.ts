@@ -20,5 +20,4 @@ export function quoteBody(quotes: readonly { text: string; note: string }[], say
   return `\n${[...blocks, ...(tail === '' ? [] : [tail])].join('\n\n')}`;
 }
 
-/** 主人那句里「> 」开头的是引的别人的话：回复它、在别处露一行时只要自己说的。 */
-export const ownWords = (text: string) => text.split('\n').filter(l => !l.startsWith('> ')).join('\n').trim() || text.trim();
+export { ownWords } from '@yuan/shared';

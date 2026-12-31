@@ -22,7 +22,7 @@ import { createPairCode } from '../src/pairing.ts';
 import { refreshWeb } from '../src/restart.ts';
 import type { BlobStore, ModelKeys, RunSecurity } from '../src/secrets.ts';
 import { sitesOf } from '../src/settings/browser.ts';
-import { fakeMac } from '../src/settings/mac-port.ts';
+import { fakeDesktop } from '../src/platform/fake.ts';
 import { getSetting, setSetting } from '../src/settings/store.ts';
 import { createCore } from '../src/start.ts';
 
@@ -53,7 +53,7 @@ if (!positionals.length) console.log(refreshWeb(fileURLToPath(new URL('../../../
 // 自带浏览器的登录资料在临时数据目录里，不是主人那份；电脑操控和主人自己的 Chrome 不带。
 const login = browserWindow(profileOf(dataDir));
 const core = await createCore({ dataDir, browserWindow: login, mcpBuiltins: (ledger) => [browserBuiltin(dataDir, () => sitesOf(ledger), login)], env: process.env, port: 0, output: () => {}, orphanTmpRoot: join(dataDir, 'run/orphan-tmp'),
-  channels: [], runSecurity: noKeychain, modelKeys: memory(), mcpSecrets: memory(), mac: fakeMac() });
+  channels: [], runSecurity: noKeychain, modelKeys: memory(), mcpSecrets: memory(), desktop: fakeDesktop() });
 const link = await pair(dataDir, core.port);
 console.log(`大脑 ${brain} · 数据 ${dataDir}`);
 

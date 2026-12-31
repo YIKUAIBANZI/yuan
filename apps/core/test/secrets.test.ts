@@ -4,6 +4,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { expect, it, vi } from 'vitest';
 import { channelSecret, resolveKey, SECRET_NAMES, setSecret } from '../src/secrets.ts';
+import { platform } from '../src/platform/index.ts';
 
 const provider = { base_url: 'http://127.0.0.1', api: 'openai-completions' as const,
   key: { source: 'keychain' as const, service: 'yuan', account: 'test-only' } };
@@ -50,14 +51,14 @@ function fakeSecurity(script: string): NodeJS.ProcessEnv {
   return { PATH: dir };
 }
 
-it('主线程被堵过 5 秒，已经读到的密钥不会变成没有', async () => {
+it.skipIf(platform.info.os === 'windows')('主线程被堵过 5 秒，已经读到的密钥不会变成没有', async () => {
   const read = channelSecret('telegram-bot-token', { env: fakeSecurity('echo fake-value') });
   await new Promise((r) => setImmediate(r));
   execFileSync('sleep', ['5.5']);
   expect(await read).toBe('fake-value');
 }, 15_000);
 
-it('钥匙串里没这一条（44）不记日志；别的失败记一行，带是哪一条', async () => {
+it.skipIf(platform.info.os === 'windows')('钥匙串里没这一条（44）不记日志；别的失败记一行，带是哪一条', async () => {
   const errors = vi.spyOn(console, 'error').mockImplementation(() => {});
   expect(await channelSecret('telegram-bot-token', { env: fakeSecurity('exit 44') })).toBeUndefined();
   expect(errors).not.toHaveBeenCalled();

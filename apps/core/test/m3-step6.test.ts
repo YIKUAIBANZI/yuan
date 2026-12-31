@@ -16,6 +16,7 @@ import { taskTools } from '../src/agent/tools/tasks.ts';
 import { git } from '../src/workers/worktree.ts';
 import * as files from '../src/ledger/task-files.ts';
 import * as sandbox from '../src/workers/sandbox.ts';
+import { platform } from '../src/platform/index.ts';
 
 it('配置的默认汇报模式用于建票，幂等重放不改旧票；无配置保持phase', async () => {
   const f = fixture();
@@ -151,7 +152,8 @@ it.each([
 it('清单包含提交后又回退的路径、未提交/未跟踪文件和NUL分隔的中文换行路径；读取失败不冒充空', () => {
   const f = fixture(); const a = f.latest(); const baseline = git(f.repo, ['rev-parse', 'HEAD']);
   f.ledger.db.prepare('UPDATE sessions SET cwd=?,baseline=? WHERE id=?').run(f.repo, baseline, a.session_id);
-  mkdirSync(join(f.repo, 'test')); const name = 'test/中文\n引号".ts';
+  mkdirSync(join(f.repo, 'test')); // Windows 的文件名里写不了换行和引号。
+  const name = platform.info.os === 'windows' ? 'test/中文 空格.ts' : 'test/中文\n引号".ts';
   writeFileSync(join(f.repo, name), 'test'); writeFileSync(join(f.repo, 'package.json'), '{}');
   git(f.repo, ['add', '.']); git(f.repo, ['-c','user.name=Fake','-c','user.email=fake@localhost','commit','-m','work']);
   git(f.repo, ['rm', '--', 'package.json']); writeFileSync(join(f.repo, 'pnpm-lock.yaml'), 'lock');
@@ -166,7 +168,7 @@ it('清单包含提交后又回退的路径、未提交/未跟踪文件和NUL分
 
 it('测试与回归脚本复用唯一票TMPDIR路径函数，不再手拼；函数行为保持', () => {
   vi.stubEnv('YUAN_TEST_TICKET_TMP_ROOT', '');
-  expect(sandbox.ticketTmpPath('tkt-ABCDef12')).toBe('/tmp/yuan-abcdef12');
+  expect(sandbox.ticketTmpPath('tkt-ABCDef12')).toBe(join(platform.files.tmpRoot(), 'yuan-abcdef12'));
   vi.unstubAllEnvs();
   for (const file of ['test/m3-fixture.ts', 'test/m21-sandbox.test.ts', 'test/m21-done.test.ts', 'test/m2-ledger-recovery.test.ts', 'scripts/sandbox-regress.ts']) {
     const source = readFileSync(new URL(`../${file}`, import.meta.url), 'utf8');
@@ -193,8 +195,8 @@ it('132 卡片任务上下文取最新一次派工；无法关联任务时不编
 
 it('第27条①：票目录只在 vitest 里才能换根，产品路径不认这个变量', () => {
   vi.stubEnv('YUAN_TEST_TICKET_TMP_ROOT', '/tmp/yuan-parent');
-  expect(sandbox.ticketTmpPath('tkt-ABCDef12')).toBe('/tmp/yuan-parent/yuan-abcdef12');
+  expect(sandbox.ticketTmpPath('tkt-ABCDef12')).toBe(join('/tmp/yuan-parent', 'yuan-abcdef12'));
   vi.stubEnv('VITEST', '');
-  expect(sandbox.ticketTmpPath('tkt-ABCDef12')).toBe('/tmp/yuan-abcdef12');
+  expect(sandbox.ticketTmpPath('tkt-ABCDef12')).toBe(join(platform.files.tmpRoot(), 'yuan-abcdef12'));
   vi.unstubAllEnvs();
 });

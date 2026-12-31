@@ -3,6 +3,7 @@ import { useState } from 'react';
 import type { FormEvent, KeyboardEvent } from 'react';
 import type { NotebookEntry as Entry } from '@yuan/shared';
 import { imeKey } from './ime.ts';
+import { saveKey } from './keys.ts';
 import { Icon } from './icon.tsx';
 import { addDays, dayPresets, dayText, nextHour, timePresets, untilText, wallNow } from './when.ts';
 import { Calendar, FoldRow, Presets, TimeField } from './when-picker.tsx';
@@ -89,8 +90,8 @@ export function NotebookForm({ mode, row, today, timezone, pending, busy, error,
   };
   const onKeyDown = (event: KeyboardEvent) => {
     if (event.key !== 'Enter' || event.shiftKey || imeKey(event)) return;
-    // 随记常写好几行，回车留给换行，⌘↩ 才存。
-    if (mode === 'idea' && !event.metaKey) return;
+    // 随记常写好几行，回车留给换行，带着 ⌘（Windows 是 Ctrl）才存。
+    if (mode === 'idea' && !saveKey(event)) return;
     event.preventDefault(); submit();
   };
   const alarmText = (at: string) => `${dayText(at.slice(0, 10), today)} ${at.slice(11)}`;

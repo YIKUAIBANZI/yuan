@@ -3,7 +3,7 @@ import { elapsedWords } from './format.ts';
 import { Fragment, useEffect, useLayoutEffect, useRef, useState } from 'react';
 import type { FormEvent, ReactNode } from 'react';
 import type { ChangesResponse, DelegationView, DeliveryCheck, DeliveryNote, InboxItem, ResultCardResponse, ReviewFile, SteerView, TakeoverResponse, TaskHandover, TaskThreadResponse, TaskTranscriptEntry, TaskTranscriptResponse, TaskView, WorkerEvent } from '@yuan/shared';
-import { REPORT_MODE_LABELS, REPORT_MODES, bodyField, describeApproval, grantRows, inboxSentence, questionPills, type TaskGrantDetail } from '@yuan/shared';
+import { approvalVerb, REPORT_MODE_LABELS, REPORT_MODES, bodyField, describeApproval, grantRows, inboxSentence, questionPills, type TaskGrantDetail } from '@yuan/shared';
 import { getJson } from './get-json.ts';
 import { splitEvidence } from './conclusion.ts';
 import { AttachButton, encodeFile, FileChips, pastedFiles, useAttached, useFileDrop } from './attach.tsx';
@@ -34,7 +34,7 @@ export type BoardRead = (path: string, init?: RequestInit) => Promise<Response>;
 /** 工人数据里的工作区路径和票号换成人话；账本原文不动。 */
 export const taskText = (text: string, title: string, worktree?: string | null): string => {
   const short = worktree ? text.replaceAll(worktree, '任务工作区') : text;
-  return short.replace(/(?:\/[^\s"'<>]*)?\/worktrees\/tkt[-_][0-9A-Za-z_-]+/g, '任务工作区').replace(/\btkt[-_][0-9A-Za-z_-]+/g, title);
+  return short.replace(/(?:[A-Za-z]:[\\/][^\s"'<>]*[\\/]worktrees[\\/]|(?:\/[^\s"'<>]*)?\/worktrees\/)tkt[-_][0-9A-Za-z_-]+/g, '任务工作区').replace(/\btkt[-_][0-9A-Za-z_-]+/g, title);
 };
 
 export class HttpError extends Error {
@@ -64,13 +64,7 @@ export function inboxHeading(item: InboxItem, workerLabel: WorkerLabel = workerI
   if (title === undefined) return taskText(inboxSentence(item, workerLabel), '任务', item.context?.worktree);
   return taskText(`${title} · ${inboxSentence(item, workerLabel)}`, title, item.context?.worktree);
 }
-/** 待你确认行右侧的小字：批准或回答，其余告警不标。 */
-export const waitWord = (item: InboxItem | undefined): string | null => item?.kind === 'approval' ? '待批准' : item?.kind === 'question' ? '待回答' : null;
-/** 批准卡标题只说要干什么；任务名在上面的页头里。 */
-const approvalVerb = (item: InboxItem): string | null => {
-  const action = (item.approval?.detail as { action?: unknown } | null | undefined)?.action;
-  return ({ push: '请求推送代码', merge: '请求合并分支', publish: '请求发布', deploy: '请求部署' } as Record<string, string>)[String(action)] ?? null;
-};
+export { waitWord } from '@yuan/shared';
 
 /** 拒绝理由的上限，core 超了整条不收。 */
 const REASON_MAX = 500;

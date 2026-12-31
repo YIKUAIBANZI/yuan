@@ -1,6 +1,6 @@
-import type { PlanView, TaskView } from '@yuan/shared';
+import { takeoverNote, taskVerbs } from '@yuan/shared';
+import type { PlanView, TakeoverResponse, TaskVerb, TaskView } from '@yuan/shared';
 import type { IconName } from './icon.tsx';
-import type { TakeoverResponse } from '@yuan/shared';
 import type { WorkerLabel } from './workers.ts';
 
 /** 子菜单里的一项。face：左边画谁的头像。 */
@@ -18,37 +18,32 @@ export type TaskOps = {
   open: (id: string) => void;
 };
 const at = (id: string, verb: string) => `/api/tasks/${encodeURIComponent(id)}/${verb}`;
-const has = (task: TaskView, control: NonNullable<TaskView['controls']>[number]) => task.controls?.includes(control) ?? false;
 
-/** 行尾和详情页头那颗钮：在跑的暂停，停着的继续。 */
-export function flowAction(task: TaskView, ops: TaskOps): PanelAction | null {
-  if (has(task, 'pause')) return { id: 'pause', label: '暂停', icon: 'pause', group: 'do', run: () => ops.post(at(task.id, 'pause')) };
-  if (has(task, 'resume')) return { id: 'resume', label: '继续', icon: 'play', group: 'do', run: () => ops.post(at(task.id, 'resume')) };
-  return null;
-}
+const ICONS: Record<TaskVerb['id'], IconName> = { pause: 'pause', resume: 'play', accept: 'check', switch: 'swap', say: 'pencil', stop: 'stop' };
 
 /** 换工人的名单：现读，推荐的在最前；没做成的那张还能让原来的工人重做。 */
 async function workerChoices(task: TaskView, ops: TaskOps): Promise<PanelChoice[]> {
   const { options } = await ops.get<TakeoverResponse>(at(task.id, 'takeover'));
-  return options.map(o => ({
-    id: o.worker, label: ops.label(o.worker), face: o.worker, ...(o.same ? { note: '重试' } : o.recommended ? { note: '推荐' } : {}),
+  return options.map(o => { const note = takeoverNote(o); return {
+    id: o.worker, label: ops.label(o.worker), face: o.worker, ...(note !== undefined && { note }),
     run: async () => { const r = await ops.post(at(task.id, 'takeover'), { worker: o.worker }) as { ticket_id: string }; if (r.ticket_id !== task.id) ops.open(r.ticket_id); },
-  }));
+  }; });
 }
 
-/** 一件任务此刻能做的事；列表右键、行尾的钮、详情页头的 ⋯ 都从这里取。 */
+/** 一件任务此刻能做的事；列表右键、行尾的钮、详情页头的 ⋯ 都从这里取。有哪几样、叫什么和终端共用（taskVerbs）。 */
 export function taskActions(task: TaskView, ops: TaskOps, accept?: () => unknown): PanelAction[] {
-  const ended = task.ticket_status === 'ended';
-  const flow = flowAction(task, ops);
-  const redo = ended && has(task, 'switch');
-  return [
-    ...flow ? [flow] : [],
-    ...accept ? [{ id: 'accept', label: '标记为已完成', icon: 'check' as const, group: 'do' as const, run: accept }] : [],
-    ...has(task, 'switch') ? [{ id: 'switch', label: redo ? '重新执行' : '更换工人', icon: redo ? 'refresh' as const : 'swap' as const, group: 'do' as const, more: () => workerChoices(task, ops) }] : [],
-    ...!task.bot && !redo ? [{ id: 'say', label: ended ? '继续修改…' : '补充说明…', icon: 'pencil' as const, group: 'do' as const, run: () => ops.say(task.id) }] : [],
-    ...has(task, 'stop') ? [{ id: 'stop', label: '停止任务', icon: 'stop' as const, group: 'end' as const, danger: true, run: () => ops.post(at(task.id, 'cancel')) }] : [],
-  ];
+  return taskVerbs(task, accept !== undefined).map(({ id, label }): PanelAction => {
+    const base = { id, label, icon: ICONS[id], group: 'do' as const };
+    if (id === 'accept') return { ...base, ...(accept && { run: accept }) };
+    if (id === 'switch') return { ...base, ...(task.ticket_status === 'ended' && { icon: 'refresh' as const }), more: () => workerChoices(task, ops) };
+    if (id === 'say') return { ...base, run: () => ops.say(task.id) };
+    if (id === 'stop') return { ...base, group: 'end', danger: true, run: () => ops.post(at(task.id, 'cancel')) };
+    return { ...base, run: () => ops.post(at(task.id, id)) };
+  });
 }
+
+/** 行尾和详情页头那颗钮：在跑的暂停，停着的继续。 */
+export const flowAction = (task: TaskView, ops: TaskOps): PanelAction | null => taskActions(task, ops).find(a => a.id === 'pause' || a.id === 'resume') ?? null;
 
 /** 行首图标点下去做的事：停着的接着做，停掉和没做成的挑个工人重新执行。 */
 export const restartOf = (actions: PanelAction[]) => actions.find(a => a.id === 'resume') ?? actions.find(a => a.id === 'switch') ?? null;

@@ -14,7 +14,7 @@ import Database from 'better-sqlite3';
 import { dump } from 'js-yaml';
 import type { TasksResponse, TaskView } from '@yuan/shared';
 import { createCore } from '../src/start.ts';
-import { fakeMac } from '../src/settings/mac-port.ts';
+import { fakeDesktop } from '../src/platform/fake.ts';
 import type { ChannelFactory } from '../src/channels/manager.ts';
 import { clearApprovalExecutors } from '../src/ledger/approval-executors.ts';
 import { loadWorkers } from '../src/workers/registry.ts';
@@ -85,7 +85,7 @@ export async function startYuan(ctx: AcceptCtx, opts: { scene?: string; env?: Re
     dataDir: dir, env: { HOME: dir, PATH: process.env.PATH ?? '', YUAN_TEST_KEY: 'fake-only', ...opts.env }, port: 0, output: () => undefined,
     orphanTmpRoot: join(dir, 'run/orphan-tmp'),
     // 验收不碰这台 Mac 的开机自启和休眠。
-    mac: fakeMac(),
+    desktop: fakeDesktop(),
     // 默认不起渠道：真适配器会去钥匙串和真平台。
     channels: opts.channels ?? [],
     workerCommand: { command: process.execPath, args: [fileURLToPath(new URL('../test/fake-acp-agent.ts', import.meta.url)), opts.scene ?? 'normal', workerLog] },

@@ -15,7 +15,7 @@ import { addWorkerUsage, quotaSample, type WorkerUsage } from '../../metrics/cal
 import { monthOf } from '../../metrics/month.ts';
 import { resolveExecutable } from '../env.ts';
 import { homedir } from 'node:os';
-import { join } from 'node:path';
+import { join, sep } from 'node:path';
 import type { ToolGrant } from '../worker-tools.ts';
 import { workerProfile } from '../profile.ts';
 import { cancel } from './cancel.ts';
@@ -69,7 +69,7 @@ export async function start(run: RunnerState, id: string, resume: boolean): Prom
     const { steerRows, prompt } = composePrompt(run, { id, ticket, resume, worker, workspace, nudgeEffect, notes });
     // 补话带的文件在 worktree 外。放在拼 prompt 之后取：等工具口那会儿记下、已经进了 prompt 的补话也在里面。
     if (workspace.target && sandbox && workspace.tier === 'sandbox') allowReadFiles(sandbox, steerFiles(run.options.ledger, ticket.id), worker.adapter !== 'claude-agent-acp');
-    if (sandbox) allowReadFiles(sandbox, reads.map((p) => p.replace(/\/$/, '')), worker.adapter !== 'claude-agent-acp');
+    if (sandbox) allowReadFiles(sandbox, reads.map((p) => p.endsWith(sep) ? p.slice(0, -1) : p), worker.adapter !== 'claude-agent-acp');
     let sawTurnEvent=false;
     const named = namedPick(run.options.ledger, run.options.workers.workers, ticket, a.worker);
     const pick = worker.adapter === 'yuan-agent' ? { model: named.model ?? worker.model ?? null, effort: named.effort ?? null } : workerPick(run.options.ledger, worker, named);

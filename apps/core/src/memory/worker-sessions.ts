@@ -1,7 +1,8 @@
 import { execFileSync } from 'node:child_process';
-import { closeSync, existsSync, fsyncSync, lstatSync, openSync, readdirSync, readFileSync, realpathSync, rmSync } from 'node:fs';
+import { existsSync, lstatSync, readdirSync, readFileSync, realpathSync, rmSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import type Database from 'better-sqlite3';
+import { platform } from '../platform/index.ts';
 import { codexHome, codexInstall, ownCodexHome } from '../workers/codex.ts';
 import { agentSessionFile } from '../workers/agent-sessions.ts';
 
@@ -10,7 +11,6 @@ export function deleteCodexThread(home: string, threadId: string, codexDir: stri
   execFileSync(codexInstall().binary, ['delete', '--force', threadId], { env: { PATH: process.env.PATH ?? '', HOME: home, CODEX_HOME: codexDir }, stdio: 'ignore' });
 }
 
-export const syncDir = (path: string) => { const fd = openSync(path, 'r'); try { fsyncSync(fd); } finally { closeSync(fd); } };
 const mentions = (path: string, terms: string[]) => (lstatSync(path).isDirectory()
   ? readdirSync(path, { recursive: true, withFileTypes: true }).filter(e => e.isFile()).map(e => join(e.parentPath, e.name)) : [path])
   .some(file => { const bytes = readFileSync(file); return terms.some(t => bytes.includes(t)); });
@@ -43,8 +43,8 @@ export function forgetWorkerSessions(db: Database.Database, dataDir: string, ter
     const found = rollout ? [rollout.path, ...files] : files;
     if (!found.length || (!row.doomed && !found.some(p => mentions(p, terms)))) continue;
     // 先删文件再清会话号：中途崩了，重跑还能按会话号找到文件。
-    if (rollout && home) { deleteCodex(home, row.external_id, rollout.dir); syncDir(dirname(rollout.path)); }
-    for (const path of files) { rmSync(path, { recursive: true, force: true }); syncDir(dirname(path)); }
+    if (rollout && home) { deleteCodex(home, row.external_id, rollout.dir); platform.files.sync(dirname(rollout.path)); }
+    for (const path of files) { rmSync(path, { recursive: true, force: true, maxRetries: 10 }); platform.files.sync(dirname(path)); }
     db.prepare(row.clear).run(row.id);
   }
 }

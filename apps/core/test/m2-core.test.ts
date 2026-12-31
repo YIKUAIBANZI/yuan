@@ -16,7 +16,8 @@ import { startInProcessFakeLLM } from './fakes/in-process-llm.ts';
 import { Yuan } from '../src/agent/yuan.ts';
 import type { ArchiveEvent } from '@yuan/shared';
 import { contextText } from '../src/agent/view.ts';
-it('chat → transactional dispatch → worktree/ACP → ledger/SSE → factual Router report', async () => {
+import { platform } from '../src/platform/index.ts';
+it.skipIf(!platform.info.can.sandbox)('chat → transactional dispatch → worktree/ACP → ledger/SSE → factual Router report', async () => {
   const dir = mkdtempSync(join(tmpdir(),'yuan-m2-full-')); const fake = await startFakeLLM(); const abort = new AbortController(); let core: Awaited<ReturnType<typeof createCore>> | undefined;
   const log = join(dir,'rpc.jsonl');
   try {
@@ -62,7 +63,7 @@ it('chat → transactional dispatch → worktree/ACP → ledger/SSE → factual 
   }
 },20000);
 
-it('F6/129：进程内FakeLLM/FakeAcpAgent确认终态只给摘要，原始事实留在数据流水', async () => {
+it.skipIf(!platform.info.can.sandbox)('F6/129：进程内FakeLLM/FakeAcpAgent确认终态只给摘要，原始事实留在数据流水', async () => {
   const f = fixture('permission');
   const fake = startInProcessFakeLLM();
   const router = new Yuan({ voiceModel: null, dataDir: f.d, ledger: f.ledger, writer: f.writer, config: testConfig(f.d, fake.baseUrl), workers: f.workers, env: { YUAN_TEST_KEY: 'fake-only', ANTHROPIC_API_KEY: 'fake-parent-bait' }, emit: () => {} });

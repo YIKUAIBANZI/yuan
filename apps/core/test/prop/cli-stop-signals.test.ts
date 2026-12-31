@@ -32,7 +32,8 @@ const signal = ['SIGINT', 'SIGTERM'] as const;
 // GitHub 的机器上六个一起起，光起来就要好几秒。第二条的装配卡 60 秒，等满它才退的仍然会红。
 const SLOW = 30_000;
 
-it('启动过程中任意时刻收到停止信号，进程退出后运行锁不留着它的进程号', async () => {
+// Windows 上 SIGTERM 就是强杀，停止走管道，另有用例。
+it.skipIf(process.platform === 'win32')('启动过程中任意时刻收到停止信号，进程退出后运行锁不留着它的进程号', async () => {
   // 从进程起来到装配完，锁出现之后再过随机毫秒发信号；偶数号的装配一直卡在 MCP 上直到 MCP 自己退出。
   const cases = await samples((d) => ({ signal: d.pick(signal), after: d.int(0, 250), hang: d.bool() }), 6);
   const results = await Promise.all(cases.map(async (c) => {
@@ -48,7 +49,8 @@ it('启动过程中任意时刻收到停止信号，进程退出后运行锁不�
   expect(results.filter((r) => r.during).length).toBe(6);
 }, 100_000);
 
-it('装配卡住时任意间隔连发两次停止信号，进程马上退出并删掉自己的锁', async () => {
+// Windows 上 SIGTERM 就是强杀，停止走管道，另有用例。
+it.skipIf(process.platform === 'win32')('装配卡住时任意间隔连发两次停止信号，进程马上退出并删掉自己的锁', async () => {
   const cases = await samples((d) => ({ first: d.pick(signal), second: d.pick(signal), after: d.int(0, 300), gap: d.int(50, 400) }), 4);
   const results = await Promise.all(cases.map(async (c) => {
     const run = await start(60);

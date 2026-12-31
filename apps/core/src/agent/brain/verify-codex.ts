@@ -19,6 +19,6 @@ export async function verifyCodex(bin: string[], expected: string, required?: st
   } finally {
     await brain.close();
     ledger.close();
-    rmSync(dataDir, { recursive: true, force: true });
+    rmSync(dataDir, { recursive: true, force: true, maxRetries: 10 });
   }
 }

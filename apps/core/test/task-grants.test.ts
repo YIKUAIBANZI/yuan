@@ -14,6 +14,7 @@ import { checkAccess } from '../src/workers/access.ts';
 import { ownerWords } from '../src/verify/test-edits.ts';
 import { fixture } from './m3-fixture.ts';
 import { present, waitFor } from './helpers.ts';
+import { platform } from '../src/platform/index.ts';
 
 vi.setConfig({ testTimeout: 60000 });
 const dirs: string[] = [];
@@ -45,7 +46,7 @@ function rig() {
   return { f, dir, home, space, file, says, want, ask, starts, begin, settled, goOn, cards, card, steers, prompts };
 }
 
-it('只读一个文件：批之前读不到，批了只对这个文件和这张票放开，同一个会话接着做，任务一结束就收回', async () => {
+it.skipIf(!platform.info.can.sandbox)('只读一个文件：批之前读不到，批了只对这个文件和这张票放开，同一个会话接着做，任务一结束就收回', async () => {
   const r = rig(); const { f } = r;
   const target = r.file('splash-prototype.html', '<p>原型</p>'); const beside = r.file('旁边.html');
   r.says(r.want({ can: 'read', path: '~/workspace/原型/splash-prototype.html' }));
@@ -99,7 +100,7 @@ it('只读一个文件：批之前读不到，批了只对这个文件和这张�
   expect(f.ledger.db.prepare('SELECT revoked_at FROM task_grants').pluck().get()).toEqual(expect.any(String));
 });
 
-it.each(['done', 'end', 'failed', 'cancelled'] as const)('任务以 %s 结束：授权收回，还挂着的申请卡一起收掉', async (outcome) => {
+it.skipIf(!platform.info.can.sandbox).each(['done', 'end', 'failed', 'cancelled'] as const)('任务以 %s 结束：授权收回，还挂着的申请卡一起收掉', async (outcome) => {
   const r = rig(); const { f } = r;
   r.says(r.want({ can: 'read', path: r.file('a.html') }), r.want({ can: 'read', path: r.file('b.html') }));
   await r.begin();
@@ -115,7 +116,7 @@ it.each(['done', 'end', 'failed', 'cancelled'] as const)('任务以 %s 结束：
   expect(decideApproval(f.ledger, pending, 'approve', 'ses').ok).toBe(false);
 });
 
-it('仅一次：批了以后接着做的那一轮能用，再往后一轮就没了', async () => {
+it.skipIf(!platform.info.can.sandbox)('仅一次：批了以后接着做的那一轮能用，再往后一轮就没了', async () => {
   const r = rig(); const { f } = r; const target = r.file('a.html');
   r.says(r.want({ can: 'read', path: target, scope: 'once' }));
   await r.begin();
@@ -129,7 +130,7 @@ it('仅一次：批了以后接着做的那一轮能用，再往后一轮就没�
   expect(await r.ask('Read', { file_path: target })).toBe(false);
 });
 
-it('批了以后、开工之前被换成软链：不进沙盒，工人也被告知没放开', async () => {
+it.skipIf(!platform.info.can.sandbox)('批了以后、开工之前被换成软链：不进沙盒，工人也被告知没放开', async () => {
   const r = rig(); const { f } = r; const target = r.file('a.html'); const secret = r.file('.env', 'A=1');
   r.says(r.want({ can: 'read', path: target }));
   await r.begin();
@@ -141,7 +142,7 @@ it('批了以后、开工之前被换成软链：不进沙盒，工人也被告�
   expect(r.prompts()[1]).toContain('它现在变了，没放开');
 });
 
-it('拒绝：原因转给工人，原单接着做，再要同一项自动退回；这几句不算主人的原话', async () => {
+it.skipIf(!platform.info.can.sandbox)('拒绝：原因转给工人，原单接着做，再要同一项自动退回；这几句不算主人的原话', async () => {
   const r = rig(); const { f } = r; const target = r.file('a.html');
   r.says(r.want({ can: 'read', path: target }), r.want({ can: 'read', path: target }), '没有它也做完了');
   await r.begin(); await f.auth();
@@ -332,7 +333,7 @@ describe('哪些能拿去问主人', () => {
   });
 });
 
-it.each(['批准', '拒绝', '主人补一句'] as const)('%s以后、工人重新起来之前：不跟主人说卡住了', async (how) => {
+it.skipIf(!platform.info.can.sandbox).each(['批准', '拒绝', '主人补一句'] as const)('%s以后、工人重新起来之前：不跟主人说卡住了', async (how) => {
   const r = rig(); const { f } = r;
   r.says(r.want({ can: 'read', path: r.file('a.html') }));
   await r.begin();
@@ -346,7 +347,7 @@ it.each(['批准', '拒绝', '主人补一句'] as const)('%s以后、工人重�
   expect(reports()).not.toContain('卡住了');
 });
 
-it('同样的申请再来一次不出第二张卡；卡片原文进得了账本也读得回来', async () => {
+it.skipIf(!platform.info.can.sandbox)('同样的申请再来一次不出第二张卡；卡片原文进得了账本也读得回来', async () => {
   const r = rig(); const { f } = r;
   const line = r.want({ can: 'read', path: r.file('a.html') });
   r.says(line, line);

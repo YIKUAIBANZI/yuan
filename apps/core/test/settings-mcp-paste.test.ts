@@ -1,4 +1,5 @@
 import { homedir } from 'node:os';
+import { join } from 'node:path';
 import { expect, it } from 'vitest';
 import { parsePaste } from '../src/settings/mcp-paste.ts';
 
@@ -82,4 +83,9 @@ it('贴进来的 oauth、login 去掉', () => {
 
 it('单独一个单词、一句话认不出', () => {
   for (const text of ['notion', '帮我接一下 Notion', '{坏的 JSON']) expect(paste(text), text).toBe(UNKNOWN);
+});
+
+it.runIf(process.platform === 'win32')('Windows 的路径不加引号也原样认；~\\ 换成主目录；名字不带 .cmd', () => {
+  expect(paste('C:\\tools\\notes-mcp.exe --dir ~\\notes "D:\\我的 笔记"')).toMatchObject([{ name: 'notes', spec: { command: 'C:\\tools\\notes-mcp.exe', args: ['--dir', join(homedir(), 'notes'), 'D:\\我的 笔记'] } }]);
+  expect(paste('npx.cmd -y @acme/weather-mcp')).toMatchObject([{ name: 'weather', spec: { command: 'npx.cmd' } }]);
 });

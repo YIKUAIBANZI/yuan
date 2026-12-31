@@ -2,8 +2,9 @@ import { expect, test, vi } from 'vitest';
 import { readArchiveLines } from '../../src/memory/archive.ts';
 import { MemoryWriter } from '../../src/memory/writer.ts';
 import { breakLedger, forgetRig } from './memory-forget-rig.ts';
+import { SLOW } from '../slow.ts';
 
-vi.setConfig({ testTimeout: 30000 });
+vi.setConfig({ testTimeout: 30000 * SLOW });
 
 test('忘掉做到一半就重启，新来的话也拿到没用过的编号并照常排队', () => {
   const f = forgetRig();

@@ -11,8 +11,9 @@ import { computeForgetScope } from '../src/memory/forget.ts';
 import { createHttpApp, StreamHub } from '../src/http/server.ts';
 import { yuanFixture } from './agent-helpers.ts';
 import { boardClient } from './helpers.ts';
+import { SLOW } from './slow.ts';
 
-vi.setConfig({ testTimeout: 30000 });
+vi.setConfig({ testTimeout: 30000 * SLOW });
 
 const HOUR = 3_600_000;
 const DAY = 24 * HOUR;

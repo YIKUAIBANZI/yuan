@@ -57,7 +57,7 @@ function peak(at: Date): boolean {
 }
 
 export type CallUsage = { input: number; cacheRead: number; cacheWrite: number; output: number };
-export type PriceParts = { parts: { input: number; cache_read: number; cache_write: number; output: number }; saved: number; estimated: boolean };
+export type PriceParts = { parts: { input: number; cache_read: number; cache_write: number; output: number }; estimated: boolean };
 
 const claudeFamily = (model: string) => CLAUDE.find(([family]) => model.toLowerCase().includes(family))?.[1];
 
@@ -73,7 +73,7 @@ function priceOf(provider: string, model: string): { p: Price; estimated: boolea
   return p ? { p, estimated: agentOf(provider) !== undefined } : null;
 }
 
-/** 四种词元各花多少美元，和走缓存比全按输入价省下多少。本机 agent 的按公开价估（estimated）；不认识的型号给 null。 */
+/** 四种词元各花多少美元。本机 agent 的按公开价估（estimated）；不认识的型号给 null。 */
 export function priceParts(provider: string, model: string, u: CallUsage, at: Date): PriceParts | null {
   const found = priceOf(provider, model);
   if (!found) return null;
@@ -82,7 +82,6 @@ export function priceParts(provider: string, model: string, u: CallUsage, at: Da
   const write = p.cacheWrite ?? p.input;
   return {
     parts: { input: u.input * p.input * k, cache_read: u.cacheRead * p.cacheRead * k, cache_write: u.cacheWrite * write * k, output: u.output * p.output * k },
-    saved: u.cacheRead * (p.input - p.cacheRead) * k,
     estimated: found.estimated,
   };
 }

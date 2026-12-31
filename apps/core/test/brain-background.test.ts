@@ -15,8 +15,9 @@ import { applySettings } from '../src/settings/store.ts';
 import { yuanFixture } from './agent-helpers.ts';
 import { startFakeAnthropic } from './fakes/fake-anthropic.ts';
 import { fakeKeychain, testLive, waitFor } from './helpers.ts';
+import { SLOW } from './slow.ts';
 
-vi.setConfig({ testTimeout: 30000 });
+vi.setConfig({ testTimeout: 30000 * SLOW });
 const JEV = 'http://jev.invalid';
 const KEY = 'jev-SECRET-5a6b7c';
 

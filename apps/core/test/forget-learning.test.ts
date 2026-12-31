@@ -5,8 +5,9 @@ import { saveRun } from '../src/dream/runs.ts';
 import { signal } from '../src/feedback/index.ts';
 import { listTaste, proposeTaste } from '../src/taste/store.ts';
 import { forgetFixture } from './forget-fixture.ts';
+import { SLOW } from './slow.ts';
 
-vi.setConfig({ testTimeout: 30000 });
+vi.setConfig({ testTimeout: 30000 * SLOW });
 
 const dump = (f: ReturnType<typeof forgetFixture>) => JSON.stringify(['taste_rules', 'learned', 'dream_runs'].map(t => f.ledger.db.prepare(`SELECT * FROM ${t}`).all()));
 const taste = (f: ReturnType<typeof forgetFixture>, rule: string, quote = '原话', eventId: string | null = null) => proposeTaste(f.ledger, { domain: 'work', rule,

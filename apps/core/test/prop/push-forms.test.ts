@@ -1,5 +1,5 @@
 import { execFileSync, spawnSync } from 'node:child_process';
-import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
+import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -7,6 +7,9 @@ import { afterAll, describe, expect, it } from 'vitest';
 import { DEFAULT_PERMISSION_POLICY } from '@yuan/shared';
 import { classifyFloorActions, evaluateCommand } from '../../src/policy/pdp.ts';
 import { everyOne, product } from './kit.ts';
+import { platform } from '../../src/platform/index.ts';
+import { slashed } from '../../src/platform/paths.ts';
+import { shEnv } from '../helpers.ts';
 
 const SHIM = fileURLToPath(new URL('../../src/workers/shims/floor.sh', import.meta.url));
 const dir = mkdtempSync(join(tmpdir(), 'yuan-prop-push-'));
@@ -15,14 +18,14 @@ afterAll(() => rmSync(dir, { recursive: true, force: true }));
 const shims = join(dir, 'shims'); const bin = join(dir, 'bin'); mkdirSync(shims); mkdirSync(bin);
 const log = join(dir, 'ran');
 for (const name of ['git', 'gh']) {
-  writeFileSync(join(bin, name), `#!/bin/sh\ncase " $* " in *" get-url "*) echo https://github.com/a/b.git; exit 0 ;; *" symbolic-ref "*|*" config "*) exit 1 ;; esac\necho "${name} $*" >> '${log}'\n`);
+  writeFileSync(join(bin, name), `#!/bin/sh\ncase " $* " in *" get-url "*) echo https://github.com/a/b.git; exit 0 ;; *" symbolic-ref "*|*" config "*) exit 1 ;; esac\necho "${name} $*" >> '${slashed(log)}'\n`);
   chmodSync(join(bin, name), 0o755);
-  symlinkSync(SHIM, join(shims, name));
 }
+platform.shell.installShims({ dir: shims, script: SHIM, names: ['git', 'gh'] });
 /** 过垫片真跑一遍，回真命令有没有被执行。 */
 function ran(command: string): boolean {
   rmSync(log, { force: true });
-  spawnSync('/bin/sh', ['-c', command], { cwd: dir, env: { PATH: `${shims}:${bin}:/usr/bin:/bin`, HOME: dir, TMPDIR: join(dir, 't') } });
+  spawnSync(platform.shell.sh(), ['-c', command], { cwd: dir, env: shEnv([shims, bin], { HOME: dir, TMPDIR: join(dir, 't') }) });
   return existsSync(log) && readFileSync(log, 'utf8').length > 0;
 }
 const classed = (command: string) => classifyFloorActions(command).includes('push') && evaluateCommand(command, DEFAULT_PERMISSION_POLICY, { cwd: '/repo' }).effect !== 'allow';

@@ -1,10 +1,11 @@
 // 渠道发来的语音（Telegram、飞书、WhatsApp 的语音条）在本机转成字，元按主人说的话处理。微信自带转写，不走这里。
 import { execFile } from 'node:child_process';
-import { existsSync, mkdirSync, renameSync, statSync } from 'node:fs';
+import { existsSync, mkdirSync, statSync } from 'node:fs';
 import { release } from 'node:os';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { promisify } from 'node:util';
+import { platform } from '../platform/index.ts';
 
 const SOURCE = fileURLToPath(new URL('./transcribe.swift', import.meta.url));
 // 装给别人的包带着编好的；从源码跑没有这个文件，第一次用时现编。
@@ -22,6 +23,7 @@ export function transcriber(dataDir: string): Transcribe {
   const bin = bundled ? BUNDLED : join(dataDir, 'run', 'transcribe');
   let built: Promise<void> | null = null;
   const build = async () => {
+    if (!platform.info.can.transcribe) throw new Error('这台电脑上还不能把语音转成字');
     // 本机转写用的系统模型从 macOS 26（Darwin 25）才有，旧系统上助手连起都起不来。
     if (Number.parseInt(release(), 10) < 25) throw new Error('把语音转成字要 macOS 26 以上');
     if (bundled) return;
@@ -30,7 +32,7 @@ export function transcriber(dataDir: string): Transcribe {
     await run('xcrun', ['swiftc', '-O', '-parse-as-library', SOURCE, '-o', `${bin}.tmp`]).catch((e: { code?: unknown; stderr?: string; message: string }) => {
       throw new Error(e.code === 'ENOENT' ? '这台 Mac 没装 Xcode 命令行工具，编不了转写助手' : `编不了转写助手：${(e.stderr || e.message).trim().split('\n')[0]}`);
     });
-    renameSync(`${bin}.tmp`, bin);
+    platform.files.rename(`${bin}.tmp`, bin);
   };
   return async (path) => {
     built ??= build().catch((error: unknown) => { built = null; throw error; });

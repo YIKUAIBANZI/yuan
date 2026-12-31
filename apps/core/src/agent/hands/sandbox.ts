@@ -1,6 +1,5 @@
-import { spawn } from 'node:child_process';
 import type { SandboxManager as Manager } from '@anthropic-ai/sandbox-runtime';
-import { FLUSH_MS, killWorking } from '../../workers/process-group.ts';
+import { FLUSH_MS, platform } from '../../platform/index.ts';
 
 export type SandboxSpec = {
   command: string;
@@ -25,7 +24,7 @@ function init(): Promise<typeof Manager> {
 
 export async function sandboxedArgv(spec: SandboxSpec): Promise<{ argv: string[]; env: NodeJS.ProcessEnv }> {
   const manager = await init();
-  return manager.wrapWithSandboxArgv(spec.command, '/bin/bash', {
+  return manager.wrapWithSandboxArgv(spec.command, platform.shell.bash(), {
     filesystem: { denyRead: spec.denyRead, allowRead: spec.read, allowWrite: spec.write, denyWrite: [] },
   }, spec.signal, spec.cwd);
 }
@@ -37,18 +36,18 @@ export async function runSandboxed(spec: SandboxSpec & RunSpec): Promise<{ exitC
 
 // 沙盒开关关着：不是登录 shell，PATH 不会被 path_helper 重排。
 export function runDirect(spec: RunSpec): Promise<{ exitCode: number | null }> {
-  return runArgv(['/bin/bash', '-c', spec.command], {}, spec);
+  return runArgv([platform.shell.bash(), '-c', spec.command], platform.shell.env(spec.env), spec);
 }
 
 async function runArgv(argv: string[], extra: NodeJS.ProcessEnv, spec: RunSpec): Promise<{ exitCode: number | null }> {
   const [cmd = '', ...rest] = argv;
-  const child = spawn(cmd, rest, { cwd: spec.cwd, env: { ...spec.env, ...extra }, stdio: ['ignore', 'pipe', 'pipe'], detached: true });
+  const child = platform.proc.startGroup(cmd, rest, { cwd: spec.cwd, env: { ...spec.env, ...extra }, stdio: ['ignore', 'pipe', 'pipe'] });
   child.stdout.on('data', spec.onData);
   child.stderr.on('data', spec.onData);
-  const killGroup = () => { try { process.kill(-(child.pid ?? 0), 'SIGKILL'); } catch { /* 组已经没了 */ } };
+  const killGroup = () => { if (child.pid) platform.proc.kill(child.pid); };
   let timedOut = false;
   let timer = setTimeout(() => {
-    timedOut = true; if (child.pid) killWorking(child.pid);
+    timedOut = true; if (child.pid) platform.proc.killWorking(child.pid);
     timer = setTimeout(killGroup, FLUSH_MS);
   }, spec.timeoutMs);
   spec.signal?.addEventListener('abort', killGroup, { once: true });

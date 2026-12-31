@@ -8,7 +8,7 @@ import { present, waitFor } from '../helpers.ts';
 
 export type FakeTab = { id: number; windowId: number; groupId: number; active: boolean; title: string; url: string; discarded?: boolean; lastAccessed: number; width: number; height: number };
 // 各方法的参数形状不一样，这里并在一起，省得每一支各转一次。
-type Args = [number & number[] & { active?: boolean; lastFocusedWindow?: boolean; windowId?: number; url: string; tabId: number; tabIds: number[]; groupId?: number; createProperties: { windowId: number } }, string & { active?: boolean; title?: string; color?: string }];
+type Args = [number & number[] & { active?: boolean; lastFocusedWindow?: boolean; windowId?: number; url: string; tabId: number; tabIds: number[]; groupId?: number; createProperties: { windowId: number } }, string & { active?: boolean; url?: string; title?: string; color?: string }];
 type Group = { id: number; windowId: number; title?: string; color?: string };
 export const EXTENSION_ORIGIN = `chrome-extension://${EXTENSION_ID}`;
 
@@ -114,10 +114,14 @@ export class FakeChrome {
         if (a.active !== false) this.activate(tab.id);
         return tab;
       }
-      case 'tabs.update': if (b.active) this.activate(a); return this.tab(a);
+      case 'tabs.update': if (b.url) this.tab(a).url = b.url; if (b.active) this.activate(a); return this.tab(a);
       // 叫醒了但还没露过面，大小仍是 0。
       case 'tabs.reload': this.tab(a).discarded = false; return null;
-      case 'tabs.remove': for (const id of a) { this.tab(id); this.tabs.delete(id); this.emit('tabs.onRemoved', id); } return null;
+      case 'tabs.remove':
+        for (const id of a) { this.tab(id); this.tabs.delete(id); this.emit('tabs.onRemoved', id); }
+        // 真 Chrome 关掉最后一页会连窗口带 Profile 一起卸掉，扩展的线跟着断。
+        if (!this.tabs.size) this.disconnect();
+        return null;
       case 'tabs.group': {
         const ids = a.tabIds;
         let id = a.groupId;

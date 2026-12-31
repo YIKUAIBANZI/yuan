@@ -3,23 +3,22 @@ import type { Hono } from 'hono';
 import { z } from 'zod';
 import type { UsageLimitsRequest } from '@yuan/shared';
 import type { Ledger } from '../ledger/db.ts';
-import { zonedTimestamp } from '../memory/archive.ts';
 import { change, type SettingsDeps } from './http.ts';
 import { getSetting } from './store.ts';
+import { hourOf, splitTokens, ticketParts } from './usage-tickets.ts';
 import { usageView } from './usage-view.ts';
 
 export { usageView };
 
-const dateOf = (iso: string, timezone: string) => zonedTimestamp(new Date(iso), timezone).slice(0, 10);
-
-/** 今天（按本地日期）用了多少词元：模型调用加工人。工人的用量算在票最后更新的那天。 */
+/** 今天（按本地日期）用了多少词元：模型调用加工人。工人的按上报时间算，和用量页同一份拆法。 */
 export function usedToday(ledger: Ledger, timezone: string, now = new Date()): number {
-  const today = dateOf(now.toISOString(), timezone);
+  const hour = hourOf(timezone);
+  const dateOf = (at: string | Date) => hour(new Date(at)).slice(0, 10);
+  const today = dateOf(now);
   const since = new Date(now.getTime() - 2 * 86400000).toISOString();
   const calls = ledger.db.prepare('SELECT input_tokens + output_tokens AS tokens, at FROM model_calls WHERE at >= ?').all(since) as { tokens: number; at: string }[];
-  const tickets = (ledger.db.prepare('SELECT usage, updated_at AS at FROM tickets WHERE usage IS NOT NULL AND updated_at >= ?').all(since) as { usage: string; at: string }[])
-    .map((r) => ({ tokens: (JSON.parse(r.usage) as { total: number }).total, at: r.at }));
-  return [...calls, ...tickets].filter((r) => dateOf(r.at, timezone) === today).reduce((sum, r) => sum + r.tokens, 0);
+  const workers = [...ticketParts(ledger, since).values()].flat().map((p) => ({ tokens: splitTokens(p.split), at: p.at }));
+  return [...calls, ...workers].filter((r) => dateOf(r.at) === today).reduce((sum, r) => sum + r.tokens, 0);
 }
 
 export const wan = (n: number) => `${Number.isInteger(n / 10000) ? n / 10000 : (n / 10000).toFixed(1)} 万`;
@@ -30,7 +29,7 @@ export function dayLimitReason(ledger: Ledger, timezone: string, now = new Date(
   return `今天的用量到了你设的上限（${wan(limit)}词元），这件事先不派。要接着做，去设置里把上限调高。`;
 }
 
-const query = z.object({ range: z.enum(['24h', '7d', '30d', '90d']).default('7d'), source: z.enum(['all', 'yuan', 'workers']).default('all') });
+const query = z.object({ range: z.enum(['7d', '30d', '90d', '1y']).default('7d'), day: z.iso.date().optional() });
 const limit = z.number().int().positive().nullable();
 const limitsBody = z.strictObject({ ticket: limit.optional(), day: limit.optional(), month: z.number().positive().nullable().optional() });
 
@@ -49,6 +48,6 @@ export function mountUsage(app: Hono, deps: SettingsDeps): void {
     const req: UsageLimitsRequest = body.data;
     const was = getSetting(deps.ledger, 'budget') ?? { ticket_tokens: deps.live.watchdog.budget.tokens, day_tokens: null };
     change(deps, 'budget', { ticket_tokens: req.ticket === undefined ? was.ticket_tokens : req.ticket, day_tokens: req.day === undefined ? was.day_tokens : req.day, month_usd: req.month === undefined ? was.month_usd ?? null : req.month });
-    return c.json(usageView(deps, { range: '7d', source: 'all' }));
+    return c.json(usageView(deps, { range: '7d' }));
   });
 }

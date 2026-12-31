@@ -1,7 +1,7 @@
 import { execFileSync, spawnSync } from 'node:child_process';
-import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, symlinkSync, writeFileSync } from 'node:fs';
+import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, symlinkSync, writeFileSync, copyFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
-import { delimiter, join } from 'node:path';
+import { delimiter, join, dirname } from 'node:path';
 import { expect, it, vi } from 'vitest';
 import { readArchiveLines } from '../src/memory/archive.ts';
 import { forgetPreview, getForgetProposal } from '../src/memory/forget.ts';
@@ -17,9 +17,11 @@ import { Yuan } from '../src/agent/yuan.ts';
 import { contentHash, forgetFixture } from './forget-fixture.ts';
 import { memoryFixture } from './memory-fixture.ts';
 import { present } from './helpers.ts';
+import { platform } from '../src/platform/index.ts';
+import { SLOW } from './slow.ts';
 
 const filterAvailable = spawnSync('git', ['filter-repo', '--version'], { stdio: 'pipe' }).status === 0;
-vi.setConfig({ testTimeout: 30000 });
+vi.setConfig({ testTimeout: 30000 * SLOW });
 it('D67 派单时保存本批 chat 来源，模型不能伪造 src；老单兼容空来源', async () => {
   const f = memoryFixture(); f.writer.ensureMemoryRepo(); const u = f.writer.user('请修测试'); f.ledger.recordUser(u);
   const workers = loadWorkers(join(f.dataDir, 'config/workers.yaml')); workers.workers = { 'claude-code': { adapter: 'claude-agent-acp', executable: process.execPath } };
@@ -115,12 +117,14 @@ it.skipIf(!filterAvailable)('验收里有主人原话：预览算进范围，执
 }, 30000);
 // 工人里 PATH 最前是地板垫片（shims/floor.sh），把它软链进单独的 PATH 就找不到真命令。
 const realBin = (tool: string) => present((process.env.PATH ?? '').split(delimiter).map(d => join(d, tool))
-  .find(p => existsSync(p) && !readFileSync(p).subarray(0, 300).toString().includes('open 档的命令垫片')));
+  .map(p => (platform.info.os === 'windows' ? `${p}.exe` : p)).find(p => existsSync(p) && !readFileSync(p).subarray(0, 300).toString().includes('open 档的命令垫片')));
 it('缺少 git-filter-repo 时先拒绝，无业务文件变化且失败日志说明 preflight/filter_repo_missing，无墓碑', async () => {
   const f = forgetFixture(); const { proposal } = await f.propose(); const confirmation = f.confirmation(proposal.id, proposal.digest);
   const toolDir = mkdtempSync(join(tmpdir(), 'yuan-forget-path-'));
-  for (const tool of ['git', 'rg']) symlinkSync(realBin(tool), join(toolDir, tool));
-  const old = process.env.PATH; process.env.PATH = toolDir;
+  // Windows 上建不了文件软链：rg 复制一份，git 用它自己那个只有 git 的目录。
+  if (platform.info.os === 'windows') copyFileSync(realBin('rg'), join(toolDir, 'rg.exe'));
+  else for (const tool of ['git', 'rg']) symlinkSync(realBin(tool), join(toolDir, tool));
+  const old = process.env.PATH; process.env.PATH = platform.info.os === 'windows' ? [toolDir, dirname(realBin('git'))].join(delimiter) : toolDir;
   const before = contentHash(f.dataDir, ['archive', 'memory', 'backups']);
   try {
     expect(spawnSync('git', ['--version']).status).toBe(0);

@@ -1,4 +1,4 @@
-import { mkdtempSync, readdirSync, readFileSync, renameSync, unlinkSync, writeFileSync, existsSync } from 'node:fs';
+import { mkdtempSync, readdirSync, readFileSync, unlinkSync, writeFileSync, existsSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterAll, expect, test } from 'vitest';
@@ -6,6 +6,7 @@ import { Ledger } from '../../src/ledger/db.ts';
 import { readArchiveLines } from '../../src/memory/archive.ts';
 import { clearArchiveIndex, searchArchive, syncArchiveIndex } from '../../src/memory/search-index.ts';
 import { MemoryWriter } from '../../src/memory/writer.ts';
+import { platform } from '../../src/platform/index.ts';
 import { forgetFixture } from '../forget-fixture.ts';
 import { forAll, type Draw } from './kit.ts';
 
@@ -19,7 +20,7 @@ const onDisk = () => jsonl().flatMap((f) => readFileSync(f, 'utf8').split('\n').
 const indexed = () => ledger.db.prepare('SELECT file,event_id,text FROM archive_index ORDER BY file,event_id').all();
 let moved = 0;
 const fresh = () => {
-  if (existsSync(archive)) renameSync(archive, join(dir, `old-${moved++}`));
+  if (existsSync(archive)) platform.files.rename(archive, join(dir, `old-${moved++}`));
   clearArchiveIndex(ledger.db);
   let day = 1;
   const writer = new MemoryWriter({ dataDir: dir, deviceId: 'mac', timezone: 'Asia/Shanghai', now: () => new Date(Date.UTC(2026, 10, day, 4)) });
@@ -48,7 +49,7 @@ test('追加、换天、整文件改写、删文件之后，缓存读出和索�
           const next = step === 'drop-line' ? lines.toSpliced(i, 1) : lines.map((l, k) => k === i ? l.replace('话', '画') : l);
           const out = step === 'edit-in-place' ? file : `${file}.tmp`;
           writeFileSync(out, next.map((l) => `${l}\n`).join(''));
-          if (out !== file) renameSync(out, file);
+          if (out !== file) platform.files.rename(out, file);
         }
       }
       // 只有时读时不读，缓存和索引才会落后几步。

@@ -47,7 +47,7 @@ export function mountWebPage(app: Hono, pathOf: (id: string) => string | undefin
     let file = join(dir, rest);
     if (existsSync(file) && statSync(file).isDirectory()) file = join(file, 'index.html');
     const type = MIME[extname(file).toLowerCase()];
-    if (!type || rest.split('/').some(part => part.startsWith('.')) || !existsSync(file) || !realpathSync(file).startsWith(dir + sep)) return c.text('没有这个文件', 404);
+    if (!type || rest.split(/[\\/]/).some(part => part.startsWith('.')) || !existsSync(file) || !realpathSync(file).startsWith(dir + sep)) return c.text('没有这个文件', 404);
     c.header('Content-Type', type);
     c.header('Content-Security-Policy', 'sandbox allow-scripts');
     c.header('X-Content-Type-Options', 'nosniff');

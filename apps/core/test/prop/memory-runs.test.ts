@@ -6,8 +6,9 @@ import { startScheduler, STATUS } from '../../src/scheduler/scheduler.ts';
 import { StreamHub } from '../../src/http/server.ts';
 import { yuanFixture } from '../agent-helpers.ts';
 import { everyOne, product } from './kit.ts';
+import { SLOW } from '../slow.ts';
 
-vi.setConfig({ testTimeout: 30000 });
+vi.setConfig({ testTimeout: 30000 * SLOW });
 
 test('定时那一轮失败后重试说出来了，这次运行记成已发', async () => {
   const f = yuanFixture();

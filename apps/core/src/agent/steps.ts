@@ -1,5 +1,5 @@
-import { homedir } from 'node:os';
 import { basename } from 'node:path';
+import { showPath } from '../platform/paths.ts';
 import type { JotArgs } from '../recents/jot.ts';
 
 // 步骤行的写法照 docs/design/v1/ui.md 第 2 节；文字由代码生成，模型说什么不影响这一行。
@@ -11,7 +11,6 @@ const CUT = '\n…（中间省了）…\n';
 
 const str = (v: unknown) => (typeof v === 'string' ? v : v === undefined ? '' : JSON.stringify(v));
 const head = (s: string, n: number) => ([...s].length > n ? [...s].slice(0, n).join('') : s);
-const tilde = (p: string) => { const home = homedir(); return p === home || p.startsWith(`${home}/`) ? `~${p.slice(home.length)}` : p; };
 
 /** MCP 工具在 pi 里叫 mcp__<服务>__<工具>；步骤行按服务归组。 */
 export function stepTool(name: string): string {
@@ -37,7 +36,7 @@ function verbTitle(tool: string, a: Record<string, unknown>, lookups: StepLookup
   const task = () => { const id = str(a.ticket_id); return id ? lookups.ticketTitle(id) ?? id : ''; };
   switch (tool) {
     case 'bash': return ['跑', str(a.command).split('\n')[0] ?? ''];
-    case 'read_file': return ['读', tilde(str(a.path))];
+    case 'read_file': return ['读', showPath(str(a.path))];
     case 'write_file': return ['写文件', str(a.path)];
     case 'web_search': return ['搜', str(a.query)];
     case 'web_fetch': return ['读网页', str(a.url).replace(/^[a-z][a-z0-9+.-]*:\/\//i, '')];

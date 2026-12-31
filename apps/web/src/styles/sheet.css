@@ -31,6 +31,8 @@
   padding: var(--s2) var(--s6) var(--s6);
   font-size: var(--f-sm); line-height: var(--lh);
 }
+/* 滚动条占宽的系统上一直留着它的位置，从右边距里扣掉：内容和标题对齐，长短页切换不左右跳。 */
+[data-scrollbars="classic"] .sheet-body { scrollbar-gutter: stable; padding-right: calc(var(--s6) - var(--scroll-w)); }
 
 /* 没发出去的图点开看：卡裹着图，图不放大过原尺寸，也不超出窗口。--w、--h 是原图的像素。 */
 .image-sheet { padding: 0 var(--s3); min-width: min(var(--sheet-narrow), 100vw - var(--s14) * 2); max-width: calc(100vw - var(--s14) * 2); max-height: calc(100vh - var(--s14) * 2); }

@@ -1,7 +1,7 @@
 import { expect, it, vi } from 'vitest';
 vi.mock('react', async original => {
   const h = await import('./intro-hooks.ts');
-  return { ...await original<typeof import('react')>(), useState: h.fakeUseState, useContext: () => null, useEffect: h.fakeUseEffect, useRef: (current: unknown) => ({ current }) };
+  return { ...await original<typeof import('react')>(), useState: h.fakeUseState, useContext: (context: { _currentValue: unknown }) => context._currentValue, useEffect: h.fakeUseEffect, useRef: (current: unknown) => ({ current }) };
 });
 const { mount, nodes, text, click } = await import('./intro-harness.ts');
 const { TaskFiles } = await import('../src/task-files.tsx');

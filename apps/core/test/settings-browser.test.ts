@@ -16,7 +16,7 @@ import { browserRig } from './browser-rig.ts';
 import { startDesk } from './fakes/fake-chrome.ts';
 import { testConfig, waitFor } from './helpers.ts';
 import { EXTENSION_DIR } from '../src/chrome/desk.ts';
-import { fakeMac } from '../src/settings/mac-port.ts';
+import { fakeDesktop } from '../src/platform/fake.ts';
 
 const cleanups: (() => unknown)[] = [];
 afterEach(async () => { for (const c of cleanups.splice(0).reverse()) await c(); });
@@ -183,10 +183,10 @@ async function chromeSetup(withChrome = true) {
   const hub = await startMcp({ callbackUrl: () => 'http://localhost/oauth/callback', dataDir, env: { PATH: process.env.PATH, HOME: dataDir }, log: () => undefined, approve: async () => ({ allow: false, reason: '' }), builtins });
   cleanups.push(() => hub.close());
   const chrome = await startDesk(cleanups, false);
-  const mac = fakeMac();
+  const mac = fakeDesktop();
   const events: unknown[] = [];
   const app = new Hono();
-  mountBrowser(app, { mcp: hub, ledger, live: {} as Live, emit: (e: unknown) => events.push(e), mac, ...(withChrome && { chrome: chrome.desk }) } as unknown as SettingsDeps);
+  mountBrowser(app, { mcp: hub, ledger, live: {} as Live, emit: (e: unknown) => events.push(e), desktop: mac, ...(withChrome && { chrome: chrome.desk }) } as unknown as SettingsDeps);
   const req = async (method: string, body?: object, path = '') => {
     const r = await app.request(`/api/settings/browser${path}`, { method, ...(body && { body: JSON.stringify(body), headers: { 'content-type': 'application/json' } }) });
     return { status: r.status, body: await r.json() as BrowserResponse & { error?: string } };

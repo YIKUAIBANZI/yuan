@@ -11,8 +11,9 @@ import { createGate } from './fakes/fake-llm.ts';
 import { yuanFixture } from './agent-helpers.ts';
 import { forgetFixture } from './forget-fixture.ts';
 import { waitFor } from './helpers.ts';
+import { SLOW } from './slow.ts';
 
-vi.setConfig({ testTimeout: 30000 });
+vi.setConfig({ testTimeout: 30000 * SLOW });
 const filterAvailable = spawnSync('git', ['filter-repo', '--version'], { stdio: 'pipe' }).status === 0;
 
 // 一对约 1005 token：主人一千字，元一句短答。记号带括号，免得 p1 撞上 p10。

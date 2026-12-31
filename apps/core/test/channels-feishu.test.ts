@@ -1,5 +1,5 @@
 import { readdirSync, readFileSync, writeFileSync } from 'node:fs';
-import { join } from 'node:path';
+import { join, basename } from 'node:path';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { createFeishu } from '../src/channels/feishu.ts';
 import { fakeFeishu } from './fakes/feishu.ts';
@@ -49,7 +49,7 @@ describe('飞书适配器', () => {
     await fs.emitImage(Buffer.from('png-bytes'));
     await fs.emitFile('报告.pdf', Buffer.from('pdf-bytes'));
     await fs.emitAudio(Buffer.from('opus-bytes'));
-    expect(received.map((m) => [m.text, m.files.map((p) => p.split('/').pop())])).toEqual([
+    expect(received.map((m) => [m.text, m.files.map((p) => basename(p))])).toEqual([
       ['', [expect.stringMatching(/^image-.*\.png$/)]], ['', ['报告.pdf']], ['[语音]', [expect.stringMatching(/^audio-.*\.opus$/)]],
     ]);
     expect(readFileSync(received[1]?.files[0] as string, 'utf8')).toBe('pdf-bytes');

@@ -99,7 +99,8 @@ it('push is accepted, mandate preserves runtime policy and declarations; replay 
 });
 it('default mandate arrays are empty, permitted actions have no approvals', async () => {
   const ticket = seed(); expect(JSON.parse(ticket.mandate)).toMatchObject({ paths: [], declared_actions: [], needs_approval: [] });
-  expect(await dispatch({ ...args(), paths: ['.'], actions: ['worktree_read_write','test','local_commit'] })).toMatchObject({ ok: true, needs_approval: [], worker: 'claude-code', text: '任务已记下，派给 claude-code' });
+  // 账本里已经有一张同仓库的，说明看过、另派。
+  expect(await dispatch({ ...args(), paths: ['.'], actions: ['worktree_read_write','test','local_commit'], apart_from: [ticket.id] })).toMatchObject({ ok: true, needs_approval: [], worker: 'claude-code', text: '任务已记下，派给 claude-code' });
 });
 it('all ask-first categories pass with approval notices', async () => {
   const actions = ['push','merge','publish','deploy','external_send','spend']; expect(await dispatch({ ...args(), actions })).toMatchObject({ ok: true, needs_approval: actions });
@@ -110,7 +111,7 @@ it('rejection reason reaches second model request and later context', async () =
   expect(rows('tickets')).toEqual([]); expect(rows('effects')).toEqual([]); expect(summaries()).toHaveLength(1); await chat('收到'); expect(fake.requests.at(-1)?.body).toContain('action_forbidden');
 });
 it('successful dispatch has receipt even without a textual ref, API uses live ledger state and is read-only', async () => {
-  await connectFake(); seed(); fake.plan.push({ text: '', toolCalls: [{ name: 'dispatch_task', arguments: args() }] }, { text: '任务已记下。' });
+  await connectFake(); const seeded = seed(); fake.plan.push({ text: '', toolCalls: [{ name: 'dispatch_task', arguments: { ...args(), apart_from: [seeded.id] } }] }, { text: '任务已记下。' });
   const user = writer.user('派工'); ledger.recordUser(user); router.kick(); await router.settled();
   const effect = ledger.db.prepare("SELECT payload FROM effects WHERE kind='start_assignment' AND substr(op_id,1,?)=?").get(`dispatch:turn-${user.event_id}:`.length, `dispatch:turn-${user.event_id}:`) as { payload: string }; const id = (JSON.parse(effect.payload) as { ticketId: string }).ticketId;
   ledger.db.prepare('UPDATE board_sessions SET last_seen=NULL').run();

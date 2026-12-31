@@ -12,7 +12,7 @@ import { baseWorkerEnv, buildWorkerEnv } from '../src/workers/env.ts';
 import { buildCodexEnv } from '../src/workers/codex.ts';
 import { cliEnv } from '../src/agent/brain/proc.ts';
 import { buildProbeEnv } from '../src/doctor.ts';
-import { plistEnv } from '../src/launchd.ts';
+import { plistEnv } from '../src/platform/mac/launchd.ts';
 import { bashSandbox } from '../src/agent/hands/bash.ts';
 import { installFloorShims } from '../src/workers/floor-shims.ts';
 
@@ -81,7 +81,8 @@ const scope = (name: string) => {
   return { cwd, plain: { hands: { workspace: cwd, home: join(d, 'home'), read: [cwd], write: [cwd], denyRead: [] }, taskDir: cwd, tmp: join(d, 'tmp') } };
 };
 
-it('命令裁决', async () => {
+// 快照是 Mac 的裁决结果。
+it.skipIf(process.platform === 'win32')('命令裁决', async () => {
   const { cwd, plain } = scope('wt');
   const rows = COMMANDS.map((c) => ({
     c,
@@ -97,7 +98,8 @@ it('命令裁决', async () => {
   await expect(rows.map((r) => JSON.stringify(r)).join('\n').replaceAll(d, '<d>') + '\n').toMatchFileSnapshot('fixtures/policy-parity-commands.jsonl');
 });
 
-it('工具调用裁决和受保护路径', async () => {
+// 快照是 Mac 的裁决结果。
+it.skipIf(process.platform === 'win32')('工具调用裁决和受保护路径', async () => {
   const { cwd, plain } = scope('wt2');
   const paths = ['safe/a', '.git', '.GIT/config', '.claude/x', '.CLAUDE/x', '.codex/c', '.mcp.json', 'safe/.MCP.JSON', 'safe/.git/../x', '.gitignore', 'a.claude', '../x', '/etc/hosts', ''];
   const calls = [
@@ -118,7 +120,8 @@ it('工具调用裁决和受保护路径', async () => {
 });
 
 // 垫片只看自己叫什么、带了什么参数：按参数数组直接调它，放过的落到同名假程序上，真程序一个都碰不到。
-it('命令垫片拦下什么', async () => {
+// 快照是 Mac 的裁决结果。
+it.skipIf(process.platform === 'win32')('命令垫片拦下什么', async () => {
   const shims = installFloorShims(d); const bin = join(d, 'bin'); mkdirSync(bin);
   const names = ['git', 'gh', 'npm', 'pnpm', 'yarn', 'npx', 'vercel', 'wrangler', 'security', 'ssh', 'scp', 'sftp', 'rsync'];
   for (const name of names) { writeFileSync(join(bin, name), '#!/bin/sh\nexit 1\n'); chmodSync(join(bin, name), 0o755); }
@@ -133,7 +136,8 @@ it('命令垫片拦下什么', async () => {
   await expect(rows.join('\n') + '\n').toMatchFileSnapshot('fixtures/policy-parity-shim.jsonl');
 }, 120_000);
 
-it('环境变量名单', async () => {
+// 快照是 Mac 的裁决结果。
+it.skipIf(process.platform === 'win32')('环境变量名单', async () => {
   const names = ['PATH', 'HOME', 'USER', 'LOGNAME', 'LANG', 'LC_ALL', 'LC_CTYPE', 'LC_TIME', 'LANGUAGE', 'TERM', 'TMPDIR', 'TMP', 'SHELL', 'PWD', 'CODEX_HOME', 'CLAUDE_CONFIG_DIR', 'HTTP_PROXY', 'HTTPS_PROXY', 'ALL_PROXY', 'NO_PROXY', 'http_proxy', 'https_proxy', 'all_proxy', 'no_proxy', 'Http_Proxy', 'FTP_PROXY', 'NODE_EXTRA_CA_CERTS', 'NODE_OPTIONS', 'SSL_CERT_FILE', 'SSH_AUTH_SOCK', 'GIT_CONFIG_GLOBAL', 'ANTHROPIC_API_KEY', 'ANTHROPIC_AUTH_TOKEN', 'OPENAI_API_KEY', 'DEEPSEEK_API_KEY', 'TELEGRAM_BOT_TOKEN', 'FEISHU_APP_SECRET', 'GH_TOKEN', 'AWS_SECRET_ACCESS_KEY', 'YUAN_DATA_DIR', 'CLAUDECODE', 'constructor'];
   const env = Object.fromEntries(names.map((n) => [n, n === 'PATH' ? '/bin' : 'v']));
   const keys = (e: object) => Object.keys(e).sort().join(' ');

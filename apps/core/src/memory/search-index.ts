@@ -1,5 +1,6 @@
 import { createHash } from 'node:crypto';
 import { relative } from 'node:path';
+import { slashed } from '../platform/paths.ts';
 import { MAIN_CONV, withoutAbout } from '@yuan/shared';
 import type Database from 'better-sqlite3';
 import type { Ledger } from '../ledger/db.ts';
@@ -15,7 +16,7 @@ const digest = (lines: readonly ReadableArchiveLine[]) => createHash('sha256').u
 /** 把索引补到和流水一致。启动时、每次搜之前跑；平时只插新长出来的几行。 */
 export function syncArchiveIndex(ledger: Ledger): void {
   const { db, dataDir } = ledger;
-  const files = archiveFiles(dataDir).map((f) => ({ ...f, file: relative(dataDir, f.file) }));
+  const files = archiveFiles(dataDir).map((f) => ({ ...f, file: slashed(relative(dataDir, f.file)) }));
   const stamp = files.map((f) => `${f.file}\0${f.key}`).join('\n');
   if (synced.get(db) === stamp) return;
   db.transaction(() => {

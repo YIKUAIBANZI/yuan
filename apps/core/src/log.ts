@@ -28,7 +28,7 @@ export function logAttempt(dataDir: string, timezone: string, entry: Attempt, no
   appendFileSync(join(dataDir, 'logs', `core-${zonedTimestamp(now, timezone).slice(0, 10)}.log`), `${JSON.stringify(line)}\n`);
 }
 
-// 每次模型调用：文件日志照写（14 天），同时进账本 model_calls（90 天，算成本和周报）。
+// 每次模型调用：文件日志照写（14 天），同时进账本 model_calls（400 天，算成本、周报和用量日历）。
 export function logCall(ledger: Ledger, dataDir: string, timezone: string, entry: Attempt & { role: Role; episode_id: string | null }, now = new Date()): void {
   logAttempt(dataDir, timezone, entry, now);
   const { usage } = entry;

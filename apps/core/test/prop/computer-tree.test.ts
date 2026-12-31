@@ -6,6 +6,7 @@ import { afterAll, expect, it } from 'vitest';
 import { computerBuiltin } from '../../src/agent/mcp-computer.ts';
 import { startMcp } from '../../src/agent/mcp.ts';
 import { forAll, type Draw } from './kit.ts';
+import { platform } from '../../src/platform/index.ts';
 
 const FAKE = fileURLToPath(new URL('../fakes/fake-computer-helper.mjs', import.meta.url));
 const dir = mkdtempSync(join(tmpdir(), 'yuan-prop-tree-'));
@@ -15,7 +16,7 @@ afterAll(async () => { for (const c of close) await c(); rmSync(dir, { recursive
 type Node = { d: number; ref: string; role: string; name: string; value: string; act: boolean };
 const node = (d: Draw) => ({ d: d.int(0, 2), role: d.pick(['window', 'group', 'button', 'textbox', 'text']), name: d.pick(['', '发送', '聊天']), value: d.pick(['', 'x']), act: d.int(0, 5) === 0 });
 
-it('读界面：一个节点也没有才让先打开应用，有节点却没有能操作的才让改看截图', async () => {
+it.skipIf(!platform.info.can.computer)('读界面：一个节点也没有才让先打开应用，有节点却没有能操作的才让改看截图', async () => {
   mkdirSync(join(dir, 'config')); writeFileSync(join(dir, 'config/mcp.yaml'), 'servers: {}\n');
   const tree = join(dir, 'tree.json'); writeFileSync(tree, '[]');
   const helper = ['/usr/bin/env', `FAKE_TREE=${tree}`, process.execPath, FAKE];

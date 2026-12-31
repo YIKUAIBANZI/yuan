@@ -10,8 +10,9 @@ import { MemoryWriter } from '../src/memory/writer.ts';
 import { acceptInput } from '../src/agent/input.ts';
 import { createCore } from '../src/start.ts';
 import { createGate, startFakeLLM } from './fakes/fake-llm.ts';
+import { createBash } from '../src/agent/hands/pi-files.ts';
 import { yuanFixture } from './agent-helpers.ts';
-import { boardClient, present, testConfig, waitFor } from './helpers.ts';
+import { boardClient, present, testConfig, waitFor, warmed } from './helpers.ts';
 
 const recall = { name: 'recall', arguments: { query: '上周' } };
 
@@ -35,6 +36,8 @@ it('5 空闲时停返回 idle，什么都不发', async () => {
 });
 
 it('5 工具执行中停：1 秒内停下，步骤记失败', async () => {
+  // 头一条命令要先加载 bash 工具，机器忙时要一秒，一辈子就一次；这里量的是停。
+  await Promise.all([warmed(), createBash('.')]);
   const f = yuanFixture();
   f.fake.plan.push({ toolCalls: [{ name: 'bash', arguments: { command: 'sleep 30' } }] });
   const q = f.say('跑个长命令');
@@ -227,5 +230,5 @@ it('13 /api/messages 带步骤和文件卡；定时提示词不进对话', async
   const last = h.messages.at(-1);
   const turnId = present(last?.type === 'assistant_message' ? last.turn_id : undefined);
   expect(present(h.steps)[turnId]).toMatchObject([{ tool: 'send_file', verb: '发文件', title: '周报.md', status: 'done' }]);
-  expect(present(h.files)[turnId]).toMatchObject([{ name: '周报.md', size: 9, path: expect.stringContaining('workspace/周报.md') }]);
+  expect(present(h.files)[turnId]).toMatchObject([{ name: '周报.md', size: 9, path: expect.stringContaining(join('workspace', '周报.md')) }]);
 });

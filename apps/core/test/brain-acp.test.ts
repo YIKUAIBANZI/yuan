@@ -13,6 +13,7 @@ import { blindNote, CLAUDE_SYSTEM_PROMPT, CLI_SYSTEM_PROMPT, SessionStore } from
 import { DEFAULT_PERMISSION_POLICY } from '@yuan/shared';
 import type { BrainEvent, BrainMessage, BrainTurnInput, PermissionAsk } from '../src/agent/brain/types.ts';
 import type { YuanTool } from '../src/agent/types.ts';
+import { platform } from '../src/platform/index.ts';
 
 const Type = createRequire(import.meta.resolve('@earendil-works/pi-ai'))('typebox') as {
   Object(properties: Record<string, unknown>): Record<string, unknown>; String(): Record<string, unknown>;
@@ -379,7 +380,7 @@ describe('AcpBrain 协议层认证协商与降级', () => {
       { id: 'oauth-personal', name: 'Log in with Google', description: 'Log in with your Google account', type: 'agent' },
       { id: 'slow-oauth', name: 'Slow Google OAuth', description: 'Simulates browser wait', type: 'agent' },
       { id: 'api-key', name: 'Gemini API key', description: 'Needs GEMINI_API_KEY', type: 'agent' },
-      { id: 'tui', name: 'Terminal login', type: 'terminal', command: expect.stringContaining(`ACP_LOGIN=1 ${process.execPath}`) },
+      { id: 'tui', name: 'Terminal login', type: 'terminal', command: expect.stringContaining(platform.info.os === 'windows' ? `$env:ACP_LOGIN='1'; ${platform.service.typed([process.execPath], '')}` : `ACP_LOGIN=1 ${process.execPath}`) },
     ]);
     expect((a.ok ? undefined : a.authMethods?.[3]?.command)).toContain('--login');
     expect(f.logs().find((l) => l.method === 'initialize')?.params).toMatchObject({ clientCapabilities: { session: { compaction: {} }, auth: { terminal: true } } });

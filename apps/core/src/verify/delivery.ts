@@ -2,11 +2,13 @@
 import { execFile } from 'node:child_process';
 import { existsSync, realpathSync, statSync } from 'node:fs';
 import { open, readFile } from 'node:fs/promises';
-import { dirname, extname, join, resolve, sep } from 'node:path';
+import { dirname, extname, join, parse, resolve, sep } from 'node:path';
 import type { Page } from 'playwright';
 import { getDocumentProxy } from 'unpdf';
 import type { DeliveryCheck } from '@yuan/shared';
 import { BROWSER_HEADERS } from '../agent/hands/page.ts';
+import { platform } from '../platform/index.ts';
+import { slashed } from '../platform/paths.ts';
 import { selectDeliverables } from '../workers/deliverables.ts';
 import type { Artifact } from '../workers/task-dir.ts';
 
@@ -73,15 +75,13 @@ async function checkFile(f: Artifact, signal: AbortSignal, failed: Failed): Prom
   }
 }
 
-// Office 三种都是 zip。退出码 1 是有提醒但解得开。
-const office = (path: string, what: string, signal: AbortSignal, failed: Failed): Promise<Result> => new Promise((done, reject) => {
-  execFile('/usr/bin/unzip', ['-tqq', path], { signal }, (error, stdout, stderr) => {
-    if (error && typeof error.code !== 'number') return reject(error);
-    if (!error || error.code === 1) return done(pass('打得开'));
-    failed('delivery_office', new Error(`unzip 退出码 ${error.code}：${(stderr || stdout).trim()}`));
-    done(fail(`打不开，不是有效的 ${what}`));
-  });
-});
+// Office 三种都是 zip。
+const office = async (path: string, what: string, signal: AbortSignal, failed: Failed): Promise<Result> => {
+  const problem = await platform.files.zipProblem(path, signal);
+  if (problem === null) return pass('打得开');
+  failed('delivery_office', new Error(problem));
+  return fail(`打不开，不是有效的 ${what}`);
+};
 
 // 后缀和内容对不上（png 存成 .jpg）照样打得开，所以认得出是哪种图就行。
 async function isImage(path: string): Promise<boolean> {
@@ -123,7 +123,7 @@ const SHOWS = `!!document.body && (document.body.innerText.trim() !== '' || [...
 const openInChrome: OpenPages = async (dir, rels, signal, failed) => {
   const { chromium } = await import('playwright');
   // 信号归 core 自己收尾，不让 Playwright 抢着退进程；core 退出时它照样会带走 Chrome。
-  const launching = chromium.launch({ channel: 'chrome', headless: true, timeout: LAUNCH_MS, handleSIGINT: false, handleSIGTERM: false, handleSIGHUP: false });
+  const launching = chromium.launch({ channel: platform.desktop({ dataDir: dir, env: process.env }).chrome.channel(), headless: true, timeout: LAUNCH_MS, handleSIGINT: false, handleSIGTERM: false, handleSIGHUP: false });
   try {
     const browser = await until(launching, signal);
     const seen: PageSeen[] = [];
@@ -178,7 +178,7 @@ async function look(page: Page, dir: string, rel: string, failed: Failed): Promi
   page.on('requestfailed', (r) => lost(r.url(), r.resourceType()));
   page.on('response', (r) => { if (r.status() >= 400) lost(r.url(), r.request().resourceType()); });
   page.on('pageerror', (e) => { error ??= ((e.message || String(e)).split('\n')[0] as string).slice(0, 120); });
-  await page.goto(`${ORIGIN}/${rel.split(sep).map(encodeURIComponent).join('/')}`, { waitUntil: 'load', timeout: PAGE_MS });
+  await page.goto(`${ORIGIN}/${slashed(rel).split('/').map(encodeURIComponent).join('/')}`, { waitUntil: 'load', timeout: PAGE_MS });
   // 机器忙时画得慢，还空着就多等几拍再下结论。
   let shows = false;
   for (let n = 0; n < 8 && !shows; n++) { await page.waitForTimeout(500); shows = await page.evaluate<boolean>(SHOWS); }
@@ -253,8 +253,8 @@ async function checkLinks(picked: Artifact[], lastMessage: string, reported: Del
 export type LsRemote = (repo: string, signal: AbortSignal) => Promise<{ ok: boolean; stderr: string }>;
 const lsRemote: LsRemote = (repo, signal) => new Promise((done) => {
   const env = { ...Object.fromEntries(['PATH', 'HOME', 'USER', 'LOGNAME'].map((key) => [key, process.env[key]])), LANG: 'C.UTF-8', GIT_TERMINAL_PROMPT: '0' };
-  // 在 / 下跑：不吃 core 所在仓库自己的 git 配置。
-  execFile('git', ['ls-remote', repo, 'HEAD'], { cwd: '/', env, signal, timeout: LINK_MS }, (error, _stdout, stderr) => done({ ok: !error, stderr: stderr.trim() || (error?.message ?? '') }));
+  // 在根目录下跑：不吃 core 所在仓库自己的 git 配置。
+  execFile('git', ['ls-remote', repo, 'HEAD'], { cwd: parse(process.execPath).root, windowsHide: true, env, signal, timeout: LINK_MS }, (error, _stdout, stderr) => done({ ok: !error, stderr: stderr.trim() || (error?.message ?? '') }));
 });
 
 /** 没登录看私有仓库也是 404：是 GitHub 仓库就再问一次。回 true 在、false 没有、字符串是判不了的原因。 */

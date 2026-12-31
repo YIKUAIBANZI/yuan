@@ -17,6 +17,7 @@
     "hooks": "git config core.hooksPath scripts/hooks",
     "yuan": "node apps/core/bin/yuan.mjs",
     "release:mac": "apps/mac/release.sh",
+    "release:win": "node apps/win/release.mjs",
     "try": "node --no-warnings apps/core/scripts/try.ts",
     "sandbox-regress": "node --no-warnings apps/core/scripts/sandbox-regress.ts",
     "accept:v1": "node --no-warnings apps/core/accept/run.ts",

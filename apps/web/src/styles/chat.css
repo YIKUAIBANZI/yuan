@@ -706,7 +706,28 @@ button.relay-file:active, button.relay-now:active { background: var(--pressed); 
 /* 「+」和话筒：和发送钮一样大，位置才不跳；轻的，发送和停才是实心的。 */
 .composer-tool { width: var(--h-bar); height: var(--h-bar); border-radius: 50%; }
 .composer-tool .icon { width: 18px; height: 18px; }
-.composer-speech { padding: var(--s1) var(--s2); color: var(--ink-2); font-size: var(--f-s); line-height: var(--lh); overflow-wrap: anywhere; }
+/* 听写时始终一行：真的输入框留着接回车和 Esc，只是看不见；上面盖着字和水。 */
+.composer-field[data-speech] { height: var(--h-bar); }
+.composer-field[data-speech] > :is(.composer-input, .composer-backdrop) { opacity: 0; }
+.composer-field[data-speech] > .composer-input { field-sizing: fixed; height: 100%; overflow: hidden; }
+.speech-line { position: absolute; inset: 0; z-index: 2; pointer-events: none; }
+.speech-water { position: absolute; inset: calc(-1 * var(--s1)) 0; width: 100%; height: calc(100% + 2 * var(--s1)); color: var(--brand); outline-color: var(--brand-ink); }
+.speech-tail { position: relative; width: max-content; max-width: calc(100% - var(--speech-water)); height: 100%; padding: var(--s15) var(--s1); overflow: hidden; white-space: pre; font-size: var(--f-m); line-height: var(--lh); }
+.speech-line[data-speech="finishing"] .speech-tail { max-width: 100%; }
+.speech-tail[data-cut] { mask-image: linear-gradient(90deg, transparent, #000 var(--speech-fade)); }
+.speech-tail[data-more] { mask-image: linear-gradient(270deg, transparent, #000 var(--speech-fade)); }
+.speech-tail[data-cut][data-more] { mask-image: linear-gradient(90deg, transparent, #000 var(--speech-fade), #000 calc(100% - var(--speech-fade)), transparent); }
+/* 真输入框里中英文之间不加空，这里也不加，停下时字才不挪。 */
+.speech-text { position: relative; display: inline-block; text-autospace: no-autospace; }
+.speech-said { color: var(--ink-2); transition: color var(--t-3) ease; }
+.speech-line[data-speech="finishing"] .speech-said { color: var(--ink); }
+.speech-bit { display: inline-block; }
+.speech-bit[data-how="new"] { animation: speech-melt var(--t-3) var(--ease); }
+.speech-bit[data-how="fix"] { animation: speech-fix var(--t-2) ease-out; }
+@keyframes speech-melt { from { opacity: 0; filter: blur(5px); translate: var(--s3) 0; color: var(--brand); } 60% { color: var(--brand-ink); } }
+@keyframes speech-fix { from { opacity: .15; } }
+.speech-wait { position: absolute; inset: 0; z-index: 3; padding: var(--s15) var(--s1); background: var(--field); color: var(--ink-2); font-size: var(--f-m); line-height: var(--lh); pointer-events: none; animation: speech-show var(--t-2) ease-out var(--speech-wait) backwards; }
+@keyframes speech-show { from { opacity: 0; } }
 .composer-chip {
   display: flex; align-items: center; gap: var(--s1); width: fit-content;
   margin-bottom: var(--s15); padding: var(--s05) var(--s1) var(--s05) var(--s3);
@@ -866,8 +887,6 @@ button.relay-file:active, button.relay-now:active { background: var(--pressed); 
 @media (max-width: 760px) {
   .permit-actions { grid-column: 1 / -1; grid-row: 4; justify-self: end; }
 }
-/* 录音时停止钮外一圈随音量涨落：看得出麦克风在收声。 */
-.composer-listen[data-speech="listening"] { box-shadow: 0 0 0 calc(var(--speech-level, 0) * var(--speech-ring)) var(--speech-ring-color); transition: box-shadow var(--t-1) linear, transform var(--t-1) var(--ease); }
 
 /* 对话轮次只占右边距里滚动条和气泡之间那一条：点落在正中，两边都不压；预览往左浮在正文之上。 */
 .turn-dots { --col: var(--turn-col); position: absolute; right: calc(var(--s6) - var(--col)); top: 50%; translate: 0 -50%; z-index: 2; }

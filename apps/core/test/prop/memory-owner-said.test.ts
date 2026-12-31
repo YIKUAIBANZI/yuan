@@ -8,8 +8,9 @@ import { MemoryRejected } from '../../src/memory/writer.ts';
 import { yuanFixture } from '../agent-helpers.ts';
 import { everyOne } from './kit.ts';
 import { forgetRig } from './memory-forget-rig.ts';
+import { SLOW } from '../slow.ts';
 
-vi.setConfig({ testTimeout: 30000 });
+vi.setConfig({ testTimeout: 30000 * SLOW });
 
 // 元认得的全部来路：看板、四个渠道、不带渠道的老话，加定时器造的那几种。
 const CHANNELS = [undefined, 'web', 'telegram', 'weixin', 'feishu', 'whatsapp', 'schedule:晨报', 'schedule:提醒', 'schedule:先做', 'schedule:看到的', 'schedule:intro', 'schedule:intro:owner'];

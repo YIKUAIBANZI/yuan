@@ -1,14 +1,14 @@
 // 子 agent 的六件工具：pi 的实现，改成 Claude Code 的名字和参数形状，core 的权限策略原样认。
 // 路径在这里先换成绝对路径再执行：问 core 的那条和真动手的那条是同一个路径。
-import { spawn } from 'node:child_process';
 import { access, glob } from 'node:fs/promises';
 import { request } from 'node:http';
-import { homedir } from 'node:os';
-import { isAbsolute, join, resolve } from 'node:path';
+import { isAbsolute, resolve } from 'node:path';
+import { fileURLToPath } from 'node:url';
 import { createBashTool, createEditTool, createFindTool, createGrepTool, createReadTool, createWriteTool } from '@earendil-works/pi-coding-agent';
 import type { AgentTool } from '@earendil-works/pi-agent-core';
+import { FLUSH_MS, platform } from '../../platform/index.ts';
+import { expandHome, shellPath, slashed } from '../../platform/paths.ts';
 import { srtCli } from '../codex.ts';
-import { FLUSH_MS, killWorking } from '../process-group.ts';
 
 const DEFAULT_TIMEOUT_S = 60;
 const UNICODE_SPACES = /[\xA0\u{2000}-\u{200A}\u{202F}\u{205F}\u{3000}]/gu;
@@ -17,8 +17,7 @@ const UNICODE_SPACES = /[\xA0\u{2000}-\u{200A}\u{202F}\u{205F}\u{3000}]/gu;
 export function absolutePath(p: string, cwd: string): string {
   let s = p.replace(UNICODE_SPACES, ' ');
   if (s.startsWith('@')) s = s.slice(1);
-  if (s === '~') s = homedir(); else if (s.startsWith('~/')) s = join(homedir(), s.slice(2));
-  if (s.startsWith('file://')) s = new URL(s).pathname;
+  s = s.startsWith('file://') ? fileURLToPath(s) : shellPath(expandHome(s));
   return isAbsolute(s) ? resolve(s) : resolve(cwd, s);
 }
 
@@ -86,18 +85,18 @@ export async function portTools(port: Port): Promise<AgentTool[]> {
 
 export type Shell = { settings: string; env: NodeJS.ProcessEnv; groups: Set<number> };
 
-// 每条命令一个独立进程组跑在 srt 里；取消、超时、子 agent 退出都按组杀。settings 为空是 open 档，直接交 /bin/sh（不是登录 shell，PATH 里的命令垫片不会被挪后）。
+// 每条命令一个独立进程组跑在 srt 里；取消、超时、子 agent 退出都按组杀。settings 为空是 open 档，直接交 sh（不是登录 shell，PATH 里的命令垫片不会被挪后）。
 function srtExec(shell: Shell) {
   return (command: string, cwd: string, { onData, signal, timeout }: { onData: (d: Buffer) => void; signal?: AbortSignal; timeout?: number }) => new Promise<{ exitCode: number | null }>((done, fail) => {
     if (signal?.aborted) { fail(new Error('aborted')); return; }
-    const [program, args] = shell.settings ? [process.execPath, [srtCli(), '--settings', shell.settings, '-c', command]] : ['/bin/sh', ['-c', command]];
-    const child = spawn(program, args, { cwd, env: shell.env, stdio: ['ignore', 'pipe', 'pipe'], detached: true });
+    const [program, args] = shell.settings ? [process.execPath, [srtCli(), '--settings', shell.settings, '-c', command]] : [platform.shell.sh(), ['-c', command]];
+    const child = platform.proc.startGroup(program, args, { cwd, env: platform.shell.env(shell.env), stdio: ['ignore', 'pipe', 'pipe'] });
     const pid = child.pid; if (pid) shell.groups.add(pid);
     let why: 'aborted' | 'timeout' | undefined;
-    const kill = (reason: 'aborted' | 'timeout') => { why ??= reason; if (pid) killGroup(pid); };
+    const kill = (reason: 'aborted' | 'timeout') => { why ??= reason; if (pid) platform.proc.kill(pid); };
     const secs = timeout ?? DEFAULT_TIMEOUT_S;
     let timer = setTimeout(() => {
-      why ??= 'timeout'; if (pid) killWorking(pid);
+      why ??= 'timeout'; if (pid) platform.proc.killWorking(pid);
       timer = setTimeout(() => kill('timeout'), FLUSH_MS);
     }, secs * 1000);
     const onAbort = () => kill('aborted'); signal?.addEventListener('abort', onAbort, { once: true });
@@ -105,15 +104,12 @@ function srtExec(shell: Shell) {
     child.once('error', fail);
     child.once('close', (code, sig) => {
       clearTimeout(timer); signal?.removeEventListener('abort', onAbort);
-      if (pid) { killGroup(pid); shell.groups.delete(pid); }
+      if (pid) { platform.proc.kill(pid); shell.groups.delete(pid); }
       if (why === 'aborted') fail(new Error('aborted'));
       else if (why === 'timeout') fail(new Error(`timeout:${secs}`));
       else done({ exitCode: code ?? (sig ? 137 : null) });
     });
   });
-}
-export function killGroup(pid: number): void {
-  try { process.kill(-pid, 'SIGKILL'); } catch { /* 组已经没了 */ }
 }
 
 const SKIP = ['node_modules', '.git'];
@@ -123,15 +119,15 @@ const findOps = {
   exists: (p: string) => access(p).then(() => true, () => false),
   glob: async (pattern: string, cwd: string, { limit }: { limit: number }) => {
     const out: string[] = [];
-    for await (const f of glob(pattern, { cwd, exclude: (f: string) => SKIP.some(s => f.split('/').includes(s)) })) {
+    for await (const f of glob(pattern, { cwd, exclude: (f: string) => SKIP.some(s => slashed(f).split('/').includes(s)) })) {
       out.push(f); if (out.length >= limit) break;
     }
     return out;
   },
 };
 
-// pi 的说明写着没有默认超时，这里有；macOS 也没有 timeout 命令，不说它会先白试一次。
-const BASH_TIMEOUT = `最多跑几秒，不写按 ${DEFAULT_TIMEOUT_S}。到点命令被杀，已有的输出照样交回。跑测试这类可能挂住的，写个短的，比如 30。${process.platform === 'darwin' ? '这台机器没有 timeout 命令，用这个参数。' : ''}`;
+// pi 的说明写着没有默认超时，这里有；没有 timeout 命令的系统不说，它会先白试一次。
+const BASH_TIMEOUT = `最多跑几秒，不写按 ${DEFAULT_TIMEOUT_S}。到点命令被杀，已有的输出照样交回。跑测试这类可能挂住的，写个短的，比如 30。${platform.shell.bashNote}`;
 function bashTool(cwd: string, shell: Shell): AgentTool {
   const tool = createBashTool(cwd, { exposeSessionEnvironment: false, operations: { exec: srtExec(shell) } }) as unknown as AgentTool;
   const { properties, ...rest } = tool.parameters as unknown as { properties: Record<string, object> };

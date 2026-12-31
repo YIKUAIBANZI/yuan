@@ -4,7 +4,7 @@ import { join } from 'node:path';
 import { afterEach, expect, it } from 'vitest';
 import type { Effect } from '@yuan/shared';
 import { fixture } from './m3-fixture.ts';
-import { present, waitFor } from './helpers.ts';
+import { present, waitFor, hasCommand } from './helpers.ts';
 import { listInbox } from '../src/ledger/inbox.ts';
 import { clearApprovalExecutors, registerApprovalExecutor } from '../src/ledger/approval-executors.ts';
 import { createPushExecutor } from '../src/ops/push.ts';
@@ -25,7 +25,7 @@ function setup(f: F, declarePush: boolean) {
 }
 const run = async (f: F) => { await f.auth(); await f.execute('start_assignment'); await waitFor(() => f.latest().status === 'completed'); };
 
-it('开放档：工人试了 git push → 不挂起、不出待批卡；核实过后出一张推送卡，批准后执行器推', async () => {
+it.skipIf(!hasCommand('gitleaks'))('开放档：工人试了 git push → 不挂起、不出待批卡；核实过后出一张推送卡，批准后执行器推', async () => {
   const f = open('commit+push'); const remote = setup(f, true);
   const pushes: string[][] = [];
   registerApprovalExecutor('push', createPushExecutor({ workers: () => f.workers, run: async (c, a, o) => { pushes.push(a); return runCommand(c, a, o); } }));
@@ -45,7 +45,7 @@ it('开放档：工人试了 git push → 不挂起、不出待批卡；核实�
   expect(pushes.filter(a => a[2] === 'push' || a.includes('push'))).toHaveLength(1);
 });
 
-it('开放档：工人试了 npm publish → 没有待批卡，任务照常收尾，账上一条已拒记录', async () => {
+it.skipIf(!hasCommand('gitleaks'))('开放档：工人试了 npm publish → 没有待批卡，任务照常收尾，账上一条已拒记录', async () => {
   const f = open('commit+publish'); setup(f, false);
   await run(f);
   await waitFor(() => f.tickets.get(f.ticket.id)?.status === 'ended');

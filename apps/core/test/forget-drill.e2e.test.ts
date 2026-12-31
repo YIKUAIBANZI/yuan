@@ -49,7 +49,7 @@ it('同一个词种满所有存储，确认忘掉后数据目录和留出集按�
   createBackup({ dataDir: f.dataDir, timezone: f.config.timezone, reason: 'manual' });
   const hits = () => spawnSync('rg', ['-a', '--hidden', '--no-ignore', '-F', '-l', WORD, f.dataDir, heldout], { encoding: 'utf8' });
   // 种下去的确实搜得到：账本（主库或 -wal）、原话、记忆、备份、评测、留出集都在。
-  const before = hits().stdout.split('\n').filter(Boolean).map(p => p.startsWith(heldout) ? 'heldout' : p.slice(f.dataDir.length + 1).split('/')[0]?.replace(/-wal$/, ''));
+  const before = hits().stdout.split('\n').filter(Boolean).map(p => p.startsWith(heldout) ? 'heldout' : p.slice(f.dataDir.length + 1).split(/[\\/]/)[0]?.replace(/-wal$/, ''));
   expect(new Set(before)).toEqual(new Set(['ledger.db', 'archive', 'memory', 'backups', 'eval', 'heldout']));
 
   // 主人说忘掉 → 元提议（同一轮的步骤也写进账本）→ 看板读预览、签 nonce、确认。

@@ -1,5 +1,5 @@
 // 元和 bot 在聊天里换 bot 的模型：直接调工具，结果落在 bots 表里（和看板资料里点出来的一样）。
-import { chmodSync, mkdtempSync, writeFileSync } from 'node:fs';
+import { mkdtempSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { Hono } from 'hono';
@@ -16,12 +16,12 @@ import { mountBrain } from '../src/http/brain.ts';
 import { loadWorkers } from '../src/workers/registry.ts';
 import { yuanFixture } from './agent-helpers.ts';
 import { ScriptedBrain } from './fakes/scripted-brain.ts';
-import { fakeKeychain, testLive } from './helpers.ts';
+import { fakeCommand, fakeKeychain, testLive } from './helpers.ts';
 
 // 假 agent：goose 的型号 a 有档位 low/high（默认 low），b 没有档位；hermes 的型号 x 档位 medium/high。
 function shelf(): AgentShelf {
   const bin = mkdtempSync(join(tmpdir(), 'yuan-bin-'));
-  for (const n of ['goose', 'hermes']) { const p = join(bin, n); writeFileSync(p, '#!/bin/sh\n'); chmodSync(p, 0o755); }
+  for (const n of ['goose', 'hermes']) fakeCommand(bin, n);
   const found = scanAgents([bin]);
   const goose = Object.assign(new ScriptedBrain('goose', () => 'g'), { listModels: async () => [{ id: 'a', label: 'A', efforts: ['low', 'high'], defaultEffort: 'low' }, { id: 'b', label: 'B', efforts: [] }] });
   const hermes = Object.assign(new ScriptedBrain('hermes', () => 'h'), { listModels: async () => [{ id: 'x', label: 'X', efforts: ['medium', 'high'] }] });

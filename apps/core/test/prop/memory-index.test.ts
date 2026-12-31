@@ -4,8 +4,9 @@ import { join } from 'node:path';
 import { expect, test, vi } from 'vitest';
 import { MemoryWriter } from '../../src/memory/writer.ts';
 import { everyOne, product } from './kit.ts';
+import { SLOW } from '../slow.ts';
 
-vi.setConfig({ testTimeout: 30000 });
+vi.setConfig({ testTimeout: 30000 * SLOW });
 const RESIDENT = ['profile.md', 'preferences.md'];
 
 test('记忆根目录里每个记忆文件，在目录里都恰好有一行带描述', () => {

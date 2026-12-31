@@ -4,7 +4,8 @@ import { basename, resolve } from 'node:path';
 import type { ChangesResponse, ReviewFileKind, ReviewFile } from '@yuan/shared';
 import { Tickets } from './tickets.ts';
 import { resolveQuestionCards } from './inbox.ts';
-import { git } from '../workers/worktree.ts';
+import { samePath } from '../platform/paths.ts';
+import { git, worktrees } from '../workers/worktree.ts';
 export const CHANGE_LIMIT = 200000;
 /** 保守的审阅提示分类，不参与权限判断。优先级：依赖清单 > 锁文件 > 测试 > 脚本 > 配置。 */
 export function reviewFileKind(path: string): ReviewFileKind | null {
@@ -99,10 +100,10 @@ export function discardTarget(t: Tickets, dataDir: string, id: string): {
     AND (json_extract(w.mandate,'$.continue_from.ticket_id')=? OR EXISTS (SELECT 1 FROM json_each(w.mandate,'$.inputs') i WHERE json_extract(i.value,'$.ticket_id')=?))
     AND NOT EXISTS (SELECT 1 FROM assignments x JOIN sessions s ON s.id=x.session_id WHERE x.ticket_id=w.id AND s.baseline IS NOT NULL)`).get(id, id) as { title: string } | undefined;
   if (waiting) throw new Error(`「${waiting.title}」还没开工，要用这条分支`);
-  if (existsSync(cwd) && (realpathSync(cwd) !== cwd || git(cwd, ['symbolic-ref', '--quiet', 'HEAD']) !== `refs/heads/${s.branch}` || git(cwd, ['rev-parse', '--git-common-dir']) !== git(repo, ['rev-parse', '--path-format=absolute', '--git-common-dir'])))
+  if (existsSync(cwd) && (realpathSync(cwd) !== cwd || git(cwd, ['symbolic-ref', '--quiet', 'HEAD']) !== `refs/heads/${s.branch}` || !samePath(git(cwd, ['rev-parse', '--path-format=absolute', '--git-common-dir']), git(repo, ['rev-parse', '--path-format=absolute', '--git-common-dir']))))
     throw new Error('worktree 身份核验失败');
   const entries = git(repo, ['worktree', 'list', '--porcelain'], Number.MAX_SAFE_INTEGER).split('\n\n');
-  if (entries.some(e => e.split('\n').includes(`branch refs/heads/${s.branch}`) && !e.split('\n').includes(`worktree ${cwd}`)))
+  if (entries.some(e => e.split('\n').includes(`branch refs/heads/${s.branch}`) && !samePath(/^worktree (.*)$/m.exec(e)?.[1] ?? '', cwd)))
     throw new Error('该分支在其他 worktree 使用');
   return {
     repo, cwd, branch: s.branch, sessionId: s.id
@@ -115,7 +116,7 @@ export function discardBranch(t: Tickets, dataDir: string, id: string): string {
   }
   const target = discardTarget(t, dataDir, id);
   // git worktree remove 仅触及已核验的本票路径；绝不递归删除任意传入路径。
-  const listed = git(target.repo, ['worktree', 'list', '--porcelain'], Number.MAX_SAFE_INTEGER).split('\n').includes(`worktree ${target.cwd}`);
+  const listed = worktrees(target.repo).some(at => samePath(at, target.cwd));
   if (listed)
     git(target.repo, ['worktree', 'remove', '--force', target.cwd]);
   if (git(target.repo, ['branch', '--list', target.branch]))

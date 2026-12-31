@@ -4,7 +4,7 @@ import { existsSync, mkdirSync, mkdtempSync, writeFileSync } from 'node:fs';
 import { createServer } from 'node:http';
 import type { AddressInfo } from 'node:net';
 import { tmpdir } from 'node:os';
-import { join } from 'node:path';
+import { join, dirname } from 'node:path';
 import { setTimeout as delay } from 'node:timers/promises';
 import { fileURLToPath } from 'node:url';
 import { Hono } from 'hono';
@@ -21,12 +21,13 @@ import { Ledger } from '../src/ledger/db.ts';
 import { profileScanner } from '../src/settings/browser-profiles.ts';
 import { mountBrowser, sitesOf } from '../src/settings/browser.ts';
 import type { SettingsDeps } from '../src/settings/http.ts';
-import { fakeMac } from '../src/settings/mac-port.ts';
+import { fakeDesktop } from '../src/platform/fake.ts';
+import { platform } from '../src/platform/index.ts';
 import { setSetting, type Live } from '../src/settings/store.ts';
 import { createCore } from '../src/start.ts';
 import { toolEnv } from './browser-rig.ts';
 import { FakeChrome } from './fakes/fake-chrome.ts';
-import { boardClient, present, testConfig, waitFor } from './helpers.ts';
+import { boardClient, present, testConfig, waitFor, installBrowsers, browserApp, browserBundle } from './helpers.ts';
 
 const cleanups: (() => unknown)[] = [];
 afterEach(async () => { for (const c of cleanups.splice(0).reverse()) await c(); });
@@ -40,12 +41,11 @@ const WAIT = { every: 20, missing: 300, giveUp: 20_000, wake: 800 };
 type Info = Record<string, { name: string; user_name?: string }>;
 function fakeHome(info: Info = { Default: { name: '个人' }, 'Profile 1': { name: '工作', user_name: 'work@example.com' } }) {
   const home = mkdtempSync(join(tmpdir(), 'yuan-cph-'));
-  mkdirSync(join(home, 'Applications/Google Chrome.app'), { recursive: true });
-  const data = join(home, 'Library/Application Support/Google/Chrome');
-  mkdirSync(data, { recursive: true });
-  const write = (now: Info) => writeFileSync(join(data, 'Local State'), JSON.stringify({ profile: { info_cache: now } }));
+  const state = installBrowsers(home, ['Google Chrome'])('Google/Chrome');
+  mkdirSync(dirname(state), { recursive: true });
+  const write = (now: Info) => writeFileSync(state, JSON.stringify({ profile: { info_cache: now } }));
   write(info);
-  return { write, scan: profileScanner(() => undefined, home, [join(home, 'Applications')]) };
+  return { home, write, scan: profileScanner(() => undefined, platform.desktop({ dataDir: home, env: {} }).chrome, home) };
 }
 
 // 扩展连进来的那个端口。
@@ -75,10 +75,10 @@ async function rig(o: Opts = {}) {
   const home = fakeHome(o.info);
   const lines = new Lines();
   const at = await port(lines);
-  const mac = fakeMac();
+  const mac = fakeDesktop();
   const profiles = new Profiles(lines, home.scan, WAIT);
   cleanups.push(() => profiles.close());
-  profiles.start({ ledger, mac: mac.chrome, port: () => at, log: () => undefined });
+  profiles.start({ ledger, chrome: mac.chrome, port: () => at, log: () => undefined });
   const yours = o.yours ? new ChromeDesk(lines) : undefined;
   if (yours) cleanups.push(() => yours.relay.close());
   let moved: ((urls: string[]) => void) | undefined;
@@ -97,7 +97,7 @@ async function rig(o: Opts = {}) {
   cleanups.push(() => hub.close());
   const events: unknown[] = [];
   const app = new Hono();
-  mountBrowser(app, { mcp: hub, ledger, live: {} as Live, emit: (e: unknown) => events.push(e), mac, profiles, ...(yours && { chrome: yours }), ...(o.window && { browserWindow: win }) } as unknown as SettingsDeps);
+  mountBrowser(app, { mcp: hub, ledger, live: {} as Live, emit: (e: unknown) => events.push(e), desktop: mac, profiles, ...(yours && { chrome: yours }), ...(o.window && { browserWindow: win }) } as unknown as SettingsDeps);
   const req = async (method: string, body?: object, path = '') => {
     const r = await app.request(`/api/settings/browser${path}`, { method, ...(body && { body: JSON.stringify(body), headers: { 'content-type': 'application/json' } }) });
     return { status: r.status, body: await r.json() as BrowserResponse & { error?: string } };
@@ -115,12 +115,14 @@ async function rig(o: Opts = {}) {
     await pick(id);
     const chrome = await plug(at, lines, ext);
     await press('connect');
-    const tab = chrome.seed(present(mac.state.profiles.at(-1)?.url));
+    const url = present(mac.state.profiles.at(-1)?.url);
+    const tab = chrome.seed(url);
     await waitFor(async () => (await status())?.ok === true);
-    await waitFor(() => !chrome.tabs.has(tab.id));
+    // 认的那一页收拾完（关掉或换成新标签页）才算认完。
+    await waitFor(() => chrome.tabs.get(tab.id)?.url !== url);
     return chrome;
   };
-  return { dataDir, ledger, home, lines, at, mac, profiles, yours, hub, events, req, view, status, pick, press, use, told, bind, win, pages: (urls: string[]) => present(moved)(urls) };
+  return { app: browserApp(home.home, 'Google Chrome'), dataDir, ledger, home, lines, at, mac, profiles, yours, hub, events, req, view, status, pick, press, use, told, bind, win, pages: (urls: string[]) => present(moved)(urls) };
 }
 const drop = async (lines: Lines, chrome: FakeChrome) => { const before = lines.all.size; chrome.disconnect(); await waitFor(() => lines.all.size < before); };
 
@@ -128,7 +130,7 @@ it('默认是独立环境：选项是它加本机各 Profile，浏览器带取�
   const s = await rig();
   const p = present((await s.view()).profile);
   expect(p).toMatchObject({ value: null });
-  expect(p.browsers).toEqual([{ name: 'Chrome', bundle: 'com.google.Chrome' }]);
+  expect(p.browsers).toEqual([{ name: 'Chrome', bundle: browserBundle('com.google.Chrome') }]);
   expect(p.options).toEqual([{ id: null, label: '独立环境', note: '默认' }, { id: HOME_PROFILE, label: '个人', group: 'Chrome' }, { id: WORK, label: '工作', group: 'Chrome', email: 'work@example.com' }]);
   expect(p).not.toHaveProperty('status');
 });
@@ -146,7 +148,7 @@ it('选了 Profile：重开后选择和认过的扩展都还在，扩展一连�
   const at = await port(lines);
   const again = new Profiles(lines, s.home.scan, WAIT);
   cleanups.push(() => again.close());
-  again.start({ ledger, mac: fakeMac().chrome, port: () => at, log: () => undefined });
+  again.start({ ledger, chrome: fakeDesktop().chrome, port: () => at, log: () => undefined });
   expect(again.value).toBe(WORK);
   await plug(at, lines, 'ext-work');
   await waitFor(() => again.desk.connected);
@@ -175,7 +177,7 @@ it('选中的 Profile 后来从本机删了：说找不到，选项里还列着�
   expect((await s.press('connect')).status).toBe(400);
 });
 
-it('点连接：在那个应用和目录里打开带口令的页；扩展看到了就认下、关掉那页、显示已连接', async () => {
+it('点连接：在那个应用和目录里打开带口令的页；扩展看到了就认下、关掉认的页、别的页不动、显示已连接', async () => {
   const s = await rig();
   await s.pick(WORK);
   expect(await s.status()).toEqual({ ok: false, text: '未连接', action: { id: 'connect', label: '连接' } });
@@ -184,14 +186,30 @@ it('点连接：在那个应用和目录里打开带口令的页；扩展看到�
   expect(r.status).toBe(200);
   expect(r.body.profile?.status).toEqual({ ok: false, busy: true, text: '正在连接' });
   const opened = present(s.mac.state.profiles.at(-1));
-  expect(opened).toMatchObject({ app: 'Google Chrome', dir: 'Profile 1' });
+  expect(opened).toMatchObject({ app: s.app, dir: 'Profile 1' });
   expect(opened.url).toMatch(new RegExp(`^http://yuan\\.localhost:${s.at}/profile/[0-9a-f-]{36}$`));
   const mine = chrome.seed('https://mail.example.com/');
   const tab = chrome.seed(present(opened.url));
+  const again = chrome.seed(present(opened.url));
   await waitFor(async () => (await s.status())?.ok === true);
   expect((await s.status())?.text).toBe('已连接');
-  await waitFor(() => !chrome.tabs.has(tab.id));
-  expect(chrome.tabs.has(mine.id)).toBe(true);
+  await waitFor(() => !chrome.tabs.has(tab.id) && !chrome.tabs.has(again.id));
+  expect([...chrome.tabs.values()]).toEqual([mine]);
+  expect(mine.url).toBe('https://mail.example.com/');
+});
+
+it.each([1, 3])('那个 Profile 里只有认的页（%i 张）：留第一张换成新标签页，一直已连接、线不断', async (count) => {
+  const s = await rig();
+  await s.pick(WORK);
+  const chrome = await plug(s.at, s.lines, 'ext-work');
+  await s.press('connect');
+  const url = present(s.mac.state.profiles.at(-1)?.url);
+  const [first] = Array.from({ length: count }, () => chrome.seed(url));
+  await waitFor(async () => (await s.status())?.ok === true);
+  await delay(200);
+  expect(await s.status()).toEqual({ ok: true, text: '已连接' });
+  expect(s.lines.all.size).toBe(1);
+  expect([...chrome.tabs.values()].map((t) => [t.id, t.url])).toEqual([[present(first).id, 'chrome://newtab/']]);
 });
 
 it('没装扩展：提示安装；安装带对应的应用和目录；装上之后照样认得出', async () => {
@@ -202,7 +220,7 @@ it('没装扩展：提示安装；安装带对应的应用和目录；装上之�
   expect(await s.status()).toMatchObject({ ok: false, install: true, action: { id: 'install', label: '安装' }, hint: expect.stringContaining('开发者模式') });
   expect((await s.press('install')).status).toBe(200);
   expect(s.mac.state.installing).toBe(EXTENSION_DIR);
-  expect(s.mac.state.installingAt).toMatchObject({ app: 'Google Chrome', dir: 'Profile 1', url: expect.stringContaining('/profile/') });
+  expect(s.mac.state.installingAt).toMatchObject({ app: s.app, dir: 'Profile 1', url: expect.stringContaining('/profile/') });
   const chrome = await plug(s.at, s.lines, 'ext-new');
   chrome.seed(present(s.mac.state.installingAt).url);
   await waitFor(async () => (await s.status())?.text === '已连接');
@@ -249,7 +267,7 @@ it('认过的 Profile 没开着：后台按它的应用和目录打开，连上�
   s.mac.state.profiles.length = 0;
   const running = s.use();
   await waitFor(() => s.mac.state.profiles.length > 0);
-  expect(s.mac.state.profiles).toMatchObject([{ app: 'Google Chrome', dir: 'Profile 1' }]);
+  expect(s.mac.state.profiles).toMatchObject([{ app: s.app, dir: 'Profile 1' }]);
   expect(s.mac.state.profiles[0]).not.toHaveProperty('url');
   const back = await plug(s.at, s.lines, 'ext-work');
   back.seed('https://work.example.com/', { title: '工单' });
@@ -371,8 +389,8 @@ it('认页那个地址：口令对才出页面、不用登录看板，不对 404
   const home = fakeHome();
   const chrome = new ChromeDesk();
   const profiles = new Profiles(chrome.lines, home.scan, WAIT);
-  const mac = fakeMac();
-  const core = await createCore({ dataDir, env: { YUAN_TEST_KEY: 'fake' }, port: 0, output: () => {}, mac, chrome, profiles,
+  const mac = fakeDesktop();
+  const core = await createCore({ dataDir, env: { YUAN_TEST_KEY: 'fake' }, port: 0, output: () => {}, desktop: mac, chrome, profiles,
     mcpBuiltins: (ledger) => [{ name: 'browser', label: '浏览器', ...fakeBrowser }, profileBuiltin(dataDir, () => sitesOf(ledger), profiles)] });
   cleanups.push(() => core.close());
   const board = await boardClient(dataDir, core.port);
@@ -408,7 +426,7 @@ it.each([['没选 Profile', false], ['选了并已连接', true]])('扩展连着
     ledger.close();
   }
   // 不带外部工具：关它们要花时间，断线事件会赶在关账本之前处理完，就看不出问题了。
-  const core = await createCore({ dataDir, env: { YUAN_TEST_KEY: 'fake' }, port: 0, output: () => {}, mac: fakeMac(), chrome, profiles });
+  const core = await createCore({ dataDir, env: { YUAN_TEST_KEY: 'fake' }, port: 0, output: () => {}, desktop: fakeDesktop(), chrome, profiles });
   let closed = false;
   cleanups.push(() => (closed ? undefined : core.close()));
   await plug(core.port, chrome.lines, 'ext-work');

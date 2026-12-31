@@ -8,6 +8,7 @@ import * as configModule from '../../src/config.ts';
 import { initDataDir } from '../../src/init.ts';
 import { channelSecret, isSecretName, keychainModelKeys, resolveKey, type SecretName } from '../../src/secrets.ts';
 import { everyOne, product } from './kit.ts';
+import { platform } from '../../src/platform/index.ts';
 
 // 假 security 照账户名办事：名字里写着睡几秒、退出几。PATH 里只有它，碰不到本机钥匙串。
 function fakeSecurity(): NodeJS.ProcessEnv {
@@ -29,7 +30,7 @@ const READERS = {
   model: (env: NodeJS.ProcessEnv, a: string) => keychainModelKeys({ env }).get(a),
 };
 
-it('主线程堵多久都一样：存在的密钥读到原值，读不出来的不是没这一条就留下记录', async () => {
+it.skipIf(platform.info.os === 'windows')('主线程堵多久都一样：存在的密钥读到原值，读不出来的不是没这一条就留下记录', async () => {
   const env = fakeSecurity();
   const logged: string[] = [];
   const spy = vi.spyOn(console, 'error').mockImplementation((...args) => { logged.push(args.join(' ')); });

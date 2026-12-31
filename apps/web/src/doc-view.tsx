@@ -156,7 +156,7 @@ function extensions(mode: DocMode, label: string, placeholder: string | undefine
     }),
     keymap.of([
       { key: 'Enter', run: enter(mode) }, { key: 'Backspace', run: backspace(mode) }, { key: 'Delete', run: deleteForward(mode) },
-      { key: 'Mod-Backspace', run: deleteToStart(mode) }, { key: 'ArrowLeft', run: step(mode, -1) }, { key: 'ArrowRight', run: step(mode, 1) },
+      { mac: 'Mod-Backspace', run: deleteToStart(mode) }, { key: 'ArrowLeft', run: step(mode, -1) }, { key: 'ArrowRight', run: step(mode, 1) },
       { key: 'Mod-b', run: run.strong }, { key: 'Mod-i', run: run.em },
       ...mode === 'doc' ? [{ key: 'Tab', run: indent(1), shift: indent(-1) }] : [],
       ...historyKeymap, ...defaultKeymap,

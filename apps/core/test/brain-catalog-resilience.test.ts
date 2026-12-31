@@ -17,9 +17,10 @@ import type { BrainModel, BrainProvider } from '../src/agent/brain/types.ts';
 import { mountBrain } from '../src/http/brain.ts';
 import { Ledger } from '../src/ledger/db.ts';
 import { codexInstall } from '../src/workers/codex.ts';
-import { fakeKeychain, testConfig, testLive } from './helpers.ts';
+import { fakeCommand, fakeKeychain, testConfig, testLive } from './helpers.ts';
+import { SLOW } from './slow.ts';
 
-vi.setConfig({ testTimeout: 30_000 });
+vi.setConfig({ testTimeout: 30_000 * SLOW });
 const FAKE = fileURLToPath(new URL('./fakes/fake-codex.mjs', import.meta.url));
 const cleanups: (() => Promise<void> | void)[] = [];
 afterEach(async () => { for (const fn of cleanups.splice(0).reverse()) await fn(); });
@@ -223,9 +224,8 @@ it('单独刷新 Claude 更新快照，不检测别家，空目录明确报错�
 
 it('设置按启动时选定的 Codex 来源显示，单独核实本机版本，失败不借用内置号', async () => {
   const { ledger, dataDir } = codexFor('normal');
-  const local = join(dataDir, 'codex');
-  const write = (code: number) => writeFileSync(local, '#!/bin/sh\necho codex-cli 1.2.3\nexit ' + code, { mode: 0o755 });
-  write(0);
+  const write = (code: number) => fakeCommand(dataDir, 'codex', `echo codex-cli 1.2.3\nexit ${code}`);
+  const local = write(0);
   const info = async (bundled: boolean, path?: string) => {
     const brain = new CodexBrain({ dataDir, db: ledger.db, env: { HOME: dataDir, PATH: process.env.PATH },
       bin: [process.execPath, FAKE], installation: { bundled, local: () => path } });

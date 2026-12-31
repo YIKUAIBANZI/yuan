@@ -6,6 +6,7 @@ import type { WorkerStart } from '@yuan/shared';
 import { requestSteer } from '../src/ledger/steers.ts';
 import { fixture } from './m3-fixture.ts';
 import { present, waitFor } from './helpers.ts';
+import { platform } from '../src/platform/index.ts';
 
 vi.setConfig({ testTimeout: 60000 });
 
@@ -26,7 +27,7 @@ function rig(scene = 'cancel') {
   return { f, starts, steer, inbox, ask, prompts, begin };
 }
 
-it('开工前补的话：这张票的文件能读，旁边的、别票的读不到，写不了；沙盒只多这几个文件', async () => {
+it.skipIf(platform.info.os === 'windows')('开工前补的话：这张票的文件能读，旁边的、别票的读不到，写不了；沙盒只多这几个文件', async () => {
   const { f, starts, steer, inbox, ask, begin } = rig();
   const other = f.tickets.dispatch('dispatch:other', { title: 'other', goal: 'g', repo: f.repo, worker: 'fake', threadId: 'thr-main', nodeId: 'mac', completion: [] });
   steer(['别票.md'], other.id);
@@ -49,7 +50,7 @@ it('开工前补的话：这张票的文件能读，旁边的、别票的读不�
   expect(await ask('Edit', { file_path: inbox('稿子.md') })).toBe(false);
 });
 
-it('文件换成链接、删了、忘了就不放', async () => {
+it.skipIf(platform.info.os === 'windows')('文件换成链接、删了、忘了就不放', async () => {
   const { f, starts, steer, inbox, ask, begin } = rig();
   steer(['链.md', '删.md', '忘.md', '在.md']);
   writeFileSync(join(f.d, '别处.txt'), 'secret');
@@ -62,7 +63,7 @@ it('文件换成链接、删了、忘了就不放', async () => {
   expect(await ask('Read', { file_path: join(f.d, '别处.txt') })).toBe(false);
 });
 
-it('工人正在跑时补的话：打断续跑的那一轮读得到', async () => {
+it.skipIf(platform.info.os === 'windows')('工人正在跑时补的话：打断续跑的那一轮读得到', async () => {
   const { f, starts, steer, inbox, ask, prompts, begin } = rig();
   await begin();
   expect(present(starts[0]).allowRead.join()).not.toContain('inbox');
@@ -74,7 +75,7 @@ it('工人正在跑时补的话：打断续跑的那一轮读得到', async () =
   expect(await ask('Read', { file_path: inbox('中途.md') })).toBe(true);
 });
 
-it('做完的票接着做时补的话也读得到', async () => {
+it.skipIf(platform.info.os === 'windows')('做完的票接着做时补的话也读得到', async () => {
   const { f, starts, steer, inbox, ask, prompts, begin } = rig('commit');
   await begin();
   await waitFor(() => f.latest().status === 'completed', 15000);
@@ -87,7 +88,7 @@ it('做完的票接着做时补的话也读得到', async () => {
   expect(await ask('Read', { file_path: inbox('再改.md') })).toBe(true);
 });
 
-it('起工人的半路上补的话进了这一轮的 prompt，文件也读得到', async () => {
+it.skipIf(platform.info.os === 'windows')('起工人的半路上补的话进了这一轮的 prompt，文件也读得到', async () => {
   const { f, starts, steer, inbox, begin } = rig();
   f.ledger.db.prepare("UPDATE tickets SET mandate=json_set(mandate,'$.tools',json('[\"notes.search_notes\"]')) WHERE id=?").run(f.ticket.id);
   const tools = (f.runner as unknown as { run: { tools: { open: (input: unknown) => Promise<unknown> } } }).run.tools;
@@ -98,7 +99,7 @@ it('起工人的半路上补的话进了这一轮的 prompt，文件也读得到
   expect(present(starts[0]).allowRead).toContain(inbox('半路.md'));
 });
 
-it('名字里带通配字符的不让它匹配到旁边的文件：Claude 不进沙盒、走 Read 工具', async () => {
+it.skipIf(platform.info.os === 'windows')('名字里带通配字符的不让它匹配到旁边的文件：Claude 不进沙盒、走 Read 工具', async () => {
   const { starts, steer, inbox, ask, begin } = rig();
   steer(['报价[1].md']);
   writeFileSync(inbox('报价1.md'), 'x');

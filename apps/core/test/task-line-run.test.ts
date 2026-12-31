@@ -17,10 +17,11 @@ import { resultCard } from '../src/ui/result-card.ts';
 import { recordReport } from '../src/ledger/reports.ts';
 import { newId } from '../src/ledger/ids.ts';
 import { yuanFixture } from './agent-helpers.ts';
-import { present, waitFor, testWorkers } from './helpers.ts';
+import { present, putFiles, waitFor, testWorkers } from './helpers.ts';
 import { testConfig } from './helpers.ts';
 import { Hono } from 'hono';
 import { mountAgentPage } from '../src/http/agent-page.ts';
+import { platform } from '../src/platform/index.ts';
 
 const cleanup: (() => Promise<void> | void)[] = [];
 afterEach(async () => { for (const fn of cleanup.splice(0).reverse()) await fn(); });
@@ -54,7 +55,7 @@ async function fixture(opts: { worker?: 'claude-code' | 'codex'; via?: Via } = {
   return { d, ledger, tickets, runner, id, taskDir: task_dir, inputs, results, start, end, facts, files, lastEffect };
 }
 
-it('Claude Code 在任务目录里做：沙盒只写任务目录和 TMPDIR，网络放开，提示词不提提交和 CLAUDE.md', async () => {
+it.skipIf(!platform.info.can.sandbox)('Claude Code 在任务目录里做：沙盒只写任务目录和 TMPDIR，网络放开，提示词不提提交和 CLAUDE.md', async () => {
   const f = await fixture();
   const input = await f.start();
   expect(input.cwd).toBe(f.taskDir);
@@ -68,7 +69,7 @@ it('Claude Code 在任务目录里做：沙盒只写任务目录和 TMPDIR，网
   expect(session).toEqual({ cwd: f.taskDir, branch: null, baseline: null });
 });
 
-it('Codex 没有询问回调，网络仍只放包仓库', async () => {
+it.skipIf(!platform.info.can.sandbox)('Codex 没有询问回调，网络仍只放包仓库', async () => {
   const f = await fixture({ worker: 'codex' });
   const input = await f.start();
   expect(input.cwd).toBe(f.taskDir);
@@ -87,7 +88,7 @@ it('续跑提示先看任务目录里已有的文件', async () => {
   expect(second.externalId).toBe('fake-session');
 });
 
-it('推送被拦下出待批卡，不直接拒', async () => {
+it.skipIf(!platform.info.can.sandbox)('推送被拦下出待批卡，不直接拒', async () => {
   const f = await fixture();
   const input = await f.start();
   void input.onPermission({ toolCall: { name: 'Bash', rawInput: { command: 'git push origin main' } } }, true);
@@ -129,6 +130,15 @@ it('只有结论没有文件也算 done；结果卡写没有产物', async () =>
   expect(f.tickets.get(f.id)?.outcome).toBe('done');
   expect(f.files()).toEqual([]);
   expect(resultCard(f.ledger, f.id)).toMatchObject({ summary: '没有产物', plain: { artifacts: [], worker_said: '查过了，结论是现有机制够用，不用写文件。' } });
+});
+
+it('只装了依赖、没做出文件：和空目录一样，结果卡写没有产物', async () => {
+  const f = await fixture();
+  await f.start(); putFiles(f.taskDir, 'env-py/pyvenv.cfg', 'env-py/bin/python', 'node_modules/x/index.js');
+  await f.end('依赖装好了，没有要交的文件。');
+  expect(f.tickets.get(f.id)?.outcome).toBe('done');
+  expect(f.files()).toEqual([]);
+  expect(resultCard(f.ledger, f.id)).toMatchObject({ summary: '没有产物', plain: { artifacts: [] } });
 });
 
 it('既没文件也没结论：end，不登记产物', async () => {
@@ -208,7 +218,7 @@ it('taskFileEffects：工人事实行直接给也认（不出声那轮），汇�
   expect(taskFileEffects(f.ledger, [again])).toEqual([]);
 });
 
-it('工人交活标关键成品：完整产物进任务，主聊天与渠道只带选中的文件；不标只带文档', async () => {
+it.skipIf(!platform.info.can.sandbox)('工人交活标关键成品：完整产物进任务，主聊天与渠道只带选中的文件；不标只带文档', async () => {
   for (const marked of [false, true]) {
     const f = await fixture();
     const input = await f.start();

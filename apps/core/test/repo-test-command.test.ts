@@ -20,7 +20,8 @@ import { repoTestCommand } from '../src/workers/registry.ts';
 import { ticketTmpPath } from '../src/workers/sandbox.ts';
 import type { runSandboxedTest } from '../src/workers/srt.ts';
 import { git } from '../src/workers/worktree.ts';
-import { present, waitFor, testWorkers } from './helpers.ts';
+import { present, waitFor, testWorkers, hasCommand } from './helpers.ts';
+import { platform } from '../src/platform/index.ts';
 
 const cleanup: (() => Promise<void>)[] = [];
 afterEach(async () => { for (const fn of cleanup.splice(0).reverse()) await fn(); });
@@ -67,7 +68,7 @@ async function runTicket(s: ReturnType<typeof setup>, work: (cwd: string) => voi
   return { checked, ticket: present(tickets.get(ticket.id)), mandate: JSON.parse(present(tickets.get(ticket.id)).mandate) as Record<string, unknown> };
 }
 
-it.each([
+it.skipIf(!hasCommand('npm')).each([
   { label: '改动前失败、改动后通过', script: FIX_SCRIPT, outcome: 'done' },
   { label: '改动后也不过', script: 'node -e "process.exit(1)"', outcome: null },
 ])('没配测试命令、package.json 有 scripts.test：核实只跑工人的测试文件（npm test -- 文件），$label', async ({ script, outcome }) => {
@@ -135,13 +136,15 @@ const FAIL = PASS.replace('assertTrue(True)', 'assertTrue(False)');
 const PYTEST = 'def test_ok():\n    assert True\n';
 const cmd = (s: ReturnType<typeof setup>) => repoTestCommand(s.workers, s.repo);
 
+// python.org 装的没有 python3。
+const PY = platform.shell.python;
 it.each<{ label: string; files: Record<string, string>; expected: string | undefined }>([
-  { label: 'tests/ 是包', files: { 'tests/__init__.py': '', 'tests/test_a.py': PASS }, expected: 'python3 -m unittest discover -s tests -t .' },
-  { label: 'tests/ 不是包', files: { 'tests/test_a.py': PASS }, expected: 'python3 -m unittest discover -s tests' },
-  { label: 'test/ 不是包', files: { 'test/test_a.py': PASS }, expected: 'python3 -m unittest discover -s test' },
-  { label: 'test/ 是包', files: { 'test/__init__.py': '', 'test/test_a.py': PASS }, expected: 'python3 -m unittest discover -s test -t .' },
-  { label: '根目录 test_*.py', files: { 'test_a.py': PASS }, expected: 'python3 -m unittest discover -p "test_*.py"' },
-  { label: '根目录 *_test.py', files: { 'a_test.py': PASS }, expected: 'python3 -m unittest discover -p "*_test.py"' },
+  { label: 'tests/ 是包', files: { 'tests/__init__.py': '', 'tests/test_a.py': PASS }, expected: `${PY} -m unittest discover -s tests -t .` },
+  { label: 'tests/ 不是包', files: { 'tests/test_a.py': PASS }, expected: `${PY} -m unittest discover -s tests` },
+  { label: 'test/ 不是包', files: { 'test/test_a.py': PASS }, expected: `${PY} -m unittest discover -s test` },
+  { label: 'test/ 是包', files: { 'test/__init__.py': '', 'test/test_a.py': PASS }, expected: `${PY} -m unittest discover -s test -t .` },
+  { label: '根目录 test_*.py', files: { 'test_a.py': PASS }, expected: `${PY} -m unittest discover -p "test_*.py"` },
+  { label: '根目录 *_test.py', files: { 'a_test.py': PASS }, expected: `${PY} -m unittest discover -p "*_test.py"` },
   { label: '纯 pytest 写法', files: { 'tests/test_a.py': PYTEST }, expected: undefined },
   { label: '根目录纯 pytest 写法', files: { 'test_a.py': PYTEST }, expected: undefined },
 ])('Python 仓库，$label：核实命令是 $expected', ({ files, expected }) => {
@@ -174,7 +177,7 @@ it.each<{ label: string; files: Record<string, string>; bad: string }>([
   expect(await sh(c, s.repo)).not.toBe(0);
 });
 
-it('真实夹具 webauth：核实命令在里面跑过，退出码 0', async () => {
+it.skipIf(!hasCommand('npm'))('真实夹具 webauth：核实命令在里面跑过，退出码 0', async () => {
   const fixture = fileURLToPath(new URL('./fixtures/webauth/', import.meta.url));
   const s = setup();
   cpSync(fixture, s.repo, { recursive: true });

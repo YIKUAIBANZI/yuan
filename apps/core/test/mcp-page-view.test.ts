@@ -9,8 +9,9 @@ import { browserGuard } from '../src/agent/mcp-browser.ts';
 import { startMcp } from '../src/agent/mcp.ts';
 import type { ToolEnv } from '../src/agent/types.ts';
 import { toolEnv } from './browser-rig.ts';
+import { SLOW } from './slow.ts';
 
-vi.setConfig({ testTimeout: 30000 });
+vi.setConfig({ testTimeout: 30000 * SLOW });
 const FAKE = fileURLToPath(new URL('./prop/fake-stdio-mcp.mjs', import.meta.url));
 const TOOLS = ['browser_navigate', 'browser_snapshot', 'browser_click', 'browser_find'];
 const cleanups: (() => Promise<void>)[] = [];

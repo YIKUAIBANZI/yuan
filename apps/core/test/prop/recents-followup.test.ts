@@ -11,8 +11,9 @@ import { startScheduler } from '../../src/scheduler/scheduler.ts';
 import { seedFactory } from '../../src/scheduler/store.ts';
 import { yuanFixture } from '../agent-helpers.ts';
 import { everyOne, forAll, product, type Draw } from './kit.ts';
+import { SLOW } from '../slow.ts';
 
-vi.setConfig({ testTimeout: 30000 });
+vi.setConfig({ testTimeout: 30000 * SLOW });
 const TZ = 'Asia/Shanghai';
 const DAY = 86_400_000;
 const t0 = Date.parse('2026-12-10T08:00:00+08:00');

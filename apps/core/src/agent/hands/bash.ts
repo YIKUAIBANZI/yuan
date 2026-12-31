@@ -4,6 +4,7 @@ import { classifyCommandActions, evaluateCommand, pushDirs } from '../../policy/
 import { DEFAULT_PERMISSION_POLICY } from '@yuan/shared';
 import { describeHits, scanCommits } from '../../ops/secret-scan.ts';
 import { WORKER_ENV_KEYS } from '../../workers/env.ts';
+import { platform } from '../../platform/index.ts';
 import { git } from '../../workers/worktree.ts';
 import { NotRun, type ToolEnv, type YuanTool } from '../types.ts';
 import { createBash } from './pi-files.ts';
@@ -15,7 +16,8 @@ const DROP = new Set(['CODEX_HOME', 'CLAUDE_CONFIG_DIR']);
 
 const DESCRIPTION = '在主人的电脑上跑一条 shell 命令，回 stdout 和 stderr（太长只留最后一段）。默认在元的工作区跑，做交来的活时在那件活的目录里跑，别处先 cd 或给绝对路径；timeout 是秒。'
   + '看文件夹、跑现成的命令、git init、提交已有改动、建 GitHub 仓库、移动改名、装依赖这类操作直接用它做，不用派工；写或改代码、文档这类有对错的产出再小也派。'
-  + '往外推、合并、发布、部署、对外发评论这几类命令会被拦下；只有主人这次明说要做时，才把他那句原话一字不差地填进 asked 再跑，他没说就别填、先问他。建 GitHub 仓库默认私有，他说公开才公开。';
+  + '往外推、合并、发布、部署、对外发评论这几类命令会被拦下；只有主人这次明说要做时，才把他那句原话一字不差地填进 asked 再跑，他没说就别填、先问他。建 GitHub 仓库默认私有，他说公开才公开。'
+  + (platform.info.os === 'windows' ? platform.shell.bashNote : '');
 
 const ASK = '这条命令要往外推。主人这次明说要做的话，把他那句原话原样填进 asked 再跑；他没说就先问他。';
 const NOT_FOUND = 'asked 里这句在主人这件事说过的话里找不到。照他的原话一字不差地抄；他没这么说就先问他。原话不到 4 个字（比如「推吧」）也不算点头，照抄没用，请他说完整要做什么。';
@@ -25,7 +27,7 @@ export function bashSandbox(env: ToolEnv) {
   mkdirSync(tmp, { recursive: true });
   const handsEnv: NodeJS.ProcessEnv = {};
   for (const k of WORKER_ENV_KEYS) if (!DROP.has(k) && env.env[k] !== undefined) handsEnv[k] = env.env[k];
-  handsEnv.TMPDIR = tmp;
+  handsEnv.TMPDIR = tmp; // Windows 上别把 TEMP 也换掉：bash 的 /tmp 跟着 TEMP 走，读文件的工具认的是系统那个。
   // 沙盒里读不到家目录的 git 配置。放开档照常用 Banz 的 git 配置和 ssh agent：提交要署名，推送要凭据。
   if (env.sandbox) handsEnv.GIT_CONFIG_GLOBAL = '/dev/null';
   else if (process.env.SSH_AUTH_SOCK) handsEnv.SSH_AUTH_SOCK = process.env.SSH_AUTH_SOCK;
@@ -87,7 +89,7 @@ export function bashTool(env: ToolEnv): YuanTool {
       }
       const dirs = verdict.actions.includes('push') ? pushDirs(command, box.cwd, env.hands.home) : [];
       // 主人点头了也扫不了，所以赶在问他之前说。
-      if (dirs === 'remote') throw new NotRun('这是在别的电脑上推，推之前没法扫密钥，没推。把那边的提交取回这台 Mac，再从这里推。');
+      if (dirs === 'remote') throw new NotRun(`这是在别的电脑上推，推之前没法扫密钥，没推。把那边的提交取回${platform.info.computer}，再从这里推。`);
       if (verdict.effect === 'ask') {
         const rules = (env.policy ?? DEFAULT_PERMISSION_POLICY).rules;
         const floorAsk = verdict.actions.some((a) => ['push', 'merge', 'publish', 'deploy', 'external_send'].includes(a) && rules[a] === 'ask');

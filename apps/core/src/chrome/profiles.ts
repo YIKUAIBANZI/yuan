@@ -7,7 +7,7 @@ import type { BrowserProfileAction, BrowserResponse } from '@yuan/shared';
 import type { Ledger } from '../ledger/db.ts';
 import { BOARD_HOST } from '../pairing.ts';
 import { splitId, type BrowserProfile, type Scan } from '../settings/browser-profiles.ts';
-import type { ChromePort } from '../settings/mac-port.ts';
+import type { ChromePort } from '../platform/index.ts';
 import { getSetting, setSetting } from '../settings/store.ts';
 import { ChromeDesk, EXTENSION_DIR } from './desk.ts';
 import type { Lines, Link } from './link.ts';
@@ -15,10 +15,9 @@ import type { Lines, Link } from './link.ts';
 type Status = NonNullable<NonNullable<BrowserResponse['profile']>['status']>;
 /** 正在认的那一页。missing：找了一会儿没有，多半没装扩展；stale：在没编号的旧扩展那条线上看到了。 */
 type Looking = { token: string; since: number; missing: boolean; stale: boolean };
-type Core = { ledger: Pick<Ledger, 'db'>; mac: ChromePort; port: () => number; log: (entry: { type: string; text: string }) => void };
+type Core = { ledger: Pick<Ledger, 'db'>; chrome: ChromePort; port: () => number; log: (entry: { type: string; text: string }) => void };
 
 const PATH = '/profile';
-export const INSTALL_HINT = '在扩展页右上角打开「开发者模式」，再把访达中选中的 chrome 文件夹拖进去';
 const PAGE = '<!doctype html><html lang="zh-CN"><meta charset="utf-8"><title>元</title><meta name="color-scheme" content="light dark"><body style="font:16px/1.6 system-ui;display:grid;place-items:center;height:90vh"><p>正在连接…没有自动关闭说明还没安装扩展，请回到元的设置中点击「安装」。</p></body></html>';
 
 export class Profiles {
@@ -40,7 +39,7 @@ export class Profiles {
     this.desk.onTask(() => this.tell());
   }
 
-  /** core 起来时接上账本和这台 Mac。 */
+  /** core 起来时接上账本和这台电脑。 */
   start(core: Core): void { this.core = core; this.desk.repick(); }
   /** 账本随后就关，扩展那条线晚一步才断：断的时候别再去读它。 */
   close(): void { this.stopLooking(); this.core = undefined; this.desk.relay.close(); }
@@ -77,11 +76,11 @@ export class Profiles {
   async act(action: BrowserProfileAction): Promise<void> {
     const at = this.selected();
     if (!at || !this.core) throw new Error('找不到这个 Profile');
-    const { mac } = this.core;
+    const { chrome } = this.core;
     // 点「安装」时那句步骤要一直在，不先闪一下「正在连接」。
     const token = this.look(action === 'install');
     const url = `http://${BOARD_HOST}:${this.core.port()}${PATH}/${token}`;
-    try { await (action === 'install' ? mac.install(EXTENSION_DIR, { app: at.app, dir: at.dir, url }) : mac.open(at, url)); }
+    try { await (action === 'install' ? chrome.install(EXTENSION_DIR, { app: at.app, dir: at.dir, url }) : chrome.open(at, url)); }
     catch (e) { this.stopLooking(); this.tell(); throw e; }
   }
 
@@ -100,8 +99,8 @@ export class Profiles {
   private status(at: BrowserProfile | undefined): Status {
     if (this.desk.connected) return this.desk.using === undefined ? { ok: true, text: '已连接' } : { ok: true, using: true, text: `正在使用：${this.desk.using}` };
     if (!at) return { ok: false, text: '找不到这个 Profile' };
-    if (this.looking?.stale) return { ok: false, text: '扩展需要重新加载', hint: '在扩展页「元」的卡片上点击重新加载', action: { id: 'install', label: '打开扩展页' } };
-    if (this.looking?.missing) return { ok: false, text: '未检测到扩展', hint: INSTALL_HINT, install: true, action: { id: 'install', label: '安装' } };
+    if (this.looking?.stale) return { ok: false, text: '扩展需要重新加载', hint: this.core?.chrome.reloadHint, action: { id: 'install', label: '打开扩展页' } };
+    if (this.looking?.missing) return { ok: false, text: '未检测到扩展', hint: this.core?.chrome.installHint, install: true, action: { id: 'install', label: '安装' } };
     if (this.looking || this.waking) return { ok: false, busy: true, text: '正在连接' };
     return { ok: false, text: '未连接', action: { id: 'connect', label: '连接' } };
   }
@@ -113,11 +112,11 @@ export class Profiles {
   private wake(): Promise<void> {
     const at = this.selected();
     if (!this.core || !at || this.links()[at.id] === undefined) return Promise.resolve();
-    const { mac, log } = this.core;
+    const { chrome, log } = this.core;
     return this.waking ??= (async () => {
       this.tell();
       try {
-        await mac.open(at);
+        await chrome.open(at);
         for (const until = Date.now() + this.wait.wake; !this.desk.connected && Date.now() < until;) await sleep(200);
       } catch (e) { log({ type: 'browser_profile_open_failed', text: (e as Error).message }); }
       finally { this.waking = undefined; this.tell(); }
@@ -143,12 +142,20 @@ export class Profiles {
       // 刚好断开的线问不出来，下一趟再看。
       const tabs = await link.call<{ id: number; url?: string }[]>('tabs.query', {}).catch(() => []);
       const pages = tabs.filter((t) => t.url?.endsWith(`${PATH}/${looking.token}`)).map((t) => t.id);
-      return pages.length ? [{ link, pages }] : [];
+      return pages.length ? [{ link, pages, alone: tabs.length === pages.length }] : [];
     }));
     if (this.looking !== looking) return;
     const hits = seen.flat();
     const hit = hits.find((h) => h.link.id !== undefined);
-    if (hit) { this.bind(hit.link); void hit.link.call('tabs.remove', hit.pages).catch(() => undefined); return; }
+    if (hit) {
+      this.bind(hit.link);
+      // 关掉最后一页，Chrome 会连扩展一起停掉，刚连上就断：没有别的页时留一页，换成新标签页。
+      const [first, ...rest] = hit.pages;
+      const close = hit.alone ? rest : hit.pages;
+      if (hit.alone) void hit.link.call('tabs.update', first, { url: 'chrome://newtab/' }).catch(() => undefined);
+      if (close.length) void hit.link.call('tabs.remove', close).catch(() => undefined);
+      return;
+    }
     const age = Date.now() - looking.since;
     const stale = hits.length > 0, missing = looking.missing || age >= this.wait.missing;
     if (age >= this.wait.giveUp || (this.desk.connected && missing)) { this.stopLooking(); this.tell(); return; }

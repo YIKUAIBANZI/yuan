@@ -1,5 +1,5 @@
 import { randomUUID } from 'node:crypto';
-import { existsSync, mkdirSync, readdirSync, readFileSync, renameSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, readdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { dump, load } from 'js-yaml';
@@ -20,6 +20,7 @@ import { readSource, skillEvidence, type Evidence } from './skill-evidence.ts';
 import { trialState } from './skill-growth.ts';
 import { reviewSkill, type SkillDraft } from './skill-review.ts';
 import type { ToolFactory } from './types.ts';
+import { platform } from '../platform/index.ts';
 
 // 他在等元回话，审查不能拖太久。
 const REVIEW_TIMEOUT_MS = 60_000;
@@ -135,7 +136,7 @@ export function syncSkillReleases(ledger: Ledger, dataDir: string): void {
 const stamp = () => new Date().toISOString().replace(/[:.]/g, '-');
 function archiveFolder(dataDir: string, from: string, name: string): void {
   mkdirSync(archiveRoot(dataDir), { recursive: true });
-  renameSync(from, join(archiveRoot(dataDir), `${name}-${stamp()}`));
+  platform.files.rename(from, join(archiveRoot(dataDir), `${name}-${stamp()}`));
 }
 
 function writeSkill(root: string, draft: SkillDraft): void {
@@ -179,7 +180,7 @@ export function approveSkill(dataDir: string, ledger: Ledger, name: string): boo
   if (!existsSync(from)) return false;
   const old = join(liveRoot(dataDir), name);
   if (existsSync(old)) archiveFolder(dataDir, old, name);
-  renameSync(from, old);
+  platform.files.rename(from, old);
   recordSkillVersion(ledger, dataDir, name, 'owner', '你确认的');
   recordSkillEvent(ledger, { name, kind: 'approved' });
   const bot = botOfTurn(ledger, turnOf(ledger, name, 'asked'));

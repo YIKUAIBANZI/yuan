@@ -110,12 +110,12 @@ it('一次做对率：done 且只有一个 assignment', () => {
   expect(r.first_pass_rate).toBeCloseTo(100 / 3);
 });
 
-it('pruneCalls 只留 90 天内；rollupDay 重跑不重复', () => {
+it('pruneCalls 只留 400 天内；rollupDay 重跑不重复', () => {
   const now = new Date('2026-11-25T00:00:00Z');
-  recordCall(ledger, call({ at: '2026-08-01T00:00:00Z' }));
-  recordCall(ledger, call({ at: '2026-09-01T00:00:00Z' }));
+  recordCall(ledger, call({ at: '2025-10-01T00:00:00Z' }));
+  recordCall(ledger, call({ at: '2025-11-01T00:00:00Z' }));
   expect(pruneCalls(ledger, now)).toBe(1);
-  expect(ledger.db.prepare('SELECT at FROM model_calls').all()).toEqual([{ at: '2026-09-01T00:00:00Z' }]);
+  expect(ledger.db.prepare('SELECT at FROM model_calls').all()).toEqual([{ at: '2025-11-01T00:00:00Z' }]);
 
   recordCall(ledger, call({ at: '2026-11-02T03:00:00+08:00' }));
   rollupDay(ledger, '2026-11-02', 'Asia/Shanghai'); rollupDay(ledger, '2026-11-02', 'Asia/Shanghai');

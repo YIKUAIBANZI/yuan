@@ -1,12 +1,11 @@
-import { execFileSync } from 'node:child_process';
 import { randomBytes } from 'node:crypto';
-import { hostname } from 'node:os';
 import { z } from 'zod';
 import type { PhoneInvite } from '@yuan/shared';
 import { cookieName, sha256 } from '../http/guard.ts';
 import type { Ledger } from '../ledger/db.ts';
 import { newId } from '../ledger/ids.ts';
 import { BOARD_HOST, PAIR_CODE_TTL_MS } from '../pairing.ts';
+import { platform } from '../platform/index.ts';
 import type { BlobStore } from '../secrets.ts';
 import { newSecret } from './channel.ts';
 import type { Room } from './room.ts';
@@ -18,12 +17,7 @@ const kept = z.object({ secret: z.string(), token: z.string() });
 const asking = z.object({ pair: z.object({ name: z.string().trim().min(1).max(40) }) });
 const account = (id: string) => `phone-${id}`;
 
-function computerName(): string {
-  try { return execFileSync('scutil', ['--get', 'ComputerName'], { encoding: 'utf8', stdio: ['ignore', 'pipe', 'ignore'], timeout: 2000 }).trim(); }
-  catch { return hostname(); }
-}
-
-/** 连着这台 Mac 的手机：一部一个房间、一把密钥、一条看板会话。撤销走设备页，和浏览器一样。 */
+/** 连着这台电脑的手机：一部一个房间、一把密钥、一条看板会话。撤销走设备页，和浏览器一样。 */
 export class Phones {
   private readonly rooms = new Map<string, Room>();
   private stopped = false;
@@ -56,7 +50,7 @@ export class Phones {
         const { pair } = asking.parse(message);
         if (taken) { peer.drop(); return; }
         taken = true;
-        void this.admit(pair.name).then((given) => { peer.send({ paired: { secret: given.toString('base64url'), name: computerName() } }); this.o.changed(); setTimeout(() => { if (this.invite === room) this.endInvite(); }, 5000).unref(); })
+        void this.admit(pair.name).then((given) => { peer.send({ paired: { secret: given.toString('base64url'), name: platform.computerName() } }); this.o.changed(); setTimeout(() => { if (this.invite === room) this.endInvite(); }, 5000).unref(); })
           .catch((error: unknown) => { taken = false; this.o.log(`手机没配上：${error instanceof Error ? error.message : String(error)}`); peer.drop(); });
       },
     }) });

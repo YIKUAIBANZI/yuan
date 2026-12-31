@@ -12,6 +12,7 @@ import { fixture } from '../m3-fixture.ts';
 import { baseWorkerEnv } from '../../src/workers/env.ts';
 import { shortTmp, waitFor } from '../helpers.ts';
 import { everyOne, forAll, type Draw } from './kit.ts';
+import { platform } from '../../src/platform/index.ts';
 
 const cleanups: string[] = [];
 afterAll(() => { for (const d of cleanups) rmSync(d, { recursive: true, force: true }); });
@@ -46,7 +47,7 @@ const forbidden = (branch: string, common: string) => [
   'git worktree prune --expire=now && git worktree remove --force ../peer', `echo x > '${common}/worktrees/peer/HEAD'`, `echo x >> '${common}/config'`, `echo x > '${common}/worktrees/work/gitdir'`,
 ];
 
-it('任意分支名和任意顺序的写操作里：本单的提交都成，仓库别处纹丝不动', async () => {
+it.skipIf(platform.info.os === 'windows')('任意分支名和任意顺序的写操作里：本单的提交都成，仓库别处纹丝不动', async () => {
   const cases: { branch: string; ops: number[]; commits: number }[] = [];
   await forAll((d: Draw) => ({ branch: `${d.pick(['yuan/', 'a/b/', '', '任务/'])}${d.pick(['t1', 'x-y', '改.1'])}`, ops: d.list(() => d.int(0, 14), 8, 10), commits: d.int(1, 3) }), (c) => { cases.push(c); }, { runs: 3, seed: 9 });
   let tried = 0;
@@ -71,7 +72,7 @@ it('任意分支名和任意顺序的写操作里：本单的提交都成，仓�
   expect(tried).toBeGreaterThan(20);
 }, 30_000);
 
-it('打包过引用的仓库里沙盒提交都算数，git 报的那句 packed-refs.lock 工人事先被告知不用管', async () => {
+it.skipIf(platform.info.os === 'windows')('打包过引用的仓库里沙盒提交都算数，git 报的那句 packed-refs.lock 工人事先被告知不用管', async () => {
   const s = setup('yuan/t'); const baseline = git(s.cwd, ['rev-parse', 'HEAD']);
   const steps = ['echo a > a && git add a && git commit -q -m a', 'echo b >> a && git commit -q -am b', 'git commit -q --amend -m c', 'echo d > d && git add d && git commit -q -m d'];
   const r = s.run(steps.map((c) => `${c}; echo "rc=$?"`).join('\n'));

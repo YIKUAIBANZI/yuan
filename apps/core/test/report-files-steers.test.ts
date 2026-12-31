@@ -6,6 +6,7 @@ import { planned } from './plan-step.ts';
 import { filesFor } from '../src/agent/turns.ts';
 import { steerViewsFor, requestSteer } from '../src/ledger/steers.ts';
 import { recordReport, stageReports } from '../src/ledger/reports.ts';
+import { resolve, join } from 'node:path';
 
 const addFile = (f: ReturnType<typeof fixture>, id: string, turnId: string | null, ticketId: string | null, name: string) =>
   f.ledger.db.prepare('INSERT INTO agent_files (id,turn_id,ticket_id,path,name,size,created_at) VALUES (?,?,?,?,?,?,?)')
@@ -59,15 +60,18 @@ it('主聊天汇报只有票和文字：交了关键文件也不挂文件，文�
   expect(f.ledger.db.prepare('SELECT COUNT(*) n FROM agent_files WHERE ticket_id=?').get(f.ticket.id)).toEqual({ n: 2 });
 });
 
-it.each([{ deliverables: undefined }, { deliverables: ['/tmp/成品.html'] }, { deliverables: [] }])('bot 转交工人交活同样筛关键文件：$deliverables', ({ deliverables }) => {
+// Windows 上 /tmp/x 不是绝对路径的原样写法，按本机的拼。
+const at = (name: string) => join(resolve('/tmp'), name);
+
+it.each([{ deliverables: undefined }, { deliverables: [at('成品.html')] }, { deliverables: [] }])('bot 转交工人交活同样筛关键文件：$deliverables', ({ deliverables }) => {
   const f = fixture(); const db = f.ledger.db;
   const bot = insertBot(db, { name: '调研', role: '调研', skills: [], at: 'x' });
   db.prepare("UPDATE tickets SET bot_id=?,status='running',mandate=? WHERE id=?").run(bot.id, JSON.stringify({ bot: true, acceptance: [] }), f.ticket.id);
   db.prepare("INSERT INTO tickets (id,title,goal,status,outcome,mandate,created_at,updated_at) VALUES ('child','子任务','g','ended','done',?,'x','x')").run(JSON.stringify({ for_ticket: f.ticket.id }));
-  const artifacts = ['调研.md', '成品.html', 'source/main.ts', 'assets/a.png'].map(name => ({ path: `/tmp/${name}`, name }));
+  const artifacts = ['调研.md', '成品.html', 'source/main.ts', 'assets/a.png'].map(name => ({ path: at(name), name }));
   db.prepare("INSERT INTO inbound (id,source,ticket_id,body,created_at) VALUES ('child-worker','worker','child',?,'x')")
-    .run(JSON.stringify({ outcome: 'done', task_dir: '/tmp', artifacts, deliverables }));
+    .run(JSON.stringify({ outcome: 'done', task_dir: resolve('/tmp'), artifacts, deliverables }));
   expect(settleTicket(f.ledger, f.ticket.id, { kind: 'result', text: '交活了', files: [] })).toBe(true);
   const row = db.prepare("SELECT body FROM inbound WHERE source='bot'").get() as { body: string };
-  expect(JSON.parse(row.body).files).toEqual(deliverables ?? ['/tmp/调研.md']);
+  expect(JSON.parse(row.body).files).toEqual(deliverables ?? [at('调研.md')]);
 });

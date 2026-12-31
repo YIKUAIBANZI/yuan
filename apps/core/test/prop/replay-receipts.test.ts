@@ -11,6 +11,7 @@ import { NotRun, type YuanTool } from '../../src/agent/types.ts';
 import { Ledger } from '../../src/ledger/db.ts';
 import type { BrainTurn, BrainTurnInput } from '../../src/agent/brain/types.ts';
 import { yuanFixture } from '../agent-helpers.ts';
+import { shEnv } from '../helpers.ts';
 import { ScriptedBrain } from '../fakes/scripted-brain.ts';
 import { forAll } from './kit.ts';
 
@@ -210,12 +211,13 @@ it('命令行往外发的一条跑到一半 core 没了：主人说别的不重�
   const command = `curl -s -X POST -d text=hi http://127.0.0.1:${(server.address() as { port: number }).port}/send`;
   const using = () => { const b = new Using('claude', () => '好'); b.call = { name: 'bash', args: { command } }; return b; };
   const claude = using();
-  const f = yuanFixture({ brains: { claude }, ackJudge: null }); f.yuan.chain.setChain(['claude']);
+  const env = shEnv([], { PATH: process.env.PATH ?? '' }); // Windows 上没有 SystemRoot，curl 连不了网。
+  const f = yuanFixture({ brains: { claude }, ackJudge: null, env }); f.yuan.chain.setChain(['claude']);
   f.say('在群里发一句 hi'); await expect.poll(() => posts, { timeout: 20_000 }).toBe(1);
   // 旧的 core 不收尾，另开一个读同一本账。
   const disk = new Ledger(f.dataDir); answer = true;
   const back = using();
-  const y = f.open({ ledger: disk, brains: { claude: back }, ackJudge: null });
+  const y = f.open({ ledger: disk, brains: { claude: back }, ackJudge: null, env });
   disk.recordUser(f.writer.user('在吗'));
   try {
     await y.recoverInterrupted(); y.kick(); await y.settled();
@@ -235,7 +237,7 @@ it('命令行只有认得出是只读的才直接再跑，往外发和认不出�
 it('命令失败了，主人改好再叫跑：能真的跑起来', async () => {
   const claude = new Using('claude', () => '好'); claude.mode = 'rate_limit';
   const f = yuanFixture({ brains: { claude }, ackJudge: null }); f.yuan.chain.setChain(['claude']);
-  const flag = join(f.dataDir, 'ready'); claude.call = { name: 'bash', args: { command: `mkdir ${flag}/x && echo pass-$((1+1))` } };
+  const flag = join(f.dataDir, 'ready'); claude.call = { name: 'bash', args: { command: `mkdir '${flag}/x' && echo pass-$((1+1))` } };
   f.say('跑'); await f.yuan.settled();
   mkdirSync(flag, { recursive: true }); claude.mode = 'ok'; claude.times = 2; claude.got = [];
   f.say('改好了再跑'); await f.yuan.settled();

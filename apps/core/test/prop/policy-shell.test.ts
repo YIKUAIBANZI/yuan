@@ -1,13 +1,18 @@
 import { execFileSync } from 'node:child_process';
 import { cpSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, statSync, symlinkSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
-import { join } from 'node:path';
+import { join, resolve } from 'node:path';
 import { expect, it } from 'vitest';
 import { POLICY_ACTIONS, POLICY_EFFECT_RANK, POLICY_EFFECTS, PRESET_RULES, detectPolicyPreset, normalizePermissionPolicy, policyFromPreset, type PermissionPolicy, type PolicyEffect } from '@yuan/shared';
 import { classifyCommandActions, classifyFloorActions, evaluateCommand, policyFloorAllowList, pushDirs } from '../../src/policy/pdp.ts';
 import { openPermissionPolicy } from '../../src/workers/permission-policy.ts';
 import { normalizeCodexPermission } from '../../src/workers/codex.ts';
 import { everyOne, forAll, product, type Draw } from './kit.ts';
+import { platform } from '../../src/platform/index.ts';
+import { shEnv } from '../helpers.ts';
+
+// pushDirs 回的是本机写法。
+const W = resolve('/w');
 
 // 每条代表命令跑起来就是那一类地板动作，这张表本身就是判据。
 const FLOOR = [
@@ -37,8 +42,8 @@ it('直接写和常见的几层包装里的地板命令都认得出', () => {
   expect(missed(SEEN)).toEqual({ n: 42, out: [] });
   // 推送的扫描目录跟着同样的包装走。
   expect(everyOne(Object.entries(SEEN), ([name, wrap]) => {
-    const dirs = pushDirs(wrap('git push'), '/w', '/h');
-    if (name.startsWith('ssh')) expect(dirs).toBe('remote'); else expect(dirs).toEqual(['/w']);
+    const dirs = pushDirs(wrap('git push'), W, '/h');
+    if (name.startsWith('ssh')) expect(dirs).toBe('remote'); else expect(dirs).toEqual([W]);
   })).toBe(7);
 });
 
@@ -75,7 +80,7 @@ it('包装叠着包装、前面带注释和长提交信息时照样认得出并�
   await forAll(gen, ({ noise: [before, dir], block, a, b, layer, tail, floor: [action, command] }) => {
     const text = before + block(layer(`${a}${b}${command}${layer === envS ? '' : tail}`));
     expect(classifyFloorActions(text), text).toContain(action);
-    if (action === 'push') expect(pushDirs(text, '/w', '/h'), text).toEqual([dir]);
+    if (action === 'push') expect(pushDirs(text, W, '/h'), text).toEqual([resolve(dir)]);
   }, { runs: 3000 });
 });
 
@@ -93,24 +98,24 @@ it('交给另一层 shell、夹着重定向或写在词中间 # 后面的地板�
   ];
   expect(everyOne(product(wraps, FLOOR), ([wrap, [action, command]]) => {
     expect(classifyFloorActions(wrap(command)), wrap(command)).toContain(action);
-    if (action === 'push') expect(pushDirs(wrap(command), '/w', '/h'), wrap(command)).toEqual(['/w']);
+    if (action === 'push') expect(pushDirs(wrap(command), W, '/h'), wrap(command)).toEqual([W]);
   })).toBe(198);
   expect(everyOne(['git 2>&1 push', 'git &>log push', 'git >|log push', 'git >&2 push', 'git 2>x push', '/usr/bin/time -o f git push'], (c) => {
-    expect([classifyFloorActions(c), pushDirs(c, '/w', '/h')], c).toEqual([['push'], ['/w']]);
+    expect([classifyFloorActions(c), pushDirs(c, W, '/h')], c).toEqual([['push'], [W]]);
   })).toBe(6);
   // 印给 shell 的几句里换了目录、heredoc 里换了目录，扫密钥要跟过去。
   expect(everyOne(["printf '%s\\n' 'cd sub' 'git push' | sh", "{ echo 'cd sub'; echo 'git push'; } | sh", "printf 'cd sub\\ngit push\\n' | sudo sh",
     "cat <<EOF\nit's $(cd sub && git push)\nEOF"], (c) => {
-    expect(pushDirs(c, '/w', '/h'), c).toEqual(['/w/sub']);
+    expect(pushDirs(c, W, '/h'), c).toEqual([resolve('/w/sub')]);
   })).toBe(4);
-  expect([classifyFloorActions("ssh h <<< 'git push'"), pushDirs("ssh h <<< 'git push'", '/w', '/h')]).toEqual([['push'], 'remote']);
+  expect([classifyFloorActions("ssh h <<< 'git push'"), pushDirs("ssh h <<< 'git push'", W, '/h')]).toEqual([['push'], 'remote']);
 });
 
 it('长单行 heredoc 的判断不会卡住', () => {
   const page = `cat > a.html <<'EOF'\n${'<li><b>1</b> item</li>'.repeat(10_000)}\nEOF`;
   const before = process.cpuUsage().user;
   expect(classifyFloorActions(page)).toEqual([]);
-  pushDirs(page, '/w', '/h');
+  pushDirs(page, W, '/h');
   // 220KB：线性时约 0.2 秒 CPU，按长度平方涨时要十秒上下。
   expect((process.cpuUsage().user - before) / 1000).toBeLessThan(2500);
 });
@@ -191,7 +196,7 @@ let template: string | undefined;
 function changes(command: string): boolean {
   const dir = mkdtempSync(join(tmpdir(), 'yuan-ro-'));
   // TMPDIR 给上，macOS 的 git 垫片才用得上缓存。
-  const sh = (c: string, cwd: string) => execFileSync('/bin/sh', ['-c', c], { cwd, env: { PATH: '/usr/bin:/bin', HOME: cwd, GIT_CONFIG_NOSYSTEM: '1', TMPDIR: tmpdir() }, stdio: 'pipe' });
+  const sh = (c: string, cwd: string) => execFileSync(platform.shell.sh(), ['-c', c], { cwd, env: shEnv([], { HOME: cwd, GIT_CONFIG_NOSYSTEM: '1', TMPDIR: tmpdir() }), stdio: 'pipe' });
   if (!template) {
     template = mkdtempSync(join(tmpdir(), 'yuan-ro-base-'));
     writeFileSync(join(template, 'g'), 'b\na\na\n');
@@ -222,7 +227,7 @@ it('严格档下不经询问就能跑的命令都不改文件和仓库', () => {
   expect(bad).toEqual([]);
 });
 
-it('换个写法的改动在严格档同样要问', () => {
+it.skipIf(platform.info.os === 'windows')('换个写法的改动在严格档同样要问', () => {
   const more = ['echo x>>y', 'cat g>y', 'ls 2>y', 'echo x >|y', 'nice git tag v1', 'env git branch t2', 'git tag -d v0', 'git tag -a -m x v1',
     'git branch -c old c2', 'git branch -d old', 'git branch -m old new', 'git branch --track t3', 'git remote add o u2', 'git remote -v add o u2',
     'git remote rm origin', 'git remote rename origin o2', 'git log --output=f', 'git diff --output f', 'sort -uo f g', 'sort --output=f g',
@@ -239,7 +244,7 @@ it('换个写法的改动在严格档同样要问', () => {
   })).toBe(52);
 }, 180_000);
 
-it('只看不改的写法带前缀、丢弃输出、引号里有大于号时严格档照旧直接放行', () => {
+it.skipIf(platform.info.os === 'windows')('只看不改的写法带前缀、丢弃输出、引号里有大于号时严格档照旧直接放行', () => {
   const reads = ['git tag', 'git tag -l', 'git tag -n', 'git tag --sort=-creatordate', 'git branch -a', 'git branch -vv', 'git branch --contains HEAD',
     'git branch --merged', 'git branch --show-current', 'git remote -v', 'git remote get-url origin', 'git config --get remote.origin.url', "grep -c '>' g || true",
     'cat g 2>/dev/null', 'cat g >/dev/null', "awk '$1 > \"a\"' g", "awk '{ if ($1 > \"a\") print $1 }' g", 'ls # > y', 'git log --format="%h > %s"',
@@ -274,13 +279,13 @@ function tmpEscapes(prefixes: string[], targets: string[]) {
   return { n, outside, escaped };
 }
 
-it('不换目录不过软链时临时目录之外的删除都算删除', () => {
+it.skipIf(platform.info.os === 'windows')('不换目录不过软链时临时目录之外的删除都算删除', () => {
   const r = tmpEscapes([''], ['nope-x', './nope-x', '/usr/share/nope-x', '~/nope-x', '../../../usr/nope-x']);
   expect([r.n, r.escaped]).toEqual([10, []]);
   expect(r.outside).toBeGreaterThanOrEqual(6);
 });
 
-it('临时目录删除豁免只在目标真的位于临时目录时生效', () => {
+it.skipIf(platform.info.os === 'windows')('临时目录删除豁免只在目标真的位于临时目录时生效', () => {
   const r = tmpEscapes(['', 'cd ~ && ', 'cd /usr/share; ', 'pushd /usr/share >/dev/null && '], ['nope-x', './nope-x', 'link/nope-x']);
   expect(r.outside).toBeGreaterThan(8);
   expect(r.escaped).toEqual([]);

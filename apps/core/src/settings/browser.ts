@@ -4,7 +4,6 @@ import { z } from 'zod';
 import type { BrowserResponse, BrowserSites } from '@yuan/shared';
 import { hostOf } from '../agent/mcp-browser.ts';
 import { EXTENSION_DIR } from '../chrome/desk.ts';
-import { INSTALL_HINT } from '../chrome/profiles.ts';
 import type { Ledger } from '../ledger/db.ts';
 import { change, type SettingsDeps } from './http.ts';
 import { getSetting } from './store.ts';
@@ -34,7 +33,7 @@ export const sitesOf = (ledger: Pick<Ledger, 'db'>): BrowserSites => getSetting(
 /** 打不开浏览器：open 说找不到这个应用，第一行就是原因。 */
 const openFailed = (e: { stderr?: string; message: string }) => (e.stderr || e.message).split('\n')[0];
 
-export function mountBrowser(app: Hono, deps: Pick<SettingsDeps, 'mcp' | 'ledger' | 'live' | 'emit' | 'browserWindow' | 'chrome' | 'profiles' | 'mac'>): void {
+export function mountBrowser(app: Hono, deps: Pick<SettingsDeps, 'mcp' | 'ledger' | 'live' | 'emit' | 'browserWindow' | 'chrome' | 'profiles' | 'desktop'>): void {
   // 只有真入口带自带浏览器；测试和看板 e2e 的 core 没有，这一页就不出。
   const server = () => deps.mcp.servers().find((s) => s.name === SERVER && 'builtin' in s.spec);
   const changed = () => deps.emit({ type: 'settings.changed', data: { key: 'browser' } });
@@ -46,7 +45,7 @@ export function mountBrowser(app: Hono, deps: Pick<SettingsDeps, 'mcp' | 'ledger
     if (!s || !deps.chrome) return undefined;
     const ok = deps.chrome.connected;
     return { title: '你的 Chrome', label: '使用你已登录的账号', on: s.state !== 'off', ...(s.why && { why: s.why }),
-      ...(s.state !== 'off' && { link: { label: 'Chrome 扩展', ok, ...(ok ? { state: '已连接' } : { state: '未连接', action: '安装', hint: INSTALL_HINT }) } }) };
+      ...(s.state !== 'off' && { link: { label: 'Chrome 扩展', ok, ...(ok ? { state: '已连接' } : { state: '未连接', action: '安装', hint: deps.desktop.chrome.installHint }) } }) };
   };
   const view = (): BrowserResponse => {
     const s = server();
@@ -108,7 +107,7 @@ export function mountBrowser(app: Hono, deps: Pick<SettingsDeps, 'mcp' | 'ledger
   });
   app.post('/api/settings/browser/extension', async (c) => {
     if (!chromeView()) return c.json({ error: '没有这一项' }, 404);
-    const why = await deps.mac.chrome.install(EXTENSION_DIR).then(() => undefined, openFailed);
+    const why = await deps.desktop.chrome.install(EXTENSION_DIR).then(() => undefined, openFailed);
     return why === undefined ? c.json(view()) : c.json({ error: why }, 500);
   });
   // 开之前叫元那台关掉浏览器放出资料夹（没连着就是一句「没有这个工具」，不碍事）。窗口没了（主人自己关的也算）推一下让页面刷新。

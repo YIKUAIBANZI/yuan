@@ -6,8 +6,9 @@ import { yuanFixture } from './agent-helpers.ts';
 import { assign, boot, call, createGate, job, make, replied, route, task, until } from './bots-assign-rig.ts';
 import type { Rig } from './bots-assign-rig.ts';
 import { present, waitFor } from './helpers.ts';
+import { SLOW } from './slow.ts';
 
-vi.setConfig({ testTimeout: 30_000 });
+vi.setConfig({ testTimeout: 30_000 * SLOW });
 const bash = { text: '', toolCalls: [{ name: 'bash', arguments: { command: 'echo ok' } }] };
 const main = async (r: Rig) => ((await r.json('/api/activities')).body as ActivitiesResponse).items[0];
 

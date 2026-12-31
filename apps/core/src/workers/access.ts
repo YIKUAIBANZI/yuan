@@ -6,6 +6,8 @@ import { LOGIN_APPS, actionLabel, type GrantScope, type GrantTarget, type LoginA
 import { z } from 'zod';
 import type { McpToolInfo } from '../agent/mcp.ts';
 import type { Ledger } from '../ledger/db.ts';
+import { platform } from '../platform/index.ts';
+import { expandHome, slashed } from '../platform/paths.ts';
 import { liveGrants } from '../ledger/task-grants.ts';
 import { inside, type WorkerTier } from './permission-policy.ts';
 import { holdsPrivateKey, secretPath } from './secret-paths.ts';
@@ -30,11 +32,11 @@ class Refused extends Error {}
 const no = (why: string): never => { throw new Refused(why); };
 
 function realPath(path: string, places: Places): string {
-  const p = path.startsWith('~/') ? join(places.home, path.slice(2)) : path;
+  const p = path.startsWith('~/') ? expandHome(path, places.home) : path;
   // eslint-disable-next-line no-control-regex
   if (/[*?\u0000-\u001f]/u.test(p)) no('路径里不能有通配符或控制字符，写清楚是哪一个');
   if (!isAbsolute(p)) no('要写绝对路径');
-  if (p.split('/').includes('..')) no('路径里不能有 ..');
+  if (slashed(p).split('/').includes('..')) no('路径里不能有 ..');
   if (!lstatSync(p, { throwIfNoEntry: false })) no(`没有这个文件或目录：${path}`);
   const real = realpathSync(p); const home = realpathSync(places.home); const dataDir = realpathSync(places.dataDir);
   if (inside(real, home) || inside(real, dataDir)) no('范围太大，要写到具体的文件或目录');
@@ -111,7 +113,7 @@ function readTarget(path: string | undefined, ctx: Places & { tier: WorkerTier }
 }
 function loginTarget(app: string | undefined, ctx: { tier: WorkerTier }): GrantTarget {
   if (app === undefined || !Object.hasOwn(LOGIN_APPS, app)) return no(`app 只能是 ${Object.keys(LOGIN_APPS).join('、')}，别的登录和密钥要不到`);
-  if (ctx.tier !== 'open') no('这一单的命令在沙盒里跑，读不到钥匙串，批了也用不上');
+  if (ctx.tier !== 'open') no(`这一单的命令在沙盒里跑，读不到${platform.info.vault}，批了也用不上`);
   return { can: 'login', app: app as LoginApp };
 }
 function toolTarget(ask: { tool?: string; site?: string; files?: string[] }, ctx: Places & { allow: string[]; catalog: McpToolInfo[] }): GrantTarget {
@@ -148,7 +150,7 @@ function refusedByOwner(ledger: Ledger, ticketId: string, grant: GrantTarget): b
     .some((row) => covers((JSON.parse(row.detail) as { grant: GrantTarget }).grant, grant));
 }
 
-/** 这一轮放开了的只读路径，目录以 / 结尾。每次重新核对：批了以后被换成软链、挪走、夹进密钥的，不再算。 */
+/** 这一轮放开了的只读路径，目录以分隔符结尾。每次重新核对：批了以后被换成软链、挪走、夹进密钥的，不再算。 */
 export function grantedReads(ledger: Ledger, ticketId: string, assignmentId: string, places: Places, deep = false): string[] {
   return liveGrants(ledger, ticketId, assignmentId).flatMap(({ target: g }) => {
     if (g.can !== 'read') return [];

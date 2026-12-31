@@ -13,8 +13,4 @@ export function formatThreadTime(value: string, now = new Date()): string {
   }
   return `${date.getFullYear()}-${two(date.getMonth() + 1)}-${two(date.getDate())}`;
 }
-/** 气泡旁边悬停出的时间：只说几点几分，哪天看上面那条时间。 */
-export function clockTime(value: string): string {
-  const date = new Date(value);
-  return `${String(date.getHours()).padStart(2, '0')}:${String(date.getMinutes()).padStart(2, '0')}`;
-}
+export { clockTime } from '@yuan/shared';

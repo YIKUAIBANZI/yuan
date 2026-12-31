@@ -2,6 +2,7 @@ import { readdirSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import ts from 'typescript';
 import { expect, it } from 'vitest';
+import { SLOW } from '../slow.ts';
 import { everyOne } from './kit.ts';
 
 const tests = join(import.meta.dirname, '..');
@@ -17,4 +18,4 @@ it('测试里在夹具上调的方法和字段，夹具类型上都有', () => {
   });
   expect(seen).toBeGreaterThan(20);
   expect(files.some((f) => f.endsWith('m5-faults.test.ts'))).toBe(true);
-}, 30_000);
+}, 30_000 * SLOW);

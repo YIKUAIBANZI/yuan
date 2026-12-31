@@ -11,6 +11,7 @@ vi.mock('react', async original => {
 import { mountBoard, stubBoard } from './board-harness.ts';
 import { renderHook } from './intro-harness.ts';
 import { Composer } from '../src/composer.tsx';
+import { SpeechLine } from '../src/speech-line.tsx';
 import { useSpeech } from '../src/use-speech.ts';
 
 type Element = ReactElement<{ children?: unknown; 'aria-label'?: string; role?: string; disabled?: boolean; onClick?: () => unknown }>;
@@ -30,7 +31,8 @@ beforeEach(() => { http.mockReset(); http.mockImplementation(async () => new Res
 afterEach(() => vi.unstubAllGlobals());
 const posted = () => http.mock.calls.filter(([, init]) => (init as RequestInit | undefined)?.method === 'POST');
 
-it('现成草稿也有话筒；录音时字出现后停止钮仍在，处理中防止重复停止', () => {
+// Windows 上没有语音输入，不画话筒。
+it.skipIf(process.platform === 'win32')('现成草稿也有话筒；录音时字出现后停止钮仍在，处理中防止重复停止', () => {
   const base = props();
   const filled = nodes(Composer({ ...base, draft: '已打的字' }));
   expect(filled.some(e => e.props['aria-label'] === '语音输入')).toBe(true);
@@ -123,18 +125,23 @@ it('句内 @ 高亮和话筒同框：看板同时接上高亮底层和听写，�
   expect(tree.some(e => e.props['aria-label'] === '已选命令与指派')).toBe(false);
 });
 
-it('录音时音量 ref 挂在停止钮上；点话筒和停止钮都不抢输入框焦点', () => {
+it.skipIf(process.platform === 'win32')('点话筒和停止钮都不抢输入框焦点', () => {
   const base = props();
-  const levelRef = { current: null };
-  const idle = nodes(Composer({ ...base, speechLevelRef: levelRef }));
-  const mic = idle.find(e => e.props['aria-label'] === '语音输入') as ReactElement<{ onMouseDown?: (e: { preventDefault: () => void }) => void }>;
-  const preventDefault = vi.fn();
-  mic.props.onMouseDown?.({ preventDefault });
-  expect(preventDefault).toHaveBeenCalled();
-  const starting = nodes(Composer({ ...base, speechState: 'starting', speechLevelRef: levelRef }));
-  expect((starting.find(e => e.props['aria-label'] === '取消语音输入') as unknown as { ref?: unknown }).ref ?? null).toBeNull();
-  const listening = nodes(Composer({ ...base, speechState: 'listening', speechLevelRef: levelRef }));
-  const stop = listening.find(e => e.props['aria-label'] === '停止语音输入') as unknown as { ref?: unknown; props: { 'data-speech'?: string } };
-  expect(stop.ref ?? (stop.props as { ref?: unknown }).ref).toBe(levelRef);
-  expect(stop.props['data-speech']).toBe('listening');
+  const press = (tree: Element[], label: string) => {
+    const button = tree.find(e => e.props['aria-label'] === label) as ReactElement<{ onMouseDown?: (e: { preventDefault: () => void }) => void }>;
+    const preventDefault = vi.fn();
+    button.props.onMouseDown?.({ preventDefault });
+    expect(preventDefault).toHaveBeenCalled();
+  };
+  press(nodes(Composer(base)), '语音输入');
+  press(nodes(Composer({ ...base, speechState: 'starting' })), '取消语音输入');
+  press(nodes(Composer({ ...base, speechState: 'listening' })), '停止语音输入');
+});
+
+it('录音时输入框里的预览拿到识别中的字、草稿前后文和音量', () => {
+  const base = props();
+  const levelRef = { current: 0 };
+  expect(nodes(Composer({ ...base, speechLevelRef: levelRef })).some(e => e.type === SpeechLine)).toBe(false);
+  const listening = nodes(Composer({ ...base, draft: '前后', speechState: 'listening', speechPartial: '中间', speechAround: ['前', '后'], speechLevelRef: levelRef }));
+  expect(listening.find(e => e.type === SpeechLine)?.props).toMatchObject({ state: 'listening', partial: '中间', around: ['前', '后'], levelRef });
 });

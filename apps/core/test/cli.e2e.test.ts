@@ -7,6 +7,7 @@ import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import { saveConfig, testConfig, waitFor } from './helpers.ts';
+import { platform } from '../src/platform/index.ts';
 
 const entry = fileURLToPath(new URL('../bin/yuan.mjs', import.meta.url));
 let home: string;
@@ -118,11 +119,13 @@ it('没有 pair 子命令；帮助列出 open', () => {
 
 it('看板给的命令换个目录用 sh 跑也通，并且指向那个数据目录', async () => {
   const { yuanCommand } = await import('../src/command.ts');
-  const sh = (cmd: string) => spawnSync('/bin/sh', ['-c', cmd], { cwd: tmpdir(), env: { HOME: home, PATH: process.env.PATH, LANG: 'zh_CN.UTF-8' }, encoding: 'utf8', timeout: 28000 });
+  // Windows 上给的是贴进 PowerShell 的写法。
+  const [shell, flags] = platform.info.os === 'windows' ? ['powershell.exe', ['-NoProfile', '-NonInteractive', '-Command']] : ['/bin/sh', ['-c']];
+  const sh = (cmd: string) => spawnSync(shell as string, [...flags as string[], cmd], { cwd: tmpdir(), env: platform.info.os === 'windows' ? { ...process.env, HOME: home, USERPROFILE: home } : { HOME: home, PATH: process.env.PATH, LANG: 'zh_CN.UTF-8' }, encoding: 'utf8', timeout: 28000 });
   const help = sh(yuanCommand(join(home, 'yuan data'), '--help'));
   expect(help.status).toBe(0); expect(help.stdout).toContain('open        在默认浏览器里打开看板');
   const doctorCmd = yuanCommand(join(home, 'd2'), 'doctor');
-  expect(doctorCmd).toContain(' --data-dir ~/d2 doctor');
+  expect(doctorCmd).toContain(` --data-dir ${platform.info.os === 'windows' ? platform.service.typed([join(home, 'd2')], home) : '~/d2'} doctor`);
   expect(sh(doctorCmd).stdout).toContain(join(home, 'd2'));
 });
 
@@ -146,7 +149,7 @@ it('start 把编译缓存存在数据目录的 run/ 里', { timeout: 60_000 }, a
   try {
     await waitFor(() => output.includes('元监听') || child.exitCode !== null, 30_000);
     expect(output).toContain('元监听');
-    child.kill('SIGTERM');
+    await platform.service.requestStop(dir, child.pid as number);
     expect(await exited, output).toEqual([0, null]);
     expect(readdirSync(join(dir, 'run/compile-cache'))).not.toEqual([]);
   } finally { child.kill('SIGKILL'); }

@@ -232,16 +232,17 @@ export type NotifyResponse = {
 export type OwnerResponse = { name: string };
 
 // —— 用量和上限 ——
-export type UsageRangeId = '24h' | '7d' | '30d' | '90d';
-/** 谁用的：all 全部；yuan 元自己的模型调用（对话加后台）；workers 工人干活。 */
-export type UsageSourceId = 'all' | 'yuan' | 'workers';
+/** 1y 是最近 53 周。 */
+export type UsageRangeId = '7d' | '30d' | '90d' | '1y';
 /** 四种词元各多少（或各花多少美元）。input 是没走缓存的输入。 */
 export type UsageSplit = { input: number; cache_read: number; cache_write: number; output: number };
-/** 一家（Claude、Codex、DeepSeek…）：图里一条线、一种颜色。 */
+/** 一天或一个钟点用了多少。没有单价的不算进 usd。 */
+export type UsagePoint = { tokens: number; usd: number };
+/** 一家（Claude、Codex、DeepSeek…）在所选的这段里用了多少。 */
 export type UsageFamily = {
   id: string;
   label: string;
-  /** 用第几种数据色（从 0 起）。同一家不管怎么筛、选哪段时间都是同一个。 */
+  /** 用第几种数据色（从 0 起）。同一家不管选哪段时间都是同一个。 */
   tone: number;
   tokens: number;
   /** 这家花了多少；一个词元都没有单价时是 null。 */
@@ -249,18 +250,29 @@ export type UsageFamily = {
   /** 几轮对话、几张票。 */
   turns: number;
   tickets: number;
-  /** 和 buckets 一一对应。 */
-  points: { tokens: number; usd: number }[];
+  /** 选了某一天才有：0 点到 23 点，24 格。 */
+  hours?: UsagePoint[];
 };
-export type UsageRow = { key: string; label: string; /** 属于哪一家的 tone，上色用；「每天」那张表没有。 */ tone?: number; tokens: number; usd: number | null };
-/** 明细表的一页：模型、工人、用途、每天。没有行的那页不给。 */
-export type UsageBreakdown = { id: string; label: string; rows: UsageRow[] };
+export type UsageRow = { key: string; label: string; tokens: number; usd: number | null };
+/** 一个型号；family 是 UsageFamily.id。 */
+export type UsageModel = UsageRow & { family: string };
+/** 日历：按周一对齐，最后一天是今天。7 天、30 天、90 天都给 14 周，1 年给 53 周。不随选的哪一天变。 */
+export type UsageCalendar = {
+  /** YYYY-MM-DD，本地时区，旧的在前。 */
+  days: string[];
+  /** 最早有记录的那天，可以早于 days 的头一天；一条都没有是 null。 */
+  since: string | null;
+  /** 这些天里用过的每一家，用得多的在前；points 和 days 一一对应。 */
+  families: { id: string; label: string; tone: number; points: UsagePoint[] }[];
+};
 /** 订阅的一条额度。 */
 export type UsageQuota = {
   /** 这家自己的窗口名，当键。 */
   window: string;
   /** 给人看的：「5 小时」「每周」「每周 · Opus」。 */
   label: string;
+  /** 5 小时的是 short，每周的是 week；只管一个型号的和别的窗口没有。 */
+  slot?: 'short' | 'week';
   /** 还剩百分之几，0–100。 */
   left_pct: number;
   /** 这个周期已经走过多少，0–1；不知道窗口多长时没有。 */
@@ -290,15 +302,12 @@ export type UsageMonthLimit = {
   /** 走 API 但没有单价、没算进 used 的词元。 */
   unpriced_tokens: number;
 };
-/** GET /api/settings/usage?range=&source=：两个参数都可以不给（7d、all）。POST /api/settings/usage/refresh 向能按需读额度的那几家重读一次，读完回 204，页面自己再 GET。 */
+/** GET /api/settings/usage?range=&day=：两个参数都可以不给（7d、不选哪天）。给了 day（YYYY-MM-DD），total、families、split、models、roles 只算那一天。POST /api/settings/usage/refresh 向能按需读额度的那几家重读一次，读完回 204，页面自己再 GET。 */
 export type UsageResponse = {
   range: UsageRangeId;
+  /** 记满 90 天才有 1 年。 */
   ranges: { id: UsageRangeId; label: string }[];
-  source: UsageSourceId;
-  /** 只列这 90 天里有数据的来源；只有一种时不给筛选（长度 0）。 */
-  sources: { id: UsageSourceId; label: string }[];
-  /** 每一格的起点，旧的在前。按天是 YYYY-MM-DD，24 小时那档按小时是 YYYY-MM-DDTHH。本地时区。 */
-  buckets: string[];
+  day?: string;
   total: {
     tokens: number;
     /** 一个词元都没有单价时是 null。 */
@@ -312,8 +321,11 @@ export type UsageResponse = {
   };
   /** 用得多的在前。 */
   families: UsageFamily[];
-  split: { tokens: UsageSplit; usd: UsageSplit | null; /** 走缓存比按输入价少花的；没有单价时是 null。 */ saved_usd: number | null };
-  breakdown: UsageBreakdown[];
+  split: { tokens: UsageSplit; usd: UsageSplit | null };
+  models: UsageModel[];
+  /** 用在哪：对话、工人、整理记忆…… */
+  roles: UsageRow[];
+  calendar: UsageCalendar;
   limits: { ticket: UsageLimit; day: UsageLimit; month: UsageMonthLimit };
   /** 订阅额度：读到几条给几条，周期已经过了的不给。一条都没有是空数组。 */
   quotas: UsageQuotaGroup[];

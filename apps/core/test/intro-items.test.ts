@@ -9,8 +9,9 @@ import { assembleMemoryPrefix } from '../src/memory/inject.ts';
 import { forgetFixture } from './forget-fixture.ts';
 import { rig, type Rig } from './intro-fixture.ts';
 import { present } from './helpers.ts';
+import { SLOW } from './slow.ts';
 
-vi.setConfig({ testTimeout: 30000 });
+vi.setConfig({ testTimeout: 30000 * SLOW });
 
 const rigs: Rig[] = [];
 const make = () => { const r = rig(); rigs.push(r); return r; };

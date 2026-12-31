@@ -11,8 +11,9 @@ import { refreshSuggestions } from '../../src/suggest/generate.ts';
 import { syncTastePrompt, tasteJob } from '../../src/taste/job.ts';
 import { createGate } from '../fakes/fake-llm.ts';
 import { forgetRig } from './memory-forget-rig.ts';
+import { SLOW } from '../slow.ts';
 
-vi.setConfig({ testTimeout: 30000 });
+vi.setConfig({ testTimeout: 30000 * SLOW });
 const until = async (check: () => boolean) => { while (!check()) await new Promise(r => setTimeout(r, 10)); };
 const env = { YUAN_TEST_KEY: 'fake' };
 

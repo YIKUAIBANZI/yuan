@@ -1,8 +1,7 @@
 // 等主人处理的只有这一份清单：黄色角标、标题、程序坞角标、输入框上方的卡、右栏「待处理」都从它来，别处不另算。
-import { panelKey } from '@yuan/shared';
-import type { ChannelView, ConversationView, InboxItem, PanelItem, PanelRef, PlanView, TaskView } from '@yuan/shared';
+import { projectTaskLists, removedFrom } from '@yuan/shared';
+import type { ChannelView, ConversationView, Grouped, InboxItem, PanelItem, PanelRef, PlanView, TaskView } from '@yuan/shared';
 import { channelWord, orderChannels } from './channel-text.ts';
-import { projectTaskLists, type Grouped } from './ui-state.ts';
 
 /** 每一项在右栏都是一行，点开就能处理。 */
 export type WaitingEntry =
@@ -18,12 +17,6 @@ const CHANNEL_WAITS: readonly ChannelView['state'][] = ['disconnected', 'needs_s
 
 /** 能置顶、能移除的才有；渠道、技能、单张的卡没有。 */
 export const refOf = (e: WaitingEntry): PanelRef | null => e.kind === 'task' ? { kind: 'task', id: e.task.id } : e.kind === 'conversation' ? { kind: 'conversation', id: e.conv.id } : null;
-
-/** 主人从列表移除了的。移除以后又来要批、要答的，得回到清单里，不然没人看得见。 */
-function removedFrom(panelItems: readonly PanelItem[]) {
-  const at = new Map(panelItems.flatMap(i => i.dismissed_at ? [[panelKey(i), i.dismissed_at] as const] : []));
-  return (ref: PanelRef, items: readonly InboxItem[]): boolean => { const when = at.get(panelKey(ref)); return when !== undefined && !items.some(i => i.created_at > when); };
-}
 
 export function waitingOf({ grouped, taskConvs, channels, skills }: {
   grouped: Pick<Grouped, 'loose' | 'pending' | 'itemsOf'>; taskConvs: readonly ConversationView[]; channels: ChannelView[]; skills: number;

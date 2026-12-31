@@ -1,3 +1,4 @@
+import { isAbsolute } from 'node:path';
 import type { Assignment, CompletionCriterion, CorePushEvidence, Ticket } from '@yuan/shared';
 import { realpathSync } from 'node:fs';
 import { deniedActions } from '../../ledger/approval-actions.ts';
@@ -72,7 +73,7 @@ export function completionBlockers(run: RunnerState, a: Assignment, ticket: Tick
     const failed = (error: unknown) => run.note('worker_refs_failed', error, { assignment_id: a.id });
     const changes = withoutFollowers(reconcileRefs(saved?.payload,repo,s.branch,s.cwd,failed)).filter(d => !pushedRefs.has(`${d.name} ${d.after}`));
     // 基线缺了、坏了或 git 读不出时只有一条说明，没有 ref 名，照旧停下。
-    const rounds = saved && s.branch && changes.every(d => /^(refs)?\//.test(d.name)) ? sameBaseline(run, a, saved.payload, `refs/heads/${s.branch}`, repo) : null;
+    const rounds = saved && s.branch && changes.every(d => d.name.startsWith('refs/') || isAbsolute(d.name)) ? sameBaseline(run, a, saved.payload, `refs/heads/${s.branch}`, repo) : null;
     if (rounds) {
       drift = changes.filter(d => rounds.fresh.has(d.name)).map(d => ({ ...d, by: 'worker' as const }));
       elsewhere = changes.filter(d => !rounds.ever.has(d.name) && !ofOthers(d, others));

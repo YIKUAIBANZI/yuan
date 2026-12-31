@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { agoText, bucketText, bucketTick, countText, pctText, tokenText, untilText, usdText } from '../src/settings/usage-format.ts';
+import { agoText, amountText, countText, dayText, heatLevel, pctText, tokenText, toneColor, untilText, usdText } from '../src/settings/usage-format.ts';
 
 describe('tokenText', () => {
   it('一万以下带千分位', () => {
@@ -51,15 +51,27 @@ describe('countText', () => {
   });
 });
 
-describe('bucketTick / bucketText', () => {
-  it('按天：月日，月日不补零', () => {
-    expect(bucketTick('2026-12-04')).toBe('12月4日');
-    expect(bucketText('2026-01-09')).toBe('1月9日');
+describe('amountText', () => {
+  it('花费：十美元以上不带零头，以下两位', () => {
+    expect(amountText({ tokens: 0, usd: 674.4 }, 'usd')).toBe('$674');
+    expect(amountText({ tokens: 0, usd: 1234.5 }, 'usd')).toBe('$1,235');
+    expect(amountText({ tokens: 0, usd: 10 }, 'usd')).toBe('$10');
+    expect(amountText({ tokens: 0, usd: 9.8 }, 'usd')).toBe('$9.80');
   });
-  it('按小时：横轴只写钟点，提示里带日期', () => {
-    expect(bucketTick('2026-12-04T07')).toBe('7 时');
-    expect(bucketText('2026-12-04T07')).toBe('12月4日 7 时');
-    expect(bucketText('2026-12-04T00')).toBe('12月4日 0 时');
+  it('花费：没有单价是破折号，不到一分是 <$0.01', () => {
+    expect(amountText({ tokens: 500, usd: null }, 'usd')).toBe('—');
+    expect(amountText({ tokens: 500, usd: 0.004 }, 'usd')).toBe('<$0.01');
+  });
+  it('词元单位写词元数', () => {
+    expect(amountText({ tokens: 12_345, usd: 674 }, 'tokens')).toBe('1.2 万');
+  });
+});
+
+describe('dayText', () => {
+  it('月日不补零，带周几', () => {
+    expect(dayText('2026-12-16')).toBe('12月16日 周三');
+    expect(dayText('2027-01-03')).toBe('1月3日 周日');
+    expect(dayText('2027-01-04')).toBe('1月4日 周一');
   });
 });
 
@@ -90,5 +102,20 @@ describe('untilText', () => {
   it('天带小时，整天不写小时', () => {
     expect(untilText(after(4 * 1440 + 180), now)).toBe('4 天 3 小时');
     expect(untilText(after(3 * 1440), now)).toBe('3 天');
+  });
+});
+
+describe('热力图', () => {
+  it('没用是 0；用了一点至少是最浅那档；最多的那天是最深', () => {
+    expect(heatLevel(0, 100)).toBe(0);
+    expect(heatLevel(0, 0)).toBe(0);
+    expect(heatLevel(1, 1e9)).toBe(1);
+    expect(heatLevel(1e9, 1e9)).toBe(5);
+  });
+  it('头六家各一种颜色，6 号起是中性色', () => {
+    expect(toneColor(0)).toBe('var(--data-1)');
+    expect(toneColor(5)).toBe('var(--data-6)');
+    expect(toneColor(6)).toBe('var(--ink-3)');
+    expect(toneColor(undefined)).toBe('var(--ink-3)');
   });
 });
