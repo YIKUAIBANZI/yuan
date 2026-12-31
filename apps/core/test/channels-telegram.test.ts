@@ -66,6 +66,8 @@ describe('Telegram 适配器', () => {
     await adapter.start(s.sink);
     await until(() => s.received.length === 1);
     expect(s.received[0]?.text).toBe('new');
+    // 等它带着新游标来拉过再重推：早了的话，那次拉取会把放回去的旧消息一起清掉。
+    await until(() => tg.confirmedOffset === 3);
     tg.repush(first);
     await until(() => s.received.length === 2);
     expect(s.received[1]?.platformMsgId).toBe(s.received[0] && `5:100`);

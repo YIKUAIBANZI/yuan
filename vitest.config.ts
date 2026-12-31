@@ -12,6 +12,8 @@ export default defineConfig({
     ...(inWorker && { env: { YUAN_TEST_TICKET_TMP_ROOT: tmpdir } }),
     include: ['apps/*/test/**/*.test.ts', 'packages/*/test/**/*.test.ts'],
     globalSetup: ['apps/core/test/tmp-root.ts'],
+    setupFiles: ['apps/core/test/patient-waits.ts'],
+    expect: { poll: { timeout: 15_000 } },
     // 整套并行跑时机器负载高，默认 5 秒会随机超时。GitHub 的机器慢好几倍，本机十来秒的在那边量到过 82 秒。
     testTimeout: process.env.CI ? 180_000 : 30_000,
     hookTimeout: process.env.CI ? 180_000 : 30_000,
