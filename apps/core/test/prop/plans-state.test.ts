@@ -54,7 +54,7 @@ describe('清单状态机里复现出的反例', () => {
     expect(openCards()).toBe(1);
   });
 
-  it.fails('接着做之后旧的那次取消不再停掉清单', () => {
+  it('接着做之后旧的那次取消不再停掉清单', () => {
     create([step('a')]);
     must(cancelPlan(ledger, tickets, plan().id));
     expect(tickets.latest(ticketId('a'))?.status).toBe('stop_requested');
@@ -64,7 +64,7 @@ describe('清单状态机里复现出的反例', () => {
     expect(plan()).toMatchObject({ status: 'active', stop_reason: null });
   });
 
-  it.fails('接着做被拒绝时账本一点不变', () => {
+  it('接着做被拒绝时账本一点不变', () => {
     create([step('a'), step('b'), step('z', 'a', 'b')]);
     end(ticketId('a'), 'failed'); end(ticketId('b'), 'failed'); stage(); must(judge('a', 'stop')); must(judge('b', 'stop'));
     const snapshot = () => ['plans', 'plan_steps', 'tickets', 'effects', 'steers', 'inbox_items'].map((t) => ledger.db.prepare(`SELECT * FROM ${t} ORDER BY rowid`).all());

@@ -1,6 +1,7 @@
 // 填几格再连：连接器、渠道都是这一块。忙不忙、没连上的那句话由外面管。
 import { useState } from 'react';
 import type { McpField } from '@yuan/shared';
+import { imeKey } from './ime.ts';
 
 export function KeyForm({ name, fields, link, busy, go = '连接', onSubmit, onClose }: {
   name: string; fields: McpField[]; /** 去哪拿。 */ link?: { label: string; url: string }; busy: boolean; /** 交出去那颗按钮上的字。 */ go?: string;
@@ -11,7 +12,7 @@ export function KeyForm({ name, fields, link, busy, go = '连接', onSubmit, onC
   return <form className="key-form" aria-label={name}
     onSubmit={e => { e.preventDefault(); if (ready && !busy) onSubmit(values); }}
     // Esc 只收起这一块，不顺手关掉整张设置卡。
-    onKeyDown={e => { if (onClose && e.key === 'Escape') { e.preventDefault(); onClose(); } }}>
+    onKeyDown={e => { if (onClose && e.key === 'Escape' && !imeKey(e)) { e.preventDefault(); onClose(); } }}>
     {fields.map((f, i) => <input key={f.id} className="field" placeholder={f.label} aria-label={`${name} ${f.label}`} value={values[f.id] ?? ''} disabled={busy}
       autoFocus={i === 0} type={f.secret ? 'password' : 'text'} autoComplete="off" spellCheck={false}
       onChange={e => setValues(v => ({ ...v, [f.id]: e.target.value }))}

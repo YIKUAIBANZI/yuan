@@ -10,7 +10,7 @@ const NEW_TOPIC_GAP_MS = 2 * 3_600_000;
 const IDLE_CLOSE_MS = 7 * 24 * 3_600_000;
 
 /** 这些工具只是元在想、在记、在查自己的任务；别的工具都算元替主人动手了。 */
-export const NON_WORK_TOOLS = new Set(['read_memory', 'recall', 'remember', 'consolidate_now', 'propose_forget', 'skill', 'propose_skill', 'list_tasks', 'get_task', 'wait_owner', 'list_waits', 'settle_wait', 'list_learned', 'undo_learned', 'jot', 'read_activity']);
+export const NON_WORK_TOOLS = new Set(['read_memory', 'recall', 'remember', 'consolidate_now', 'propose_forget', 'skill', 'propose_skill', 'list_tasks', 'list_worker_tools', 'get_task', 'wait_owner', 'list_waits', 'settle_wait', 'list_learned', 'undo_learned', 'jot', 'read_activity']);
 
 type Row = Inbound & { seq: number; episode_id: string | null };
 

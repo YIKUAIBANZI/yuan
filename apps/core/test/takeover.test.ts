@@ -15,6 +15,8 @@ import { stageReports } from '../src/ledger/reports.ts';
 import { initDataDir } from '../src/init.ts';
 import { ticketTmpPath } from '../src/workers/sandbox.ts';
 import { recommendWorker } from '../src/workers/takeover.ts';
+import { requestSteer } from '../src/ledger/steers.ts';
+import { ownerWords } from '../src/verify/test-edits.ts';
 import { parseWorkerQuota, WorkerQuotaError } from '../src/workers/quota.ts';
 import { listInbox } from '../src/ledger/inbox.ts';
 import type { runSandboxedTest } from '../src/workers/srt.ts';
@@ -104,6 +106,33 @@ it('接手的人做成了，整条链算完成；看板上原票指向接手票�
   const batches = f.ledger.db.prepare('SELECT inbound_id FROM report_batches ORDER BY rowid').all() as { inbound_id: string }[];
   const texts = batches.map(x => reportWake(f.ledger, x.inbound_id, '模板', 'Asia/Shanghai', f.workers.workers)?.text ?? '').join('\n');
   expect(texts).toContain('「第一单」是 other 接手 fake 没做完的（max_tokens）');
+});
+
+it('主人中途补的话跟着接手单走，再接手一次还在、不重复；批过权限的通知不带过去', async () => {
+  const f = fixture();
+  const a = await f.dispatchOk({ title: '数行数', goal: '先做', repo: f.repo });
+  await f.start();
+  const tell = (op: string, text: string) => {
+    const s = requestSteer(f.ledger, { ticketId: a, source: 'card', op, text });
+    f.ledger.db.prepare("UPDATE steers SET status='adopted' WHERE id=?").run(s.id);
+    f.ledger.db.prepare("UPDATE effects SET status='done' WHERE kind='send_steer'").run();
+  };
+  const words = '再加个 --lines'; const grant = '主人批了「联网」，接着做原来的任务。';
+  tell('steer-http-1', words); tell('task-grant:apv-1', grant);
+  await f.finish(a, 'max_tokens', '');
+  const owner = (id: string) => (JSON.parse(present(f.ledger.db.prepare('SELECT brief FROM tickets WHERE id=?').pluck().get(id) as string | null)) as { owner: string[] }).owner;
+  const check = (id: string, prompt: string) => {
+    expect(prompt).toContain(words); expect(prompt).not.toContain(grant);
+    expect(owner(id).filter(x => x === words)).toHaveLength(1); expect(owner(id)).not.toContain(grant);
+    expect(ownerWords(f.ledger, id)).toContain(words); expect(ownerWords(f.ledger, id)).not.toContain(grant);
+  };
+
+  const b = (await f.takeover({ ticket_id: a, worker: 'other' })).ticket_id;
+  check(b, (await f.start()).prompt);
+  await f.finish(b, 'max_tokens', '');
+  const c = (await f.takeover({ ticket_id: b, worker: 'fake' })).ticket_id;
+  expect(c).not.toBe(b);
+  check(c, (await f.start()).prompt);
 });
 
 it('不带仓库的失败单接着做：同一个工人在原目录里接着做，交接包列出上一单留下的文件', async () => {

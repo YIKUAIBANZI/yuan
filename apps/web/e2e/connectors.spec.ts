@@ -557,10 +557,15 @@ test('要登记回调地址的一家：点一下就复制到剪贴板', async ({
   expect(await page.evaluate(() => navigator.clipboard.readText())).toBe(url);
 });
 
-test('专岗资料页交接一个连接器：开了那行写「仅由此 bot 使用」，关了就没有', async ({ page, yuan }) => {
+test('专岗资料页交接一个连接器：每行的状态跟着开关和别的专岗走', async ({ page, yuan }) => {
   await openConnectors(page, yuan);
   await connectNow(page, 'notion', 'Notion');
-  await page.evaluate(() => fetch('/api/bots', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ name: '记账' }) }));
+  await connectNow(page, 'linear', 'Linear');
+  const other = await page.evaluate(async () => {
+    const add = async (name: string) => (await (await fetch('/api/bots', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ name }) })).json()) as { id: string };
+    await add('记账');
+    return (await add('调研')).id;
+  });
   await page.keyboard.press('Escape');
   await expect(page.locator('#settings')).toBeHidden();
   await page.locator('nav.side ul.side-zone[data-drop-zone=top] button.side-row[data-conv]').filter({ hasText: '记账' }).click();
@@ -568,11 +573,28 @@ test('专岗资料页交接一个连接器：开了那行写「仅由此 bot 使
   await openConfig(page);
   await page.locator('[data-page="bot-mcp"]').click();
   const line = page.locator('li[data-mcp="notion"]');
-  await expect(line).toHaveText('Notion');
-  await line.getByRole('switch', { name: 'Notion' }).click();
-  await expect(line.locator('.skill-line')).toHaveText('仅由此 bot 使用');
-  await line.getByRole('switch', { name: 'Notion' }).click();
-  await expect(line.locator('.skill-line')).toHaveCount(0);
+  const state = line.locator('.skill-line').last();
+  const rest = page.locator('li[data-mcp="linear"] .skill-line').last();
+  const toggle = () => line.getByRole('switch', { name: 'Notion' }).click();
+
+  await expect(state).toHaveText('跟随元');
+  await expect(rest).toHaveText('跟随元');
+  await toggle();
+  await expect(state).toHaveText('元不再使用');
+  await expect(rest).toHaveText('未开启');
+  await toggle();
+  await expect(state).toHaveText('跟随元');
+  await expect(rest).toHaveText('跟随元');
+
+  // 另一个专岗也开了同一个。
+  await page.evaluate((id) => fetch(`/api/bots/${id}`, { method: 'PATCH', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ mcp: ['notion'] }) }), other);
+  await expect(state).toHaveText('未开启 · 调研 使用中');
+  await expect(rest).toHaveText('跟随元');
+  await toggle();
+  await expect(state).toHaveText('与 调研 共用 · 元不再使用');
+  await expect(rest).toHaveText('未开启');
+  await toggle();
+  await expect(state).toHaveText('未开启 · 调研 使用中');
 });
 
 test('窄窗：连接器页和一台的页都不横向溢出，滚到底的东西点得到', async ({ page, yuan }) => {

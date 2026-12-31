@@ -2,6 +2,7 @@
 import { useEffect, useId, useState } from 'react';
 import type { FormEvent } from 'react';
 import type { BrainId, BrainResponse, RegistryAgent, RegistryResponse } from '@yuan/shared';
+import { imeKey } from './ime.ts';
 import type { Added, Brain } from './brain.tsx';
 import { Icon } from './icon.tsx';
 import { ProviderIcon } from './provider-icon.tsx';
@@ -73,7 +74,7 @@ function Registry({ brain, onAdded }: { brain: Brain; onAdded: (r: Added) => voi
       <label className="set-search">
         <Icon name="search" />
         <input type="search" aria-label="搜索 Agent" placeholder="搜索" autoComplete="off" spellCheck={false} value={query} onChange={e => setQuery(e.target.value)}
-          onKeyDown={e => { if (e.key === 'Escape' && query) { e.preventDefault(); setQuery(''); } }} />
+          onKeyDown={e => { if (e.key === 'Escape' && query && !imeKey(e)) { e.preventDefault(); setQuery(''); } }} />
       </label>
       <button type="button" className="btn btn-soft" aria-expanded={local} onClick={() => setLocal(!local)}>本机 ACP 命令</button>
     </div>

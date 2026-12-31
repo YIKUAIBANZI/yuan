@@ -22,7 +22,7 @@ function morning(between: (a: string) => void) {
     jot({ op: 'add', text: '回客户邮件', kind: 'todo', due_on: '2026-12-02' });
     const shown = /"goal":"([^"]+)"/.exec(reportBlock(ledger, TZ, now, 'morning'))?.[1];
     between(a);
-    recordMention(ledger, TZ, later);
+    recordMention(ledger, later);
     const marked = (ledger.db.prepare('SELECT text FROM recents WHERE mentions>0').all() as { text: string }[]).map((r) => r.text);
     return { shown, marked };
   } finally { ledger.db.exec('ROLLBACK TO one'); ledger.db.exec('RELEASE one'); }
@@ -32,7 +32,7 @@ test('生成回复期间没有别的改动时，记成问过的就是展示的�
   expect(morning(() => {})).toEqual({ shown: '交房租', marked: ['交房租'] });
 });
 
-test.fails('生成回复期间近期的事被改过，记成问过的也只能是展示的那件', () => {
+test('生成回复期间近期的事被改过，记成问过的也只能是展示的那件', () => {
   const between: Record<string, (a: string) => void> = {
     办完: (id) => jot({ op: 'close', id, how: 'done' }, later),
     不要了: (id) => jot({ op: 'close', id, how: 'dropped' }, later),

@@ -121,3 +121,7 @@ describe('renderParts 切段', () => {
     expect(renderParts('  \n ', 'plain', 100)).toEqual([]);
   });
 });
+
+it('粗体和链接文字里的 & 和 < 只转义一次', () => {
+  expect(renderParts('**a & b** [c<d](http://x.io/?a=1&b=2)', 'html', 4096)).toEqual(['<b>a &amp; b</b> <a href="http://x.io/?a=1&amp;b=2">c&lt;d</a>']);
+});

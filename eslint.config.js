@@ -10,5 +10,5 @@ export default tseslint.config(
   js.configs.recommended,
   tseslint.configs.strict,
   // 扩展是 Chrome 直接跑的脚本，不过 TypeScript，全局变量在这里报名。
-  { files: ['apps/chrome/**'], languageOptions: { globals: { chrome: 'readonly', WebSocket: 'readonly', setTimeout: 'readonly' } } },
+  { files: ['apps/chrome/**'], languageOptions: { globals: { chrome: 'readonly', WebSocket: 'readonly', crypto: 'readonly', setTimeout: 'readonly' } } },
 );

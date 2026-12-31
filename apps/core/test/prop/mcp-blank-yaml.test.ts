@@ -35,8 +35,7 @@ it('只有空白和注释的 mcp.yaml 和没有这个文件一样：自带的照
   expect(commented).toBeGreaterThan(200);
 });
 
-// 现在就坏着：判空行的正则认不得行尾的回车。
-it.fails('回车换行的注释文件（"#\\r\\n"）也当作没有这个文件', async () => {
+it('回车换行的注释文件（"#\\r\\n"）也当作没有这个文件', async () => {
   const look = await rig();
   expect(await look('#\r\n')).toEqual(await look(undefined));
 });

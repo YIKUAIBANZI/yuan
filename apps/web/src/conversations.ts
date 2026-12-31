@@ -1,6 +1,8 @@
 import { useCallback, useRef, useState } from 'react';
 import { MAIN_CONV } from '@yuan/shared';
 import type { ConversationPatch, ConversationView, ConversationsResponse, NewConversation } from '@yuan/shared';
+import { reportLine } from './conclusion.ts';
+import { ownWords } from './quote-body.ts';
 import type { BoardRead } from './task-thread.tsx';
 import { readLocal, writeLocal } from './ui-state.ts';
 
@@ -44,8 +46,8 @@ export function visibleOrder(list: readonly ConversationView[], folded: (id: str
 
 export type Conversations = ReturnType<typeof useConversations>;
 
-/** 对话列表。旧 core 没有这个接口（404）时是 'missing'：左栏只剩元一行。 */
-export function useConversations(read: BoardRead) {
+/** 对话列表。旧 core 没有这个接口（404）时是 'missing'：左栏只剩元一行。titles 是手上的任务名：最后一句是汇报时，换成和气泡里同一句；是主人的就不带引用。 */
+export function useConversations(read: BoardRead, titles: readonly string[] = []) {
   const [data, setData] = useState<ConversationsResponse | 'missing' | null>(null);
   // 每条看到哪句为止（最后一句的时间）；第一次见到的一条，眼前已有的都算看过。
   const [seen, setSeen] = useState<Record<string, string>>(readLocal(SEEN_KEY, {}, isStrings));
@@ -72,7 +74,7 @@ export function useConversations(read: BoardRead) {
     });
   }, [read]);
 
-  const list = typeof data === 'object' && data !== null ? data.conversations : [];
+  const list = typeof data === 'object' && data !== null ? data.conversations.map(c => c.last ? { ...c, last: { ...c.last, text: c.last.mine ? ownWords(c.last.text) : reportLine(c.last.text, titles) } } : c) : [];
   const edit = (update: (list: ConversationView[]) => ConversationView[]) => setData(d => typeof d === 'object' && d !== null ? { ...d, conversations: update(d.conversations) } : d);
   const send = async (path: string, method: string, body?: unknown) => {
     const r = await read(path, { method, ...(body !== undefined && { body: JSON.stringify(body) }) }).catch(() => { throw new Error('修改失败，未连接到元'); });

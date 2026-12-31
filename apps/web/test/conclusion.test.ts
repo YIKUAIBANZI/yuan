@@ -1,7 +1,7 @@
 // Banz 11-08 c/b：折叠行和汇报句同一个生成器；括号解释只进依据；待你处理卡一句谁要做什么。
 import { expect, it } from 'vitest';
 import type { InboxItem, TaskView } from '@yuan/shared';
-import { conclusionOf, conclusionText, reportSentence, splitReport } from '../src/conclusion.ts';
+import { conclusionOf, conclusionText, reportLine, reportSentence, reportWords, splitReport, titleLead } from '../src/conclusion.ts';
 import { inboxSentence, refsSentence } from '@yuan/shared';
 import { stepEntries } from '../src/task-state.ts';
 import { latestLine } from '../src/ui-state.ts';
@@ -12,21 +12,21 @@ const approval = (action: string, command?: string): InboxItem => ({ id: `i-${ac
   approval: { id: 'a', ticket_id: 't', action: 'worker_permission', status: 'pending', decided_at: null, detail: { action, ...(command && { request: { toolCall: { rawInput: { command } } } }) } } } as InboxItem);
 
 it.each([
-  ['1 个任务：推送发布 等你处理 push（M3 只能拒绝）。', task({ status: 'completed', ticket_status: 'waiting_user' }), [approval('push')], '1 个任务：推送发布 待批准推送代码。', ['推送发布：推送代码：M3 只能拒绝']],
-  ['1 个任务：推送发布 卡在 push（工人已尝试，被拒），等你处理。', task({ status: 'completed', ticket_status: 'waiting_user' }), [approval('push')], '1 个任务：推送发布 待批准推送代码。', ['推送发布：推送代码：工人已尝试，被拒']],
-  ['1 个任务：推送发布 已结束，未核实为 done。', task({ status: 'completed', ticket_status: 'ended', outcome: 'end' as TaskView['outcome'] }), [], '1 个任务：推送发布 已交付。', []],
-  ['1 个任务：推送发布 完成了；没跑测试（仓库没配置测试命令）。', task({ status: 'completed', ticket_status: 'ended', outcome: 'done' }), [], '1 个任务：推送发布 已交付。', ['推送发布：没跑测试（仓库没配置测试命令）']],
-  ['1 个任务：推送发布 在执行。', task(), [], '1 个任务：推送发布 执行中。', []],
+  ['1 个任务：推送发布 等你处理 push（M3 只能拒绝）。', task({ status: 'completed', ticket_status: 'waiting_user' }), [approval('push')], '推送发布 待批准推送代码。', ['推送发布：推送代码：M3 只能拒绝']],
+  ['1 个任务：推送发布 卡在 push（工人已尝试，被拒），等你处理。', task({ status: 'completed', ticket_status: 'waiting_user' }), [approval('push')], '推送发布 待批准推送代码。', ['推送发布：推送代码：工人已尝试，被拒']],
+  ['1 个任务：推送发布 已结束，未核实为 done。', task({ status: 'completed', ticket_status: 'ended', outcome: 'end' as TaskView['outcome'] }), [], '推送发布 已交付。', []],
+  ['1 个任务：推送发布 完成了；没跑测试（仓库没配置测试命令）。', task({ status: 'completed', ticket_status: 'ended', outcome: 'done' }), [], '推送发布 已交付。', ['推送发布：没跑测试（仓库没配置测试命令）']],
+  ['1 个任务：推送发布 在执行。', task(), [], '推送发布 执行中。', []],
   // B 截图走查：工人还在跑（工单不是等你处理）时 core 已报"等你处理 push"，折叠行不能还写"在执行"。
-  ['1 个任务：推送发布 等你处理 push（M3 只能拒绝）。', task(), [approval('push')], '1 个任务：推送发布 待批准推送代码。', ['推送发布：推送代码：M3 只能拒绝']],
-  ['1 个任务：推送发布 的 push 被拒，工人还在执行。', task(), [], '1 个任务：推送发布 执行中。', ['推送发布：push 被拒']],
+  ['1 个任务：推送发布 等你处理 push（M3 只能拒绝）。', task(), [approval('push')], '推送发布 待批准推送代码。', ['推送发布：推送代码：M3 只能拒绝']],
+  ['1 个任务：推送发布 的 push 被拒，工人还在执行。', task(), [], '推送发布 执行中。', ['推送发布：push 被拒']],
   // Mac 截图走查：工人提问时 core 汇报"核实或运行受阻"，折叠行不能另说"工人在问"。
-  ['1 个任务：推送发布 核实或运行受阻，等你处理。', task({ status: 'completed', ticket_status: 'waiting_user' }), [{ id: 'q', kind: 'question', ref_id: 'd', body: { question: '要不要保留旧接口？' }, status: 'open', created_at: '' } as InboxItem], '1 个任务：推送发布 任务受阻，待处理。', []],
-  ['1 个任务：推送发布 等待开工。', task({ status: 'queued', ticket_status: 'open' }), [], '1 个任务：推送发布 等待开工。', []],
+  ['1 个任务：推送发布 核实或运行受阻，等你处理。', task({ status: 'completed', ticket_status: 'waiting_user' }), [{ id: 'q', kind: 'question', ref_id: 'd', body: { question: '要不要保留旧接口？' }, status: 'open', created_at: '' } as InboxItem], '推送发布 任务受阻，待处理。', []],
+  ['1 个任务：推送发布 等待开工。', task({ status: 'queued', ticket_status: 'open' }), [], '推送发布 等待开工。', []],
 ])('汇报句和折叠行同一句：%s', (raw, view, items, sentence, evidence) => {
   const report = reportSentence(raw, ['推送发布', '推送']);
   expect(report).toEqual({ text: sentence, evidence });
-  expect(report?.text).toBe(`1 个任务：推送发布 ${conclusionText(conclusionOf(view, items))}。`);
+  expect(report?.text).toBe(`推送发布 ${conclusionText(conclusionOf(view, items))}。`);
   expect(report?.text).not.toMatch(/[（(]/);
 });
 it('第 233 条：等你标完成的票折叠行和汇报句都说"已交付"；标完成后、丢弃后、失败不算', () => {
@@ -39,9 +39,9 @@ it('第 233 条：等你标完成的票折叠行和汇报句都说"已交付"；
   for (const raw of ['1 个任务：推送发布 完成了。', '1 个任务：推送发布 已结束，未核实为 done。']) expect(reportSentence(raw, ['推送发布'])?.text).not.toMatch(/完成了|没核实/);
 });
 it('代码主线改过的状态原文也认得（第 177 条）', () => {
-  expect(reportSentence('1 个任务：浏览器任务 已结束，还没核实结果。', ['浏览器任务'])?.text).toBe('1 个任务：浏览器任务 已交付。');
-  expect(reportSentence('1 个任务：浏览器任务 卡住了：核实或运行受阻，等你处理。', ['浏览器任务'])?.text).toBe('1 个任务：浏览器任务 任务受阻，待处理。');
-  expect(reportSentence('1 个任务：浏览器任务 工人在问你问题，等你回答。', ['浏览器任务'])?.text).toBe('1 个任务：浏览器任务 任务受阻，待处理。');
+  expect(reportSentence('1 个任务：浏览器任务 已结束，还没核实结果。', ['浏览器任务'])?.text).toBe('浏览器任务 已交付。');
+  expect(reportSentence('1 个任务：浏览器任务 卡住了：核实或运行受阻，等你处理。', ['浏览器任务'])?.text).toBe('浏览器任务 任务受阻，待处理。');
+  expect(reportSentence('1 个任务：浏览器任务 工人在问你问题，等你回答。', ['浏览器任务'])?.text).toBe('浏览器任务 任务受阻，待处理。');
 });
 it('多任务按已知任务名切开；切不准时整句保留、只拆括号', () => {
   expect(reportSentence('2 个任务：慢慢整理文档 在执行，推送发布 等你处理 push（M3 只能拒绝）。', ['慢慢整理文档', '推送发布'])?.text).toBe('2 个任务：慢慢整理文档 执行中，推送发布 待批准推送代码。');
@@ -103,5 +103,32 @@ it('被后一单用到的票：折叠行说「并入下一步」，已完成和�
   expect(conclusionText(ended({ used_by: 'tkt-b' }))).toBe('并入下一步');
   expect(conclusionText(ended({ used_by: 'tkt-b', accepted_at: 'x' }))).toBe('已完成');
   expect(conclusionText(ended({ used_by: 'tkt-b', branch_discarded_at: 'x' }))).toBe('分支已丢弃');
-  expect(reportSentence('1 个任务：整理资料 交付了。', ['整理资料'])?.text).toBe('1 个任务：整理资料 已交付。');
+  expect(reportSentence('1 个任务：整理资料 交付了。', ['整理资料'])?.text).toBe('整理资料 已交付。');
+});
+
+it('气泡上面挂着任务名：正文开头带空格或冒号的那个名字去掉；别的开头不动', () => {
+  const rest = (text: string) => text.slice(titleLead(text, '下载页').length);
+  expect(rest('下载页 工人在问：要改吗？')).toBe('工人在问：要改吗？');
+  expect(rest('「下载页」：列表按时间排了。')).toBe('列表按时间排了。');
+  expect(rest('下载页：刚做完一步。')).toBe('刚做完一步。');
+  for (const text of ['「下载页」的工人有问题在等你。', '下载页 的推送被拒了。', '下载页面改好了。', '刚做完下载页 第一步。', '下载页']) expect(rest(text)).toBe(text);
+});
+
+it('工人问的原话整句留在气泡里，不收进依据；问号收尾、后面还挂着代答或被拒也认得', () => {
+  const asked = (tail: string) => reportSentence(`1 个任务：下载页 工人在问你问题，等你回答；问的是：顶栏（含手机端）没有入口，要改吗；还是保持原样？${tail}`, ['下载页']);
+  const said = '下载页 工人在问：顶栏（含手机端）没有入口，要改吗；还是保持原样？';
+  expect(asked('')).toEqual({ text: said, evidence: [] });
+  expect(asked('；元替你答了 2 个问题，可在工人卡查看和推翻。')?.text).toBe(said);
+  expect(asked('；push 被你拒了。')?.text).toBe(said);
+});
+it('刚做完哪步、做到几分之几整段留在气泡里', () => {
+  expect(reportSentence('1 个任务：会员中心 在执行；刚做完「登录页」，接着「支付页」（2/5）。', ['会员中心'])).toEqual({ text: '会员中心 刚做完「登录页」，接着「支付页」（2/5）。', evidence: [] });
+  expect(reportSentence('1 个任务：会员中心 在执行；刚做完「甲」「乙」「丙」等 4 步（4/5）。', ['会员中心'])?.text).toBe('会员中心 刚做完「甲」「乙」「丙」等 4 步（4/5）。');
+  expect(reportSentence('2 个任务：会员中心 在执行；刚做完「登录页」（1/2），下载页 失败了。', ['会员中心', '下载页'])?.text).toBe('2 个任务：会员中心 刚做完「登录页」（1/2），下载页 未完成。');
+});
+it('气泡以外露的那句和气泡里同一句；不是汇报的原样；复制带着工人说的几行', () => {
+  const raw = '1 个任务：下载页 完成了。\n\n「下载页」工人说（未核实）：列表好了。';
+  expect(reportLine(raw, ['下载页'])).toBe('下载页 已交付。');
+  expect(reportWords(raw, ['下载页'])).toBe('下载页 已交付。\n\n「下载页」工人说（未核实）：列表好了。');
+  for (const plain of ['记下了。', '任务已经派出去了：1 个任务：下载页 完成了。']) { expect(reportLine(plain, ['下载页'])).toBe(plain); expect(reportWords(plain, ['下载页'])).toBe(plain); }
 });

@@ -6,14 +6,16 @@ import { constants, copyFileSync, mkdirSync, rmSync, writeFileSync } from 'node:
 import { createRequire } from 'node:module';
 import { basename, dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
+import type { Page } from 'playwright';
 import type { BrowserSites, SiteMode } from '@yuan/shared';
 import { uploadsDir } from '../workers/sandbox.ts';
 import { helperOf } from '../computer/helper.ts';
+import { browserOrder } from './device-notes.ts';
 import type { Builtin, Guard } from './mcp.ts';
 
 // 版本升级时逐个审查新工具。页面代码、网络明细和存储导出不进入模型或执行器。
 export const browserTools = new Set([
-  'browser_navigate', 'browser_navigate_back', 'browser_close', 'browser_tabs', 'browser_snapshot',
+  'browser_navigate', 'browser_navigate_back', 'browser_close', 'browser_tabs', 'browser_snapshot', 'browser_find',
   'browser_take_screenshot', 'browser_click', 'browser_type', 'browser_press_key', 'browser_hover',
   'browser_select_option', 'browser_wait_for', 'browser_file_upload', 'browser_handle_dialog',
 ]);
@@ -41,18 +43,24 @@ export type BrowserWindow = {
   /** 开着或正在开：元这时用不了浏览器。 */
   isOpen(): boolean;
   /** release：开之前放出资料夹（叫 MCP 关掉它的浏览器）。closed：窗口没了，不管是主人关的、设置里关的还是 core 退出。 */
-  open(release: () => Promise<unknown>, closed: () => void): Promise<void>;
+  open(release: () => Promise<unknown>, closed: () => void, moved?: () => void): Promise<void>;
+  /** 窗口里有一页停在 Google 的「不让登录」上；变了叫 moved。 */
+  refused(): boolean;
   close(): Promise<void>;
 };
-/** 起一扇窗；关掉时要发 close 事件（Playwright 的 BrowserContext 就是这样）。测试传假的，不真开 Chrome。 */
-export type Launch = (profileDir: string) => Promise<{ close(): Promise<void>; on(event: 'close', fn: () => void): unknown }>;
+/** 起一扇窗，页面翻了就报一次各页的网址；关掉时要发 close 事件（Playwright 的 BrowserContext 就是这样）。测试传假的，不真开 Chrome。 */
+export type Launch = (profileDir: string, urls: (now: string[]) => void) => Promise<{ close(): Promise<void>; on(event: 'close', fn: () => void): unknown }>;
 
 // 用 Playwright 管窗口的关闭和资料夹释放，启动参数与 MCP 共用系统钥匙串设置。
-const chrome: Launch = async (dir) => {
+const chrome: Launch = async (dir, urls) => {
   const { chromium } = await import('playwright');
   const ctx = await chromium.launchPersistentContext(dir, { ...launchOptions, viewport: null, ignoreDefaultArgs: ['--enable-automation', ...launchOptions.ignoreDefaultArgs] });
   // mac 上关掉最后一个窗口 Chrome 不退，资料夹一直占着：最后一页关了就当主人关了窗口。
-  const watch = (p: { on(event: 'close', fn: () => void): unknown }) => p.on('close', () => { if (!ctx.pages().length) void ctx.close(); });
+  const tell = () => urls(ctx.pages().map((p) => p.url()));
+  const watch = (p: Page) => {
+    p.on('framenavigated', tell);
+    p.on('close', () => { if (ctx.pages().length) tell(); else void ctx.close(); });
+  };
   ctx.pages().forEach(watch);
   ctx.on('page', watch);
   return ctx;
@@ -62,21 +70,32 @@ export function browserWindow(profileDir: string, launch: Launch = chrome): Brow
   // 放资料夹、起 Chrome 这段也算开着：不然元趁这空当把 MCP 的浏览器拉起来，又占住资料夹。
   let opening = false;
   let win: Awaited<ReturnType<Launch>> | undefined;
+  let refused = false;
   return {
     isOpen: () => opening || win !== undefined,
-    open: async (release, closed) => {
+    refused: () => refused,
+    open: async (release, closed, moved) => {
       if (opening || win) return;
       opening = true;
       try {
         const result = await release() as { isError?: boolean; text?: string } | undefined;
         if (result?.isError && result.text !== '没有这个外部工具') throw new Error(result.text || '没有释放浏览器资料夹');
-        const w = await launch(profileDir);
+        const w = await launch(profileDir, (urls) => {
+          const now = urls.some(googleRefused);
+          if (now !== refused) { refused = now; moved?.(); }
+        });
         win = w;
-        w.on('close', () => { if (win === w) { win = undefined; closed(); } });
+        w.on('close', () => { if (win === w) { win = undefined; refused = false; closed(); } });
       } finally { opening = false; }
     },
     close: async () => { await win?.close(); },
   };
+}
+
+/** Google 认出是自动化的浏览器、不让登录时停的那一页。只认出来告诉主人，不去绕。 */
+export function googleRefused(url: string): boolean {
+  const u = URL.parse(url);
+  return u?.hostname === 'accounts.google.com' && u.pathname.includes('/signin/rejected');
 }
 
 /** 主人写的网站或整个网址 → 主机名；about:blank、file: 这类没有主机的回 undefined。 */
@@ -137,7 +156,8 @@ export function copyUploads(root: string, paths: string[]): string[] {
 }
 /** 元自己传的没有票，用这个当票号；没有票结束那次清理，下次启动时清。 */
 export const FRONT_UPLOADS = 'front';
-export function browserBuiltin(dataDir: string, sites: () => BrowserSites, window: BrowserWindow): Builtin {
+/** profile：主人选的 Profile 叫什么，说明里写先后用。 */
+export function browserBuiltin(dataDir: string, sites: () => BrowserSites, window: BrowserWindow, profile: () => string | null = () => null): Builtin {
   // cli.js 不在 playwright 的 exports 里，只能从包目录拼。
   const cli = join(dirname(createRequire(import.meta.url).resolve('playwright/package.json')), 'cli.js');
   const outputDir = join(dataDir, 'run', 'browser');
@@ -158,6 +178,7 @@ exec '/Applications/Google Chrome.app/Contents/MacOS/Google Chrome' "$@"
     args: [cli, 'mcp', '--browser', 'chrome', '--config', config, '--user-data-dir', profileOf(dataDir), '--output-dir', outputDir,
       '--init-script', fileURLToPath(new URL('../computer/page-cursor.js', import.meta.url))],
     guard: browserGuard(sites, window),
+    about: () => ({ browser_navigate: browserOrder(profile()) }),
     stage: (paths, ticketId) => stageUploads(dataDir, paths, ticketId),
   };
 }

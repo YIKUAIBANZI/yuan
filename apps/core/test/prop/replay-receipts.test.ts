@@ -6,8 +6,8 @@ import { expect, it } from 'vitest';
 import { bashTool } from '../../src/agent/hands/bash.ts';
 import { acceptInput } from '../../src/agent/input.ts';
 import { zeroUsage } from '../../src/agent/brain/types.ts';
-import { callOps, replayTools, retireReceipts } from '../../src/agent/replay-tools.ts';
-import type { YuanTool } from '../../src/agent/types.ts';
+import { callOps, replayHistory, replayTools, retireReceipts } from '../../src/agent/replay-tools.ts';
+import { NotRun, type YuanTool } from '../../src/agent/types.ts';
 import { Ledger } from '../../src/ledger/db.ts';
 import type { BrainTurn, BrainTurnInput } from '../../src/agent/brain/types.ts';
 import { yuanFixture } from '../agent-helpers.ts';
@@ -34,14 +34,53 @@ it('主人新来一句话后同样的工具调用真的再执行一次', async (
   expect(runs).toBe(2);
 });
 
-it.fails('执行前就被拒绝的调用之后还能再做', async () => {
+it('执行前就被拒绝的调用之后还能再做，做成以后换人接手或重启不再做', async () => {
   await withLedger(async (ledger) => {
     let effects = 0; let allowed = false;
-    const make = () => replayTools(ledger.db, 'turn-x', [tool('guarded', () => { if (!allowed) throw new Error('主人没说过这句'); effects++; })], () => ({}))[0] as YuanTool;
+    const make = () => replayTools(ledger.db, 'turn-x', [tool('guarded', () => { if (!allowed) throw new NotRun('主人没说过这句'); effects++; })], () => ({}))[0] as YuanTool;
     await expect(make().execute('1', {})).rejects.toThrow('没说过');
     allowed = true;
-    await make().execute('2', {});
+    const again = make();
+    await again.execute('2', {});
     expect(effects).toBe(1);
+    for (let i = 0; i < 2; i++) await make().execute('3', {});
+    expect(effects).toBe(1);
+    // 接手的人仍看得到拒过一次、为什么。
+    expect(replayHistory(ledger.db, 'turn-x')).toContain('没有执行：主人没说过这句');
+  });
+});
+
+it('同一次 attempt 里先拒后成，再重开也只做过一次；同样的两次并着调、先叫的被拒，也不多做', async () => {
+  await withLedger(async (ledger) => {
+    let effects = 0; const allow: (() => void)[] = []; let calls = 0;
+    const make = () => replayTools(ledger.db, 'turn-x', [{ ...tool('guarded', () => {}), execute: async () => {
+      if (++calls === 1) { await new Promise<void>((r) => { allow.push(r); }); throw new NotRun('没批'); }
+      effects++; return { content: [], details: { ok: true } };
+    } }], () => ({}))[0] as YuanTool;
+    const t = make();
+    const first = t.execute('1', {}); await t.execute('2', {});
+    allow[0]?.(); await expect(first).rejects.toThrow('没批');
+    const next = make(); await next.execute('3', {}); await next.execute('4', {});
+    expect(effects).toBe(1);
+  });
+  await withLedger(async (ledger) => {
+    let effects = 0; let allowed = false;
+    const make = () => replayTools(ledger.db, 'turn-x', [tool('guarded', () => { if (!allowed) throw new NotRun('没说过'); effects++; })], () => ({}))[0] as YuanTool;
+    const t = make();
+    await expect(t.execute('1', {})).rejects.toThrow('没说过');
+    allowed = true; await t.execute('2', {});
+    await make().execute('3', {});
+    expect(effects).toBe(1);
+  });
+});
+
+it('说不准做没做成的报错（普通错误）照旧不自动重做', async () => {
+  await withLedger(async (ledger) => {
+    let runs = 0;
+    const make = () => replayTools(ledger.db, 'turn-x', [tool('send', () => { runs++; throw new Error('连接断了'); })], () => ({}))[0] as YuanTool;
+    await expect(make().execute('1', {})).rejects.toThrow('断了');
+    expect(JSON.stringify(await make().execute('2', {}))).toContain('可能已生效');
+    expect(runs).toBe(1);
   });
 });
 
@@ -203,16 +242,16 @@ it('命令失败了，主人改好再叫跑：能真的跑起来', async () => {
   expect(claude.got.at(-1)).toContain('pass-2');
 }, 90_000);
 
-it('发文件时文件还没有、报了错；主人放好后叫再发：能发出去', async () => {
+it('发文件时文件还没有、没发成；主人放好后叫再发：一次就发出去', async () => {
   const claude = new Using('claude', () => '好'); claude.mode = 'rate_limit';
   const f = yuanFixture({ brains: { claude }, ackJudge: null }); f.yuan.chain.setChain(['claude']);
   const dir = join(f.dataDir, 'workspace'); mkdirSync(dir, { recursive: true }); const path = join(dir, 'r.md');
   claude.call = { name: 'send_file', args: { path } }; f.say('发我'); await f.yuan.settled();
-  writeFileSync(path, 'x'); claude.mode = 'ok'; claude.times = 2; claude.got = [];
+  writeFileSync(path, 'x'); claude.mode = 'ok'; claude.got = [];
   f.say('放好了，再发一次'); await f.yuan.settled();
-  expect(claude.got).toHaveLength(2);
-  expect(claude.got[0]).toContain('报了错');
-  expect(claude.got[1]).not.toMatch(/报了错|未确认|抛：/);
+  // 上次什么都没发，头一次叫就真发，不先拿旧报错顶着。
+  expect(claude.got).toHaveLength(1);
+  expect(claude.got[0]).toContain('会随回复发出');
 }, 90_000);
 
 // 看过报错还要再发，和平时一轮里报错后重试一样，由元自己判断。

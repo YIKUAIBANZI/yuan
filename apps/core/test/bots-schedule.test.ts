@@ -48,6 +48,9 @@ it('主线里元建定时带 bot：建到那个 bot 名下；没这个专岗不�
   await ask(r, undefined, '让写作每天早上写点东西', [call({ action: 'create', name: '写作早报', cron: '0 8 * * *', prompt: '写一段', bot: '写作' }), { text: '好' }]);
   expect(last(r)).toContain('建好了：写作早报，归「写作」');
   expect((await byName(r, '写作早报'))?.conv).toBe(bot.conv);
+  const ops = await make(r, 'Ops');
+  await ask(r, undefined, '让 ops 每天巡检', [call({ action: 'create', name: '巡检', cron: '0 9 * * *', prompt: '看一眼', bot: 'ops' }), { text: '好' }]);
+  expect((await byName(r, '巡检'))?.conv).toBe(ops.conv);
   await ask(r, undefined, '让画画也来', [call({ action: 'create', name: '画画早报', cron: '0 8 * * *', prompt: 'x', bot: '画画' }), { text: '好' }]);
   expect(last(r)).toContain('没有叫 画画 的专岗。');
   expect(await byName(r, '画画早报')).toBeUndefined();

@@ -27,14 +27,15 @@ export function pushTarget(command: string | null): string | null {
   return target.replace(/^refs\/heads\//, '') || null;
 }
 
-/** 审批详情是工人数据：只取已知字段，一律当纯文本；取不到就说没有，不猜。标题不带括号解释（c），"工人未尝试"走 attempted。 */
-export function describeApproval(item: InboxItem): { title: string; scope: string | null; attempted: boolean | null } {
+/** 审批详情是工人数据：只取已知字段，一律当纯文本；取不到就说没有，不猜。标题不带括号解释（c），"工人未尝试"走 attempted。
+ *  workerName：自定义工人的名字只有调用方查得到，不给就原样写内部编号。 */
+export function describeApproval(item: InboxItem, workerName = (id: string) => id): { title: string; scope: string | null; attempted: boolean | null } {
   const raw = item.approval?.detail;
   const detail = (raw !== null && typeof raw === 'object' ? raw : {}) as {
     action?: unknown; text?: unknown; categories?: unknown; attempted?: unknown; category?: unknown;
     request?: { toolCall?: { title?: unknown; rawInput?: { command?: unknown; file_path?: unknown; path?: unknown } } };
   };
-  const worker = item.context?.worker ?? '工人';
+  const worker = item.context?.worker ? workerName(item.context.worker) : '工人';
   if (item.approval?.action === 'steer_action') {
     const categories = Array.isArray(detail.categories) ? detail.categories.map(inboxActionLabel).filter(value => value !== null) : [];
     return { title: `你补的这句要让工人${categories.length > 0 ? categories.join('、') : '做超范围的事'}`, scope: text(detail.text), attempted: null };
@@ -109,12 +110,13 @@ function stuckAt(item: InboxItem): string {
 }
 
 /** 待你处理卡的那句"谁要做什么"（Banz 11-08 b）：审批说推到哪，提问给原话，告警说卡在哪一步。 */
-export function inboxSentence(item: InboxItem): string {
+export function inboxSentence(item: InboxItem, workerName = (id: string) => id): string {
+  const worker = item.context?.worker ? workerName(item.context.worker) : '工人';
   const body = item.body;
   const field = (key: string): string | null => body !== null && typeof body === 'object' && key in body ? text((body as Record<string, unknown>)[key]) : null;
   if (item.quota) return field('message') ?? '工人额度已用完，请选择处理方式';
-  if (item.kind === 'approval') return item.approval ? describeApproval(item).title : `${item.context?.worker ?? '工人'} 要做超范围的操作：${field('text') ?? '没读到具体操作'}`;
-  if (item.kind === 'question') return `${item.context?.worker ?? '工人'} 问：${field('question') ?? field('text') ?? '没读到问题原话'}`;
+  if (item.kind === 'approval') return item.approval ? describeApproval(item, workerName).title : `${worker} 要做超范围的操作：${field('text') ?? '没读到具体操作'}`;
+  if (item.kind === 'question') return `${worker} 问：${field('question') ?? field('text') ?? '没读到问题原话'}`;
   return stuckAt(item);
 }
 

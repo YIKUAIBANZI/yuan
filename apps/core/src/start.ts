@@ -68,6 +68,7 @@ import { skillTools } from './agent/skills.ts';
 import { openMcp, type Builtin, type McpHub } from './agent/mcp.ts';
 import type { BrowserWindow } from './agent/mcp-browser.ts';
 import type { ChromeDesk } from './chrome/desk.ts';
+import type { Profiles } from './chrome/profiles.ts';
 import type { CatalogEntry } from './agent/mcp-catalog.ts';
 import { EXTERNAL_TOOL_ACTION, externalToolExecutor } from './workers/worker-tools.ts';
 import { Phones } from './phone/phones.ts';
@@ -201,6 +202,8 @@ type CoreOptions = {
   browserWindow?: BrowserWindow;
   /** 主人自己的 Chrome：扩展从 core 的端口连进来；只有真入口给。 */
   chrome?: ChromeDesk;
+  /** 「元的浏览器」能选的本机 Profile，和上面那台共用扩展的线；只有真入口给。 */
+  profiles?: Profiles;
   /** 从元.app 点的网页登录完了，把它叫回前台；只有真入口给。 */
   front?: () => void;
   /** 搜连接器用的 MCP 登记处；测试和看板 e2e 给假的，不给就是官方那个。 */
@@ -259,6 +262,7 @@ export async function createCore(options: CoreOptions): Promise<{ port: number; 
     await safely(() => channels?.stop());
     phones?.stop();
     await safely(() => options.browserWindow?.close());
+    options.profiles?.close();
     await safely(() => options.chrome?.close());
     hub.close();
     await safely(() => yuan?.close());
@@ -368,10 +372,12 @@ export async function createCore(options: CoreOptions): Promise<{ port: number; 
     const activeLane = lane;
     // 回调地址按实际监听的端口取；绑端口之前（启动时连已授权的服务）退回配置的端口。
     let bound = 0;
+    options.profiles?.start({ ledger, mac: mac.chrome, port: () => bound, log: (entry) => logMemory(dataDir, config.timezone, entry) });
     mcp = openMcp({ dataDir, env, log: (entry) => logMemory(dataDir, config.timezone, { type: 'mcp', ...entry }), approve: permits.approve,
       openUrl: (url) => mac.browser.open(url),
       callbackUrl: () => `http://localhost:${bound || (options.port ?? config.http.port)}${OAUTH_CALLBACK_PATH}`,
       changed: () => hub.publish({ type: 'settings.changed', data: { key: 'mcp' } }),
+      pushDenied: () => policy().rules.push === 'deny',
       ...(options.mcpSecrets && { secrets: options.mcpSecrets }), ...(options.mcpCatalog && { catalog: options.mcpCatalog }),
       ...(options.mcpProfileUrl && { profileUrl: options.mcpProfileUrl }),
       builtins: options.mcpBuiltins?.(ledger) ?? [] });
@@ -406,8 +412,8 @@ export async function createCore(options: CoreOptions): Promise<{ port: number; 
       const errors = results.flatMap(r => r.status === 'rejected' ? [r.reason instanceof Error ? r.reason.message : String(r.reason)] : []);
       if (errors.length) throw new Error(errors.join('；'));
     };
-    yuan = new Yuan({ brains: options.brains?.(brainOptions) ?? {}, agents, ...(options.modelKeys && { modelKeys: options.modelKeys }), workers, wakeEffects: () => dispatcher?.kick(), taskUpdated: (id) => runner?.update(id), externalTools: () => mcp?.catalog() ?? [], toolsReady: () => activeMcp.ready,
-      turnOver: (id) => { activeMcp.release(id); void options.chrome?.end(id).catch((error: unknown) => logMemory(dataDir, config.timezone, { type: 'chrome_tidy_failed', text: error instanceof Error ? error.message : String(error) })); }, dataDir, config, ledger, writer, env, runSecurity, retryDelaysMs, streamIdleTimeoutMs, consolidateNow: () => activeLane.consolidateNow(), emit: (event) => { hub.publish(event); if (event.type === 'chat.done') hub.publish({ type: 'conversations.changed', data: {} }); },
+    yuan = new Yuan({ brains: options.brains?.(brainOptions) ?? {}, agents, ...(options.modelKeys && { modelKeys: options.modelKeys }), workers, wakeEffects: () => dispatcher?.kick(), taskUpdated: (id) => runner?.update(id), externalTools: () => mcp?.catalog() ?? [], toolsReady: () => activeMcp.toolsReady,
+      turnOver: (id) => { activeMcp.release(id); for (const desk of [options.chrome, options.profiles?.desk]) void desk?.end(id).catch((error: unknown) => logMemory(dataDir, config.timezone, { type: 'chrome_tidy_failed', text: error instanceof Error ? error.message : String(error) })); }, dataDir, config, ledger, writer, env, runSecurity, retryDelaysMs, streamIdleTimeoutMs, consolidateNow: () => activeLane.consolidateNow(), emit: (event) => { hub.publish(event); if (event.type === 'chat.done') hub.publish({ type: 'conversations.changed', data: {} }); },
       direct: (id) => direct?.kick(id), approve: permits.approve, policy,
       // 日程工具要 scheduler，scheduler 又要元的回调：工具在每轮开头才拼，那时 scheduler 已经起来了。
       toolFactories: [handTools, skillTools({ ledger, config, env, runSecurity, botsChanged }), mcp.tools, quotaTools({ ledger: activeLedger, live, env, apiModels: () => activeYuan.apiModels(), quota }), (env) => scheduler ? scheduleTools({ ledger: activeLedger, config, scheduler, botsChanged })(env) : [],
@@ -454,6 +460,8 @@ export async function createCore(options: CoreOptions): Promise<{ port: number; 
       wakeEffects: () => dispatcher?.kick(), ...commandExtras,
     };
     const mailTransport=transport(activeMcp,dataDir,text=>logMemory(dataDir,config.timezone,{type:'bridge',text}));
+    // 中继只有一台、正在用，测试里起的元不连它。
+    if(fake)mailTransport.relay=async()=>{throw Error('测试不连真中继');};
     let recoverMail=true;
     timers.start('bridge_mail', { everyMs: 5000, unref: true,
       run: async () => { await dispatchMail(dataDir,mailTransport,recoverMail); recoverMail=false; },
@@ -489,7 +497,7 @@ export async function createCore(options: CoreOptions): Promise<{ port: number; 
         mountBridge(a, dataDir, () => gmailReady(activeMcp));
         mountArchive(a, { ledger: activeLedger, convs, bots: activeBots, emit: (event) => hub.publish(event) });
         mountSettings(a, { dataDir, ledger: activeLedger, live, env, ...(runSecurity && { runSecurity }), mcp: activeMcp, channels: activeChannels, mac, emit: (event) => hub.publish(event),
-          ...(options.browserWindow && { browserWindow: options.browserWindow }), ...(options.chrome && { chrome: options.chrome }),
+          ...(options.browserWindow && { browserWindow: options.browserWindow }), ...(options.chrome && { chrome: options.chrome }), ...(options.profiles && { profiles: options.profiles }),
           ...(options.front && { front: options.front }), ...(options.mcpRegistry && { mcpRegistry: options.mcpRegistry }), ...(phones && { phones }),
           apiModels: () => activeYuan.apiModels(),
           quota, ...(!fake && { balance: () => deepseekBalance(activeYuan) }) });
@@ -500,7 +508,7 @@ export async function createCore(options: CoreOptions): Promise<{ port: number; 
       // 默认会把全局的 Response 换成它自己的，MCP SDK 靠 instanceof Response 读登录报错，换了就读成 [object Response]。
       server = serve({ overrideGlobalObjects: false, fetch: (req, ...args) => isMemoryPath(new URL(req.url).pathname) ? memoryApp.fetch(req, ...args) : app.fetch(req, ...args), hostname: config.http.bind, port: options.port ?? config.http.port }, (info) => { bound = info.port; resolve(info.port); });
       server.once('error', reject);
-      options.chrome?.mount(server);
+      options.chrome?.lines.mount(server);
     });
     if (!yuan.chain.ready().length) output('还没配置模型，消息已记录后可重放');
     else if (!await yuan.keyPresent()) output('模型 key 缺失，消息已记录后可重放');

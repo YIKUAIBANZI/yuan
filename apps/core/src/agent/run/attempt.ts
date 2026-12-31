@@ -1,6 +1,7 @@
 import { asReaction, doingText, MAIN_CONV, REACTIONS } from '@yuan/shared';
 import type { ArchiveEvent, ReplySplit } from '@yuan/shared';
 import { dataBlock } from '../data.ts';
+import { clipTools } from '../clip.ts';
 import { replayHistory, replayTools } from '../replay-tools.ts';
 import { mayBeProviderFailure, providerFailure } from '../brain/failure.ts';
 import { isCli } from '../brain/chain.ts';
@@ -26,6 +27,7 @@ import { stepTool } from '../steps.ts';
 import { tasksRunning } from '../status.ts';
 import { NON_WORK_TOOLS, markWork } from '../../episodes/episodes.ts';
 import { briefed } from './brief.ts';
+import { didLines } from './trace.ts';
 import { selfRetryCards, selfSwitchTickets, stableFor, turnTools, type ToolDeps } from './toolbox.ts';
 import { dispatchBlocks, ownerRules } from '../tools/tasks.ts';
 import { lastChat, relayOf, type Pin, type ReplayState, type Turn } from './turn.ts';
@@ -37,18 +39,20 @@ export const THINK_TIMEOUT_MS = 180_000;
 const LOGIN_FRESH_MS = 10 * 60_000;
 // 没有 Banz 的话（只有工人数据、汇报）的轮只能查，不能动手。
 // 专岗交回的话起的轮也是这种，它在问时要能答它。
-const READ_ONLY = new Set(['read_file', 'read_memory', 'recall', 'list_tasks', 'get_task', 'get_quota', 'web_search', 'web_fetch', 'list_waits', 'list_learned', 'read_activity', 'answer_bot', 'hand_back']);
+const READ_ONLY = new Set(['read_file', 'read_memory', 'recall', 'list_tasks', 'list_worker_tools', 'get_task', 'get_quota', 'web_search', 'web_fetch', 'list_waits', 'list_learned', 'read_activity', 'answer_bot']);
 // 做交来的活那一轮带什么：干活的手和它这个岗的外部服务。记忆、清单、设置这些不带。
-const ON_TICKET = new Set(['dispatch_task', 'ask_yuan', 'bash', 'read_file', 'write_file', 'web_fetch', 'web_search', 'skill', 'send_file', 'hand_back', 'ask_peer']);
-// 只是答下一步问的一句：查得了，改不了已经交出去的东西。
+const ON_TICKET = new Set(['dispatch_task', 'list_worker_tools', 'ask_yuan', 'bash', 'read_file', 'write_file', 'web_fetch', 'web_search', 'skill', 'send_file', 'hand_back', 'ask_peer']);
+// 只是答下一步问的一句：查得了，改不了已经交出去的东西。别的工具照样列着，由 blockTool 拦：它和做活那轮是同一段会话，清单一变就得换会话。
 const ON_ASK = new Set(['ask_yuan', 'read_file', 'web_fetch', 'web_search', 'skill']);
 // 清单叫醒的轮在只读之外还能判这一步、改清单。
 const PLAN_TURN = new Set(['plan', 'judge_step']);
 // 到岗、回头看那一轮主人还没说话：除了查，只能读自己的技能、提一条要他点头的定时。
 const OPENER_TURN = new Set(['skill', 'propose_routine']);
+// 换新会话时，最近这么多条回复带上那一轮「做过什么」。
+const DID_REPLIES = 12;
 // 只有主人发话的那一轮能用的，和只有手上正做着交来的活时能用的。
 const CHAT_ONLY: Record<string, string> = { cancel_plan: '只有主人发话的这一轮能取消清单。', delegate_external_ai: '只有主人发话的这一轮能用外部 AI。', track_external_ai: '只有主人发话的这一轮能用外部 AI。', set_bot_pulse: '只有主人发话的这一轮能开关专岗的主动。' };
-const TICKET_ONLY = new Set(['ask_yuan', 'ask_peer']);
+const TICKET_ONLY = new Set(['ask_yuan', 'ask_peer', 'hand_back']);
 
 function onTool(state: RunState, turn: Turn, event: Extract<BrainEvent, { type: 'tool_start' | 'tool_end' }>): void {
   if (event.type === 'tool_start') {
@@ -121,17 +125,22 @@ export async function runAttempt(deps: ToolDeps, turn: Turn, brain: BrainProvide
   state.lastContext = { turn_id: turn.id, at: now.toISOString(), layers: view.layers, prefix_hash: view.prefixHash, history_note: view.historyNote !== null };
   // 回复答过的来话也记上那一轮：插话的序号比会话记的大，但会话已经见过。
   const answered = new Map(view.history.flatMap((e) => e.type === 'assistant_message' ? e.inbound_ids.map((id): [string, string] => [id, e.turn_id]) : []));
+  const answeredBy = ledger.db.prepare('SELECT brain FROM turns WHERE id=?').pluck();
+  const did = didLines(ledger, dataDir, view.history.flatMap((e) => e.type === 'assistant_message' ? [e.turn_id] : []).slice(-DID_REPLIES));
   const batchSet = new Set(batchIds);
   const message = (e: ArchiveEvent): BrainMessage => {
     const images = e.type === 'user_message' ? inboundImages(ledger, e.event_id) : [];
-    const turnId = e.type === 'assistant_message' || e.type === 'tool_summary' ? e.turn_id : answered.get(e.event_id);
+    const turnOf = e.type === 'assistant_message' || e.type === 'tool_summary' ? e.turn_id : answered.get(e.event_id);
+    // 轮号是告诉会话「这是你自己说的，不用补」：别家替答的那一轮不算它的，它自己那次没答成也结过账。
+    const turnId = turnOf !== undefined && answeredBy.get(turnOf) === brain.id ? turnOf : undefined;
+    const done = e.type === 'assistant_message' ? did.get(e.turn_id) : undefined;
     const text = batchSet.has(e.event_id) ? briefed(state, turn, e, events) : contextText(e);
     return { id: e.event_id, role: e.type === 'assistant_message' ? 'assistant' : 'user', text,
-      at: Date.parse(e.occurred_at), seq: e.device_seq, ...(turnId && { turnId }), ...(images.length && { images }) };
+      at: Date.parse(e.occurred_at), seq: e.device_seq, ...(turnId && { turnId }), ...(images.length && { images }), ...(done && { did: done }) };
   };
-  const available=turnTools(deps, turn).filter(t=>work?.role ? t.name==='ask_yuan' : asking ? ON_ASK.has(t.name) : !work || ON_TICKET.has(t.name) || t.name.startsWith('mcp__'));
-  const tools = replayTools(ledger.db, turn.id, available, (): ReplayState => ({ files: turn.files, made: turn.made, proposed: turn.proposed, routine: turn.routine, card: turn.card, opened: turn.opened,
-    askedRecents: [...turn.askedRecents], ...(turn.ticket?.asked !== undefined && { asked: turn.ticket.asked, ...(turn.ticket.peer && { peer: turn.ticket.peer }) }), ...(turn.hand && { hand: turn.hand }) }));
+  const available=turnTools(deps, turn).filter(t=>work?.role ? t.name==='ask_yuan' : !work || ON_TICKET.has(t.name) || t.name.startsWith('mcp__'));
+  const tools = clipTools(replayTools(ledger.db, turn.id, available, (): ReplayState => ({ files: turn.files, made: turn.made, proposed: turn.proposed, routine: turn.routine, card: turn.card, opened: turn.opened,
+    askedRecents: [...turn.askedRecents], ...(turn.ticket?.asked !== undefined && { asked: turn.ticket.asked, ...(turn.ticket.peer && { peer: turn.ticket.peer }) }), ...(turn.hand && { hand: turn.hand }) })), { dataDir, turnId: turn.id });
   // 批里有 Banz 的话、定时，或正做着元交来的活才算被指示；插话会改变它，所以调用时现算。回头看是它自己起的，不算。
   const instructed = () => turn.batch.some((b) => b.source === 'chat' || (b.source === 'schedule' && !following)) || turn.ticket !== undefined;
   const start = performance.now();
@@ -223,8 +232,9 @@ export async function runAttempt(deps: ToolDeps, turn: Turn, brain: BrainProvide
       prompt: { stable, memory: view.memory, summary: view.summary, turn: view.turn, system: view.system, standing: view.standing },
       history: view.history.map(message), pending: view.pending.map(message), ...(view.historyNote !== null && { historyNote: view.historyNote }), ...(standIn !== undefined && { standIn }), tools, model: id, ...(effort !== undefined && { effort }), onEvent,
       // 取消整张清单要主人亲口说，清单叫醒和定时都不行；清单叫醒只能查、判这一步、改清单。
-      blockTool: (name) => turn.source !== 'chat' && CHAT_ONLY[name] !== undefined ? CHAT_ONLY[name]
-        : TICKET_ONLY.has(name) && !turn.ticket ? '工人还没都做完，这一轮只看汇报，问不了。' : instructed() || READ_ONLY.has(name) || (name === 'steer_task' && Object.keys(selfRetryCards(ledger, turn.batch) ?? {}).length > 0) || (name === 'takeover_task' && (selfSwitchTickets(ledger, turn.batch) ?? []).length > 0) ? undefined
+      blockTool: (name) => asking && !ON_ASK.has(name) ? '这一轮只是答下一步问的一句：能查，不能改已经交出去的东西。'
+        : turn.source !== 'chat' && CHAT_ONLY[name] !== undefined ? CHAT_ONLY[name]
+        : TICKET_ONLY.has(name) && !turn.ticket ? '工人还没都做完，这一轮只看汇报，不能问也不能交。' : instructed() || READ_ONLY.has(name) || (name === 'steer_task' && Object.keys(selfRetryCards(ledger, turn.batch) ?? {}).length > 0) || (name === 'takeover_task' && (selfSwitchTickets(ledger, turn.batch) ?? []).length > 0) ? undefined
         : following ? (OPENER_TURN.has(name) ? undefined : '回头看这一轮主人还没说话：只能看和说。')
         : turn.source === 'plan' ? (PLAN_TURN.has(name) ? undefined : '这一轮是清单叫醒：只能查、判这一步、改清单。')
         : turn.source === 'opener' ? (OPENER_TURN.has(name) ? undefined : '到岗这一轮主人还没说话：只能查，草稿写在回话里。') : '这一轮只有外部数据，没有主人的话：只能查，不能动手。' });

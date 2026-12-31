@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState } from 'react';
 import type { ComponentProps } from 'react';
+import { imeKey } from './ime.ts';
 import { BridgeLog, type Item } from './bridge-log.tsx';
 import { Mark, names, type Contact } from './bridge-mark.tsx';
 import { Pairing } from './bridge-pairing.tsx';
@@ -7,6 +8,7 @@ import type { Target } from './bridge-desk.tsx';
 import { ChatHead } from './chat-head.tsx';
 import { Icon } from './icon.tsx';
 import type { Read } from './settings/use-settings.ts';
+import { TooLong, overLength } from './too-long.tsx';
 import type { HeadStatus } from './ui-state.ts';
 
 type HeadProps = Pick<ComponentProps<typeof ChatHead>, 'expand' | 'tasks'>;
@@ -19,6 +21,9 @@ function headStatus(contact: Contact, loaded: boolean, offline: boolean): HeadSt
   if (contact.state === 'waiting') return { icon: 'clock', text: '等待回信' };
   return { icon: 'connectors', text: contact.verified ? '重新连接' : '未连接' };
 }
+
+/** core 收一封信的上限。 */
+const TEXT_MAX = 16000;
 
 /** name：元叫什么，它派的活、它的验收都署这个名。 */
 export function BridgeDesk({ read, target, name, expand, tasks }: { read: Read; target: Target | null; name: string } & HeadProps) {
@@ -70,8 +75,9 @@ function Mailbox({ read, target, name, expand, tasks, text, change }: { read: Re
     if (pinned.current && log.current) log.current.scrollTop = log.current.scrollHeight;
   }, [items, setup]);
 
+  const over = overLength(text.trim(), TEXT_MAX);
   async function post(id?: string, approve?: boolean) {
-    if (busy || (!id && !text.trim())) return;
+    if (busy || (!id && (!text.trim() || over > 0))) return;
     setBusy(true);
     setFailed(false);
     if (!id && retry.current?.text !== text) retry.current = { text, key: crypto.randomUUID() };
@@ -100,12 +106,13 @@ function Mailbox({ read, target, name, expand, tasks, text, change }: { read: Re
         <form className="composer" onSubmit={e => { e.preventDefault(); void post(); }}>
           <div className="bar composer-row"><div className="composer-line">
             {/* 存的时候只锁不禁用：禁用会丢焦点，接着打字得再点一次。 */}
-            <textarea className="bar-input composer-input" rows={1} maxLength={16000} value={text} readOnly={busy} onChange={e => change(e.target.value)}
+            <textarea className="bar-input composer-input" rows={1} value={text} readOnly={busy} onChange={e => change(e.target.value)}
               aria-label="消息正文" placeholder={verified ? `给${who}发消息` : `给${who}留言，先保存到本机`} onKeyDown={e => {
-                if (e.key === 'Enter' && !e.shiftKey && !e.nativeEvent.isComposing) { e.preventDefault(); void post(); }
+                if (e.key === 'Enter' && !e.shiftKey && !imeKey(e)) { e.preventDefault(); void post(); }
               }} />
-            {text.trim() && <button className="bar-go composer-send" aria-label={send} title={send} disabled={busy}><Icon name="send" /></button>}
+            {text.trim() && <button className="bar-go composer-send" aria-label={send} title={send} disabled={busy || over > 0}><Icon name="send" /></button>}
           </div></div>
+          <TooLong over={over} max={TEXT_MAX} />
           {failed && <p className="form-error" role="alert">没有收到确认，请重试</p>}
         </form>
       </div>

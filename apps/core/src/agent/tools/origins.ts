@@ -1,6 +1,7 @@
 import type { AssistantMessage } from '@yuan/shared';
 import type { WatchdogConfig } from '../../config.ts';
 import type { Ledger } from '../../ledger/db.ts';
+import { isChoice } from '../../ledger/worker-choices.ts';
 import { readArchive } from '../../memory/archive.ts';
 import { HOURS, OWNER_QUIET_MS, WATCH_GAP_MS } from '../../pulse/pulse.ts';
 import { FOLLOW_DAY_MAX, FOLLOW_HOURS } from '../../pulse/follow.ts';
@@ -64,6 +65,7 @@ function originOf(ledger: Ledger, rows: Inbound[], tz: string): string {
         UNION SELECT t.id,t.title FROM tickets t WHERE t.id=?`).all(r.id, r.ticket_id) as { id: string; title: string }[];
       const titles = tickets.map((t) => `「${t.title}」`).join('');
       if (r.id.startsWith('notify:')) return `巡检对任务${titles}的提醒`;
+      if (isChoice(r.id)) return `工人做任务${titles}时先定下的一处选择`;
       const done = pulseDoOf(ledger, tickets.map((t) => t.id))[0];
       if (done) return `你 ${stamp(done.saidAt, tz)} 说过要做，元先做的那件${titles}的结果`;
       if (titles) return `任务${titles}的结果`;
@@ -88,7 +90,7 @@ function builtin(deps: { ledger: Ledger; watchdog: WatchdogConfig }, env: ToolEn
     `每小时一拍（${HOURS[0]} 点到零点，你近 ${OWNER_QUIET_MS / HOUR} 小时说过话才跑）：你说了要做的先做起来，${HOURS[1]} 点以后做的结果第二天早上说；你说过要看的消息白天隔 ${WATCH_GAP_MS / HOUR} 小时查一次；一天最多 ${DAY_MAX} 条。现在${on(getSetting(deps.ledger, 'pulse') !== false)}。`,
     ...bots.length ? [`专岗回头看：在岗的专岗每天 ${FOLLOW_HOURS[0]} 点到 ${FOLLOW_HOURS[1]} 点之间各自看一眼你近几天找它做的事完没完、接着推什么，有话才说，只在它自己的对话里说，不发手机，不动手；合计一天最多 ${FOLLOW_DAY_MAX} 次。${off ? `关着的：${off}。` : '现在都开着。'}`] : [],
     '到点提醒：近期的事里带提醒时刻的，到点说一句。',
-    `任务汇报：派出去的任务有进展就发消息给你，现在是「${mode}」${report.default_mode === 'phase' ? `，进展最快 ${report.digest_every_min} 分钟合一条` : ''}；卡住、要你批、失败了，不管哪种都会说。`,
+    `任务汇报：现在是「${mode}」${report.default_mode === 'phase' ? `，工人做完清单里的一步发一条，最快 ${report.digest_every_min} 分钟合一条` : ''}；卡住、要你批、失败了，和工人没问你先定下的选择，不管哪种都当场说。`,
     `巡检：一直盯着在跑的任务，${w.no_events_min} 分钟没动静先断开重连（最多 2 次），还不行、或者跑满 ${w.timeout_min} 分钟、等你批权限超过 ${w.permission_wait_min} 分钟，就发消息提醒你；同一操作连做 ${w.repeat_tool_calls} 次、同一测试连挂 ${w.test_failures} 次或超了用量上限，先叫它停再告诉你。`,
     '推荐：你静下来 10 分钟后想一批「接下来可以做」，只放任务面板，不发消息。',
     '补记：每次回完话在后台补记近期的事，不发消息。',

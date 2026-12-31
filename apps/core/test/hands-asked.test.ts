@@ -4,6 +4,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { describe, expect, it } from 'vitest';
 import { bashSandbox, bashTool } from '../src/agent/hands/bash.ts';
+import { NotRun } from '../src/agent/types.ts';
 import { call, handsEnv } from './hands-fixture.ts';
 
 // 元的 bash 工具：往外推要主人这次明说（asked），推之前再扫一遍要推的提交。远端全是本地裸仓库。
@@ -39,6 +40,12 @@ describe('元的 bash：推送要主人明说', () => {
     const out = await r.run({ command: `cd ${dir} && git push ${remote} HEAD` });
     expect(out).toContain('ERR 这条命令要往外推');
     expect(r.refs(remote)).toBe('');
+  });
+
+  it('没点头被拦下算「什么都没做」：主人补了原话，换大脑或重启后还能做', async () => {
+    const r = rig();
+    const dir = r.repo('p0');
+    await expect(call([bashTool(r.env)], 'bash', { command: `cd ${dir} && git push ${r.bare()} HEAD` })).rejects.toBeInstanceOf(NotRun);
   });
 
   it('asked 是编的、主人没这么说：拦下并让他照原话抄', async () => {

@@ -4,6 +4,7 @@ import { decideApproval } from '../../src/ledger/approval-decide.ts';
 import { requestSteer } from '../../src/ledger/steers.ts';
 import { addApproval } from '../../src/ledger/inbox.ts';
 import { bare } from './ledger-inv2-rig.ts';
+import { planned } from '../plan-step.ts';
 import { forAll } from './kit.ts';
 
 const b = bare();
@@ -24,11 +25,12 @@ test('只有开工不发摘要，五分钟内不为没变的状态句再发，�
   const names = ['甲单', '乙单', '丙单'];
   const ids = names.map((n) => b.plain(n).id);
   const hit = { startOnly: 0, soonAgain: 0, held: 0, progressOnly: 0 };
-  await forAll((d) => d.list((x) => ({ op: x.pick(['start', 'start', 'stuck', 'stuck', 'again', 'done', 'progress'] as const), t: x.int(0, 2), wait: x.pick([1, 1000, 41_000, 120_000, 400_000, 960_000]) }), 2, 16), (steps) => b.scratch(() => {
+  await forAll((d) => d.list((x) => ({ op: x.pick(['start', 'start', 'stuck', 'stuck', 'again', 'done', 'progress', 'chatter'] as const), t: x.int(0, 2), wait: x.pick([1, 1000, 41_000, 120_000, 400_000, 960_000]) }), 2, 16), (steps) => b.scratch(() => {
     const state = new Map(ids.map((id) => [id, 'running']));
     for (const id of ids) { setTicket(id, 'running', T0); b.run("UPDATE assignments SET status='running' WHERE ticket_id=?", id); }
     let now = T0; let prev: { at: number; text: string; state: Map<string, string> } | undefined;
     const startedSince = new Set<string>(); let n = 0; let seen = 0;
+    const finished = new Map(ids.map((id) => [id, [] as string[]]));
     const tick = () => {
       const unreported = b.all<{ category: string; ticket_id: string }>('SELECT category,ticket_id FROM report_facts WHERE reported_at IS NULL');
       const stuckBefore = b.all("SELECT 1 FROM report_facts WHERE category='blocked'").length;
@@ -44,11 +46,13 @@ test('只有开工不发摘要，五分钟内不为没变的状态句再发，�
       const facts = b.all<{ category: string; ticket_id: string }>('SELECT category,ticket_id FROM report_facts WHERE id IN (SELECT value FROM json_each(?))', batch.fact_ids);
       const worth = facts.filter((f) => !(f.category === 'milestone' && state.get(f.ticket_id) !== 'ended'));
       expect(worth.length, `只有开工却发了：${batch.text}`).toBeGreaterThan(0);
-      if (worth.every((f) => f.category === 'progress')) hit.progressOnly++;
+      // 光是进展就开口的，一定说得出刚做完了什么。
+      if (worth.every((f) => f.category === 'progress')) { hit.progressOnly++; expect(batch.text).toContain('刚做完'); }
       if (prev && now - prev.at < 5 * 60_000) {
         hit.soonAgain++;
         const p = prev;
-        expect(worth.some((f) => !p.text.includes(`${names[ids.indexOf(f.ticket_id)]} `) || p.state.get(f.ticket_id) !== state.get(f.ticket_id) || startedSince.has(f.ticket_id)), `没有新东西却又发：${p.text} -> ${batch.text}`).toBe(true);
+        // 新做完的一步本身就是新东西。
+        expect(worth.some((f) => (f.category === 'progress' && batch.text.includes('刚做完')) || !p.text.includes(`${names[ids.indexOf(f.ticket_id)]} `) || p.state.get(f.ticket_id) !== state.get(f.ticket_id) || startedSince.has(f.ticket_id)), `没有新东西却又发：${p.text} -> ${batch.text}`).toBe(true);
       }
       prev = { at: now, text: batch.text, state: new Map(state) }; startedSince.clear();
     };
@@ -59,7 +63,8 @@ test('只有开工不发摘要，五分钟内不为没变的状态句再发，�
         else if (s.op === 'stuck') { setTicket(id, 'waiting_user', now); state.set(id, 'waiting_user'); }
         else if (s.op === 'again' && state.get(id) === 'waiting_user') { nextRound(id, 'completed'); }
         else if (s.op === 'done') { setTicket(id, 'ended', now, 'done'); state.set(id, 'ended'); }
-        else if (s.op === 'progress') recordReport(b.ledger, key, id, 'progress', now);
+        else if (s.op === 'progress') { const done = finished.get(id) as string[]; done.push(`步${n}`); planned(b, id, done, { at: now }); }
+        else if (s.op === 'chatter') recordReport(b.ledger, key, id, 'progress', now);
       }
       tick();
     }

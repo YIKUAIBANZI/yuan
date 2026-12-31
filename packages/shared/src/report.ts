@@ -5,7 +5,7 @@ export type WorkerReport = { lead: string; body: string; notes: string[] };
 const HEADS = ['做了什么', '没做什么', '怎么验的', '要主人知道的'] as const;
 const HEAD = new RegExp(`^[\\s#*>\\-]*(?:\\d+[.)、]\\s*)?[*\\s]*(${HEADS.join('|')})[*\\s]*[：:]?[*\\s]*(.*)$`);
 // 给 core 看的几行标记，不是说给主人的。
-const MARKER = /^YUAN_(?:DELIVERABLES|NOTES|QUESTION|ACCESS):/;
+const MARKER = /^YUAN_(?:DELIVERABLES|NOTES|QUESTION|ACCESS|CHOICE):/;
 const ALERT = /^\s*>\s*\[!(?:NOTE|TIP|IMPORTANT|WARNING|CAUTION)\]\s*/i;
 const NOTHING = /^(?:无|没有|略|暂无)[。.]?$/;
 const LEAD_MAX = 80;

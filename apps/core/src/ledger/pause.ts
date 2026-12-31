@@ -58,7 +58,7 @@ export function requestPause(t: Tickets, op: string, ticketId: string, switchTo?
 export function settlePaused(t: Tickets, a: Assignment, switchTo: string | undefined, canSwitch: (worker: string) => boolean): void {
   t.ledger.db.prepare("UPDATE steers SET status='recorded' WHERE ticket_id=? AND status='cancelling'").run(a.ticket_id);
   t.setState(a.ticket_id, 'waiting_user', null);
-  resolveWatchdogCards(t.ledger, a.ticket_id);
+  resolveWatchdogCards(t.ledger, a.ticket_id, true);
   if (switchTo !== undefined && canSwitch(switchTo)) switchWorker(t.ledger, t.get(a.ticket_id) as Ticket, t.assignment(a.id), switchTo);
 }
 

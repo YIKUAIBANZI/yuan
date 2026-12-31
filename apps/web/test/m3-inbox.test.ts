@@ -1,7 +1,7 @@
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import type { PanelAction } from '../src/task-panel-actions.ts';
 import type { ReactElement, EffectCallback } from 'react';
-import type { InboxItem, TaskView } from '@yuan/shared';
+import { REPORT_MODE_LABELS, type InboxItem, type ReportMode, type TaskView } from '@yuan/shared';
 const { fakeOps } = await import('./fake-ops.ts');
 const hooks = vi.hoisted(() => ({ values: [] as unknown[], cursor: 0, effects: [] as EffectCallback[] }));
 vi.mock('react', async original => ({ ...await original<typeof import('react')>(),
@@ -93,16 +93,17 @@ it.each([
   await buttons[0]?.props.onClick?.();
   expect(read).toHaveBeenCalledWith('/api/inbox/quota/quota', expect.objectContaining({ method: 'POST', body: JSON.stringify({ choice: 'wait' }) }));
 });
-it('任务页 ⋯ 里的通知方式：三个选项用共享值，当前的打勾，点了发给 core', async () => {
+it('任务页 ⋯ 里的汇报方式：三个选项用共享值，当前的打勾，点了发给 core', async () => {
   const { TaskStrip } = await import('../src/task-thread.tsx');
   const { PanelMore } = await import('../src/task-panel.tsx');
   const task: TaskView = { id: 't', rev: 1, report_mode: 'all_done', title: 'task', assignment_ids: [], worker: 'fake', branch: null, baseline: null, status: 'running', ticket_status: 'running', outcome: null, accepted_at: null, branch_discarded_at: null, steers: [], delegations: [], events: [], wording: { recorded: '', delivered: null, confirmed: null } };
   const tree = TaskStrip({ task, events: [], read, changed: vi.fn(), ops: fakeOps() });
   const actions = (nodes(tree).find(e => e.type === PanelMore)?.props as { actions: PanelAction[] }).actions;
-  const report = actions.find(a => a.label === '通知方式');
+  const report = actions.find(a => a.label === '汇报方式');
   const choices = await report?.more?.() ?? [];
-  expect(choices.map(c => [c.id, c.checked])).toEqual([['phase', false], ['all_done', true], ['mute', false]]);
-  await choices[2]?.run();
+  expect(choices.map(c => [c.id, c.checked])).toEqual([['phase', false], ['mute', false], ['all_done', true]]);
+  expect(choices.map(c => c.label)).toEqual(choices.map(c => REPORT_MODE_LABELS[c.id as ReportMode]));
+  await choices[1]?.run();
   expect(read).toHaveBeenCalledWith('/api/tasks/t/report-mode', expect.objectContaining({ body: JSON.stringify({ report_mode: 'mute' }) }));
 });
 function visibleLabel(value: unknown): string {
@@ -142,8 +143,13 @@ it.each([
   expect(visible).toContain(expected); expect(visible).not.toContain('refs/');
 });
 
+/** 输入框上方那张卡，连它自己记的开合。 */
+async function waitingCard() {
+  const { useWaitingCards, WaitingCard } = await import('../src/waiting-card.tsx');
+  return (items: InboxItem[], listed = false, total = items.length) => WaitingCard({ cards: useWaitingCards(items, listed), total, read, changed: vi.fn(), onMore: vi.fn() });
+}
 it('WaitingCard 支持切换下一件与暂时收起，避免单张卡队头阻塞；已结束票只剩旧恢复卡不回退待你确认', async () => {
-  const { WaitingCard } = await import('../src/waiting-card.tsx');
+  const card = await waitingCard();
   const { groupOf } = await import('../src/ui-state.ts');
   const a: InboxItem = { id: 'c1', kind: 'alert', ref_id: 't1', body: {}, status: 'open', created_at: '', context: { task_title: '任务一', worker: null, worktree: null, branch: null }, recovery: { ticket_id: 't1', actions: [] } };
   const b: InboxItem = { id: 'c2', kind: 'question', ref_id: 't2', body: { question: '要继续吗？' }, status: 'open', created_at: '', context: { task_title: '任务二', worker: null, worktree: null, branch: null } };
@@ -153,29 +159,29 @@ it('WaitingCard 支持切换下一件与暂时收起，避免单张卡队头阻�
   expect(groupOf(endedTask, [a])).toBe('ended');
 
   // WaitingCard 两张卡时显示「下一件 1/2」和「暂时收起」
-  const tree = WaitingCard({ items: [a, b], read, changed: vi.fn(), onMore: vi.fn() });
+  const tree = card([a, b]);
   const btns = nodes(tree).filter(e => e.type === 'button');
   expect(btns.some(e => label(e) === '下一件')).toBe(true);
   expect(btns.some(e => e.props['aria-label'] === '暂时收起')).toBe(true);
 });
 
 it('输入框上方按右栏的数说还有几件；右栏正列着时只留第一件，不数也不给下一件', async () => {
-  const { WaitingCard } = await import('../src/waiting-card.tsx');
+  const card = await waitingCard();
   const { byUrgency } = await import('../src/waiting.ts');
   const item = (id: string, kind: InboxItem['kind'], at: string): InboxItem => ({ id, kind, ref_id: null, body: { text: id, question: id }, status: 'open', created_at: at });
   const items = byUrgency([item('提醒', 'alert', '1'), item('问', 'question', '2'), item('批', 'approval', '4'), item('批早', 'approval', '3')]);
   expect(items.map(i => i.id)).toEqual(['批早', '批', '问', '提醒']);
-  const words = (listed: boolean) => { hooks.values = []; hooks.cursor = 0; return nodes(WaitingCard({ items, total: 7, listed, read, changed: vi.fn(), onMore: vi.fn() })).filter(e => e.type === 'button').map(label); };
+  const words = (listed: boolean) => { hooks.values = []; hooks.cursor = 0; return nodes(card(items, listed, 7)).filter(e => e.type === 'button').map(label); };
   expect(words(false)).toEqual(expect.arrayContaining(['下一件', '还有 6 件']));
   expect(words(true).filter(w => /下一件|还有/.test(w))).toEqual([]);
 });
 
 it('等你卡暂时收起：刷新重建仍收着；同 id 内容更新重新出现',async () => {
-  const { WaitingCard }=await import('../src/waiting-card.tsx');const data=new Map<string,string>();
+  const card=await waitingCard();const data=new Map<string,string>();
   vi.stubGlobal('localStorage',{getItem:(k:string)=>data.get(k)??null,setItem:(k:string,v:string)=>data.set(k,v)});
   try {
     const item:InboxItem={id:'fold-test',kind:'alert',ref_id:null,body:{title:'旧内容'},status:'open',created_at:'2026-12-13'};
-    const render=(next=item)=>{hooks.cursor=0;return WaitingCard({items:[next],read,changed:vi.fn(),onMore:vi.fn()});};
+    const render=(next=item)=>{hooks.cursor=0;return card([next]);};
     const dismiss=nodes(render()).find(e=>e.props['aria-label']==='暂时收起');await dismiss?.props.onClick?.();
     hooks.values=[];expect(label(render())).toContain('还有 1 件待处理');
     hooks.values=[];expect(nodes(render({...item,body:{title:'新内容'}})).some(e=>e.props['aria-label']==='暂时收起')).toBe(true);

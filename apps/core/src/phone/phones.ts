@@ -48,12 +48,16 @@ export class Phones {
     const { openRoom } = await import('./room.ts');
     this.endInvite();
     const secret = newSecret();
+    // 房间还要留几秒把回答送到，这几秒里再来扫的不认。
+    let taken = false;
     const room = this.invite = openRoom({ ...await this.relay(), secret, guest: (peer) => ({
       left: () => {},
       receive: (message) => {
         const { pair } = asking.parse(message);
+        if (taken) { peer.drop(); return; }
+        taken = true;
         void this.admit(pair.name).then((given) => { peer.send({ paired: { secret: given.toString('base64url'), name: computerName() } }); this.o.changed(); setTimeout(() => { if (this.invite === room) this.endInvite(); }, 5000).unref(); })
-          .catch((error: unknown) => { this.o.log(`手机没配上：${error instanceof Error ? error.message : String(error)}`); peer.drop(); });
+          .catch((error: unknown) => { taken = false; this.o.log(`手机没配上：${error instanceof Error ? error.message : String(error)}`); peer.drop(); });
       },
     }) });
     try { await room.ready; } catch (error) { if (this.invite === room) this.endInvite(); throw error; }

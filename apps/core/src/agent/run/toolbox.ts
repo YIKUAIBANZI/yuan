@@ -17,7 +17,7 @@ import { declinedProposals, getBot, liveBots, mcpFor, openProposals, type Bot } 
 import { botFolder } from '../../bots/folder.ts';
 import { ripeDomains } from '../../bots/ripe.ts';
 import { routineNames } from '../../bots/routines.ts';
-import { askTool, assignTools } from '../../bots/assign.ts';
+import { askRefusal, askTool, assignTools } from '../../bots/assign.ts';
 import { bridgeTools } from '../../agent-bridge/desk.ts';
 import { pulseSources } from '../../pulse/store.ts';
 import { oneLine } from '../../suggest/generate.ts';
@@ -25,7 +25,7 @@ import { getPermissionPolicy } from '../../settings/store.ts';
 import { ownerAsked } from '../../policy/asked.ts';
 import { frontBudget } from '../hands/front.ts';
 import { handTools } from '../hands/index.ts';
-import { absolute, canRead, resolveHands } from '../hands/paths.ts';
+import { absolute, canRead, resolveHands, SHARE_DIRS } from '../hands/paths.ts';
 import { handTool, othersCell, peersOf, peerTool, relayMandate } from '../../bots/relay.ts';
 import { skillShelf } from '../skills.ts';
 import { FRONT_RULES, readSoul, reportTickets, roleBlock, rosterBlock, stablePrompt } from '../prompt.ts';
@@ -46,7 +46,7 @@ import type { RunState } from './state.ts';
 export type ToolDeps = { state: RunState; catalogs: Catalogs; kick: () => void; stopTicket: (ticketId: string) => Promise<void> };
 
 // bot 那几轮没有的：设置、真删、主动问主人、再建 bot、给专岗交活。这些只属于元。
-const NOT_FOR_BOTS = new Set(['change_setting', 'undo_setting', 'propose_forget', 'wait_owner', 'list_waits', 'settle_wait', 'setup_delivery_team', 'create_bot', 'propose_bot', 'assign_bot', 'answer_bot']);
+const NOT_FOR_BOTS = new Set(['change_setting', 'undo_setting', 'propose_forget', 'wait_owner', 'list_waits', 'settle_wait', 'setup_delivery_team', 'create_bot', 'propose_bot', 'assign_bot', 'answer_bot', 'steer_bot']);
 
 const ownerSpoke = (batch: Inbound[]) => batch.some((b) => b.source === 'chat' || b.source === 'schedule' || b.source === 'assign');
 // 只有汇报、没有 Banz 的话的一轮：汇报里停在核实没过、还没续过的票，元可以自己续一次。返回 票 → 核实卡；有 Banz 的话时是 null。
@@ -99,12 +99,12 @@ export function advancePlans(state: RunState): void {
 /** 清单里那一步的两件：填交接单、问上一步。 */
 function relayTools(state: RunState, turn: ToolTurn, env: ToolEnv): YuanTool[] {
   const t = turn.workId === undefined ? undefined : new Tickets(state.options.ledger).get(turn.workId);
-  const m = t && t.status !== 'ended' ? relayMandate(t) : undefined;
+  const m = t && relayMandate(t);
   if (!t || !m?.relay) return [];
   const peers = peersOf(state.options.ledger, t.id);
   return [handTool(m.acceptance, (path) => {
     const abs = absolute(env.hands, path);
-    if (!canRead(env.hands, abs)) throw new Error(`${path} 不在能读的范围，下一步也读不到：挪到工作目录再交`);
+    if (!canRead(env.hands, abs)) throw new Error(`${path} 交不了：不在${SHARE_DIRS}里。read_file 读得到的，先复制到工作目录再交；读不到的别绕，写进 open`);
     const cell = othersCell(state.options.ledger, m, abs);
     if (cell) throw new Error(`${path} 在「${cell.title}」那一格里，归${cell.by}，你只能读：写到 ${m.task_dir} 再交`);
     return abs;
@@ -129,7 +129,9 @@ export function turnTools(deps: ToolDeps, turn: ToolTurn): YuanTool[] {
   const defaultWorker = () => turn.bot && getBot(ledger.db, turn.bot.id)?.worker || undefined;
   // 主人 @ 的目标由工具层钉死。插话会添新的，所以执行时现算；只算进了模型的，元还没看到的插话改不了它正在派的活。
   const heard = () => said(archive(), turn.consumed);
-  const plans = workers ? planTools({ ledger, writer: state.options.writer, dataDir, deviceId: config.agent.device_id, turn: planTurn, catalogs, changed: (id) => { planChanged(state, id); queueMicrotask(()=>deps.kick()); }, deliver: (paths) => { for (const p of paths) if (statSync(p, { throwIfNoEntry: false })?.isFile()) env.attach(p); },
+  // 专岗在自己那条对话里只认它在那里派过的；元看得到全部。
+  const ownConv = turn.bot && turn.conv;
+  const plans = workers ? planTools({ conv: ownConv, forTicket: turn.ticket?.id, ledger, writer: state.options.writer, dataDir, deviceId: config.agent.device_id, turn: planTurn, catalogs, changed: (id) => { planChanged(state, id); queueMicrotask(()=>deps.kick()); }, deliver: (paths) => { for (const p of paths) if (statSync(p, { throwIfNoEntry: false })?.isFile()) env.attach(p); },
     deps: { prepare: stepPrepare(dispatchPrep({ defaultWorker, report: config.report, ledger, workers, status: state.workerContext(), dataDir, deviceId: config.agent.device_id, repoAliases: state.options.repoAliases,
       via: () => turn.via, externalTools: state.options.externalTools, timezone: config.timezone, catalogs })), tickets: new Tickets(ledger, config.report) } }) : [];
   const hands = (state.options.toolFactories ?? [handTools]).flatMap((f) => f(env));
@@ -139,12 +141,12 @@ export function turnTools(deps: ToolDeps, turn: ToolTurn): YuanTool[] {
     // 假设：同 batch 多条 Banz 消息时，以流水顺序最后一条作为本次补一句原话。
     get banzText() { const ids = new Set(turn.batch.map((b) => b.id)); return archive().findLast(e => e.type === 'user_message' && ids.has(e.event_id))?.text; },
     selfRetry: () => selfRetryCards(ledger, turn.batch), selfSwitch: () => selfSwitchTickets(ledger, turn.batch),
-    via: () => turn.via, stopTicket: (id) => { void deps.stopTicket(id); }, forTicket: turn.ticket?.id,
+    via: () => turn.via, stopTicket: (id) => { void deps.stopTicket(id); }, forTicket: turn.ticket?.id, conv: ownConv,
     wake: state.options.wakeEffects ?? (() => {}), updated: (id) => { state.options.taskUpdated?.(id); relayMoved(state, id); } }) : []),
     ...assignTools({ ledger, writer: state.options.writer, dataDir, deviceId: config.agent.device_id, turnId: turn.id, threadId: turn.threadId, via: () => turn.via, srcEventIds: workSources,
       pinBot: (bot) => pinTarget(heard(), 'bot', bot),
       changed: (id) => { state.options.taskUpdated?.(id); relayMoved(state, id); deps.kick(); } }),
-    ...(turn.workId !== undefined ? [askTool((question) => { if (turn.ticket) { turn.ticket.asked = question; delete turn.ticket.peer; } })] : []),
+    ...(turn.workId !== undefined ? [askTool({ refused: () => turn.ticket && askRefusal(ledger, turn.ticket), ask: (question) => { if (turn.ticket) { turn.ticket.asked = question; delete turn.ticket.peer; } } })] : []),
     ...relayTools(state, turn, env),
     ...plans,
     ...memoryTools({ ledger, writer: state.options.writer, dataDir, turnId: turn.id, batch: turn.batch, consolidateNow: state.options.consolidateNow, proposed: () => state.options.emit({ type: 'forgets.changed', data: {} }) }),
@@ -182,7 +184,8 @@ function toolEnv(state: RunState, turn: ToolTurn): ToolEnv {
   const work = turn.workId === undefined ? undefined : new Tickets(ledger).get(turn.workId);
   const dir = work && relayMandate(work).task_dir;
   return { dataDir, config, hands: dir ? { ...hands, workspace: dir } : hands, sandbox: state.options.workers?.sandbox ?? false,
-    policy: state.options.policy?.() ?? getPermissionPolicy(ledger), ...(state.options.approve && { approve: state.options.approve }),
+    // 一轮能跑很久，中途改的设置当场就算。
+    get policy() { return state.options.policy?.() ?? getPermissionPolicy(ledger); }, ...(state.options.approve && { approve: state.options.approve }),
     env: childEnv, runSecurity,
     turn: { turnId: turn.id, threadId: turn.threadId, via: turn.via, signal: turn.abort.signal, ...(turn.conv !== undefined && { conv: turn.conv }),
       who: { of: turn.ticket?.id ?? turn.conv ?? MAIN_CONV, name: turn.ticket?.title ?? turn.bot?.name ?? (turn.conv === undefined ? '主对话' : getConv(ledger.db, turn.conv)?.title || '另一段对话') } },

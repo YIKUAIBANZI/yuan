@@ -26,6 +26,8 @@ export function sh(file: string, args: string[], env: Record<string, string>, o:
     const child = spawn(file, args, { env, cwd: o.cwd, stdio: ['pipe', 'ignore', 'pipe'], timeout: 20_000, killSignal: 'SIGKILL' });
     let stderr = ''; child.stderr.on('data', (c: Buffer) => { stderr += c.toString(); });
     child.on('error', reject); child.on('close', (status) => resolve({ status, stderr }));
+    // 垫片不看标准输入就退的话，这里会写到关了的管道上；结果看退出码。
+    child.stdin.on('error', () => {});
     child.stdin.end(o.input ?? '');
   });
 }

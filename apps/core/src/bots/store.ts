@@ -32,9 +32,13 @@ export function getBot(db: Database.Database, id: string): Bot | undefined {
 export function botOfConv(db: Database.Database, conv: string): Bot | undefined {
   return parse(db.prepare(`${SELECT} JOIN conversations x ON c.id = CASE WHEN x.kind = 'bot' THEN x.id ELSE x.parent_id END WHERE x.id = ?`).get(conv) as Row | undefined);
 }
+/** 名字不分大小写：聊天里 @ 它就是这么认的。以前建下的只差大小写的两个，先认一字不差的。 */
+export function named<T extends { name: string }>(bots: T[], name: string): T | undefined {
+  return bots.find((b) => b.name === name) ?? bots.find((b) => b.name.toLowerCase() === name.toLowerCase());
+}
 /** 在岗的 bot 里有没有叫这个名字的（except 是改名的那个自己）。 */
 export function nameTaken(db: Database.Database, name: string, except?: string): boolean {
-  return db.prepare("SELECT 1 FROM bots WHERE status = 'live' AND name = ? AND id IS NOT ?").get(name, except ?? null) !== undefined;
+  return named(liveBots(db).filter((b) => b.id !== except), name) !== undefined;
 }
 /** 在岗还没有头像的，按到岗先后各发一个在岗的都没在用的。发了就记下：改名、别的 bot 退役都不会让它变脸。 */
 export function dealLooks(db: Database.Database): void {
@@ -72,7 +76,7 @@ export function getProposal(db: Database.Database, id: string): Proposal | undef
 }
 /** 同名的、主人还没定的那条。 */
 export function openProposal(db: Database.Database, name: string): string | undefined {
-  return (db.prepare("SELECT id FROM bots WHERE status = 'proposed' AND reason IS NOT NULL AND name = ?").get(name) as { id: string } | undefined)?.id;
+  return named(db.prepare("SELECT id, name FROM bots WHERE status = 'proposed' AND reason IS NOT NULL").all() as { id: string; name: string }[], name)?.id;
 }
 /** 提议转正：和 insertBot 一样连同对话一起建，排在左栏上区最后。 */
 export function settleProposal(db: Database.Database, id: string, at: string): Bot {

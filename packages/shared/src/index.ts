@@ -8,8 +8,10 @@ export type ModelApi = (typeof MODEL_APIS)[number];
 /** 一条消息、一句补充、一个回答的字数上限；core 的接口和看板的输入框共用。 */
 export const MAX_TEXT_LENGTH = 20000;
 
-export const REPORT_MODES = ['phase', 'all_done', 'mute'] as const;
+export const REPORT_MODES = ['phase', 'mute', 'all_done'] as const;
 export type ReportMode = (typeof REPORT_MODES)[number];
+/** 三种汇报方式在界面、命令和元的话里都叫这个名字。 */
+export const REPORT_MODE_LABELS: Record<ReportMode, string> = { phase: '做完一步就说', mute: '卡住或做完才说', all_done: '全部做完才说' };
 
 export type EventBase = {
   event_id: string;
@@ -31,6 +33,10 @@ export type UserMessage = EventBase & { type: 'user_message'; actor: 'banz';
   folders?: import('./attachments.ts').FolderRef[];
   /** 看板发这句时自己给的号（GET /api/messages 才带，只有看板发的有）：响应丢了时看板凭它认出这句已经落盘。 */
   client_id?: string;
+  /** 平台消息号（看板的是它自己给的号）。和话写在同一行里：账本没来得及记时，重启照流水补，重推照样认得出。 */
+  platform_msg_id?: string;
+  /** text 末尾有几行是「[收到文件夹] 路径」；没有这一项的是老记录，按行首认。 */
+  folder_lines?: number;
   /** 这句是回复哪一句的（那句的 event_id）：看板发的时候带，引的原话已经以「> 」行写在 text 里，这里只是指回去的路。 */
   reply_to?: string;
   /** 这句是在右栏某件事的详情页底下说的：text 开头照样带 aboutPrefix 给元看（GET /api/messages 回来时已经去掉），看板在气泡上面挂一条，点了回到那件事。 */
@@ -65,6 +71,11 @@ export type AssistantMessage = EventBase & {
   reactions?: string[];
   /** 这句是汇报、而且报了任务做完时，那几张票和它们现在验收到哪（GET /api/messages 才带）；看板在汇报下面给等验收的挂「验收」「质疑」。 */
   report_tickets?: ReportTicket[];
+  /**
+   * 这句是任务没结束时的中途汇报，说到哪几张票、说的是哪一种（GET /api/messages 才带）。看板靠它决定留气泡还是折起来：
+   * progress 做完一步，票没结束且是说到它的最后一条才留；waiting 在等主人，票还在等且是最后一条才留；choice 工人先做了再说一声，留到票结束。
+   */
+  report_about?: ReportAbout[];
   /** 这条不是话，是点在主人某句上的表情：text 就是那个表情，值是那句的 event_id。 */
   reaction_to?: string;
   /**
@@ -87,7 +98,8 @@ export type AssistantMessage = EventBase & {
 };
 export type ReplySplit = { at: number; before: string };
 export type Rating = 'praise' | 'reject';
-export type ReportTicket = { id: string; title: string; state: 'awaiting' | 'accepted' | 'other' };
+export type ReportAbout = { id: string; kind: 'progress' | 'waiting' | 'choice' };
+export type ReportTicket = { id: string; title: string; state: 'awaiting' | 'accepted' | 'other' | /** 活交了，停在核实，等主人收不收。 */ 'doubt'; /** 最能说明结果的那张图；一条汇报最多一张票带。 */ cover?: Pick<import('./agent.ts').AgentFile, 'id' | 'name' | 'size' | 'width' | 'height'> };
 /** 一家大脑的名字：本机 agent 清单里的 id（claude、codex、pi、hermes…）、配置文件里那家 API（deepseek）、主人在看板加的模型（api-*）。 */
 export type BrainId = string;
 export type ToolSummary = EventBase & { type: 'tool_summary'; actor: 'yuan'; turn_id: string; op_id: string };
@@ -175,6 +187,7 @@ export * from './brain.ts';
 export * from './settings.ts';
 export * from './policy.ts';
 export * from './inbox-wording.ts';
+export * from './status-wording.ts';
 export * from './conversations.ts';
 export * from './transcript.ts';
 export * from './report.ts';

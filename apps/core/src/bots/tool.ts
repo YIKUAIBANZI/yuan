@@ -4,6 +4,7 @@ import { z } from 'zod';
 import { absolute } from '../agent/hands/paths.ts';
 import type { ToolFactory } from '../agent/types.ts';
 import type { Bots } from './service.ts';
+import { named } from './store.ts';
 
 const args = z.strictObject({ name: z.string().max(20), role: z.string().max(4000).optional(), skills: z.array(z.string()).optional() });
 const roleArgs = z.strictObject({ role: z.string().min(1).max(4000) });
@@ -16,21 +17,21 @@ const names = { type: 'array', items: { type: 'string' } };
 /** 元按主人的话把外部服务、技能分给专岗；bot 自己不能给自己加。 */
 export const botKitTools = (bots: Bots): ToolFactory => (env) => env.bot || !bots.list().bots.length ? [] : [{
   name: 'set_bot_kit', label: '分配工具',
-  description: '把接好的外部服务（Gmail、Notion 这类）或技能交给某个专岗，或收回来，也定它的资料文件夹：主人说「Gmail 交给邮件」「Gmail 你自己留着」「内容的资料在 运营 文件夹」时用。服务交出去以后你这里就没有了，要用得派活给它；技能谁都能用，交给它是让它先看这几个。'
+  description: '把接好的外部服务（Gmail、Notion 这类）或技能交给某个专岗，或收回来，也定它的资料文件夹：主人说「Gmail 交给邮件」「Gmail 你自己留着」「内容的资料在 运营 文件夹」时用。同一个服务可以同时给几个专岗，不用先从别人那收回；有专岗带着的，你这里就没有，要用得派活给它。一个服务都没单独给的专岗和你一样，能用没人带的；给了任意一个，它就只剩给它的那些。技能谁都能用，交给它是让它先看这几个。'
     + '浏览器、主人的 Chrome、电脑操控你和每个专岗都有，不用分也收不回。'
-    + '参数：bot 专岗名；mcp、skills 是改完以后它带的全部名字，不是增量，空数组是全收回，不填的不动；folder 是资料文件夹的绝对路径，要已经有的，空字符串是回到默认的那个。只填 bot 是看它现在带什么、有哪些能分。',
+    + '参数：bot 专岗名；mcp、skills 是改完以后它带的全部名字，不是增量，不填的不动；mcp 空数组是单独给它的都收回，它回到能用没人带的，skills 空数组是一个都不带；folder 是资料文件夹的绝对路径，要已经有的，空字符串是回到默认的那个。只填 bot 是看它现在带什么、有哪些能分。',
   parameters: { type: 'object', properties: { bot: { type: 'string' }, mcp: names, skills: names, folder: { type: 'string' } }, required: ['bot'], additionalProperties: false },
   execute: async (_id, raw) => {
     const p = kitArgs.safeParse(raw);
     if (!p.success) throw new Error('要 bot；mcp、skills 填名字的数组，folder 填路径。');
     const all = bots.list().bots;
-    const bot = all.find((b) => b.name === p.data.bot);
+    const bot = named(all, p.data.bot);
     if (!bot) throw new Error(`没有叫「${p.data.bot}」的专岗。现有的：${all.map((b) => b.name).join('、')}`);
     const { mcp, skills, folder } = p.data;
     const change = mcp || skills || folder !== undefined;
     const r = change ? bots.patch(bot.id, { ...(mcp && { mcp }), ...(skills && { skills }), ...(folder !== undefined && { folder: folder && absolute(env.hands, folder) || null }) }) : bot;
     if ('error' in r) throw new Error(`${r.error}。能分的外部服务：${bots.servers().join('、') || '没有'}`);
-    return say(`「${r.name}」带着：外部服务 ${r.mcp.join('、') || '没有'}；技能 ${r.skills.join('、') || '没有'}；资料在 ${r.folder.path}。${change ? '下一轮起生效。' : `能分的外部服务：${bots.servers().join('、') || '没有'}。`}`);
+    return say(`「${r.name}」带着：外部服务 ${r.mcp.join('、') || '没单独给，和元一样能用没人带的'}；技能 ${r.skills.join('、') || '没有'}；资料在 ${r.folder.path}。${change ? '下一轮起生效。' : `能分的外部服务：${bots.servers().join('、') || '没有'}。`}`);
   },
 }];
 
@@ -90,6 +91,6 @@ export const botTools = (bots: Bots): ToolFactory => (env) => [{
     if (!p.success) throw new Error('要 role，不能空着。');
     const r = await bots.setRole((env.bot as { id: string }).id, p.data.role);
     if ('error' in r) throw new Error(r.error);
-    return say(`岗位说明记下了，带的技能：${r.skills.join('、') || '没有'}。主人在设置里看得到、改得了。`);
+    return say(`岗位说明记下了，带的技能：${r.skills.join('、') || '没有'}。主人在你的资料页看得到、改得了。`);
   },
 }] : [])];

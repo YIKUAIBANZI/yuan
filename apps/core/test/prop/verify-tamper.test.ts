@@ -56,7 +56,7 @@ it('基线里的测试文件只有原有行被删改时才算篡改，只加行�
   expect(seen.inserted).toBeGreaterThan(1);
 });
 
-it.fails('把旧测试文件改名也算删改了它（现状：test/a.test.ts 改名成 test/moved.test.ts 不被标记）', () => {
+it('把旧测试文件改名也算删改了它', () => {
   const r = repo({ 'test/a.test.ts': `${lines('a').join('\n')}\n` });
   renameSync(join(r.cwd, 'test/a.test.ts'), join(r.cwd, 'test/moved.test.ts')); commit(r.cwd);
   expect(tamperedTests(r.cwd, r.baseline)).toEqual(['test/a.test.ts']);

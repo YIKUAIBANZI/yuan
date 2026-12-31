@@ -5,7 +5,7 @@ import { isCustom } from '../agent/brain/custom.ts';
 import { monthCap, monthSpend } from '../metrics/month.ts';
 import { priceParts, type PriceParts } from '../metrics/prices.ts';
 import { latestQuotas } from '../metrics/quota-latest.ts';
-import { brainOf } from '../workers/models.ts';
+import { brainOf, modelMatches } from '../workers/models.ts';
 import { providerWorkers, workerNameOf, type Worker } from '../workers/registry.ts';
 import { pickOn, workerPick } from '../workers/status.ts';
 import type { SettingsDeps } from './http.ts';
@@ -25,7 +25,7 @@ const FAMILY_LABELS: Record<string, string> = { claude: 'Claude', codex: 'Codex'
 const FIXED_TONES: Record<string, number> = { codex: 0, claude: 1 };
 const ROLE_LABELS: Record<string, string> = {
   brain: '对话', consolidate: '整理记忆', skill_review: '审技能', delegate: '代答', intent: '判意图', compact: '压缩', repo_notes: '仓库经验',
-  test_edits: '审测试', judge: '看交付', ack: '应声', recents: '浅记', taste: '口味', skill_candidates: '技能成长', improve: '改进提议', suggest: '推荐', pulse: '主动', notice: '系统回复', activity: '活动',
+  test_edits: '审测试', judge: '看交付', ack: '应声', recents: '浅记', taste: '口味', skill_candidates: '技能成长', improve: '改进提议', suggest: '推荐', pulse: '主动', notice: '系统回复', activity: '活动', past_words: '翻旧话',
 };
 
 type Deps = Pick<SettingsDeps, 'ledger' | 'live' | 'apiModels'>;
@@ -49,8 +49,9 @@ const price = (provider: string, model: string | null, s: UsageSplit, at: string
 const workerOf = (deps: Deps, name: string): Worker | undefined =>
   deps.live.workers.workers[name] ?? providerWorkers([name === workerNameOf('claude') ? 'claude' : name], deps.apiModels().map(m => m.id), 'claude')[name];
 
-// 工人用的哪家哪个型号，和派工时一样挑：点名的、模型页那家的默认；自带工人走它那个 API 模型。
-function ticketModel(deps: Deps, worker: string | null, first: string | null, mandate: string): { family: string; model: string | null } {
+// 工人用的哪家哪个型号。挑的（点名的、模型页那家现在的默认）和开工时报的（ran）对得上就用挑的名字，别名和全名才不拆成两行；
+// 对不上是默认后来换过，以报的为准。自带工人走它那个 API 模型。
+function ticketModel(deps: Deps, worker: string | null, first: string | null, mandate: string, ran: string | null): { family: string; model: string | null } {
   const w = worker === null ? undefined : workerOf(deps, worker);
   if (!w || worker === null) return { family: 'other', model: null };
   const f = first === null ? undefined : workerOf(deps, first);
@@ -59,7 +60,8 @@ function ticketModel(deps: Deps, worker: string | null, first: string | null, ma
     const m = deps.apiModels().find(x => x.id === (named.model ?? w.model));
     return m ? { family: m.spec.provider, model: m.spec.model } : { family: 'other', model: null };
   }
-  return { family: brainOf(w) ?? 'other', model: workerPick(deps.ledger, w, named).model };
+  const picked = workerPick(deps.ledger, w, named).model;
+  return { family: brainOf(w) ?? 'other', model: picked !== null && (ran === null || modelMatches(ran, picked)) ? picked : ran };
 }
 
 // 工人的用量记在票上，没有逐次时间；算在票最后更新的那一小时。
@@ -73,12 +75,15 @@ function collect(deps: Deps, since: string, hour: (d: Date) => string): Row[] {
     });
   const tickets = (deps.ledger.db.prepare(`SELECT t.usage, t.mandate, t.updated_at AS at,
       (SELECT a.worker FROM assignments a WHERE a.ticket_id = t.id ORDER BY a.rowid DESC LIMIT 1) AS worker,
-      (SELECT a.worker FROM assignments a WHERE a.ticket_id = t.id ORDER BY a.rowid LIMIT 1) AS first
-    FROM tickets t WHERE t.usage IS NOT NULL AND t.updated_at >= ?`).all(since) as { usage: string; mandate: string; at: string; worker: string | null; first: string | null }[])
+      (SELECT a.worker FROM assignments a WHERE a.ticket_id = t.id ORDER BY a.rowid LIMIT 1) AS first,
+      (SELECT json_extract(e.payload,'$.model') FROM assignments a JOIN worker_events e ON e.assignment_id = a.id
+        WHERE a.ticket_id = t.id AND a.worker = (SELECT l.worker FROM assignments l WHERE l.ticket_id = t.id ORDER BY l.rowid DESC LIMIT 1)
+          AND e.kind = 'init_verified' AND json_extract(e.payload,'$.model') NOT IN ('', 'default') ORDER BY a.rowid DESC, e.id DESC LIMIT 1) AS ran
+    FROM tickets t WHERE t.usage IS NOT NULL AND t.updated_at >= ?`).all(since) as { usage: string; mandate: string; at: string; worker: string | null; first: string | null; ran: string | null }[])
     .map((r): Row => {
       const u = JSON.parse(r.usage) as UsageSplit;
       const split = { input: u.input, cache_read: u.cache_read, cache_write: u.cache_write, output: u.output };
-      const { family, model } = ticketModel(deps, r.worker, r.first, r.mandate);
+      const { family, model } = ticketModel(deps, r.worker, r.first, r.mandate, r.ran);
       return { hour: hour(new Date(r.at)), source: 'workers', family, model, role: 'workers', worker: r.worker, turn: null, split, tokens: splitTokens(split), price: price(family, model, split, r.at) };
     });
   return [...calls, ...tickets];

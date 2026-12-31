@@ -1,6 +1,6 @@
 import { execFileSync } from 'node:child_process';
 import { createHash, randomInt } from 'node:crypto';
-import { closeSync, cpSync, existsSync, fsyncSync, lstatSync, mkdirSync, openSync, readFileSync, readdirSync, renameSync, rmSync, statSync, writeSync } from 'node:fs';
+import { closeSync, cpSync, existsSync, fsyncSync, lstatSync, mkdirSync, openSync, readSync, readdirSync, renameSync, rmSync, statSync, writeSync } from 'node:fs';
 import { dirname, join, relative } from 'node:path';
 import Database from 'better-sqlite3';
 import type { CoreEvent } from '@yuan/shared';
@@ -8,6 +8,7 @@ import type { Ledger } from '../ledger/db.ts';
 import { emitInbox } from '../ledger/inbox.ts';
 import { logMemory } from '../log.ts';
 import { zonedTimestamp } from '../memory/archive.ts';
+import { isPartialSnapshot } from '../memory/forget.ts';
 import { BackupError, isSnapshotName, takeBackupLock } from './backup-lock.ts';
 
 export { BackupError, isSnapshotName, takeBackupLock };
@@ -39,7 +40,13 @@ const stampName = (now: Date) => `${now.toISOString().replace(/[-:.]/g, '')}-${S
 
 export const gitEnv = (dataDir: string): NodeJS.ProcessEnv => ({ PATH: process.env.PATH, HOME: dataDir, LANG: 'C.UTF-8', GIT_CONFIG_NOSYSTEM: '1', GIT_CONFIG_GLOBAL: '/dev/null' });
 export const git = (dataDir: string, cwd: string, args: string[]) => execFileSync('git', ['-c', 'core.hooksPath=/dev/null', ...args], { cwd, env: gitEnv(dataDir), encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'], timeout: 120000 }).trim();
-export const sha256 = (path: string) => createHash('sha256').update(readFileSync(path)).digest('hex');
+// 分块读：账本几百 MB，整份读进来 core 的内存会瞬时多出这么多。
+export function sha256(path: string): string {
+  const hash = createHash('sha256'); const chunk = Buffer.allocUnsafe(1024 * 1024);
+  const fd = openSync(path, 'r');
+  try { for (let n; (n = readSync(fd, chunk)) > 0;) hash.update(chunk.subarray(0, n)); } finally { closeSync(fd); }
+  return hash.digest('hex');
+}
 export const syncPath = (path: string) => { const fd = openSync(path, 'r'); try { fsyncSync(fd); } finally { closeSync(fd); } };
 export function walkFiles(root: string): string[] {
   const out: string[] = [];
@@ -73,7 +80,7 @@ export function createBackup(options: BackupOptions): BackupResult {
   let step = 'prepare';
   try {
     // 上次崩溃留下的半份目录先清掉；持锁时不会有别人在写。
-    for (const stale of readdirSync(root).filter(n => n.startsWith('.tmp-'))) rmSync(join(root, stale), { recursive: true, force: true });
+    for (const stale of readdirSync(root).filter(isPartialSnapshot)) rmSync(join(root, stale), { recursive: true, force: true });
     mkdirSync(tmp, { mode: 0o700 });
     step = 'ledger'; fault?.(step);
     const source = options.db ?? new Database(join(dataDir, 'ledger.db'), { readonly: true, fileMustExist: true });

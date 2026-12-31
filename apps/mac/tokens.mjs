@@ -6,8 +6,8 @@ import { URL } from 'node:url';
 const [from, to] = process.argv.slice(2);
 const css = readFileSync(from, 'utf8');
 const page = readFileSync(new URL('./splash.html', import.meta.url), 'utf8');
-// 只编入开屏用到的颜色，避免把整份看板样式再打包一次。
-const colors = css.split('\n').filter(line => /^\s*--(?:page|sans|ease|ink-2|look-ink|look-sky|look-screen|look-blush|look-w-l|splash-dim|splash-halo):/.test(line));
+// 只编入开屏用到的颜色，避免把整份看板样式再打包一次；只看第一块，后面是主人另挑的颜色，开屏不跟。
+const colors = css.slice(0, css.indexOf('\n}')).split('\n').filter(line => /^\s*--(?:page|sans|ease|ink-2|look-ink|look-sky|look-screen|look-w-l|splash-dim|splash-halo):/.test(line));
 const splash = page.replace('/* tokens */', colors.join('\n'));
 
 // 离线页随导航销毁。只把同一只头像带进看板，不复制样片里的模拟看板。

@@ -1,5 +1,5 @@
 import { execFileSync } from 'node:child_process';
-import { existsSync, mkdirSync, readdirSync, realpathSync } from 'node:fs';
+import { existsSync, mkdirSync, readdirSync, readFileSync, realpathSync, rmSync, statSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { homedir } from 'node:os';
 import { inside } from './permission-policy.ts';
@@ -25,6 +25,7 @@ export function validateRepo(repo: string): string {
 }
 // 元常把仓库的上一层派出去；点出下面真正的仓库，它下一步就能改对。
 function notRepoRoot(path: string): string {
+  if (!statSync(path).isDirectory()) return `这个路径不是 git 仓库的根目录，是一个文件：${path}`;
   const repos = readdirSync(path, { withFileTypes: true }).filter(e => e.isDirectory() && existsSync(join(path, e.name, '.git'))).map(e => join(path, e.name)).sort().slice(0, 3);
   return `这个路径不是 git 仓库的根目录：${path}${repos.length ? `。下面的 git 仓库：${repos.join('、')}` : ''}`;
 }
@@ -32,6 +33,19 @@ function notRepoRoot(path: string): string {
 export function branchTip(repo: string, branch: string): string | null {
   // --quiet 时分支不存在只回非零退出码。
   try { return git(repo, ['rev-parse', '--verify', '--quiet', `refs/heads/${branch}^{commit}`]); } catch { return null; }
+}
+// 核实时临时把工人的改动换回基线。换之前记下动了哪些路径，放在 git 目录里不算工人的文件：core 这时被杀，下次开工照它换回来。
+const swapNote = (cwd: string): string => git(cwd, ['rev-parse', '--path-format=absolute', '--git-path', 'yuan-swapped.json']);
+export function noteSwap(cwd: string, swap: { status: string; path: string }[]): void { writeFileSync(swapNote(cwd), JSON.stringify(swap)); }
+/** 换回工人提交的样子；没换过就什么都不做。 */
+export function undoSwap(cwd: string): void {
+  const note = swapNote(cwd);
+  if (!existsSync(note)) return;
+  const swap = JSON.parse(readFileSync(note, 'utf8')) as { status: string; path: string }[];
+  const kept = swap.filter((c) => c.status !== 'D').map((c) => c.path); const deleted = swap.filter((c) => c.status === 'D').map((c) => c.path);
+  if (kept.length) git(cwd, ['checkout', 'HEAD', '--', ...kept]);
+  if (deleted.length) git(cwd, ['rm', '-q', '-f', '--ignore-unmatch', '--', ...deleted]);
+  rmSync(note);
 }
 export function ensureWorktree(dataDir: string, ticketId: string, title: string, repo: string, saved?: { baseline: string | null; branch: string | null }): { cwd: string; branch: string; baseline: string } {
   const source = validateRepo(repo); const root = join(dataDir, 'worktrees'); mkdirSync(root, { recursive: true });
@@ -41,8 +55,13 @@ export function ensureWorktree(dataDir: string, ticketId: string, title: string,
   const baseline = saved?.baseline ?? git(source, ['rev-parse', 'HEAD']);
   if (existsSync(cwd)) {
     if (!inside(realpathSync(root), realpathSync(cwd)) || git(cwd, ['branch', '--show-current']) !== branch || git(cwd, ['rev-parse', '--git-common-dir']) !== git(source, ['rev-parse', '--path-format=absolute', '--git-common-dir'])) throw new Error('已有 worktree 与任务分支不符');
+    undoSwap(cwd);
     return { cwd: realpathSync(cwd), branch, baseline };
   }
-  git(source, ['worktree', 'add', '-b', branch, cwd, baseline]);
+  // 目录被清掉、分支还在的：工人的提交都在分支上，接回来，不另开。git 还登记着这个没了的目录时会拒绝重建，先销掉这一条。
+  if (branchTip(source, branch)) {
+    if (git(source, ['worktree', 'list', '--porcelain'], Number.MAX_SAFE_INTEGER).split('\n').includes(`worktree ${join(realpathSync(root), ticketId)}`)) git(source, ['worktree', 'remove', '--force', cwd]);
+    git(source, ['worktree', 'add', cwd, branch]);
+  } else git(source, ['worktree', 'add', '-b', branch, cwd, baseline]);
   return { cwd: realpathSync(cwd), branch, baseline };
 }

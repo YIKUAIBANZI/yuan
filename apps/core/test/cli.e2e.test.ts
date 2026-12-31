@@ -1,9 +1,12 @@
-import { spawnSync } from 'node:child_process';
-import { existsSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { spawn, spawnSync } from 'node:child_process';
+import { once } from 'node:events';
+import { existsSync, mkdirSync, mkdtempSync, readdirSync, rmSync, writeFileSync } from 'node:fs';
+import { createServer, type AddressInfo } from 'node:net';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
+import { saveConfig, testConfig, waitFor } from './helpers.ts';
 
 const entry = fileURLToPath(new URL('../bin/yuan.mjs', import.meta.url));
 let home: string;
@@ -121,4 +124,43 @@ it('看板给的命令换个目录用 sh 跑也通，并且指向那个数据目
   const doctorCmd = yuanCommand(join(home, 'd2'), 'doctor');
   expect(doctorCmd).toContain(' --data-dir ~/d2 doctor');
   expect(sh(doctorCmd).stdout).toContain(join(home, 'd2'));
+});
+
+// 配置里不许写 0，挑一个此刻空着的，免得撞上主人在跑的 core。
+async function freePort() {
+  const server = createServer(); await new Promise<void>((resolve) => server.listen(0, '127.0.0.1', resolve));
+  const { port } = server.address() as AddressInfo;
+  await new Promise<void>((resolve) => server.close(() => resolve())); return port;
+}
+
+it('start 把编译缓存存在数据目录的 run/ 里', { timeout: 60_000 }, async () => {
+  const dir = join(home, 'data');
+  const config = testConfig(dir, 'http://127.0.0.1:1'); config.models.router = null; config.http.port = await freePort(); saveConfig(dir, config);
+  mkdirSync(join(dir, 'run'), { recursive: true });
+  // VITEST：临时 core 不碰这台机器的钥匙串、真渠道和系统设置。
+  const child = spawn(process.execPath, [entry, '--data-dir', dir, 'start'], { cwd: home, env: { HOME: home, PATH: process.env.PATH, VITEST: 'true' }, stdio: ['ignore', 'pipe', 'pipe'] });
+  let output = '';
+  child.stdout.on('data', (chunk: Buffer) => { output += chunk.toString(); });
+  child.stderr.on('data', (chunk: Buffer) => { output += chunk.toString(); });
+  const exited = once(child, 'exit');
+  try {
+    await waitFor(() => output.includes('元监听') || child.exitCode !== null, 30_000);
+    expect(output).toContain('元监听');
+    child.kill('SIGTERM');
+    expect(await exited, output).toEqual([0, null]);
+    expect(readdirSync(join(dir, 'run/compile-cache'))).not.toEqual([]);
+  } finally { child.kill('SIGKILL'); }
+});
+
+it('status、--help 不往数据目录写编译缓存，也不把没有的数据目录建出来', () => {
+  const missing = join(home, 'missing');
+  run(['--data-dir', missing, 'status']);
+  expect(run(['--data-dir', missing, '--help']).status).toBe(0);
+  expect(existsSync(missing)).toBe(false);
+  const dir = join(home, 'data');
+  expect(run(['--data-dir', dir, 'init']).status).toBe(0);
+  mkdirSync(join(dir, 'run'), { recursive: true });
+  run(['--data-dir', dir, 'status']);
+  run(['--data-dir', dir, '--help']);
+  expect(existsSync(join(dir, 'run/compile-cache'))).toBe(false);
 });

@@ -33,19 +33,19 @@ test('只取代一次时，旧条藏起来、新说法可见', async () => {
   expect(end(f.items(), present(f.items()[0]))?.text).toBe('住上海');
 });
 
-test.fails('两条互换说法的整理过后，取代链不成环', async () => {
+test('两条互换说法的整理过后，取代链不成环', async () => {
   const f = setup(); const a = f.seed('住北京'); const b = f.seed('住上海');
   expect((await f.run([f.swap(a, '住上海'), f.swap(b, '住北京')])).status).toBe('ok');
   expect(f.items().map(i => end(f.items(), i)?.text ?? null)).not.toContain(null);
 });
 
-test.fails('同一批里被取代的条目不会又活过来', async () => {
+test('同一批里被取代的条目不会又活过来', async () => {
   const f = setup(); const a = f.seed('住北京');
   expect((await f.run([f.swap(a, '住上海'), { op: 'update', id: a, text: '住北京朝阳', src: [f.fresh.event_id] }])).status).toBe('ok');
   expect(f.items().find(i => i.id === a)?.supersededBy).toBeDefined();
 });
 
-test.fails('同一批里又说回旧说法时，它仍然看得见', async () => {
+test('同一批里又说回旧说法时，它仍然看得见', async () => {
   const f = setup(); const a = f.seed('住北京');
   expect((await f.run([f.swap(a, '住上海'), { op: 'add', kind: 'state', file: 'profile.md', section: '档案', status: 'stated', text: '住北京', condition: null, src: [f.fresh.event_id] }])).status).toBe('ok');
   expect(f.items().filter(i => !i.supersededBy).map(i => i.text)).toContain('住北京');

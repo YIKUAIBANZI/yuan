@@ -45,10 +45,11 @@ export function fakeWhatsapp() {
     const sock = {
       ev: { on: (name: string, fn: (...a: unknown[]) => void) => ev.on(name, fn) },
       get user() { return s.user; },
-      async sendMessage(to: string, content: { text?: string; document?: Buffer; fileName?: string; react?: { text: string; key: { remoteJid: string; fromMe: boolean; id: string } } }) {
+      async sendMessage(to: string, content: { text?: string; document?: Buffer; fileName?: string; react?: { text: string; key: { remoteJid: string; fromMe: boolean; id: string } } }, options?: { messageId?: string }) {
         if (failSend > 0) { failSend--; throw new Error('fake whatsapp send failed'); }
         sent.push({ to, ...(content.react && { react: content.react }), ...(content.text !== undefined && { text: content.text }), ...(content.fileName && { fileName: content.fileName, bytes: content.document }) });
-        const id = `out-${++seq}`;
+        // 真的 baileys：给了 messageId 就用它当消息号（lib/Utils/messages.js 的 generateWAMessageFromContent）。
+        const id = options?.messageId ?? `out-${++seq}`;
         // 回流都晚于 sendMessage 返回。
         const echo = content.react ? { reactionMessage: { text: content.react.text, key: content.react.key } } : content.text !== undefined ? { conversation: content.text } : { documentMessage: { fileName: content.fileName } };
         setTimeout(() => upsert(echo, id, 'append'), 1);

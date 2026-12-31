@@ -13,6 +13,7 @@ export type Delivery = { provider: Cloud; address: string; message_id: string; t
   criteria: string | null; phase: string; expires: number; kind: string; woken_at: number | null };
 // 实测从事件送达到取信 18 秒和 75 秒各一次；过了这么久就当没叫醒。
 const WAKE_MS = 3 * 60_000;
+const HOUR_MS = 60 * 60_000;
 // 这个记号后面的路径元会去读、会挂成附件，只能由元自己写，对方正文里的要换掉。
 const FILE_MARK = fileLine('').trim();
 export const outsideText = (text: string) => text.replaceAll(FILE_MARK, '[文件]');
@@ -33,7 +34,7 @@ export function deliveryQueue(db: Database.Database, now: () => number) {
     const row = db.prepare("SELECT provider FROM bridge_messages WHERE message_id=? AND state='pending' AND channel='default'").get(id) as {provider:string}|undefined;
     if (!row || route(row.provider)?.state !== 'verified') return;
     db.prepare("UPDATE bridge_messages SET state='dispatching' WHERE message_id=?").run(id);
-    db.prepare("INSERT INTO bridge_delivery VALUES(?,?,'queued',?)").run(id,randomBytes(32).toString('hex'),now()+3600000);
+    db.prepare("INSERT INTO bridge_delivery VALUES(?,?,'queued',?)").run(id,randomBytes(32).toString('hex'),now()+HOUR_MS);
   }
   const start = db.transaction((input: z.input<typeof connect>) => {
     const {provider,address,automatic} = connect.parse(input);
@@ -74,6 +75,10 @@ export function deliveryQueue(db: Database.Database, now: () => number) {
       WHERE phase IN ('preparing','sending') AND message_id IN (SELECT message_id FROM bridge_messages WHERE state='dispatching')`).run();
   }
   const expire=db.transaction(()=>{
+    // 排在后面的不走表，不然前一条一卡一小时，它还没发就跟着过期。
+    db.prepare(`UPDATE bridge_delivery SET expires=? WHERE phase='queued' AND message_id IN (
+      SELECT m.message_id FROM bridge_messages m WHERE m.state='dispatching' AND m.kind!='probe' AND EXISTS (
+        SELECT 1 FROM bridge_messages p WHERE p.provider=m.provider AND p.state='dispatching' AND p.seq<m.seq))`).run(now()+HOUR_MS);
     db.prepare("UPDATE bridge_messages SET state='failed' WHERE state='dispatching' AND message_id IN (SELECT message_id FROM bridge_delivery WHERE expires<=?)").run(now());
     db.prepare("UPDATE bridge_routes SET state='failed' WHERE state='waiting' AND expires<=?").run(now());
   });
@@ -123,9 +128,19 @@ export function deliveryQueue(db: Database.Database, now: () => number) {
     db.prepare('INSERT INTO bridge_wakes VALUES(?,?)').run(id,now());
     return true;
   }).immediate;
+  /** 中继上没有这条了（它重启过，或元换了中继）：头一次退回重投，再丢就算没送成，让后面的先走。返回还投不投。 */
+  const lost=db.transaction((item:Delivery)=>{
+    if(!item.woken_at){
+      db.prepare('INSERT INTO bridge_wakes VALUES(?,?)').run(item.message_id,now());
+      return phase(item.message_id,item.phase,'unsent');
+    }
+    db.prepare("UPDATE bridge_messages SET state='failed' WHERE message_id=? AND state='dispatching'").run(item.message_id);
+    db.prepare("UPDATE bridge_routes SET state='failed' WHERE state='waiting' AND probe=?").run(item.message_id);
+    return false;
+  }).immediate;
   const overslept=(item:Delivery)=>item.phase==='woken' && now()-(item.woken_at ?? 0)>=WAKE_MS;
   return { start,recover,revokeNext,revoked,disconnect,contact,enqueue,active,phase,finish,expire,inbox,collect,read,
-    saveSubscription,dropSubscription,subscription,woken,overslept };
+    saveSubscription,dropSubscription,subscription,woken,lost,overslept };
 }
 export function packet(row:Delivery) {
   return {message_id:row.token,kind:row.kind,text:row.text,criteria:row.criteria,expires:row.expires};

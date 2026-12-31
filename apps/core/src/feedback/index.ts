@@ -15,8 +15,11 @@ export const NEGATIVE: Signal[] = ['reject', 'cancel', 'veto', 'reopen', 'edit']
 // 存旧内容只为算改了几行；再大的文件只记字节数变化。
 const TEXT_SNAPSHOT_MAX = 256 * 1024;
 
+// 编号不回收：批注、按钮是删了重记，SQLite 会把删掉的最大编号再发一次；夜里改技能只记「看到几号」，发回看过的号就再也轮不到。
+const NEXT_ID = "(SELECT MAX(COALESCE((SELECT MAX(id) FROM feedback),0),COALESCE((SELECT MAX(to_seq) FROM dream_runs WHERE job='improve'),0))+1)";
+
 export function signal(ledger: Ledger, s: { episodeId?: string | null; targetKind: TargetKind; targetId: string; signal: Signal; detail?: string; at?: string }): number {
-  return Number(ledger.db.prepare('INSERT INTO feedback (episode_id,target_kind,target_id,signal,detail,at) VALUES (?,?,?,?,?,?)')
+  return Number(ledger.db.prepare(`INSERT INTO feedback (id,episode_id,target_kind,target_id,signal,detail,at) VALUES (${NEXT_ID},?,?,?,?,?,?)`)
     .run(s.episodeId ?? null, s.targetKind, s.targetId, s.signal, s.detail ?? null, s.at ?? new Date().toISOString()).lastInsertRowid);
 }
 

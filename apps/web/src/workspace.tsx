@@ -85,12 +85,14 @@ export function stackTop(stack: Page[], l: Lists): { depth: number; detail: Page
   return { depth, detail: depth < 0 ? null : stack[depth] as Page };
 }
 
-// 换完页等一帧才落焦点；这一帧里主人按了 ⌘K，就作废这一下，不把焦点从搜索框抢回右栏。
+// 换完页等一帧才落焦点；从点下去到落下之间主人按了 ⌘K，就作废这一下，不把焦点从搜索框抢回右栏。
+// 换页过渡的回调也晚一拍才跑，那时帧还没约上、没得取消，所以按号认：约的时候号已经变了就不约。
 // 机器忙时这一帧会来得晚，主人已经点进输入框打字了，也不抢：抢走会让编辑器失焦存盘。
 let landing = 0;
+let landingTurn = 0;
 let waitingRow: MutationObserver | null = null;
 const typingHere = (el: Element | null) => el instanceof HTMLElement && el.closest('.ws-page') !== null && (el.isContentEditable || ['INPUT', 'TEXTAREA', 'SELECT'].includes(el.tagName));
-export const dropLanding = () => { cancelAnimationFrame(landing); waitingRow?.disconnect(); };
+export const dropLanding = () => { landingTurn++; cancelAnimationFrame(landing); waitingRow?.disconnect(); };
 // 每页头一个能停的地方：详情页的返回钮，列表页亮着的页签。
 const PAGE_HEAD = '.ws-page .thread-head .icon-btn, .ws-page .ws-tabs [data-on]';
 /** 焦点落到 row；那一行要等数据才画出来的（任务详情里的文件），先停在页头，画出来再挪过去，这期间主人动过就算了。 */
@@ -116,7 +118,9 @@ export function workspaceNav({ route, setRoute, open, setOpen, depth, detail }: 
 }) {
   /** 右栏去哪一页。右栏收着就先展开，不做换页动画。row 是退回来时焦点还给哪一行。 */
   const show = (next: Route, kind: NavKind, row: string | null = null) => {
-    const land = () => { dropLanding(); setRoute(next); if (kind !== 'tab') landing = requestAnimationFrame(() => landOn(row)); };
+    dropLanding();
+    const turn = landingTurn;
+    const land = () => { setRoute(next); if (kind !== 'tab' && turn === landingTurn) landing = requestAnimationFrame(() => landOn(row)); };
     if (open) navigate(kind, land);
     else { land(); setOpen(true); }
   };

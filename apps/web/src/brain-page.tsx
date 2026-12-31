@@ -2,6 +2,7 @@
 // 每一样都是当场生效的设置；只有改命令要点「保存」。能选什么全来自 core 给的这一家的视图。
 import { useEffect, useState } from 'react';
 import type { BrainView } from '@yuan/shared';
+import { imeKey } from './ime.ts';
 import type { Brain } from './brain.tsx';
 import { Cmd } from './cmd.tsx';
 import { ProviderIcon } from './provider-icon.tsx';
@@ -134,7 +135,8 @@ function DisplayName({ brain, view: b, name }: { brain: Brain; view: BrainView; 
       <input id={`label-${b.id}`} className="field row-field" autoComplete="off" maxLength={64} placeholder={name} value={draft ?? b.label}
         onChange={e => { setDraft(e.target.value); setError(null); }} onBlur={() => void commit()}
         onKeyDown={e => {
-          if (e.key === 'Enter' && !e.nativeEvent.isComposing && e.keyCode !== 229) e.currentTarget.blur();
+          if (imeKey(e)) return;
+          if (e.key === 'Enter') e.currentTarget.blur();
           // Esc 只还原这一格，不顺手退出这一页。
           if (e.key === 'Escape' && draft !== null) { e.preventDefault(); setDraft(null); }
         }} />

@@ -2,7 +2,7 @@ import type { Hono } from 'hono';
 import type { RecentView, RecentsResponse } from '@yuan/shared';
 import { SYSTEM_TIMEZONE } from '../config.ts';
 import type { Ledger } from '../ledger/db.ts';
-import { applyJot, jotSchema } from '../recents/jot.ts';
+import { applyJot, CONFLICT, jotSchema } from '../recents/jot.ts';
 import { notifications } from '../recents/notifications.ts';
 import { localDate } from '../scheduler/timing.ts';
 import { allRecents, closeRecent, liveRecents } from '../recents/store.ts';
@@ -22,7 +22,7 @@ export function mountRecents(app: Hono, deps: { ledger: Ledger; timezone?: strin
     const p = jotSchema(timezone).safeParse(await c.req.json().catch(() => null));
     if (!p.success || p.data.op === 'list' || p.data.op === 'asked') return c.json({error:'检查内容和日期'},400);
     const out = applyJot(ledger,p.data,{srcEventIds:[],timezone,now:new Date(),manual:true});
-    return typeof out === 'string' ? c.json({error:out},409) : c.json(out);
+    return typeof out === 'string' ? c.json({error:out,...(out === CONFLICT && {conflict:true})},409) : c.json(out);
   });
 
   app.get('/api/recents', (c) => {

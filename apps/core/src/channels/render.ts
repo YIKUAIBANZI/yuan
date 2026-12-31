@@ -6,26 +6,43 @@ type Block = { render: (src: string) => string; units: (src: string) => string[]
 
 const esc = (s: string) => s.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
 
+const attr = (s: string) => esc(s).replace(/"/g, '&quot;');
+
 // 元写的 Markdown 只用到这几样：标题、列表、粗体、斜体、行内代码、代码块、链接。
 function inline(text: string, format: Format): string {
-  const stash: string[] = [];
-  const keep = (s: string) => `\uE000${stash.push(s) - 1}\uE000`;
+  const plain = format === 'html' ? esc : (s: string) => s;
   const bold = (s: string) => (format === 'html' ? `<b>${s}</b>` : format === 'whatsapp' ? `*${s}*` : s);
   const italic = (s: string) => (format === 'html' ? `<i>${s}</i>` : format === 'whatsapp' ? `_${s}_` : s);
-  const run = (input: string): string => {
-    let s = input.replace(/`([^`\n]+)`/g, (_, c: string) =>
-      keep(format === 'html' ? `<code>${esc(c)}</code>` : format === 'whatsapp' ? `\`${c}\`` : c));
-    if (format === 'html') s = esc(s);
-    s = s.replace(/\[([^\]\n]+)\]\(([^)\s]+)\)/g, (_, t: string, u: string) =>
-      keep(format === 'html' ? `<a href="${u.replace(/"/g, '&quot;')}">${run(t)}</a>` : format === 'whatsapp' ? `${run(t)} (${u})` : `${run(t)} ${u}`));
-    s = s.replace(/\*\*(?=\S)(.+?)(?<=\S)\*\*|__(?=\S)(.+?)(?<=\S)__/g, (_, a: string | undefined, b: string | undefined) => keep(bold(run(a ?? b ?? ''))));
-    s = s.replace(/(?<![\w*])\*(?=[^\s*])(.+?)(?<=[^\s*])\*(?![\w*])/g, (_, a: string) => keep(italic(run(a))));
-    s = s.replace(/(?<!\w)_(?=[^\s_])(.+?)(?<=[^\s_])_(?!\w)/g, (_, a: string) => keep(italic(run(a))));
-    return s;
+  // 认标记只看 seen：和原文一样长，认过的那段涂成点，后面的规则就不会再碰它。输出一律从原文和 done 取，正文里有什么字符都不会和记号撞。
+  let seen = text;
+  let done: { from: number; to: number; out: string }[] = [];
+  const range = (from: number, to: number): string => {
+    const mark = (rule: RegExp, render: (at: number, m: RegExpExecArray) => string) => {
+      for (const m of seen.slice(from, to).matchAll(rule)) {
+        const start = from + m.index; const end = start + m[0].length;
+        const out = render(start, m);
+        done = [...done.filter(d => d.from < start || d.to > end), { from: start, to: end, out }];
+        seen = seen.slice(0, start) + '.'.repeat(end - start) + seen.slice(end);
+      }
+    };
+    mark(/`([^`\n]+)`/g, (at, m) => {
+      const c = text.slice(at + 1, at + m[0].length - 1);
+      return format === 'html' ? `<code>${esc(c)}</code>` : format === 'whatsapp' ? `\`${c}\`` : c;
+    });
+    mark(/\[([^\]\n]+)\]\(([^)\s]+)\)/g, (at, m) => {
+      const [, t = '', u = ''] = m;
+      const label = range(at + 1, at + 1 + t.length); const link = at + t.length + 3;
+      const url = text.slice(link, link + u.length);
+      return format === 'html' ? `<a href="${attr(url)}">${label}</a>` : format === 'whatsapp' ? `${label} (${url})` : `${label} ${url}`;
+    });
+    mark(/\*\*(?=\S)(.+?)(?<=\S)\*\*|__(?=\S)(.+?)(?<=\S)__/g, (at, m) => bold(range(at + 2, at + m[0].length - 2)));
+    mark(/(?<![\w*])\*(?=[^\s*])(.+?)(?<=[^\s*])\*(?![\w*])/g, (at, m) => italic(range(at + 1, at + m[0].length - 1)));
+    mark(/(?<!\w)_(?=[^\s_])(.+?)(?<=[^\s_])_(?!\w)/g, (at, m) => italic(range(at + 1, at + m[0].length - 1)));
+    let out = ''; let at = from;
+    for (const d of done.filter(x => x.from >= from && x.to <= to).sort((x, y) => x.from - y.from)) { out += plain(text.slice(at, d.from)) + d.out; at = d.to; }
+    return out + plain(text.slice(at, to));
   };
-  let out = run(text);
-  while (out.includes('\uE000')) out = out.replace(/\uE000(\d+)\uE000/g, (_, i: string) => stash[Number(i)] ?? '');
-  return out;
+  return range(0, text.length);
 }
 
 function renderPara(src: string, format: Format): string {
@@ -44,7 +61,7 @@ function renderPara(src: string, format: Format): string {
 
 function renderCode(body: string, lang: string, format: Format): string {
   const text = body.replace(/\n$/, '');
-  if (format === 'html') return `<pre><code${lang ? ` class="language-${lang}"` : ''}>${esc(text)}</code></pre>`;
+  if (format === 'html') return `<pre><code${lang ? ` class="language-${attr(lang)}"` : ''}>${esc(text)}</code></pre>`;
   if (format === 'plain') return text;
   return `\`\`\`${format === 'markdown' ? lang : ''}\n${text}\n\`\`\``;
 }

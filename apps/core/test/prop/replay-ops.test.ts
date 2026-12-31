@@ -90,7 +90,7 @@ it('派工工具换手重试：同样的要求拿回原票号，不同的要求�
     const turnId = `turn-d${++turns}`;
     const ticketOf = new Map<string, string[]>(); const owner = new Map<string, string>();
     for (const titles of attempts) {
-      const tools = replayTools(ledger.db, turnId, taskTools({ status: { env: {}, apiModels: () => [] }, ledger, writer, workers, dataDir: dir, deviceId: 'mac', turnId, threadId: 'thr-main', wake: vi.fn(), updated: vi.fn() }), () => ({}));
+      const tools = replayTools(ledger.db, turnId, taskTools({ status: { env: {}, apiModels: () => [] }, ledger, writer, workers, dataDir: dir, deviceId: 'mac', turnId, threadId: 'thr-main', srcEventIds: ['ev-same'], wake: vi.fn(), updated: vi.fn() }), () => ({}));
       const nth = new Map<string, number>();
       for (const title of titles) {
         const n = nth.get(title) ?? 0; nth.set(title, n + 1);

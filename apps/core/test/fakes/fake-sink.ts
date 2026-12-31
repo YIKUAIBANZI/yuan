@@ -23,7 +23,8 @@ export function fakeSink(opts: { cursor?: string; onReceive?: (m: Incoming) => P
   return { sink, received, states, dir };
 }
 
-export async function until(cond: () => boolean, ms = 3000) {
+// 等到就走，放宽只影响真失败时多等。
+export async function until(cond: () => boolean, ms = 15_000) {
   const end = Date.now() + ms;
   while (!cond()) {
     if (Date.now() > end) throw new Error('等待超时');

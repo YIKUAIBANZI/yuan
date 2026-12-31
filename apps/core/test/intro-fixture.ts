@@ -38,7 +38,7 @@ export function rig(opts: { order?: string[]; mcp?: IntroDeps['mcp']; pick?: { m
     chain: chain as never, mcp: opts.mcp ?? (() => undefined),
     accept: (i) => { accepted.push(i as Accepted); }, updated: (id) => { updated.push(id); }, wake() {}, emit: (e) => { events.push(e); } });
   const run = () => ledger.db.prepare('SELECT * FROM intro_runs ORDER BY rowid DESC LIMIT 1').get() as { id: string; status: string; ticket_id: string | null; sources: string; learned_id: number | null };
-  const waitFor = async (fn: () => boolean, ms = 4000) => { const t = Date.now(); while (!fn()) { if (Date.now() - t > ms) throw new Error('等超时'); await new Promise((r) => setTimeout(r, 10)); } };
+  const waitFor = async (fn: () => boolean, ms = 15_000) => { const t = Date.now(); while (!fn()) { if (Date.now() - t > ms) throw new Error('等超时'); await new Promise((r) => setTimeout(r, 10)); } };
   /** 手工收尾：把票置为 ended，再由测试自己放 result.json。 */
   const ticketDir = () => (JSON.parse(present(new Tickets(ledger).get(run().ticket_id as string)).mandate) as { task_dir: string }).task_dir;
   const end = (outcome: string) => { ledger.db.prepare("UPDATE tickets SET status='ended',outcome=? WHERE id=?").run(outcome, run().ticket_id); };

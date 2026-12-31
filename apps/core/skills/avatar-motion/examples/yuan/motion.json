@@ -1,0 +1,14 @@
+{
+  "name": "元头像",
+  "svg": "art.svg",
+  "background": "#fff",
+  "actions": {
+    "float": { "ms": 3200, "move": { "body.y": { "wave": 2, "times": 1 }, "body.turn": { "wave": 1.2, "times": 1, "phase": 0.3 }, "shade.sx": { "wave": 0.05, "times": 1 }, "shade.opacity": { "wave": 0.1, "times": 1 } } },
+    "blink": { "use": "blink", "label": "眨眼" },
+    "wink": { "use": "wink", "label": "单眼眨" },
+    "shy": { "use": "poke", "ms": 900, "face": "shy", "label": "挤眼" },
+    "dizzy": { "use": "dizzy", "label": "晕" },
+    "done": { "use": "jump", "ms": 1400, "face": "done", "label": "微笑" }
+  },
+  "triggers": { "float": "always", "blink": "every 2.2-6.2s", "wink": "hover", "shy": "poke", "dizzy": "poke x3", "done": "state done" }
+}

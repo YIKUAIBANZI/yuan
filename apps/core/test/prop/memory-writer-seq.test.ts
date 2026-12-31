@@ -5,7 +5,7 @@ import { breakLedger, forgetRig } from './memory-forget-rig.ts';
 
 vi.setConfig({ testTimeout: 30000 });
 
-test.fails('忘掉做到一半就重启，新来的话也拿到没用过的编号并照常排队', () => {
+test('忘掉做到一半就重启，新来的话也拿到没用过的编号并照常排队', () => {
   const f = forgetRig();
   const said = [f.heard('今天天气'), f.heard('暗号甲在这里'), f.heard('再说一遍暗号甲')].map(u => u.event_id);
   const c = f.confirmed(['暗号甲']);

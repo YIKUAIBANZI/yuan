@@ -41,7 +41,7 @@ test('任意早晚报序列：展示了哪件就记哪件，每天至多记一�
       const follow = block.slice(block.search(/可跟进的事|没有可主动跟进/));
       const shown = /(待办|行程)\d号/.exec(follow)?.[0];
       const before = marks();
-      recordMention(ledger, TZ, new Date(ms));
+      recordMention(ledger, new Date(ms));
       const changed = marks().filter((r, i) => r.mentions !== before[i]?.mentions || r.asked_at !== before[i]?.asked_at).map((r) => r.text);
       expect(changed).toEqual(shown ? [shown] : []);
       const day = dayOf(ms, TZ);
@@ -105,7 +105,7 @@ test('任意时区和时刻，覆盖今天（早报）或明天（晚报）的�
   expect(covered).toBeGreaterThan(100);
 });
 
-test.fails('换夏令时的前一夜快十二点发晚报，带的仍是明天的行程（纽约 2027-03-13 23:30）', () => {
+test('换夏令时的前一夜快十二点发晚报，带的仍是明天的行程（纽约 2027-03-13 23:30）', () => {
   const n = everyOne(product([22, 23], [0, 30]), ([hour, minute]) => {
     agendaLaw('America/New_York', Date.parse(`2027-03-13T${hour}:${minute || '00'}:00-05:00`), 'evening', [{ start: 1, len: null, closed: false }]);
   });

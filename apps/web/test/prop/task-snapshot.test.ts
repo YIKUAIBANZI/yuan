@@ -1,7 +1,7 @@
 import { mkdtempSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { afterAll, expect, it, test } from 'vitest';
+import { afterAll, expect, it } from 'vitest';
 import type { TaskView } from '@yuan/shared';
 import { Ledger } from '../../../core/src/ledger/db.ts';
 import { Tickets } from '../../../core/src/ledger/tickets.ts';
@@ -55,4 +55,4 @@ function missed(later: number): number {
 }
 
 it('看板默认那一页装得下时，漏掉的结束由快照补回', () => { expect(missed(49)).toBe(0); });
-test.fails('断线期间结束再多的票，重连后也没有一张还显示在办', () => { expect(missed(50)).toBe(0); });
+it('断线期间结束再多的票，重连后也没有一张还显示在办', () => { expect(missed(50)).toBe(0); });

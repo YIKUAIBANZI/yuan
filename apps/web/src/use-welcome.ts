@@ -1,6 +1,7 @@
 // 第一次用的几步走到哪了。界面在 welcome.tsx，单独成包：聊过的人用不到。
 import { useEffect, useState } from 'react';
 import type { WelcomeResponse, WelcomeStep } from '@yuan/shared';
+import { getJson } from './get-json.ts';
 import { command, type BoardRead } from './task-thread.tsx';
 
 type Shown = Extract<WelcomeResponse, { show: true }>;
@@ -13,11 +14,7 @@ export function useWelcome(read: BoardRead, blank: boolean): WelcomeAt | null {
   useEffect(() => {
     if (!blank) { setAt(null); return; }
     let live = true;
-    void read('/api/welcome').then(async r => {
-      if (!r.ok) return;
-      const next = await r.json() as WelcomeResponse;
-      if (live) setAt(next.show ? next : null);
-    });
+    void getJson<WelcomeResponse>(read, '/api/welcome').then(got => { if (got.ok && live) setAt(got.value.show ? got.value : null); });
     return () => { live = false; };
   }, [read, blank]);
   if (!at) return null;

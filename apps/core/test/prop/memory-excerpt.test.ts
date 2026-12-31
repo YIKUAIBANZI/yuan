@@ -15,9 +15,10 @@ function check({ text, query }: { text: string; query: string }) {
   const out = excerpt(text, query);
   const chars = [...out];
   expect(chars.length).toBeLessThanOrEqual(60);
-  const at = out.toLowerCase().indexOf(query.toLowerCase());
+  // 按原文的字数：小写串里的位置会因为 İ 变长而多数。
+  const at = chars.findIndex((_, i) => chars.slice(i).join('').toLowerCase().startsWith(query.toLowerCase()));
   expect(at, '摘要里没有命中的词').toBeGreaterThanOrEqual(0);
-  expect([...out.slice(0, at)].length).toBeLessThanOrEqual(11);
+  expect(at).toBeLessThanOrEqual(11);
   expect(text.replace(/^/, '…')).toContain(out.replace(/^…/, ''));
 }
 
@@ -30,6 +31,6 @@ test('任意文本和命中词，摘要里都有这个词，前面最多十一�
   expect(deep).toBeGreaterThan(400);
 });
 
-test.fails('前面有转小写会变长的字母（İ × 二十个）时，命中的词照样在摘要里', () => {
+test('前面有转小写会变长的字母（İ × 二十个）时，命中的词照样在摘要里', () => {
   check({ text: `${'İ'.repeat(20)}needle${'x'.repeat(100)}`, query: 'needle' });
 });

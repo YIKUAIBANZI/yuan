@@ -68,6 +68,47 @@ test.describe('什么都没装', () => {
   });
 });
 
+test.describe('开屏时就在打字', () => {
+  test.use({ fresh: true });
+  // 把引导的那次读扣住，放行前他已经能打字。
+  const hold = async (page: Page) => {
+    let release = () => {};
+    const gate = new Promise<void>(resolve => { release = resolve; });
+    await page.route(u => u.pathname === '/api/welcome', async route => {
+      if (route.request().method() === 'GET') await gate;
+      await route.continue();
+    });
+    return () => release();
+  };
+  const composer = (page: Page) => page.getByRole('combobox', { name: '写给元的消息', exact: true });
+  const nameField = (page: Page) => at(page, 'name').getByLabel('你的称呼', { exact: true });
+
+  test('打到一半引导出来，不抢走焦点：整句照样发出去', async ({ page, yuan }) => {
+    const release = await hold(page);
+    await yuan.open(page);
+    await composer(page).click();
+    await page.keyboard.type('帮我看一下');
+    await expect(page.locator('.welcome')).toHaveCount(0);
+    release();
+    await expect(nameField(page)).toBeVisible();
+    await page.keyboard.type('今天的安排');
+    await expect(composer(page)).toHaveValue('帮我看一下今天的安排');
+    await expect(nameField(page)).toHaveValue('');
+    await page.keyboard.press('Enter');
+    await expect(page.locator('article.msg-banz')).toHaveCount(1);
+    await expect(page.locator('article.msg-banz')).toContainText('帮我看一下今天的安排');
+  });
+
+  test('输入框空着时引导出来，焦点落在称呼框', async ({ page, yuan }) => {
+    const release = await hold(page);
+    await yuan.open(page);
+    await composer(page).click();
+    await expect(page.locator('.welcome')).toHaveCount(0);
+    release();
+    await expect(nameField(page)).toBeFocused();
+  });
+});
+
 test('聊过的人看不到，也不多问 core 一次', async ({ page, yuan }) => {
   const asked: string[] = [];
   page.on('request', r => { if (r.url().includes('/api/welcome')) asked.push(r.url()); });

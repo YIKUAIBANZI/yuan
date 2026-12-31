@@ -1,4 +1,4 @@
-import { afterEach, beforeAll, expect, it, test, vi } from 'vitest';
+import { afterEach, beforeAll, expect, it, vi } from 'vitest';
 
 vi.mock('react', async original => {
   const actual = await original<typeof import('react')>();
@@ -84,7 +84,7 @@ it('点了回到最新、中间没有别的读时，回到最新一段', async (
   expect({ live: r.state().live, last: r.seqs().at(-1) }).toEqual({ live: true, last: 100 });
 });
 
-test.fails('点了回到最新之后，不管回应先后最终都停在最新一段', async () => {
+it('点了回到最新之后，不管回应先后最终都停在最新一段', async () => {
   const got = await interleavings(lookingBack, {
     点最新: (r) => { void r.log().toLatest(); },
     一轮收尾: (r) => { void r.chat().io.catchUp(); },
@@ -100,7 +100,7 @@ it('往上翻页不掺别的动作时，列表一直是连续的', async () => {
   expect(got).toEqual({ paths: 1, bad: [] });
 });
 
-test.fails('翻页和跳到引用怎么交错，列表都不出现看不见的洞', async () => {
+it('翻页和跳到引用怎么交错，列表都不出现看不见的洞', async () => {
   const got = await interleavings(atLatest, {
     往上翻: (r) => { void r.log().loadPage('older'); },
     跳到引用: (r) => { void r.log().showMessage('e10'); },
@@ -123,7 +123,7 @@ it('重连时那次读失败，缺口不到两百条的下一轮收尾补齐', a
   }
 });
 
-test.fails('重连时那次读失败，缺得再多列表也不把缺口两边当连续', async () => {
+it('重连时那次读失败，缺得再多列表也不把缺口两边当连续', async () => {
   const bad: number[] = [];
   const gaps = [0, 1, 20, 21, 200, 201, 202, 400];
   for (const gap of gaps) if (holes((await afterOutage(gap)).seqs())) bad.push(gap);

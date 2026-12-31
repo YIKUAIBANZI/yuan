@@ -1,9 +1,11 @@
 // 「读来的」那一页（TECH B31 初识），从记忆页最上面进：选来源 → 在读 → 一条条认、划、改。认了的进档案和偏好，这里就不再列。
 import { useEffect, useState } from 'react';
 import type { IntroItemView, IntroResponse, IntroSource } from '@yuan/shared';
+import { getJson } from './get-json.ts';
 import { Icon, type IconName } from './icon.tsx';
 import { ProviderIcon } from './provider-icon.tsx';
 import { InlineEdit, Switch } from './settings/parts.tsx';
+import { UNCONFIRMED } from './settings/use-settings.ts';
 import { command, type BoardRead } from './task-thread.tsx';
 
 // core 的来源只给字不给图：两家编码工具借大脑那边的图标，其余用本地图标。
@@ -40,7 +42,7 @@ export function IntroGroup({ read, stamp, onTask, onConnect }: { read: BoardRead
   const [error, setError] = useState('');
   useEffect(() => {
     let live = true;
-    void read('/api/intro').then(async r => { if (r.ok && live) setData(await r.json() as IntroResponse); });
+    void getJson<IntroResponse>(read, '/api/intro').then(got => { if (got.ok && live) setData(got.value); });
     return () => { live = false; };
   }, [read, stamp, reloads]);
   if (!data) return null;
@@ -54,9 +56,10 @@ export function IntroGroup({ read, stamp, onTask, onConnect }: { read: BoardRead
   const toggle = (source: IntroSource) => setOff(prev => { const next = new Set(prev); if (!next.delete(source)) next.add(source); return next; });
   const start = async () => {
     setBusy(true); setError('');
-    const r = await read('/api/intro/run', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ sources: chosen }) });
+    const r = await read('/api/intro/run', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ sources: chosen }) }).catch(() => null);
     // 409 是已经在读：重读一次就看到在读那一行。
-    if (r.ok || r.status === 409) setPicking(false);
+    if (r === null) setError(UNCONFIRMED);
+    else if (r.ok || r.status === 409) setPicking(false);
     else { const v = await r.json() as { error?: string; code?: string }; setError(v.error ?? v.code ?? `请求被拒绝（${r.status}）`); }
     setBusy(false); setReloads(n => n + 1);
   };

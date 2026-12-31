@@ -6,6 +6,7 @@ import type { LocalMessage, Stream } from './chat-state.ts';
 import { conclusionOf, conclusionText } from './conclusion.ts';
 import { Icon, type IconName } from './icon.tsx';
 import { LocalFiles } from './msg-files.tsx';
+import { QuotedText } from './quoted-text.tsx';
 import { StatusMark } from './status-mark.tsx';
 import { taskText } from './task-thread.tsx';
 import { useNow } from './schedules-pane.tsx';
@@ -15,8 +16,17 @@ import { markOf, progressOf, statusOf, workLine } from './ui-state.ts';
 const FRESH_MS = 700;
 
 
-/** 滚到那一句、把焦点给它、底色闪一下。 */
+/** 滚到那一句、把焦点给它、底色闪一下。折在一行里的先展开。 */
 export function reveal(node: HTMLElement): void {
+  const fold = node.closest<HTMLElement>('.fold:not([data-open])');
+  if (!fold) { land(node); return; }
+  // 展开的动画走完位置才定得下来：跳过去时不播，当场撑开再滚。
+  fold.style.transition = 'none';
+  (fold.previousElementSibling as HTMLElement).click();
+  requestAnimationFrame(() => { land(node); fold.style.transition = ''; });
+}
+
+function land(node: HTMLElement): void {
   node.scrollIntoView({ block: 'center' });
   node.focus({ preventScroll: true });
   node.dataset.flash = '';
@@ -121,7 +131,7 @@ export function Outgoing({ item, tag, onRetry, onDiscard }: { item: LocalMessage
       <span className="visually-hidden">你：</span>
       {tag && item.about && <AboutTag about={item.about} />}
       {(item.files || item.folders) && <LocalFiles files={item.files} folders={item.folders} />}
-      {text !== '' && <p className="msg-text">{text}</p>}
+      {text !== '' && <p className="msg-text"><QuotedText text={text} /></p>}
       <div className="msg-meta">
         {item.missing && <span className="msg-note msg-note-bad">附件{item.missing.map(name => `「${name}」`).join('')}没存下</span>}
         {(item.state === 'unconfirmed' || item.state === 'rejected') && <span className="msg-note msg-note-bad">{item.state === 'unconfirmed' ? '没有收到确认，可能未保存' : item.reason}<button className="msg-action" type="button" onClick={onRetry}>重发</button><button className="msg-action" type="button" onClick={onDiscard}>移除</button></span>}

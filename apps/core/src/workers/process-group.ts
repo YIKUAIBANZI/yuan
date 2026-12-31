@@ -42,8 +42,15 @@ export function terminateProcessGroupSync(pgid: number): void {
 export const FLUSH_MS = 1000;
 const FILTERS = new Set(['tail', 'head', 'grep', 'sed', 'awk', 'cut', 'sort', 'uniq', 'wc', 'tr', 'cat', 'tee']);
 export function killWorking(pgid: number): void {
-  for (const line of spawnSync('/bin/ps', ['-o', 'pid=,ucomm=', '-g', String(pgid)], { encoding: 'utf8' }).stdout.trim().split('\n')) {
-    const [pid = '', name = ''] = line.trim().split(/\s+/);
-    if (pid && !FILTERS.has(name)) try { process.kill(Number(pid), 'SIGKILL'); } catch { /* 已经退了 */ }
+  const all = spawnSync('/bin/ps', ['-o', 'pid=,ucomm=', '-g', String(pgid)], { encoding: 'utf8' }).stdout.trim().split('\n').map((line) => line.trim().split(/\s+/));
+  const downstream = fedByPipe(all.filter(([, name = '']) => FILTERS.has(name)).map(([pid = '']) => pid));
+  for (const [pid = ''] of all) {
+    if (pid && !downstream.has(pid)) try { process.kill(Number(pid), 'SIGKILL'); } catch { /* 已经退了 */ }
   }
+}
+// `tail -f x | tail -40` 里前一个 tail 才是在干活的：光看名字分不出，要看标准输入接没接着管道。
+function fedByPipe(pids: string[]): Set<string> {
+  if (!pids.length) return new Set();
+  const out = spawnSync('/usr/sbin/lsof', ['-a', '-p', pids.join(','), '-d', '0', '-F', 'pt'], { encoding: 'utf8' }).stdout;
+  return new Set([...out.matchAll(/^p(\d+)\nf0\ntPIPE$/gm)].map((m) => m[1] as string));
 }

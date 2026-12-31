@@ -1,6 +1,6 @@
 import { Hono } from 'hono';
 import { describe, expect, it } from 'vitest';
-import type { ChannelId, Effect, NotifyResponse } from '@yuan/shared';
+import { REPORT_MODE_LABELS, type ChannelId, type Effect, type NotifyResponse } from '@yuan/shared';
 import { ChannelManager } from '../src/channels/manager.ts';
 import { createSender } from '../src/channels/sender.ts';
 import { listSys } from '../src/channels/sys.ts';
@@ -44,10 +44,10 @@ describe('汇报方式', () => {
     const r = await rig();
     const body = await (await r.app.request('/api/settings/notify')).json() as NotifyResponse;
     expect(body.report.mode).toBe(r.config.report.default_mode);
-    expect(body.report.options.map(o => [o.id, o.label, o.sample.length])).toEqual([['phase', '每个阶段', 3], ['all_done', '仅完成时', 1], ['mute', '不通知', 0]]);
+    expect(body.report.options.map(o => [o.id, o.label, o.sample.length])).toEqual([['phase', REPORT_MODE_LABELS.phase, 3], ['mute', REPORT_MODE_LABELS.mute, 2], ['all_done', REPORT_MODE_LABELS.all_done, 1]]);
   });
 
-  it('改成仅完成时：之后派的票用新方式，之前的不变，重启后还是', async () => {
+  it('改成全部完成后：之后派的票用新方式，之前的不变，重启后还是', async () => {
     const r = await rig();
     const dispatch = (op: string) => new Tickets(r.ledger, r.live.config.report).dispatch(op, { title: '整理', goal: '整理', taskDir: r.dataDir, worker: 'w', threadId: 'thr-main', nodeId: 'n' });
     const before = dispatch('op-a');

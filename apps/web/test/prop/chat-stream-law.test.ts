@@ -1,7 +1,7 @@
 // 聊天列：不管事件怎么交错，步骤行、流出来的字、没发成的话、发给谁，都得守住。
 import { createElement, type ReactNode } from 'react';
 import { renderToStaticMarkup } from 'react-dom/server';
-import { afterEach, beforeEach, expect, it, test, vi } from 'vitest';
+import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 
 vi.mock('react', async original => {
   const actual = await original<typeof import('react')>();
@@ -63,7 +63,7 @@ it('一轮里有回话或只有一个表情时，这一轮的步骤行恰好画�
   expect(both).toBeGreaterThan(40);
 });
 
-test.fails('任意消息列表里每一轮的步骤行最多画一次（反例：一轮只回了两个表情、没有回话，画两次）', async () => {
+it('任意消息列表里每一轮的步骤行最多画一次', async () => {
   await forAll(turns, ({ messages, shape }) => { for (const n of stepRows(messages, shape.length)) expect(n).toBeLessThanOrEqual(1); }, { runs: 150 });
 });
 
@@ -128,7 +128,7 @@ it('流过的字从第一段起一直在，说完且快照带到后恰好一份�
   expect(late).toBeGreaterThan(50);
 });
 
-test.fails('任意到达顺序下流过的字都只显示一份（反例：带正式回复的快照比 done 先到，气泡和那句并排一会儿）', async () => {
+it('任意到达顺序下流过的字都只显示一份', async () => {
   await forAll((d) => oneTurn(d, true), (turn) => { replay(turn, (shown) => expect(shown).toBe(1)); });
 });
 

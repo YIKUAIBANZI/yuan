@@ -77,7 +77,7 @@ test('话筒和停止钮随便怎么点，焦点都留在输入框', async ({ pa
   expect(clicks).toBeGreaterThan(8);
 });
 
-const KEYS = ['route', 'conv', 'conv-folded', 'conv-folder', 'conv-seen', 'draft', 'draft-folders', 'draft-reply', 'drafts', 'notices', 'notify', 'outbox', 'profile-tab', 'reloaded', 'seen', 'settings', 'settings.found', 'show-steps', 'side', 'side-width', 'theme', 'workspace', 'ws-width'].map(k => `yuan.${k}`);
+const KEYS = ['color', 'route', 'conv', 'conv-folded', 'conv-folder', 'conv-seen', 'draft', 'draft-folders', 'draft-reply', 'drafts', 'notices', 'notify', 'outbox', 'profile-tab', 'reloaded', 'seen', 'settings', 'settings.found', 'show-steps', 'side', 'side-width', 'theme', 'workspace', 'ws-width'].map(k => `yuan.${k}`);
 const route = (kind: string) => JSON.stringify({ panel: 'tasks', tab: 'today', stack: [{ kind, id: 'no-such', name: 'no-such' }] });
 const JUNK = ['', 'not json', 'null', 'true', '-1', '1e308', '"x"', '[]', '{}', '[null]', '[{}]', '{"a":1}', '{"a":null}', '{"conv":"x","reply":{}}', '[{"localId":1}]', '[{"localId":"l","text":"t","state":"sending","files":7}]',
   '{"panel":"profile","tab":"all","stack":[]}', ...['task', 'file', 'plan', 'run', 'schedule', 'inbox', 'notebook', 'forget', 'bot-role', 'bot-look', 'text', 'pulse'].map(route)];

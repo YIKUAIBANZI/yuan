@@ -1,14 +1,15 @@
 import { choices } from '@yuan/shared/choices';
 import { useLayoutEffect, useMemo, useRef, useState, type CSSProperties, type RefObject } from 'react';
 import type { ChatMessage } from './chat-state.ts';
+import { ownWords } from './quote-body.ts';
 
 function turnsOf(messages: readonly ChatMessage[]) {
   const turns: { id: string; title: string; at?: string | undefined; answer: string }[] = [];
   for (const m of messages) {
     if (m.reaction_to || m.handoff) continue;
     if (m.actor === 'banz') {
-      turns.push({ id: m.event_id, title: m.text.trim().slice(0, 160) || '附件消息', at: m.occurred_at, answer: '' });
-    } else if (m.actor === 'yuan' && !m.proactive && !m.report_tickets) {
+      turns.push({ id: m.event_id, title: ownWords(m.text).slice(0, 160) || '附件消息', at: m.occurred_at, answer: '' });
+    } else if (m.actor === 'yuan' && !m.proactive && !m.report_tickets && !m.report_about) {
       const last = turns.at(-1);
       if (last && !last.answer) last.answer = choices(m.text).text.slice(0, 240);
     }

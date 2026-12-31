@@ -41,6 +41,6 @@ it('单个前缀配任意两个顿号并列的动作，逐一如此', () => {
   expect(n).toBe(prefixes.length * actions.length * actions.length * states.length);
 });
 
-it.fails('并列里后一件记忆改动没批，前一件仍要算：删记忆、清空流水未获批准', () => {
+it('并列里后一件记忆改动没批，前一件仍要算：删记忆、清空流水未获批准', () => {
   expect(classifySteerText('删记忆、清空流水未获批准')).toEqual(['rewrite_memory']);
 });

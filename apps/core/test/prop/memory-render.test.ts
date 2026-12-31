@@ -26,7 +26,7 @@ function renders(text: string, limit = 3000): 'done' | 'hung' {
   return 'done';
 }
 
-test.fails('回复里带私用区占位字符也渲染得完', () => {
+test('回复里带私用区占位字符也渲染得完', () => {
   // 对照组多给时间：机器忙时光起进程就要一两秒，不能当成卡死。
   expect(renders('普通的 `代码` 和 **粗体**', 10_000)).toBe('done');
   expect({ bare: renders('a\uE000b'), inCode: renders('`\uE0000\uE000`') }).toEqual({ bare: 'done', inCode: 'done' });

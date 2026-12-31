@@ -20,7 +20,7 @@ function tmp(): string {
 }
 const commit = (cwd: string, message: string) => { git(cwd, ['add', '-A']); git(cwd, ['-c', 'user.name=Fake', '-c', 'user.email=fake@localhost', 'commit', '-m', message]); };
 
-test.fails('核实中途进程被杀，工人的工作区和核实前一样', () => {
+test('核实中途进程被杀，工人的工作区和核实前一样', () => {
   const d = tmp(); const repo = join(d, 'repo'); mkdirSync(repo); git(repo, ['init']);
   writeFileSync(join(repo, 'a.js'), 'old\n'); commit(repo, 'base');
   const tree = ensureWorktree(d, 'tkt-1', 'task', repo);
@@ -40,7 +40,7 @@ await verifyCompletion({ criteria: ['tests_prove'], cwd: ${JSON.stringify(tree.c
   expect(git(tree.cwd, ['status', '--porcelain'])).toBe('');
 });
 
-test.fails('排着等开工、要接着某分支做的票，开工前那条分支丢不掉', async () => {
+test('排着等开工、要接着某分支做的票，开工前那条分支丢不掉', async () => {
   const r = rig({ onStart: (input, n) => { if (n === 1) { writeFileSync(join(input.cwd, 'work.txt'), 'x'); commit(input.cwd, 'work'); } } });
   await r.startWorker();
   r.rounds[0]?.end();
@@ -70,7 +70,7 @@ async function spawned(script: string) {
   return at;
 }
 
-test.fails('脚本入口的工人进程还活着时不会被判成已退出', async () => {
+test('脚本入口的工人进程还活着时不会被判成已退出', async () => {
   const at = await spawned('#!/usr/bin/env node\nsetInterval(() => {}, 1000);\n');
   expect(at.command).toContain('auggie');
   expect(at.alive).toBe(true);

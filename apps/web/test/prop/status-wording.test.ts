@@ -106,10 +106,10 @@ it('除了停在多条核实上的那句，要主人处理的话都不会收进�
   expect(everyOne(asking, (s) => expect(keepsIt(s)).toBe(true))).toBeGreaterThanOrEqual(5);
 });
 
-test.fails('要主人处理的话不会收进折叠的依据里', () => {
+it('要主人处理的话不会收进折叠的依据里', () => {
   everyOne(all().filter(waitsForOwner), (s) => expect(keepsIt(s)).toBe(true));
 });
 
-test.fails('汇报能说出的每一句状态看板都认得', () => {
+it('汇报能说出的每一句状态看板都认得', () => {
   everyOne(all(), (s) => expect(parseClause(s).conclusion).not.toBeNull());
 });

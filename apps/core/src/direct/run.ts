@@ -80,14 +80,18 @@ export class DirectAgents {
     if (!row || !root?.agent || !root.cwd || !batch.length) return;
     const live: Live = { conv, turnId: null, handle: null, stopped: false, over: new AbortController(), tools: new Map(), done: Promise.resolve() };
     this.live.set(conv, live);
+    let crashed = false;
     live.done = this.turn(row, root, batch, live).catch((error: unknown) => {
       // 兜底：记一笔，下一句来了照常接。
       console.error('direct turn', conv, error);
+      this.failed.set(conv, this.reason(root.agent as string, error));
+      crashed = true;
     }).finally(() => {
       live.over.abort();
       this.live.delete(conv);
       this.push(conv);
-      this.kick(conv);
+      // 没收成尾的话还算没处理，马上再接就是对着同一个错不停重来：这期间主人又说了才接。
+      if (!crashed || this.deps.ledger.pendingIn(conv).some((p) => !batch.some((b) => b.id === p.id))) this.kick(conv);
     });
   }
   state(conv: string): 'idle' | 'running' | 'failed' { return this.live.has(conv) ? 'running' : this.failed.has(conv) ? 'failed' : 'idle'; }
@@ -180,9 +184,10 @@ export class DirectAgents {
         this.push(conv);
       }
     };
-    const tmp = prepareTicketTmp(conv);
-    const floorLog = join(tmp, 'yuan-floor.log');
+    let floorLog: string | undefined;
     try {
+      const tmp = prepareTicketTmp(conv);
+      floorLog = join(tmp, 'yuan-floor.log');
       const result = await this.attempt(row, root, batch, live, tmp, floorLog, onEvent);
       // 平时不说通知；一个字没答时它就是原因（比如主人自己的钩子拦下了这句）。
       text = text.trim() || notice;
@@ -194,7 +199,7 @@ export class DirectAgents {
       this.finish(row, batch, live, steps, 'failed', this.reason(root.agent as string, error));
     } finally {
       // 垫片拦下的地板动作只读走清掉；直连对话里没有票，不出卡。
-      takeFloorLog(floorLog);
+      if (floorLog) takeFloorLog(floorLog);
     }
   }
 

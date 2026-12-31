@@ -21,7 +21,7 @@ test('各类密钥样本用空格隔开时，脱敏一次就干净', async () =>
   expect(runs).toBe(300);
 });
 
-test.fails('密钥彼此紧挨着时，脱敏一次后再认不出任何密钥', async () => {
+test('密钥彼此紧挨着时，脱敏一次后再认不出任何密钥', async () => {
   await forAll(d => random(d) + d.pick(shapes)(d), text => {
     const once = redact(text).text;
     expect(redact(once).text).toBe(once);

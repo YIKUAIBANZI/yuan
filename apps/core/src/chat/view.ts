@@ -11,13 +11,13 @@ export type Card = { ref: string; title: string; detail: string[]; keys: Key[]; 
 const RECOVERY_KEYS = { accept: 'y', abandon: 'x' } as const;
 
 /** 待你处理的一张卡；渠道卡看板放在渠道那一行，这里同样不列。 */
-export function inboxCard(item: InboxItem): Card | null {
+export function inboxCard(item: InboxItem, workerName = (id: string) => id): Card | null {
   if (item.ref_id?.startsWith('channel:')) return null;
   if (item.wait) return waitCard(item.id, item.wait);
   const at = (path: string) => `/api/inbox/${item.id}${path}`;
   const answer = (text: string): Call => ({ method: 'POST', path: at('/answer'), body: { text } });
   const resolve: Key = { key: 'd', label: '已处理', call: () => ({ method: 'POST', path: at('/resolve'), body: {} }) };
-  const title = `${item.context?.task_title ?? '未关联任务'} · ${inboxSentence(item)}`;
+  const title = `${item.context?.task_title ?? '未关联任务'} · ${inboxSentence(item, workerName)}`;
   const card = (detail: string[], keys: Key[], extra: Partial<Card> = {}): Card => ({ ref: item.id, title, detail, keys, blocks: true, ...extra });
   if (item.kind === 'question' && !item.quota) {
     return card([], [...questionPills(item).map((pill, i) => ({ key: String(i + 1), label: pill, call: () => answer(pill) })), resolve], { answer });
@@ -25,7 +25,7 @@ export function inboxCard(item: InboxItem): Card | null {
   if (item.quota) {
     const workers = item.quota.workers;
     const keys: Key[] = [{ key: 'w', label: '等待', call: () => ({ method: 'POST', path: at('/quota'), body: { choice: 'wait' } }) }];
-    if (workers.length === 1) keys.push({ key: 's', label: `换给 ${workers[0]}`, call: () => ({ method: 'POST', path: at('/quota'), body: { choice: 'switch', worker: workers[0] } }) });
+    if (workers.length === 1) keys.push({ key: 's', label: `换给 ${workerName(workers[0] as string)}`, call: () => ({ method: 'POST', path: at('/quota'), body: { choice: 'switch', worker: workers[0] } }) });
     if (workers.length > 1) keys.push({ key: 's', label: `换工人 <${workers.join('|')}>`, call: (arg) => workers.includes(arg) ? { method: 'POST', path: at('/quota'), body: { choice: 'switch', worker: arg } } : null });
     return card([], keys);
   }
@@ -107,11 +107,11 @@ export const phaseOf = (t: TaskView): Phase => t.ticket_status === 'ended' ? 'en
 export const wordingOf = (t: TaskView): string => t.wording.confirmed ?? t.wording.delivered ?? t.wording.recorded;
 
 /** 一个任务从上一拍到这一拍该印的行：派给谁、开工、等你、结局。 */
-export function taskLines(prev: Phase | undefined, t: TaskView): string[] {
+export function taskLines(prev: Phase | undefined, t: TaskView, workerName = (id: string) => id): string[] {
   const now = phaseOf(t);
   // 开头那一页里没有的旧票，收下或丢分支时才推过来：不当新派的报。
   if (prev === undefined && (t.accepted_at || t.branch_discarded_at)) return [];
-  const lines = prev === undefined ? [`派给 ${t.worker}：${t.title}`] : [];
+  const lines = prev === undefined ? [`派给 ${workerName(t.worker)}：${t.title}`] : [];
   if (now !== prev && now !== 'queued') lines.push(`${t.title} · ${now === 'running' ? '开工' : wordingOf(t)}`);
   return lines;
 }

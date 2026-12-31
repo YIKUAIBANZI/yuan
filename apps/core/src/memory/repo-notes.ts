@@ -8,7 +8,8 @@ import type { Ledger } from '../ledger/db.ts';
 import { resultDigest } from '../ledger/worker-results.ts';
 import { ROLES } from '../metrics/calls.ts';
 import { isBanzSaid, readArchiveLines, zonedTimestamp } from './archive.ts';
-import { parseMemory } from './format.ts';
+import { forgetsSoFar } from './forget.ts';
+import { itemLine, parseMemory } from './format.ts';
 import { estimateTokens } from './inject.ts';
 import { memoryJSON, memoryModelReady } from './llm.ts';
 import type { MemoryModelOptions } from './llm.ts';
@@ -30,7 +31,7 @@ function entries(text: string): Entry[] {
     tickets: /(?:^|\s)tkt:([^\s]+)/.exec(doc.lines[item.lineIndex]?.raw ?? '')?.[1]?.split(',') ?? [] }] : []);
 }
 const render = (repo: string, list: Entry[]) =>
-  `# ${repo}\n${list.map(e => `- ${e.text} <!-- m:${e.id} tkt:${e.tickets.join(',')}${e.src.length ? ` src:${e.src.join(',')}` : ''} at:${e.at} -->\n`).join('')}`;
+  `# ${repo}\n${list.map(e => `${itemLine(undefined, e.text, `<!-- m:${e.id} tkt:${e.tickets.join(',')}${e.src.length ? ` src:${e.src.join(',')}` : ''} at:${e.at} -->`)}\n`).join('')}`;
 const union = (...lists: string[][]) => [...new Set(lists.flat())];
 
 /** 派活时填进任务书：只要正文，过 redact，超出上限留最新的。 */
@@ -127,9 +128,10 @@ function applyOps(list: Entry[], ops: (EditOp | ShrinkOp)[], fresh: { ticket: st
   return out;
 }
 
-/** 空闲 tick 处理一张：模型说没什么可记也算处理过；调用失败就抛，noted_at 留空，下一拍再来。 */
+/** 空闲 tick 处理一张：模型说没什么可记也算处理过；调用失败就抛、中途有话被忘掉就作罢，noted_at 都留空，下一拍再来。 */
 export async function noteRepo(options: MemoryModelOptions & { dataDir: string; ledger: Ledger; writer: MemoryWriter; now: () => Date }): Promise<void> {
   const { ledger, dataDir, config } = options;
+  const forgets = forgetsSoFar(ledger);
   const ticket = nextNoteTicket(ledger);
   if (!ticket || !await memoryModelReady(options)) return;
   const mandate = JSON.parse(ticket.mandate) as { repo: string; src_event_ids?: string[] };
@@ -153,6 +155,7 @@ export async function noteRepo(options: MemoryModelOptions & { dataDir: string; 
     const shrink = await memoryJSON({ ...options, record, parse: v => shrinkSchema(new Set(list.map(e => e.id))).parse(v), prompt: shrinkPrompt(mandate.repo, list) });
     list = applyOps(list, shrink.value.ops, fresh);
   }
+  if (forgetsSoFar(ledger) !== forgets) return;
   // 模型合并删除后还超，就从最旧的删，文件不能一直超。
   while (list.length && over()) {
     const oldest = list.reduce((a, b) => b.at < a.at ? b : a);

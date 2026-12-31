@@ -1,4 +1,4 @@
-import { afterEach, beforeEach, expect, it, test, vi } from 'vitest';
+import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 
 vi.mock('react', async original => {
   const actual = await original<typeof import('react')>();
@@ -45,7 +45,7 @@ it('清单快照先到、事件后到，看板停在事件说的状态', async (
   expect(await planRace('response-first')).toEqual(['done']);
 });
 
-test.fails('先发出的清单快照晚到，不会盖掉更新的清单事件', async () => {
+it('先发出的清单快照晚到，不会盖掉更新的清单事件', async () => {
   expect(await planRace('event-first')).toEqual(['done']);
 });
 
@@ -75,6 +75,6 @@ it('重连后的消息快照读到了，没收尾的半截回复就清掉', asyn
   expect(await restarted(0)).toEqual({ busy: false, status: 'idle', asked: 1, connections: 2 });
 });
 
-test.fails('没收尾的回复最终一定被清掉', async () => {
+it('没收尾的回复最终一定被清掉', async () => {
   expect((await restarted(1)).busy).toBe(false);
 });

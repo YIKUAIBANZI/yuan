@@ -7,9 +7,9 @@ import { isBanzSaid } from './archive.ts';
 import { estimateTokens } from './inject.ts';
 import { redact } from './redact.ts';
 
-export const HISTORY_BUDGET = 30_000, SUMMARY_CAP = 12_000, KEEP_RAW = 2_000, FOLD_MAX = 60_000;
-// 删减时要的比上限短一截：模型给的总比要的长。
-const SHRINK_TO = 9_000;
+export const HISTORY_BUDGET = 30_000, SUMMARY_CAP = 8_000, KEEP_RAW = 10_000, FOLD_MAX = 60_000;
+// 跟模型要的比上限短一截：模型给的总比要的长。
+const SHRINK_TO = 6_000;
 
 /** ordered 是 rawHistory() 的输出（摘要之后、已排序已投影）。没到线、或找不到能当边界的回复，返回 null。纯函数。
  * 边界只落在元的回复上：没人答的事件会在后来的回复出现时前移，拿它当边界会漏事件；回复的位置不动。 */
@@ -43,8 +43,8 @@ const RULES = `把【已有摘要】和【要压缩的新对话】合成一份�
 - 派过的活：票号、标题、结果各一句；失败的做法和原因
 - 不能默认的事：玩笑、假设、别人的事，不要记成主人的事
 每条写清是谁的：主人说的直接写；元提的建议写「元建议，未定」；工人说的写「工人说，未核实」。
-可以丢：寒暄、来回的过程、已经了结的小事。
-长度不超过 ${SUMMARY_CAP} 字。只输出摘要正文。`;
+可以丢：寒暄、来回的过程、已经了结的小事；已经办完的活只留票号、标题、结果一句，过程和中间版本不留。
+长度不超过 ${SHRINK_TO} 字。只输出摘要正文。`;
 const WHO: Record<ArchiveEvent['type'], string> = { user_message: '主人', assistant_message: '元', task_event: '工人', tool_summary: '工具' };
 const prompt = (prior: string, lines: string) => `${RULES}\n\n【已有摘要】\n${prior || '（无）'}\n\n【要压缩的新对话】\n${lines || '（无）'}`;
 // 超长后不再套合成规则：实测只有给出实际长度和目标、专讲怎么删，模型才真压得下来。

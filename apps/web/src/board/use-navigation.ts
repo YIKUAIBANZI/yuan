@@ -27,14 +27,14 @@ export function useNavigation({ read, chat, log, data, composer, layout, convVie
   const { state, conv, setConv, setError, io, outbox, composerRef } = chat;
   const { convs, bots, tasks, inbox, plans, schedules, pulse, setSuggestions } = data;
   const { workspaceOpen, setWorkspaceOpen, peek, setPeek, bridge, setBridge } = layout;
-  const { speech, draft, files, folders, startReply } = composer;
+  const { speech, draft, files, folders, locating, startReply } = composer;
   const onMain = conv === MAIN_CONV;
   // 去回话要回的那句还没读到：读到了再挂上。
   const pendingReply = useRef<string | null>(null);
 
   /** 眼前这条是开了一句没说、框里也没东西（字、文件、文件夹）的旁聊：走开就收掉。 */
   const blankSide = () => isEmptySide(convs.find(io.convRef.current)) && state.messages.length === 0 && outbox.length === 0
-    && draft.trim() === '' && files.length === 0 && folders.length === 0;
+    && draft.trim() === '' && files.length === 0 && folders.length === 0 && !locating;
   const openConv = async (id: Conversation) => {
     setBridge(null);
     setPeek(false);

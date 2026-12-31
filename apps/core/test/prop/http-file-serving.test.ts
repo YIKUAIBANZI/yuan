@@ -67,8 +67,7 @@ async function svgAllows(kinds: (keyof typeof DATA)[]) {
 it('只引用内嵌位图的矢量图，内嵌的位图放得出来', async () => {
   await forAll((d) => d.list(() => 'img' as const, 1, 5), svgAllows, { runs: 20 });
 });
-// 活着的缺口：没有 font-src，内嵌的 data: 字体被 default-src 'none' 挡掉。
-it.fails('只引用内嵌资源的矢量图都放得出来：收缩到只有一个内嵌字体', async () => { await svgAllows(['font']); });
+it('只引用内嵌资源的矢量图，内嵌的字体放得出来', async () => { await svgAllows(['font']); });
 
 it('不管哪个任务有多少文件，产出库给出每个任务全部没归档的文件', async () => {
   const insert = ledger.db.prepare('INSERT INTO agent_files (id,ticket_id,path,name,size,created_at,archived_at) VALUES (?,?,?,?,1,?,?)');

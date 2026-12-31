@@ -52,6 +52,9 @@ export function openMailbox(path: string, now = Date.now) {
       message_id TEXT NOT NULL REFERENCES bridge_messages(message_id), request_key TEXT NOT NULL,
       lease_id TEXT NOT NULL, lease_sec INTEGER NOT NULL, PRIMARY KEY(message_id,request_key)
     );
+    CREATE TABLE IF NOT EXISTS bridge_queue (
+      cursor INTEGER PRIMARY KEY AUTOINCREMENT, message_id TEXT UNIQUE NOT NULL REFERENCES bridge_messages(message_id)
+    );
   `);
   const pairing = initPairing(db, now);
   const delivery = deliveryQueue(db, now);
@@ -88,15 +91,20 @@ export function openMailbox(path: string, now = Date.now) {
         if (inserted.changes && !task) delivery.enqueue(old.message_id);
         return { message_id: old.message_id };
       }).immediate,
-      list(input: z.input<typeof pending>) {
+      // 游标是「变得能领」的先后，不是写信的先后：领走时出队，租约过期或草稿后来才批的，这时排到最后。
+      list: db.transaction((input: z.input<typeof pending>) => {
         pairing.check(target);
         const q = pending.parse(input);
-        const messages = db.prepare(`SELECT seq AS cursor,message_id,channel,kind,text,created_at,
-          (SELECT criteria FROM bridge_jobs j WHERE j.message_id=bridge_messages.message_id) AS criteria FROM bridge_messages
-          WHERE provider=? AND channel=? AND seq>? AND (state='pending' OR (state='claimed' AND lease_until<=?))
-          ORDER BY seq LIMIT ?`).all(target,q.channel,q.since_cursor,now(),q.limit);
+        const open = `provider=@target AND channel=@channel AND (state='pending' OR (state='claimed' AND lease_until<=@at))`;
+        const at = now();
+        db.prepare(`INSERT INTO bridge_queue(message_id) SELECT message_id FROM bridge_messages
+          WHERE ${open} AND message_id NOT IN (SELECT message_id FROM bridge_queue) ORDER BY seq`).run({ target, channel: q.channel, at });
+        const messages = db.prepare(`SELECT cursor,message_id,channel,kind,text,created_at,
+          (SELECT criteria FROM bridge_jobs j WHERE j.message_id=bridge_messages.message_id) AS criteria
+          FROM bridge_messages JOIN bridge_queue USING(message_id) WHERE ${open} AND cursor>@since
+          ORDER BY cursor LIMIT @limit`).all({ target, channel: q.channel, at, since: q.since_cursor, limit: q.limit });
         return { messages };
-      },
+      }).immediate,
       claim: db.transaction((input: z.input<typeof claim>) => {
         pairing.check(target);
         const { message_id: id, idempotency_key: k, lease_sec: seconds } = claim.parse(input);
@@ -113,6 +121,7 @@ export function openMailbox(path: string, now = Date.now) {
         const lease_id = randomUUID();
         const lease_until = at + seconds * 1000;
         db.prepare('INSERT INTO bridge_claims VALUES(?,?,?,?)').run(id,k,lease_id,seconds);
+        db.prepare('DELETE FROM bridge_queue WHERE message_id=?').run(id);
         db.prepare("UPDATE bridge_messages SET state='claimed',lease_id=?,lease_until=? WHERE message_id=?").run(lease_id,lease_until,id);
         return { lease_id, lease_until, context: context(id) };
       }).immediate,

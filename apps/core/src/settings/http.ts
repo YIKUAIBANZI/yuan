@@ -6,6 +6,7 @@ import type { Balance } from '../agent/brain/balance.ts';
 import type { McpHub } from '../agent/mcp.ts';
 import type { BrowserWindow } from '../agent/mcp-browser.ts';
 import type { ChromeDesk } from '../chrome/desk.ts';
+import type { Profiles } from '../chrome/profiles.ts';
 import type { ChannelManager } from '../channels/manager.ts';
 import type { Ledger } from '../ledger/db.ts';
 import type { RunSecurity } from '../secrets.ts';
@@ -46,6 +47,8 @@ export type SettingsDeps = {
   browserWindow?: BrowserWindow;
   /** 主人自己的 Chrome；只有真入口给。 */
   chrome?: ChromeDesk;
+  /** 「元的浏览器」能选的本机 Profile；只有真入口给。 */
+  profiles?: Profiles;
   /** 从元.app 点的网页登录完了，把它叫回前台；只有真入口给。 */
   front?: () => void;
   /** MCP 登记处的地址；测试给假的，不给就是官方那个。 */

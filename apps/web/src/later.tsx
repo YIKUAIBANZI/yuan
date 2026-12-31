@@ -4,12 +4,12 @@ import type { ComponentType } from 'react';
 const parts: (() => Promise<unknown>)[] = [];
 const RELOADED_KEY = 'yuan.reloaded';
 
-/** 首屏用不着的一段代码：单独成包，页面空下来先取好。取到过就记住。 */
-export function part<T>(load: () => Promise<T>): { get: () => Promise<T>; loaded: () => T | undefined } {
+/** 首屏用不着的一段代码：单独成包，页面空下来先取好；ahead 为假的太大又不常用，不先取。取到过就记住。 */
+export function part<T>(load: () => Promise<T>, ahead = true): { get: () => Promise<T>; loaded: () => T | undefined } {
   let value: T | undefined;
   let asking: Promise<T> | undefined;
   const get = () => asking ??= load().then(v => value = v, (e: unknown) => { asking = undefined; throw e; });
-  parts.push(get);
+  if (ahead) parts.push(get);
   return { get, loaded: () => value };
 }
 

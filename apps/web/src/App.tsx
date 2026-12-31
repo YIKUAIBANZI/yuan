@@ -140,7 +140,7 @@ export function Board({ onUnpaired, combined = false }: {
     <NotebookProvider read={read} turns={data.turns} schedules={schedules} refresh={data.setSchedules} open={id => nav.push({ kind: 'notebook', id }, 'tasks')}>
     <main ref={boardRef} className="board" data-side={sideMode} data-workspace={workspaceOpen ? 'open' : 'closed'} style={{ ...sideStyle(layout.sideWidth), ...widthStyle(layout.wsWidth, sideMode === 'open') }} {...(bridge ? {} : composer.drop.handlers)}>
       <Sidebar mode={sideMode} searchAsk={layout.searchAsk} onToggle={layout.sideToggle}
-        avatar={avatar} name={name} last={mainLastSaid(state, onMain, convs.find(MAIN_CONV))} signals={signals} team={team} onTasks={() => nav.showPanel('tasks')}
+        avatar={avatar} name={name} last={mainLastSaid(state, onMain, convs.find(MAIN_CONV), tasks.map(t => t.title))} signals={signals} team={team} onTasks={() => nav.showPanel('tasks')}
         resize={{ width: layout.sideWidth, set: layout.setSideWidth, collapse: () => layout.setSideOpen(false), board: boardRef, room: () => sideRoom(boardRef.current, workspaceOpen) }}
         conv={bridge ? 'bridge:' + bridge : conv} onOpen={id => void go.openConv(id)} convs={sideConvs} onSide={go.openSide} onNewConversation={() => layout.setNewConv(true)}
         onBridge={go.openBridge}
@@ -171,11 +171,11 @@ export function Board({ onUnpaired, combined = false }: {
         }} />
       </ErrorBoundary>
       <ErrorBoundary key={`sheet-${crashes.sheet}`} fallback={null} onError={() => { crashes.sheet++; layout.setSheetOpen(false); }}>
-      {sheetUsed.current && <SettingsSheet open={layout.sheetOpen} at={layout.settingsAt} onClose={() => layout.setSheetOpen(false)} ctx={{ theme: layout.theme, setTheme: layout.setTheme, showBrain: layout.showBrain, setShowBrain: layout.setShowBrain, showSteps: layout.showSteps, setShowSteps: layout.setShowSteps, read, brain, channels, mergeChannel: data.mergeChannel, profile, onProfileChanged: () => setProfileRev(n => n + 1), stamp: data.settingsRev }} />}
+      {sheetUsed.current && <SettingsSheet open={layout.sheetOpen} at={layout.settingsAt} onClose={() => layout.setSheetOpen(false)} ctx={{ theme: layout.theme, setTheme: layout.setTheme, color: layout.color, setColor: layout.setColor, showBrain: layout.showBrain, setShowBrain: layout.setShowBrain, showSteps: layout.showSteps, setShowSteps: layout.setShowSteps, read, brain, channels, mergeChannel: data.mergeChannel, profile, onProfileChanged: () => setProfileRev(n => n + 1), stamp: data.settingsRev }} />}
       </ErrorBoundary>
       <NewBot open={layout.newBot} bots={bots} onClose={() => layout.setNewBot(false)} onCreated={view => void convs.refresh().then(() => go.landOn(view.conv))} />
       <NewConversation open={layout.newConv} convs={convs} read={read} onClose={() => layout.setNewConv(false)} onCreated={view => go.landOn(view.id)} />
     </main>
-    <DesktopNotices tasks={tasks} inbox={inbox} plans={plans} grouped={grouped} taskConvs={taskConvs} count={signals.waiting} onOpen={go.openNotice} /></NotebookProvider></TaskPanelProvider></LooksContext>
+    <DesktopNotices tasks={tasks} inbox={inbox} plans={plans} grouped={grouped} taskConvs={taskConvs} workerLabel={workerLabel} count={signals.waiting} onOpen={go.openNotice} /></NotebookProvider></TaskPanelProvider></LooksContext>
   );
 }

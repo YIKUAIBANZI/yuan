@@ -1,6 +1,16 @@
 // 只替 core 转调 chrome.* 接口、把事件报回去。规矩（认哪页、收进哪个组、什么时候关）都在 core：改了不用来这里重新加载扩展。
 const CORE = 'ws://127.0.0.1:7788/chrome';
 
+// 扩展不知道自己在哪个 Profile 里，也没权限问：给自己起个编号存着，core 靠它把这个 Profile 记住。
+async function whoami() {
+  const { id } = await chrome.storage.local.get('id');
+  if (id) return id;
+  const fresh = crypto.randomUUID();
+  await chrome.storage.local.set({ id: fresh });
+  return fresh;
+}
+let me;
+
 const calls = {
   'tabs.query': (q) => chrome.tabs.query(q),
   'tabs.get': (id) => chrome.tabs.get(id),
@@ -29,9 +39,10 @@ chrome.tabs.onActivated.addListener((at) => report('tabs.onActivated', at));
 chrome.debugger.onEvent.addListener((source, method, params) => report('debugger.onEvent', source, method, params));
 chrome.debugger.onDetach.addListener((source, reason) => { attached.delete(source.tabId); report('debugger.onDetach', source, reason); });
 
-function connect() {
+async function connect() {
+  const id = await (me ??= whoami());
   if (socket && socket.readyState <= WebSocket.OPEN) return;
-  const s = socket = new WebSocket(CORE);
+  const s = socket = new WebSocket(`${CORE}?id=${id}`);
   s.onmessage = async ({ data }) => {
     const { id, method, params } = JSON.parse(data);
     // 没有编号的是 core 每二十秒的一声招呼：有来往，Chrome 才不把这个后台脚本停掉。

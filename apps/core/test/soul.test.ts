@@ -62,6 +62,21 @@ it('升级：出厂新加的段落并进他那份，他改的还在，底稿换�
   expect(read(basePath(dir))).toBe(factory);
 });
 
+it('升级：旧的纯文字规矩换成基础排版，主人亲自指定过排版时仍按他的来', () => {
+  const oldLine = '- 像发消息那样写成句子，不用表格、标题、加粗和清单；他要对比、要步骤时再用。时间、来话渠道、在跑几件，以每轮的「现场」为准。';
+  const base = factory.replace(/^- 平时像发消息[\s\S]*?以每轮的「现场」为准。/m, oldLine);
+  expect(base).toContain(oldLine);
+  const dir = upgraded(base.replace(TITLE, MINE), base);
+  upgradeSoul(dir);
+  expect(soulText(dir, 'AGENTS.md')).toBe(factory.replace(TITLE, MINE));
+  expect(soulText(dir, 'AGENTS.md')).toContain('- **19:30–20:20** 练项目介绍');
+
+  const own = base.replace(oldLine, '- 一律只用纯文字。');
+  const custom = upgraded(own, base);
+  upgradeSoul(custom);
+  expect(soulText(custom, 'AGENTS.md')).toBe(own);
+});
+
 it('升级：两边改了同一行，留他的', () => {
   const base = older.replace(TITLE, '# 旧版标题');
   const dir = upgraded(base.replace('# 旧版标题', MINE), base);

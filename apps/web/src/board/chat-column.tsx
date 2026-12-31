@@ -1,3 +1,4 @@
+import { useLayoutEffect } from 'react';
 import { MAIN_CONV } from '@yuan/shared';
 import { pastedFiles } from '../attach.tsx';
 import { PermitCards } from '../brain.tsx';
@@ -10,8 +11,8 @@ import type { BoardRead } from '../task-thread.tsx';
 import type { Signals } from '../signal.tsx';
 import { TurnDots } from '../turn-dots.tsx';
 import { convHeadStatus, convMood, FLOAT_NAMES, mainHeadStatus, type AvatarState, type FloatState, type HeadStatus } from '../ui-state.ts';
-import type { ConversationView } from '@yuan/shared';
-import { WaitingCard } from '../waiting-card.tsx';
+import type { ConversationView, InboxItem } from '@yuan/shared';
+import { useWaitingCards, WaitingCard } from '../waiting-card.tsx';
 import type { WelcomeAt } from '../use-welcome.ts';
 import type { Chat, ChatLogControls } from './use-chat.ts';
 import type { ComposerState } from './use-composer.ts';
@@ -37,7 +38,7 @@ export function ChatColumn({ read, chat, log, data, composer, layout, go, turn, 
   head: { name: string; avatar: AvatarState; float: FloatState; floatText: string; signals: Signals };
   logExtras: LogExtras;
   /** 贴着输入框的等你卡。 */
-  waiting: Pick<Parameters<typeof WaitingCard>[0], 'items' | 'total' | 'listed' | 'workerLabel'>;
+  waiting: Pick<Parameters<typeof WaitingCard>[0], 'total' | 'workerLabel'> & { items: InboxItem[]; listed: boolean };
 }) {
   const { state, dispatch, conv, setError, io, outbox, logRef, composerRef, known, arrived } = chat;
   const { brain, agent, connected, meta, tasks, threads, convs, bots } = data;
@@ -46,6 +47,9 @@ export function ChatColumn({ read, chat, log, data, composer, layout, go, turn, 
   const { reply, steering, files, folders, speech, commands, drop } = composer;
   const { stopping, failed, waitingReply, convBusy, working, typing } = turn;
   const { name, avatar, signals } = head;
+  const cards = useWaitingCards(waiting.items, waiting.listed);
+  // 卡开着时对话里那句是短的，关了恢复原话：高度变了，眼前那行不动。
+  useLayoutEffect(log.hold, [cards.item?.id]);
   // 列表还没读到时停着的旁聊也是 convView === null，是不是主线按对话号认。
   const onMain = conv === MAIN_CONV;
   const agentOf = convView?.agent ?? null;
@@ -72,14 +76,14 @@ export function ChatColumn({ read, chat, log, data, composer, layout, go, turn, 
         tasks={{ pressed: workspaceOpen && route.panel === 'tasks', signals, onToggle: () => nav.toggle('tasks') }} onWheel={log.onWheel} />
       <div className="chat-log" ref={logRef} onScroll={log.onScroll} onWheel={log.onWheel} role="log" aria-label="对话" tabIndex={0}>
         <div className="chat-column">
-        {welcome && <Welcome at={welcome} brain={brain} read={read} onSend={text => log.send(text)} />}
+        {welcome && <Welcome at={welcome} brain={brain} read={read} drafted={composer.draft !== '' || files.length > 0 || folders.length > 0} onSend={text => log.send(text)} />}
         <ChatLog {...logExtras} state={{ ...state, outbox }} onReload={() => void log.reloadChat()} onFix={page => openSettingsAt(page === 'usage' ? { section: 'usage', item: 'limits' } : { section: 'models' })} dispatch={dispatch} name={name} read={read} tasks={tasks} threads={threads}
           known={known} arrived={arrived} brainLabel={brain.label} reactions={log.reacted} onReact={(message, emoji, on) => void log.react(message, emoji, on)}
           changes={data.settingChanges.changes} onUndo={data.settingChanges.undo} receipts={data.receipts}
           onRetry={item => void io.post(item.conv ?? MAIN_CONV, item.localId, item.text, item.thread_id, item.files, item.folders, item.replyTo, item.about, item.entities)}
           onReply={composer.startReply} onJump={id => void go.jumpTo(id, conv)}
           onFile={nav.openFile} onTask={nav.openTask} onPlan={id => nav.push({ kind: 'plan', id }, 'tasks')} schedules={Array.isArray(data.schedules) ? data.schedules : []} onSchedule={id => nav.push({ kind: 'schedule', id }, 'tasks')} onAbout={go.aboutOpener} onSteer={composer.steerTo} onConv={id => void go.openConv(id)} convOf={convs.find} bots={bots}
-          onChoice={text => log.send(text)} failed={failed} typing={typing} showBrain={layout.showBrain} showSteps={layout.showSteps} />
+          asking={cards.item} onChoice={(text, to) => to ? composer.answer(to, text) : log.send(text)} failed={failed} typing={typing} showBrain={layout.showBrain} showSteps={layout.showSteps} />
         </div>
       </div>
 
@@ -91,7 +95,7 @@ export function ChatColumn({ read, chat, log, data, composer, layout, go, turn, 
         above={<>
           {agentOf === null && welcome === null && setup !== null && !(failed && state.failureAction === 'models') && <button type="button" className="setup-hint" onClick={() => openSettings('models')}>{setup}<Icon name="chevron" /></button>}
           <PermitCards brain={brain} onTask={nav.openTask} />
-          <WaitingCard {...waiting} read={read} changed={data.changed} onMore={() => nav.showPanel('tasks')} />
+          <WaitingCard cards={cards} total={waiting.total} workerLabel={waiting.workerLabel} read={read} changed={data.changed} onMore={() => nav.showPanel('tasks')} />
         </>}
         waiting={waitingReply || state.stream !== null} onSubmit={composer.onSubmit} dropOver={drop.over}
         files={files} folders={folders}
@@ -106,7 +110,7 @@ export function ChatColumn({ read, chat, log, data, composer, layout, go, turn, 
         commandMenu={{ open: commands.open, listboxId: commands.listboxId, activeId: commands.activeId, activeIndex: commands.activeIndex, groups: commands.groups, onPick: composer.pickCommand, onHover: commands.hover }}
         ghost={commands.ghost}
         onPaste={(event) => { const pasted = pastedFiles(event); if (pasted.length === 0) return; event.preventDefault(); void composer.addFiles(pasted); }}
-        locating={composer.locating} working={working} onStop={io.stop} onMic={speech.toggle} speechState={speech.state} speechPartial={speech.partial} speechLevelRef={speech.levelRef}
+        locating={composer.locating} over={composer.over} working={working} onStop={io.stop} onMic={speech.toggle} speechState={speech.state} speechPartial={speech.partial} speechLevelRef={speech.levelRef}
         capsule={agentOf !== null ? <AgentCapsule agent={agentOf} refresh={brain.refreshClaude} onPick={pick => void convs.patch(conv, pick).catch(go.warn)} /> : null}
         error={chat.error} />
     </div>

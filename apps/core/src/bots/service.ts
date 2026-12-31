@@ -10,12 +10,12 @@ import { botPulse } from '../pulse/store.ts';
 import { brainOrder, isCli } from '../agent/brain/chain.ts';
 import { dataBlock } from '../agent/data.ts';
 import { listSkills } from '../agent/skills.ts';
-import { archiveRow, convThread, getArchived, restoreRow } from '../conversations/store.ts';
+import { archiveTree, convThread, getArchived, restoreRow } from '../conversations/store.ts';
 import { failBotTickets } from './assign.ts';
 import { botFolder } from './folder.ts';
 import { openerText } from './opener.ts';
 import { routineStates } from './routines.ts';
-import { dealLooks, getBot, getProposal, insertBot, insertProposal, liveBots, nameTaken, openProposal, proposalStates, retiredBots, setStatus, settleProposal, updateBot, type Bot } from './store.ts';
+import { dealLooks, getBot, getProposal, insertBot, insertProposal, liveBots, named, nameTaken, openProposal, proposalStates, retiredBots, setStatus, settleProposal, updateBot, type Bot } from './store.ts';
 
 export type BotsDeps = { ledger: Ledger; dataDir: string; workers: WorkersRegistry;
   /** 挑技能用整理记忆那一档；没配就抛。 */
@@ -65,8 +65,10 @@ export class Bots {
     const open = openProposal(this.deps.ledger.db, name);
     if (open) { if (role) updateBot(this.deps.ledger.db, open, { role }); return this.approve(open); }
     if (nameTaken(this.deps.ledger.db, name)) return { error: `已经有叫「${name}」的了`, status: 409 };
-    const skills = input.skills ? this.known(input.skills) : role ? await this.pick(name, role) : [];
-    const bot = insertBot(this.deps.ledger.db, { name, role, skills, at: this.now().toISOString() });
+    // 先建下占住名字再挑技能：挑要等模型，等的时候再来一个同名的就挡得住。
+    const { id } = insertBot(this.deps.ledger.db, { name, role, skills: this.known(input.skills ?? []), at: this.now().toISOString() });
+    if (!input.skills && role) updateBot(this.deps.ledger.db, id, { skills: await this.pick(name, role) });
+    const bot = getBot(this.deps.ledger.db, id) as Bot;
     this.changed(true);
     this.greet(bot);
     return this.view(bot);
@@ -83,7 +85,7 @@ export class Bots {
   }
 
   setupTeam(product: string, review: string) {
-    if(product===review) throw new Error('产品岗和验收岗不能同名');
+    if(product.toLowerCase()===review.toLowerCase()) throw new Error('产品岗和验收岗不能同名');
     if(!this.known(['yuan-verify']).length) throw new Error('缺少验收技能');
     const { db }=this.deps.ledger;
     const at=this.now().toISOString();
@@ -95,8 +97,8 @@ export class Bots {
     const result=db.transaction(()=>{
       const existing=liveBots(db);
       return specs.map(spec=>{
-        const prior=existing.find(b=>b.name===spec.name);
-        if(prior?.role===spec.role && JSON.stringify(prior.skills)===JSON.stringify(spec.skills)) return '沿用'+spec.name;
+        const prior=named(existing, spec.name);
+        if(prior?.name===spec.name && prior.role===spec.role && JSON.stringify(prior.skills)===JSON.stringify(spec.skills)) return '沿用'+spec.name;
         if(prior || openProposal(db,spec.name)) throw new Error('已有同名岗位或提议，未改动：'+spec.name);
         made.push(insertBot(db,{...spec,at}));
         return '已建'+spec.name;
@@ -205,22 +207,20 @@ export class Bots {
     return this.view(getBot(db, id) as Bot);
   }
 
-  /** 退役：它的对话和对话下的旁聊一起归档，写同一刻（恢复时靠它认出一批）；在跑的一轮停掉。 */
+  /** 退役：它的对话和对话下的旁聊一起归档，名下的票和别人在等它答的问题当场交代掉；都在一次写里定下来，之后才去停在跑的轮：停要等，等的时候不能再派活、开旁聊给它。 */
   async retire(id: string): Promise<BotError | undefined> {
     const { db } = this.deps.ledger;
     const bot = this.live(id);
     if (!bot) return { error: '没有这个 bot', status: 404 };
-    const sides = (db.prepare('SELECT id FROM conversations WHERE parent_id=? AND archived_at IS NULL').all(bot.conv) as { id: string }[]).map((r) => r.id);
     const at = this.now().toISOString();
-    // 先结束票再停那一轮：停下的那一轮收尾时看到票已结束，不再交回第二次。
-    const tickets = db.transaction(() => failBotTickets(this.deps.ledger, id, '它被归档了'))();
-    for (const conv of [...sides, bot.conv]) await this.deps.stop(conv);
-    db.transaction(() => {
+    const { tickets, convs } = db.transaction(() => {
       setStatus(db, id, 'retired', at);
-      for (const conv of [...sides, bot.conv]) archiveRow(db, conv, at);
+      return { tickets: failBotTickets(this.deps.ledger, id, '它被归档了'), convs: archiveTree(db, bot.conv, at) };
     })();
     this.changed(true);
     if (tickets.length) this.deps.ticketsChanged?.(tickets);
+    // 停下的那一轮收尾时看到票已结束、问题已转走，不再交回第二次。
+    for (const conv of convs) await this.deps.stop(conv);
     return undefined;
   }
 

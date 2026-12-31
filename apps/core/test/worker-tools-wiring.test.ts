@@ -45,6 +45,7 @@ async function fixture() {
   const tools = (withCatalog = true) => taskTools({ status: { env: {}, apiModels: () => [] }, ledger, writer, workers, dataDir: d, deviceId: 'mac', turnId: 'turn-1', threadId: 'thr-main', wake() {}, updated() {}, ...(withCatalog && { externalTools: () => hub.catalog() }) });
   const dispatchTool = (withCatalog = true) => present(tools(withCatalog).find((t) => t.name === 'dispatch_task'));
   const listed = (withCatalog = true) => present(dispatchBlocks({ ledger, workers, status: { env: {}, apiModels: () => [] }, ...(withCatalog && { externalTools: () => hub.catalog() }) }).find((b) => b.name === '外部工具')).text;
+  const listTools = () => present(tools().find((t) => t.name === 'list_worker_tools')).execute('call', {});
   const ids: string[] = [];
   const dispatch = async (args: Record<string, unknown>) => {
     const r = (await dispatchTool().execute('call', args)).details as { ok: boolean; ticket_id: string; tools?: string[]; text: string; code?: string };
@@ -63,7 +64,7 @@ async function fixture() {
   const calls = () => readFileSync(notesLog, 'utf8').split('\n').filter(Boolean).map((l) => JSON.parse(l) as { tool: string; args: unknown });
   const events = (ticketId: string) => (ledger.db.prepare("SELECT e.payload FROM worker_events e JOIN assignments a ON a.id=e.assignment_id WHERE a.ticket_id=? AND e.kind='external_tool' ORDER BY e.id").all(ticketId) as { payload: string }[]).map((r) => JSON.parse(r.payload) as Record<string, unknown>);
   const cards = (ticketId: string) => ledger.db.prepare("SELECT id,status,detail,executed_at FROM approvals WHERE ticket_id=? AND action='worker_permission' ORDER BY rowid").all(ticketId) as { id: string; status: string; detail: string; executed_at: string | null }[];
-  return { d, hub, ledger, tickets, runner, dispatch, dispatchTool, listed, run, rows, calls, events, cards };
+  return { d, hub, ledger, tickets, runner, dispatch, dispatchTool, listed, listTools, run, rows, calls, events, cards };
 }
 
 describe('派工给外部工具，工人经桥调用', () => {
@@ -169,13 +170,18 @@ describe('派工给外部工具，工人经桥调用', () => {
     expect(f.calls()).toEqual([]);
   });
 
-  it('dispatch_task：tools 参数一直在、有外部工具才列清单；点了不存在的工具不派', async () => {
+  it('dispatch_task：tools 参数一直在、有外部工具才列服务名，全名和要批的在 list_worker_tools；点了不存在的工具不派', async () => {
     const f = await fixture();
     const params = (withCatalog: boolean) => (f.dispatchTool(withCatalog).parameters as { properties: Record<string, unknown> }).properties;
     expect(f.listed(false)).toBeNull();
     expect(params(false)).toHaveProperty('tools');
-    expect(f.listed()).toContain('- notes：');
-    expect(f.listed()).toContain('send_message★');
+    // 每轮只带服务名。
+    expect(f.listed()).toContain('notes');
+    expect(f.listed()).toContain('list_worker_tools');
+    expect(f.listed()).not.toContain('send_message');
+    const full = present((await f.listTools()).content[0]);
+    expect(full).toMatchObject({ type: 'text', text: expect.stringContaining('- notes：') });
+    expect(full).toMatchObject({ text: expect.stringContaining('send_message★') });
     expect(params(true)).toEqual(params(false));
     expect(await f.dispatch({ title: 'x', goal: 'y', tools: ['notes.nope', 'calendar'] })).toMatchObject({ ok: false, code: 'tool_unknown', reason: '没有这些外部工具：notes.nope、calendar' });
     expect(f.ledger.db.prepare('SELECT COUNT(*) AS n FROM tickets').get()).toEqual({ n: 0 });
@@ -187,11 +193,11 @@ describe('派工给外部工具，工人经桥调用', () => {
     const c = await s.boot();
     const listed = () => present(dispatchBlocks({ ledger: f.ledger, workers: testWorkers({}), status: { env: {}, apiModels: () => [] }, externalTools: () => c.hub.catalog() }).find((b) => b.name === '外部工具')).text;
     await s.signIn(c, 'google', 'a');
-    expect(listed()).toContain('- gmail：');
+    expect(listed()).toContain('gmail');
     expect(listed()).not.toMatch(/a@x\.com|先问/);
     await s.signIn(c, 'google-2', 'b');
-    expect(listed()).toContain('- gmail（账号 a@x.com）：');
-    expect(listed()).toContain('- gmail-2（账号 b@x.com）：');
+    expect(listed()).toContain('gmail（账号 a@x.com）');
+    expect(listed()).toContain('gmail-2（账号 b@x.com）');
     expect(listed()).toContain('分不清就先问他用哪个');
   });
 });

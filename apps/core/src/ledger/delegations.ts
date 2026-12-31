@@ -1,4 +1,5 @@
 import type { Delegation, DelegationView, Steer } from '@yuan/shared';
+import { choices } from '@yuan/shared/choices';
 import type { Ledger } from './db.ts';
 import { Tickets } from './tickets.ts';
 import { newId } from './ids.ts';
@@ -14,7 +15,7 @@ export function delegationsFor(ledger: Ledger, ticketIds: readonly string[]): Ma
   for (const d of rows) {
     const card = d.status === 'escalated' ? cards.get(d.id) : undefined;
     // 上报后 Banz 回答或补充、任务收尾都会把提问卡收口，代答这条不再算等他。
-    const view = { ...d, superseded: d.status === 'escalated' && card === undefined, closed: card !== undefined && card !== 'open' };
+    const view = { ...d, question: choices(d.question).text, superseded: d.status === 'escalated' && card === undefined, closed: card !== undefined && card !== 'open' };
     const list = out.get(d.ticket_id);
     if (list) list.push(view); else out.set(d.ticket_id, [view]);
   }
@@ -34,9 +35,10 @@ export function delegationPending(ledger: Ledger, ticketId: string): boolean {
   return !!ledger.db.prepare("SELECT 1 FROM delegations WHERE ticket_id=? AND status='pending'").get(ticketId);
 }
 // Banz 那边有一张没答的提问卡：工人在问你，不是卡住了（界面线第 226 条）。
-export function questionOpen(ledger: Ledger, ticketId: string): boolean {
-  return !!ledger.db.prepare("SELECT 1 FROM inbox_items i JOIN delegations d ON d.id=i.ref_id WHERE i.kind='question' AND i.status='open' AND d.ticket_id=?").get(ticketId);
+export function openQuestion(ledger: Ledger, ticketId: string): string | undefined {
+  return ledger.db.prepare("SELECT d.question FROM inbox_items i JOIN delegations d ON d.id=i.ref_id WHERE i.kind='question' AND i.status='open' AND d.ticket_id=? ORDER BY i.rowid DESC LIMIT 1").pluck().get(ticketId) as string | undefined;
 }
+export const questionOpen = (ledger: Ledger, ticketId: string): boolean => openQuestion(ledger, ticketId) !== undefined;
 export function delegationResuming(ledger: Ledger, ticketId: string): boolean {
   // Banz 的补充使旧提问过期，但新回合尚未启动时，也不能把旧 waiting_user 补账成 blocked。
   return !!ledger.db.prepare("SELECT 1 FROM delegations d JOIN steers s ON s.ticket_id=d.ticket_id WHERE d.ticket_id=? AND s.status IN ('recorded','cancelling') AND ((d.status='answered' AND s.op_id='delegate:'||d.id) OR (d.status='escalated' AND s.source='card' AND NOT EXISTS (SELECT 1 FROM inbox_items WHERE kind='question' AND ref_id=d.id)))").get(ticketId);
@@ -53,7 +55,8 @@ export function escalateDelegation(ledger: Ledger, d: Delegation, reason: string
   if (!delegationCurrent(ledger, d)) { supersedeDelegation(ledger, d.id); return; }
   // 调用者的事务保证状态、卡和汇报同时落盘；稳定id覆盖重放和stageReports补账。
   if (!ledger.db.prepare("UPDATE delegations SET status='escalated',basis=? WHERE id=? AND status='pending'").run(reason, d.id).changes) return;
-  ledger.db.prepare("INSERT OR IGNORE INTO inbox_items(id,kind,ref_id,body,status,created_at) VALUES(?,'question',?,?,'open',?)").run(`question:${d.id}`, d.id, JSON.stringify({ question: d.question }), new Date().toISOString());
+  const { text, options } = choices(d.question);
+  ledger.db.prepare("INSERT OR IGNORE INTO inbox_items(id,kind,ref_id,body,status,created_at) VALUES(?,'question',?,?,'open',?)").run(`question:${d.id}`, d.id, JSON.stringify({ question: text, ...(options.length && { options }) }), new Date().toISOString());
   recordReport(ledger, `ticket:${d.ticket_id}:${d.assignment_id}:waiting_user:null`, d.ticket_id, 'blocked');
 }
 export function answerQuestion(ledger: Ledger, id: string, text: string, uploads?: Upload[]): Steer {

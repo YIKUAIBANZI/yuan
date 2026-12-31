@@ -117,7 +117,7 @@ test('进程不重启时，视图内容变了版本号一定变大，没变就�
   expect(Math.min(changed, same)).toBeGreaterThan(30);
 });
 
-test.fails('重启后系统时钟回拨过，新版本号仍不小于重启前给过的', async () => {
+test('重启后系统时钟回拨过，新版本号仍不小于重启前给过的', async () => {
   const id = ids[0] as string;
   const before = w.tickets.view(id)?.rev as number;
   const clock = vi.spyOn(Date, 'now').mockReturnValue(before - 60_000);

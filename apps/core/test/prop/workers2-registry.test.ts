@@ -67,8 +67,18 @@ it('没配没豁免的仓库只要有真的 test 脚本就有核实命令，占�
   expect(Math.min(seen.real, seen.none, seen.configured)).toBeGreaterThan(20);
 });
 
-// 现状的洞：子目录不是包时 discover 走不进去，推出的命令一条测试都不跑、退出码 5。
-it.fails('测试只放在不是包的子目录 tests/unit/test_a.py 时，推出的命令也跑得到测试', async () => {
+// 子目录不是包时 discover 走不进去：不单独点它，一条测试都不跑、退出码 5。
+it('测试只放在不是包的子目录 tests/unit/test_a.py 时，推出的命令也跑得到测试', async () => {
   const d = repo({ 'tests/unit/test_a.py': unit(true, ...STYLES.import) });
   expect(await code(repoTestCommand(testWorkers({}), d) as string, d)).toBe(0);
+  // 好几个这样的目录，哪个里面挂了都得看得见。
+  const many = repo({ 'tests/test_top.py': unit(true, ...STYLES.import), 'tests/unit/test_a.py': unit(true, ...STYLES.import), 'tests/pkg/__init__.py': '', 'tests/pkg/test_b.py': unit(true, ...STYLES.import), 'tests/web ui/test_c.py': unit(true, ...STYLES.import) });
+  const command = repoTestCommand(testWorkers({}), many) as string;
+  expect(command).toBe("python3 -m unittest discover -s tests && python3 -m unittest discover -s tests/unit && python3 -m unittest discover -s 'tests/web ui'");
+  expect(await code(command, many)).toBe(0);
+  for (const at of ['tests/pkg/test_b.py', 'tests/web ui/test_c.py']) {
+    writeFileSync(join(many, at), unit(false, ...STYLES.import));
+    expect(await code(command, many), at).toBe(1);
+    writeFileSync(join(many, at), unit(true, ...STYLES.import));
+  }
 });

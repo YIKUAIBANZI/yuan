@@ -1,5 +1,7 @@
 // 输入框：元的主对话里是一行（加号、字、右边一个钮），多行时按钮贴底，挂了文件卡在这一行上面。
 import type { Page } from '@playwright/test';
+import { createSchedule } from '../../core/src/scheduler/store.ts';
+import { quoteBody } from '../src/quote-body.ts';
 import { test, expect } from './fixture.ts';
 
 const form = (page: Page) => page.locator('form.composer');
@@ -131,4 +133,195 @@ test('听写中按 Esc：作废这次，原草稿不动、不发', async ({ page
   await expect(mic(page)).toBeVisible();
   await expect(box(page)).toHaveValue('已经打的字');
   await expect(page.locator('.msg-text').getByText('不要了', { exact: false })).toHaveCount(0);
+});
+
+// 草稿按「窗口 + 对话」记：几个看板窗口开着同一条对话，谁也不改谁的。
+const chips = (page: Page) => form(page).getByLabel('要发的文件', { exact: true });
+const attach = (page: Page, name: string) => form(page).locator('input[type=file]').setInputFiles({ name, mimeType: 'text/plain', buffer: Buffer.from(name) });
+/** 附件先落盘、整条草稿才写：等它记进浏览器了再刷新或关页。 */
+const kept = (page: Page, ...words: string[]) => expect.poll(() => page.evaluate(list => {
+  const rows = Object.keys(localStorage).filter(k => k.startsWith('yuan.draft:')).map(k => localStorage.getItem(k) as string);
+  return rows.some(row => list.every(word => row.includes(word)));
+}, words)).toBe(true);
+const holds = async (page: Page, text: string, file: string) => {
+  await expect(box(page)).toHaveValue(text);
+  await expect(chips(page).getByRole('listitem')).toHaveText([new RegExp(file.replace('.', '\\.'))]);
+};
+
+test('两页同一对话各写各的字和附件，各自刷新后还是自己的', async ({ page, yuan, context }) => {
+  await yuan.open(page);
+  const other = await context.newPage();
+  await yuan.open(other);
+  await box(page).fill('甲页写的');
+  await attach(page, '甲.txt');
+  await kept(page, '甲页写的', '甲.txt');
+  await box(other).fill('乙页写的');
+  await attach(other, '乙.txt');
+  await kept(other, '乙页写的', '乙.txt');
+  await holds(page, '甲页写的', '甲.txt');
+  await holds(other, '乙页写的', '乙.txt');
+  await page.reload();
+  await holds(page, '甲页写的', '甲.txt');
+  await other.reload();
+  await holds(other, '乙页写的', '乙.txt');
+});
+
+test('关掉一页后新开的页接得住草稿和附件', async ({ page, yuan, context }) => {
+  await yuan.open(page);
+  await box(page).fill('关页前写了一半');
+  await attach(page, '半截.txt');
+  await kept(page, '关页前写了一半', '半截.txt');
+  await page.close();
+  const next = await context.newPage();
+  await yuan.open(next);
+  await holds(next, '关页前写了一半', '半截.txt');
+});
+
+test('复制标签页：两页各有一份，改复制出来的那页不动原来的', async ({ page, yuan, context }) => {
+  await yuan.open(page);
+  await box(page).fill('原页写的');
+  await attach(page, '原.txt');
+  await kept(page, '原页写的', '原.txt');
+  // window.open 和「复制标签页」一样，把 sessionStorage 一起带过去。
+  const [copy] = await Promise.all([context.waitForEvent('page'), page.evaluate(() => { window.open(location.href); })]);
+  await holds(copy, '原页写的', '原.txt');
+  await box(copy).fill('复制页改过的');
+  await kept(copy, '复制页改过的');
+  await holds(page, '原页写的', '原.txt');
+  await page.reload();
+  await holds(page, '原页写的', '原.txt');
+  await copy.reload();
+  await holds(copy, '复制页改过的', '原.txt');
+});
+
+test('一页把草稿发走：接过同一份的另一页跟着清空，刷新后哪页都不冒出来', async ({ page, yuan, context }) => {
+  await yuan.open(page);
+  await box(page).fill('只该发一次的话');
+  await attach(page, '一次.txt');
+  await kept(page, '只该发一次的话', '一次.txt');
+  const other = await context.newPage();
+  await yuan.open(other);
+  await holds(other, '只该发一次的话', '一次.txt');
+  yuan.llm.plan.push({ text: '收到一次' });
+  await send(page).click();
+  await expect(page.locator('article.msg-yuan').filter({ hasText: '收到一次' })).toBeVisible();
+  await expect(box(other)).toHaveValue('');
+  await expect(chips(other)).toHaveCount(0);
+  for (const each of [other, page]) {
+    await each.reload();
+    await expect(each.locator('article.msg-banz').filter({ hasText: '只该发一次的话' })).toBeVisible();
+    await expect(box(each)).toHaveValue('');
+    await expect(chips(each)).toHaveCount(0);
+  }
+});
+
+test('升级前记下的草稿（字、文件夹、引用、附件）刷新后都还在', async ({ page, yuan }) => {
+  await yuan.open(page);
+  await page.evaluate(async () => {
+    const db = await new Promise<IDBDatabase>((resolve, reject) => {
+      const request = indexedDB.open('yuan', 1);
+      request.onupgradeneeded = () => { request.result.createObjectStore('files'); };
+      request.onsuccess = () => resolve(request.result);
+      request.onerror = () => reject(request.error);
+    });
+    await new Promise<void>(resolve => {
+      const tx = db.transaction('files', 'readwrite');
+      tx.objectStore('files').put([new File(['旧'], '旧附件.txt')], 'draft:main');
+      tx.oncomplete = () => resolve();
+    });
+    db.close();
+    localStorage.setItem('yuan.drafts', JSON.stringify({ main: '升级前写的字' }));
+    localStorage.setItem('yuan.draft-folders', JSON.stringify({ main: [{ key: 'k1', name: '旧文件夹', ref: { path: '/tmp/旧文件夹', label: '~/旧文件夹' } }] }));
+    localStorage.setItem('yuan.draft-reply', JSON.stringify({ conv: 'main', reply: { eventId: 'evt-old', threadId: null, mine: false, quote: '升级前引的那句' } }));
+  });
+  const upgraded = async () => {
+    await page.reload();
+    await expect(box(page)).toHaveValue('升级前写的字');
+    await expect(form(page).locator('.composer-reply')).toContainText('升级前引的那句');
+    await expect(chips(page).getByRole('listitem')).toHaveText([/旧文件夹/, /旧附件\.txt/]);
+  };
+  await upgraded();
+  await upgraded();
+});
+
+test('更早只有一份的草稿归到打开时停着的那条', async ({ page, yuan }) => {
+  await yuan.open(page);
+  await page.evaluate(() => localStorage.setItem('yuan.draft', JSON.stringify('最早那版写的字')));
+  await page.reload();
+  await expect(box(page)).toHaveValue('最早那版写的字');
+});
+
+// 超了上限：字一个不少地留在框里，说超了多少，发不出去。
+const tooLong = (page: Page, over: number) => form(page).getByText(`超出 ${over} 字，最多 20000 字`, { exact: true });
+const posts = (page: Page) => {
+  const seen: string[] = [];
+  page.on('request', r => { if (r.method() === 'POST' && new URL(r.url()).pathname === '/api/messages') seen.push((r.postDataJSON() as { text: string }).text); });
+  return seen;
+};
+
+test('两万字能发；两万零一字不能发，说超了几个字，一个字不少', async ({ page, yuan }) => {
+  await yuan.open(page);
+  const sent = posts(page);
+  await box(page).fill('字'.repeat(20_001));
+  await expect(tooLong(page, 1)).toBeVisible();
+  await expect(send(page)).toBeDisabled();
+  await box(page).press('Enter');
+  expect((await box(page).inputValue()).length).toBe(20_001);
+
+  await box(page).fill('字'.repeat(20_000));
+  await expect(tooLong(page, 1)).toHaveCount(0);
+  expect(sent).toEqual([]);
+  yuan.llm.plan.push({ text: '长的收到了' });
+  await send(page).click();
+  await expect(box(page)).toHaveValue('');
+  await expect.poll(() => sent.map(t => t.length)).toEqual([20_000]);
+});
+
+test('带着引用时，引的那段一起算进两万字', async ({ page, yuan }) => {
+  await yuan.open(page);
+  yuan.llm.plan.push({ text: '这句拿来引用' });
+  await yuan.send(page, '说一句');
+  const bubble = page.locator('article.msg-yuan').filter({ hasText: '这句拿来引用' });
+  await bubble.hover();
+  await bubble.getByRole('button', { name: '回复', exact: true }).click();
+  await expect(form(page).locator('.composer-reply')).toContainText('这句拿来引用');
+  const sent = posts(page);
+  const room = 20_000 - (quoteBody([{ text: '这句拿来引用', note: '' }], '字').length - 1);
+  await box(page).fill('字'.repeat(room + 1));
+  await expect(tooLong(page, 1)).toBeVisible();
+  await expect(send(page)).toBeDisabled();
+  await box(page).press('Enter');
+  expect((await box(page).inputValue()).length).toBe(room + 1);
+  await box(page).fill('字'.repeat(room));
+  await expect(tooLong(page, 1)).toHaveCount(0);
+  expect(sent).toEqual([]);
+  yuan.llm.plan.push({ text: '连引用一起收到了' });
+  await send(page).click();
+  await expect.poll(() => sent.map(t => t.length)).toEqual([20_000]);
+});
+
+test('定时的提示词写超了：不存、不截断，删到够短自己接着存', async ({ page, yuan }) => {
+  const row = createSchedule(yuan.ledger, { name: '长提示词', kind: 'cron', cron: '0 9 * * 1', at: null, prompt: '原来的提示词', next_at: '2030-05-06T01:00:00.000Z' }, new Date());
+  const stored = () => (yuan.ledger.db.prepare('SELECT prompt FROM schedules WHERE id=?').get(row.id) as { prompt: string }).prompt;
+  await yuan.open(page);
+  const toggle = page.locator('.chat-head button[aria-label="任务"]');
+  if (await toggle.getAttribute('aria-pressed') !== 'true') await toggle.click();
+  const pane = page.locator('#workspace');
+  await pane.locator('.ws-tabs').getByRole('button', { name: '定时', exact: true }).click();
+  await pane.locator(`[data-schedule="${row.id}"]`).click();
+  const prompt = pane.getByRole('textbox', { name: '提示词' });
+  const writes: string[] = [];
+  page.on('request', r => { if (r.method() === 'PATCH') writes.push(r.url()); });
+
+  await prompt.fill('词'.repeat(20_003));
+  await expect(pane.getByText('超出 3 字，最多 20000 字', { exact: true })).toBeVisible();
+  await prompt.blur();
+  await page.waitForTimeout(1200);
+  expect(writes).toEqual([]);
+  expect(stored()).toBe('原来的提示词');
+  expect((await prompt.inputValue()).length).toBe(20_003);
+
+  await prompt.fill('词'.repeat(20_000));
+  await expect.poll(() => stored().length).toBe(20_000);
+  await expect(pane.getByText(/超出 \d+ 字/)).toHaveCount(0);
 });

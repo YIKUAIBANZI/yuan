@@ -2,39 +2,22 @@ import { useEffect, useRef, useState } from 'react';
 import type { FormEvent, KeyboardEvent } from 'react';
 import type { FolderRef, TaskView, ThreadView } from '@yuan/shared';
 import { MAIN_CONV } from '@yuan/shared';
+import { imeKey } from '../ime.ts';
 import { attachLimit, encodeFile, readable, useFileDrop } from '../attach.tsx';
 import type { DroppedFolder, HeldFolder } from '../attach.tsx';
 import type { ChatMessage } from '../chat-state.ts';
 import { applySuggestion, atomicBackspace, composeSubmission, useComposerCommands, type SuggestionItem } from '../composer-commands.ts';
-import { keepDraftFiles, readFolders, readReply, useKept, writeFolders, writeReply } from '../kept.ts';
-import type { Reply } from '../msg-actions.tsx';
+import { openDrafts } from '../drafts.ts';
+import { useKept } from '../kept.ts';
+import { wholeOf, type Reply } from '../msg-actions.tsx';
 import { quoteBody } from '../quote-body.ts';
 import { readConv } from '../route.ts';
 import type { Conversation } from '../route.ts';
 import { command, type BoardRead } from '../task-thread.tsx';
 import { MAIN_THREAD } from '../thread-state.ts';
-import { readLocal, removeLocal, writeLocal } from '../ui-state.ts';
+import { overText } from '../too-long.tsx';
 import { useSpeech } from '../use-speech.ts';
 import { localKey, type Chat, type ChatLogControls } from './use-chat.ts';
-
-// 草稿按对话记（对话 id → 字）；yuan.draft 是以前全局只有一份时的键。
-const DRAFTS_KEY = 'yuan.drafts';
-const OLD_DRAFT_KEY = 'yuan.draft';
-const isText = (v: unknown): v is string => typeof v === 'string';
-const isDrafts = (v: unknown): v is Record<string, string> => typeof v === 'object' && v !== null && !Array.isArray(v) && Object.values(v).every(isText);
-const readDrafts = () => readLocal(DRAFTS_KEY, {}, isDrafts);
-const writeDraft = (id: Conversation, text: string) => {
-  writeLocal(DRAFTS_KEY, Object.fromEntries(Object.entries({ ...readDrafts(), [id]: text }).filter(([, t]) => t !== '')));
-};
-/** 旧键里那份草稿归到启动时停着的那条对话。 */
-const startDraft = (id: Conversation) => {
-  const old = readLocal(OLD_DRAFT_KEY, '', isText);
-  if (old !== '') writeDraft(id, old);
-  removeLocal(OLD_DRAFT_KEY);
-  return readDrafts()[id] ?? '';
-};
-// 挂着的文件按对话存一份（眼前这条的也以这里为准，读文件那一下 await 之后拿得到最新的）。
-const attached = new Map<Conversation, File[]>();
 
 export type ComposerState = ReturnType<typeof useComposer>;
 
@@ -46,26 +29,31 @@ export function useComposer({ read, chat, send, tasks, threads, stamp, changed }
 }) {
   const { conv, io, setError, composerRef } = chat;
   const onMain = conv === MAIN_CONV;
-  const [draft, setDraft] = useState(() => startDraft(readConv()));
-  const [reply, setReply] = useState<Reply | null>(() => readReply(readConv()));
+  const [drafts] = useState(() => openDrafts(readConv()));
+  const [first] = useState(() => drafts.enter(readConv()));
+  const [draft, setDraft] = useState(first.text);
+  const [reply, setReply] = useState<Reply | null>(first.reply);
   const [steerTarget, setSteerTarget] = useState<string | null>(null);
-  const [files, setFiles] = useState<File[]>([]);
-  const [folders, setFolders] = useState<HeldFolder[]>(() => readFolders(readConv()));
+  const [files, setFiles] = useState<File[]>(first.files);
+  const [folders, setFolders] = useState<HeldFolder[]>(first.folders);
   const [cursor, setCursor] = useState(0);
   const backdropRef = useRef<HTMLDivElement>(null);
   // 补给任务那句在路上：用 ref 不用 state，连点两下时第二下当场就看得见。
   const steerSending = useRef(false);
   // 引用线索、补给任务只在主线上。
   const steering = onMain && steerTarget !== null ? tasks.find(t => t.id === steerTarget && t.ticket_status !== 'ended') ?? null : null;
-  const locating = folders.some(f => !f.ref);
+  // 刷新后附件还在读回来的那一下也算：这时发出去会漏掉它们。
+  const locating = folders.some(f => !f.ref) || drafts.reading(conv);
 
-  const putFiles = (id: Conversation, list: File[]) => { attached.set(id, list); keepDraftFiles(id, list); if (id === io.convRef.current) setFiles(list); };
+  // 挂着的文件以 drafts 里那份为准：读文件那一下 await 之后拿得到最新的，切走了的对话也接得上。
+  const putFiles = (id: Conversation, list: File[]) => { drafts.put(id, { files: list }); if (id === io.convRef.current) setFiles(list); };
   // 选、拖、粘三条路都走这里：空的、读不了的不挂，超了上限整批不挂，都说一句为什么。
   // 读完再接到那条对话眼下的那一份上：连着拖两批不互相盖，读完时已经切走的挂回发起时那条。
   const addFiles = async (added: File[]) => {
     const to = io.convRef.current;
     const { ok, why } = await readable(added);
-    const next = [...attached.get(to) ?? [], ...ok];
+    await drafts.ready(to);
+    const next = [...drafts.files(to), ...ok];
     const over = attachLimit(next);
     if (to === io.convRef.current) setError(over ?? why ?? '');
     if (over === null && ok.length > 0) putFiles(to, next);
@@ -102,12 +90,17 @@ export function useComposer({ read, chat, send, tasks, threads, stamp, changed }
   };
 
   const speech = useSpeech(conv, draft, setDraft, composerRef, setError);
+  const composed = composeSubmission(draft, commands.catalog);
+  const { text } = composed;
+  // 真正发出去的那段：回某一句时引用拼在前面，字数也按这段算。
+  const sentText = reply && !steering ? quoteBody([{ text: reply.quote, note: '' }], text) : text;
+  const over = overText(sentText);
+  // 回的那句在某条线索上，这句也挂过去；线索只在主线上、还得是看板认得的。
+  const known = (threadId: string | null | undefined) => onMain && threadId && threads.some(t => t.id === threadId) ? threadId : undefined;
   const submit = () => {
     if (speech.state !== 'idle') return;
-    const composed = composeSubmission(draft, commands.catalog);
-    const text = composed.text;
     if (text === '' && files.length === 0 && folders.length === 0) return;
-    if (locating) return;
+    if (locating || over > 0) return;
     // 工人不认主人电脑上的文件夹：拦在这里说清楚，不让文字自己走了、文件夹悄悄丢了。
     if (steering && folders.length > 0) { setError('任务补充说明不支持文件夹'); return; }
     setError('');
@@ -118,22 +111,29 @@ export function useComposer({ read, chat, send, tasks, threads, stamp, changed }
       const id = steering.id;
       // 等确认的工夫又打的字不擦：框里还是发出去那一版才清。
       void Promise.all(files.map(encodeFile)).then(encoded => command(read, `/api/tasks/${id}/steer`, { text, files: encoded })).then(
-        () => { setDraft(d => d.trim() === text ? '' : d); putFiles(conv, (attached.get(conv) ?? []).filter(f => !files.includes(f))); setSteerTarget(null); changed(); composerRef.current?.focus({ preventScroll: true }); },
+        () => {
+          // 等确认时可能已经切走了：发走的是 conv 这条的，清也只清它的。
+          const rest = drafts.text(conv).trim() === text ? '' : drafts.text(conv);
+          const left = drafts.files(conv).filter(f => !files.includes(f));
+          if (rest === '' && left.length === 0) drafts.sent(conv); else drafts.put(conv, { text: rest, files: left });
+          if (conv === io.convRef.current) { setDraft(d => d.trim() === text ? '' : d); setFiles(left); }
+          setSteerTarget(null); changed(); composerRef.current?.focus({ preventScroll: true });
+        },
         (e: unknown) => { setError(e instanceof Error ? e.message : '没有收到确认，请到任务中查看'); },
       ).finally(() => { steerSending.current = false; });
       return;
     }
-    setDraft(''); setCursor(0); putFiles(conv, []); setFolders([]);
-    // 回的那句在某条线索上，这句也挂过去；线索只在主线上、还得是看板认得的。
-    const thread = onMain && reply?.threadId && threads.some(t => t.id === reply.threadId) ? reply.threadId : undefined;
-    const sentText = reply ? quoteBody([{ text: reply.quote, note: '' }], text) : text;
+    drafts.sent(conv);
+    setDraft(''); setCursor(0); setFiles([]); setFolders([]);
     const entityShift = sentText.length - text.length;
     const entities = composed.entities.map(entity => ({ ...entity, offset: entity.offset + entityShift }));
-    send(sentText, thread, files, folders.flatMap(f => f.ref ?? []), reply?.eventId, undefined, entities.length ? entities : undefined);
+    send(sentText, known(reply?.threadId), files, folders.flatMap(f => f.ref ?? []), reply?.eventId, undefined, entities.length ? entities : undefined);
     setReply(null);
     // 鼠标点的发送：焦点回到框里接着打。
     composerRef.current?.focus({ preventScroll: true });
   };
+  /** 回某一句，话是现成的（点了那句下面的选项）：发出去和手动回复一样；框里打着的字不动。 */
+  const answer = (message: ChatMessage, say: string) => send(quoteBody([{ text: wholeOf(message), note: '' }], say), known(message.thread_id), [], [], message.event_id);
   /** 回某一句：框上挂着那句（引用里是选中的那段或整句），光标落进框里。 */
   const startReply = (message: ChatMessage, quote: string, threadId = message.thread_id && message.thread_id !== MAIN_THREAD ? message.thread_id : null) => {
     setSteerTarget(null); setError('');
@@ -155,8 +155,7 @@ export function useComposer({ read, chat, send, tasks, threads, stamp, changed }
 
   const sendAfterSpeech = useRef(false);
   const onKeyDown = (event: KeyboardEvent<HTMLTextAreaElement>) => {
-    // 中文输入法选词时的回车、Esc 只管选词。WebKit（Mac 壳）在这一下回车前就报选词结束了，isComposing 是 false，只剩 keyCode 229 认得出。
-    if (event.nativeEvent.isComposing || event.keyCode === 229) return;
+    if (imeKey(event)) return;
     // 听写中：Esc 作废这次，回车先停、等字落进草稿再发。
     if (speech.state !== 'idle' && event.key === 'Escape') { event.preventDefault(); speech.cancel(); return; }
     if (speech.state !== 'idle' && event.key === 'Enter' && !event.shiftKey) {
@@ -195,23 +194,29 @@ export function useComposer({ read, chat, send, tasks, threads, stamp, changed }
     if (speech.landed()) submit();
   }, [speech.state]);
 
-  useKept(chat.state.outbox, chat.dispatch, drafts => {
-    for (const [id, list] of drafts) if (!attached.has(id)) { attached.set(id, list); if (id === io.convRef.current) setFiles(list); }
-  });
-  useEffect(() => { writeDraft(conv, draft); }, [conv, draft]);
-  useEffect(() => { writeFolders(conv, folders); }, [conv, folders]);
-  useEffect(() => { writeReply(conv, reply); }, [conv, reply]);
+  useKept(chat.state.outbox, chat.dispatch);
+  useEffect(() => drafts.listen({
+    onFiles: (id, list, lost) => {
+      if (id !== io.convRef.current) return;
+      setFiles(list);
+      if (lost.length > 0) setError(`${lost.map(name => `「${name}」`).join('')}未能恢复，请重新添加`);
+    },
+    onSent: id => { if (id === io.convRef.current) { setDraft(''); setCursor(0); setFiles([]); setFolders([]); setReply(null); } },
+  }), [drafts]);
+  // 附件不从这里记：putFiles 当场就记了，这里拿到的可能还是上一次画的。
+  useEffect(() => { drafts.put(conv, { text: draft, folders, reply }); }, [conv, draft, folders, reply]);
 
   /** 换到另一条对话：框上挂的引用、补一句都摘掉；草稿、文件、文件夹各条记各条的，换过去取那条自己的。还在找的文件夹不带走。 */
   const switchTo = (id: Conversation) => {
-    setReply(null); setSteerTarget(null); setError('');
-    const nextDraft = readDrafts()[id] ?? '';
-    setDraft(nextDraft); setCursor(nextDraft.length); setFiles(attached.get(id) ?? []); setFolders(readFolders(id));
+    setSteerTarget(null); setError('');
+    drafts.put(io.convRef.current, { reply: null });
+    const next = drafts.enter(id);
+    setDraft(next.text); setCursor(next.text.length); setReply(next.reply); setFiles(next.files); setFolders(next.folders);
   };
 
   return {
-    draft, setDraft, setCursor, reply, setReply, steering, setSteerTarget, files, folders, locating, drop, backdropRef, commands, speech,
-    addFiles, pickCommand, onKeyDown, onSubmit, startReply, begin, steerTo, switchTo,
+    draft, setDraft, setCursor, reply, setReply, steering, setSteerTarget, files, folders, locating, over, drop, backdropRef, commands, speech,
+    addFiles, pickCommand, onKeyDown, onSubmit, startReply, answer, begin, steerTo, switchTo,
     removeFile: (index: number) => { putFiles(conv, files.filter((_, i) => i !== index)); setError(''); },
     removeFolder: (key: string) => { setFolders(held => held.filter(f => f.key !== key)); setError(''); },
   };

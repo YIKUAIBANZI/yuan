@@ -65,7 +65,7 @@ test('条件的每个子句最后恰好出现一次，原文原样保留，没�
   expect(Math.min(...Object.values(seen))).toBeGreaterThan(3);
 });
 
-test.fails('条件里同一个子句写两遍也只追加一次（反例：条件「生的不行，生的不行」）', async () => {
+test('条件里同一个子句写两遍也只追加一次（反例：条件「生的不行，生的不行」）', async () => {
   const f = setup(); const src = [f.writer.user('规矩').event_id];
   await f.run([add('能吃香菜', src, { condition: '生的不行，生的不行' })]);
   expect(count(f.items()[0]?.text ?? '', '生的不行')).toBe(1);

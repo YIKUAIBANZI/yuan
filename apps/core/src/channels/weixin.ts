@@ -1,4 +1,4 @@
-import { createDecipheriv, randomBytes, randomUUID } from 'node:crypto';
+import { createDecipheriv, createHash, randomBytes, randomUUID } from 'node:crypto';
 import { existsSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { setTimeout as sleep } from 'node:timers/promises';
@@ -88,7 +88,8 @@ export function createWeixin(opts: { apiBase?: string; cdnBase?: string } = {}):
   }
 
   async function toIncoming(m: WxMessage, s: ChannelSink): Promise<Incoming> {
-    const id = String(m.message_id ?? m.seq);
+    // 没给编号的，拿整条的指纹当号：不同的话各是各的，重推的还是同一条。
+    const id = String(m.message_id ?? m.seq ?? createHash('sha256').update(JSON.stringify(m)).digest('hex').slice(0, 32));
     const from = m.from_user_id ?? '';
     // 认主人在 Gateway，附件却在这里就落盘；不是主人的文件不下。
     const owner = s.isOwner(from);

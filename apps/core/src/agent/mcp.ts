@@ -1,9 +1,11 @@
 // 外部工具（MCP 服务）的总口：mcp.yaml 是唯一的账，看板上的增、删、断、连、改每个工具的档都写回它，运行中当场生效。
 import { execFile } from 'node:child_process';
 import { createHash, randomUUID } from 'node:crypto';
-import { browserTools, FRONT_UPLOADS, tabUrls } from './mcp-browser.ts';
+import { browserTools, FRONT_UPLOADS, googleRefused, tabUrls } from './mcp-browser.ts';
 import { computerTools } from './mcp-computer.ts';
-import { existsSync, readFileSync, renameSync, writeFileSync } from 'node:fs';
+import { saveResult } from './clip.ts';
+import { hasPage, pageView } from './page-view.ts';
+import { existsSync, mkdirSync, readFileSync, renameSync, writeFileSync } from 'node:fs';
 import { homedir } from 'node:os';
 import { join, resolve } from 'node:path';
 import { Client } from '@modelcontextprotocol/sdk/client/index.js';
@@ -23,10 +25,10 @@ import type { ToolOutcome } from './brain/tool-port.ts';
 import type { Approver } from './brain/types.ts';
 import { uploadFiles } from '../workers/access.ts';
 import { dataBlock, say } from './data.ts';
-import { CHOOSE, ROUTE, UPLOAD } from './device-notes.ts';
+import { CHOOSE, GOOGLE_REFUSED, ROUTE, UPLOAD } from './device-notes.ts';
 import { readClient, watchDownloads, type OwnClient } from './google-client.ts';
 import { CATALOG, entryIn, isEntry, seat, seatOf, type CatalogEntry, type OAuthEntry } from './mcp-catalog.ts';
-import { DECLARED, EFFECT_ABOUT, EFFECTS, gateOf, gateOfCall, mayGate, type Effect, type GateCategory } from './mcp-gate.ts';
+import { DECLARED, EFFECT_ABOUT, EFFECTS, gateOf, gateOfCall, mayGate, pushesCode, type Effect, type GateCategory } from './mcp-gate.ts';
 import { mcpOAuth, type McpOAuth } from './mcp-oauth.ts';
 import { StatelessMcpClient, statelessTransport, workspaceMcp, type Call } from './mcp-stateless.ts';
 import type { ToolFactory, YuanTool } from './types.ts';
@@ -50,20 +52,22 @@ type Still = () => boolean;
 /** 谁在用：id 是占到什么时候放（一轮，或一张工人的票）；of 认是不是同一件活；idle：不等它说完，闲一阵就放。 */
 export type Holder = { id: string; of: string; name: string; idle?: true };
 /** 自带的那台给这次调用落在哪（key：网站、应用；forced：主人事先说过也要问；say：卡上怎么说这一步），和主人给那里定的档：block 不执行、回这句；ask 进门时问这句。null 是不落在哪（离开、关掉），照常走。
- *  host：网页的主机名，key 可能是盖住好几个子域的规则。floor：这台自己看出这次是往外发、花钱（比如点的那个按钮写着「发送」）。page：这台最近一次回报的当前页。 */
-export type Guard = (tool: string, args: unknown, page: string | undefined, snapshot: string | undefined, tabs?: Map<number, string>) => { key: string; host?: string; target?: string; fingerprint?: string; block?: string; again?: true; ask?: string; always?: Always; floor?: GateCategory; forced?: true; say?: () => string } | null;
+ *  host：网页的主机名，key 可能是盖住好几个子域的规则。floor：这台自己看出这次是往外发、花钱（比如点的那个按钮写着「发送」）。page：这台最近一次回报的当前页。also：这一步还动到另一处（拖到别的应用），它的档也要过。 */
+export type Guard = (tool: string, args: unknown, page: string | undefined, snapshot: string | undefined, tabs?: Map<number, string>) => { key: string; host?: string; target?: string; fingerprint?: string; block?: string; again?: true; ask?: string; always?: Always; also?: { key: string; ask?: string; always?: Always }; floor?: GateCategory; forced?: true; say?: () => string } | null;
 /** 进门卡上多给的那个钮：以后都不问。带这个的门批一次就一直开着（到 core 重启），中间去了别处回来也不重问。 */
 export type Always = { label: string; save: () => void };
 /** off：文件里没提时默认关（会动鼠标、要系统权限的）。prepare：每次起这台之前要做的事（现编助手），抛错就是连不上的原因。
  *  card：工人那张进门卡的分类，没有是 site。seen：调完看一眼停在哪（服务放在返回的 _meta 里），回一句话就是这次的内容不给。
  *  page：操作的是网页（快照、页面引用、按网站定档那一套）；still：里面不碰当前页的工具。own：只给元自己用，派活时看不见。
  *  solo：只有一份页面和界面记录，同一时间只给一件活用（主人的 Chrome 由 ChromeDesk 自己分）。
+ *  about：工具说明后面再补的话，按工具名，每次列工具时现取。
  *  wrap：在这台的连接外面再包一层，添自己的工具。stage：把要上传的文件放到这台读得到的地方，回新路径。 */
 /** approved：主人看过这一步、点了头：服务自己再要确认时照他的意思答「允许这一次」。
  *  files：主人点过头的上传文件，已经复制到这台读得到的地方，换掉参数里的原路径。
  *  within：这次调用是凭某张票的临时授权做的：落到授权以外的网站就不回内容，也不当成主人放开了那个网站。 */
 export type Bound = { approved?: boolean; files?: string[]; within?: (host: string | undefined) => boolean };
-export type Builtin = { page?: true; solo?: true; still?: Set<string>; own?: true; wrap?: (client: ToolClient) => ToolClient; stage?: (paths: string[], ticketId: string) => string[]; name: string; label: string; command: string; args: string[]; guard?: Guard; off?: true; prepare?: () => Promise<void>; card?: string; seen?: (args: unknown, meta: { window: number; page: string }) => string | undefined };
+export type Seen = { window: number; page: string; scale?: number; acted?: true; menu?: true };
+export type Builtin = { page?: true; solo?: true; still?: Set<string>; own?: true; about?: () => Record<string, string>; wrap?: (client: ToolClient) => ToolClient; stage?: (paths: string[], ticketId: string) => string[]; name: string; label: string; command: string; args: string[]; guard?: Guard; off?: true; prepare?: () => Promise<void>; card?: string; seen?: (args: unknown, meta: Seen, text: string) => string | undefined };
 /** 这次调用过哪道闸。block：主人不许，不执行；enter：进主人设了先问的地方，要问，card 是那张卡的分类；floor：往外发、花钱。都没有是 null。 */
 export type Gate = { forced?: boolean; say?: string; block?: string; enter?: string; always?: Always; card?: string; floor?: GateCategory } | null;
 
@@ -82,8 +86,10 @@ export type CatalogRow = { accountOf?: string; used?: true; id: string; name: st
 /** label：自带的那台给主人看的名字。pending：登录页开着，在等主人。denied：主人登录时少勾了权限、因此摘掉的工具有几个。another：再登录一个账号用的那一行的 id。 */
 export type McpServerInfo = { denied?: number; another?: string; name: string; label?: string; spec: ServerSpec; state: 'on' | 'off' | 'failed' | 'auth' | 'connecting'; pending?: true; why?: string; tools: McpTool[] };
 export type McpHub = {
-  /** 启动时那一批都有了结果（连上或连不上）。 */
+  /** 启动时那一批都有了结果（连上或连不上）：真要调用、派活的等它。 */
   ready: Promise<void>;
+  /** 启动时那一批的工具都列得出来了：上次列过的照单先用，不等连上；没列过的等它连完。元开口只等这个。 */
+  toolsReady: Promise<void>;
   tools: ToolFactory;
   catalog(): McpToolInfo[];
   /** turn：元自己调时是哪一轮，主人的 Chrome 按它分是谁在用、什么时候收拾。 */
@@ -134,10 +140,15 @@ const IDLE_MS = 2 * 60_000;
 // 自带的浏览器用的是 Playwright 现成的工具，参数里没有这一项，由 hub 加上、发出去之前拿掉。
 const EFFECT = { type: 'string', enum: EFFECTS, description: EFFECT_ABOUT };
 const EFFECT_TOOLS = new Set(['browser_click', 'browser_type', 'browser_press_key', 'browser_handle_dialog']);
+// 只读页面的两件。它们能自己写文件，那样内容没过落点检查就落了盘，所以不给 filename。
+const READS = new Set(['browser_snapshot', 'browser_find']);
 // 同上，Playwright 自己的说明里没有的几句。
+const LONG = '长页面只给开头，先用 browser_find 找到要的那几行。';
+const FIND = '长页面先用它找，比读整页快；搜出来的编号可以直接点。';
 const ABOUT: Record<string, Record<string, string>> = {
-  browser: { browser_navigate: ROUTE, browser_file_upload: UPLOAD + ROUTE },
-  chrome: { browser_file_upload: UPLOAD },
+  browser: { browser_snapshot: LONG, browser_find: FIND, browser_navigate: ROUTE, browser_file_upload: UPLOAD + ROUTE },
+  chrome: { browser_snapshot: LONG, browser_find: FIND, browser_file_upload: UPLOAD },
+  profile: { browser_snapshot: LONG, browser_find: FIND, browser_file_upload: UPLOAD },
 };
 const ASKED = { type: 'string', description: '主人这次明说要发、要提交、要回复时他那句原话，一字不差；他没说就不填' };
 // 授权页开着等主人点，过了这么久回调就不认了。
@@ -157,6 +168,13 @@ const reach: typeof fetch = (url, init) => fetch(url, init).catch((e: unknown) =
   const cause = (e as { cause?: { code?: string; message?: string } }).cause;
   throw new Error(`无法连接 ${new URL(url instanceof Request ? url.url : url).host}（${cause?.code ?? cause?.message ?? (e as Error).message}）`);
 });
+
+/** 登录这几步都经它发：连不上说真原因，再记下对方是不是自己出错了。 */
+const watched = (provider: McpOAuth): typeof fetch => async (url, init) => {
+  const r = await reach(url, init);
+  provider.down = r.status >= 500;
+  return r;
+};
 
 function reason(e: unknown): string {
   // fetch 只说 fetch failed，真原因（断线、解析不到、证书）在 cause 里。
@@ -237,6 +255,7 @@ const question = (params: ElicitRequestFormParams): string => {
 };
 
 export type ToolClient = Pick<Client, 'listTools' | 'callTool' | 'close'>;
+type Listed = Awaited<ReturnType<ToolClient['listTools']>>;
 // relogin：调工具时才说要登录的。有的服务连接和列工具都放行，再连一下看不出令牌不行，得直接去登录。
 type Live = Omit<McpServerInfo, 'name'> & { relogin?: true; client?: ToolClient; calls?: Call[]; tabs?: Map<number, string>; revision?: string; busy?: boolean; retry?: NodeJS.Timeout; shot?: { app: string; id: string; size: string; data: string } };
 const oauthOf = (spec: ServerSpec) => 'url' in spec && spec.oauth === true;
@@ -253,6 +272,7 @@ const ghToken = (env: NodeJS.ProcessEnv): Promise<string> => new Promise((resolv
   });
 });
 
+const PUSH_OFF = '主人在权限里把推送设成了「禁止」，这个工具会直接往远端写提交';
 type McpOptions = {
   dataDir: string; env: NodeJS.ProcessEnv; log: (e: object) => void; approve: Approver;
   /** 授权服务器跳回来的本机地址。 */
@@ -264,6 +284,8 @@ type McpOptions = {
   openUrl?: (url: string) => Promise<void>;
   /** 服务状态自己变了（令牌续不上、登录页过期、连接开始和结束）时叫一声，让看板重拉。 */
   changed?: () => void;
+  /** 主人在权限里把推送设成了「禁止」；每次现问。 */
+  pushDenied?: () => boolean;
   /** core 自带的服务；测试和假核不给，就不起。 */
   builtins?: Builtin[];
 };
@@ -278,6 +300,23 @@ export function openMcp(o: McpOptions): McpHub {
   const path = join(o.dataDir, 'config/mcp.yaml');
   const live = new Map<string, Live>();
   const builtins = new Map((o.builtins ?? []).map((b) => [b.name, b]));
+  // 每台上次列出的工具：下次启动先照这份开工，不等它连上。
+  const listedPath = join(o.dataDir, 'run/mcp-tools.json');
+  const before: Record<string, { key: string; listed: Listed }> = existsSync(listedPath) ? JSON.parse(readFileSync(listedPath, 'utf8')) : {};
+  // 换了命令、地址就不认旧单子。只存哈希：规格里可能有令牌。去掉的几样运行中会变，不影响列出什么。
+  const keyOf = (server: string, spec: ServerSpec) => {
+    const b = 'builtin' in spec ? builtins.get(server) as Builtin : undefined;
+    const what = b ? [b.command, b.args] : Object.entries(spec).filter(([k]) => !['ask', 'block', 'off', 'account', 'title'].includes(k));
+    return createHash('sha256').update(JSON.stringify(what)).digest('hex');
+  };
+  const remember = (server: string, spec: ServerSpec, listed: Listed) => {
+    const next = { key: keyOf(server, spec), listed };
+    if (JSON.stringify(before[server]) === JSON.stringify(next)) return;
+    before[server] = next;
+    mkdirSync(join(o.dataDir, 'run'), { recursive: true });
+    writeFileSync(`${listedPath}.tmp`, JSON.stringify(before));
+    renameSync(`${listedPath}.tmp`, listedPath);
+  };
   const secrets = o.secrets ?? keychainBlob({ env: o.env });
   const catalog = o.catalog ?? CATALOG;
   const profileUrl = o.profileUrl ?? (o.catalog ? undefined : GMAIL_PROFILE);
@@ -309,7 +348,9 @@ export function openMcp(o: McpOptions): McpHub {
   /** 一台给元和工人看的工具。 */
   const offered = ([server, s]: [string, Live]): McpToolInfo[] => {
     const account = whose(server);
-    return s.tools.filter((t) => !t.off).map(({ info }) => (account ? { ...info, account, description: `${account}：${info.description}` } : info));
+    const about = 'builtin' in s.spec ? builtins.get(server)?.about?.() : undefined;
+    return s.tools.filter((t) => !t.off).map(({ info }) => (account ? { ...info, account, description: `${account}：${info.description}` }
+      : about?.[info.name] ? { ...info, description: `${info.description}\n${about[info.name]}` } : info));
   };
   const labelOf = (id: string) => entryOf(id)?.name ?? members(id)[0]?.client?.group?.name ?? live.get(id)?.spec.title ?? id;
   // 没写令牌的远端回 401 是要登录；目录里填 key 的那几家不是，是 key 填错了。
@@ -413,6 +454,9 @@ export function openMcp(o: McpOptions): McpHub {
   const clients = new Map<string, OwnClient>();
   // 每台服务最近一份页面快照：按服务记不按票，一台浏览器服务大家看的是同一页。
   const snapshots = new Map<string, string>();
+  // 上一份给模型看过的整页（截断的也记整页）和是给谁看的：下一步只告诉它变了什么。
+  const given = new Map<string, { who: string; text: string }>();
+  const forgetPage = (server: string) => { snapshots.delete(server); given.delete(server); };
   // 自带的：每台最近回报的当前页，和上一次真正执行落在哪；同一处不重复问。
   const pages = new Map<string, string>();
   const landed = new Map<string, string>();
@@ -422,7 +466,8 @@ export function openMcp(o: McpOptions): McpHub {
   const opened = new Set<string>();
   const guardOf = (server: string) => ('builtin' in (live.get(server)?.spec ?? {}) ? builtins.get(server)?.guard : undefined);
 
-  const toolsOf = (server: string, spec: ServerSpec | PastedSpec, listed: Awaited<ReturnType<ToolClient['listTools']>>): Live['tools'] => {
+  // 会就地改 listed 的参数表；存下来的单子会再走一遍，改两次要和改一次一样。
+  const toolsOf = (server: string, spec: ServerSpec | PastedSpec, listed: Listed): Live['tools'] => {
     const { ask, block } = 'ask' in spec ? spec as ServerSpec : { ask: [] as string[], block: [] as string[] };
     const allowed = 'builtin' in spec ? server === 'browser' ? browserTools : server === 'computer' ? computerTools : undefined : undefined;
     return listed.tools.filter((t) => !allowed || allowed.has(t.name)).map((t) => {
@@ -431,6 +476,7 @@ export function openMcp(o: McpOptions): McpHub {
         if (t.inputSchema.required) t.inputSchema.required = t.inputSchema.required.filter((k) => k !== 'target' && k !== 'fingerprint');
       }
       if ('builtin' in spec && builtins.get(server)?.page && EFFECT_TOOLS.has(t.name)) t.inputSchema.properties = { ...t.inputSchema.properties, effect: EFFECT };
+      if ('builtin' in spec && builtins.get(server)?.page && READS.has(t.name)) delete t.inputSchema.properties?.filename;
       const about = 'builtin' in spec ? ABOUT[server]?.[t.name] : undefined;
       const readOnly = t.annotations?.readOnlyHint === true;
       return { readOnly, title: t.title ?? t.annotations?.title ?? t.name, ...(block.includes(t.name) && { off: true as const }), info: { server, name: t.name, description: `${t.description ?? t.name}${about ? `\n${about}` : ''}`, inputSchema: t.inputSchema, gate: gateOf({ name: t.name, readOnly, forced: ask.includes(t.name) }) } };
@@ -438,7 +484,7 @@ export function openMcp(o: McpOptions): McpHub {
   };
 
   // 令牌里没给的权限，对应的工具不给元。我们本来就没要的不算主人少勾：催他重新授权也没用。
-  const usable = async (server: string, spec: ServerSpec | PastedSpec, listed: Awaited<ReturnType<ToolClient['listTools']>>, provider: McpOAuth) => {
+  const usable = async (server: string, spec: ServerSpec | PastedSpec, listed: Listed, provider: McpOAuth) => {
     const asked = askedOf(server);
     const granted = 'url' in spec && spec.oauth ? (await provider.tokens())?.scope?.split(' ') ?? asked : undefined;
     const all = toolsOf(server, spec, listed);
@@ -496,6 +542,7 @@ export function openMcp(o: McpOptions): McpHub {
       const opts = { requestInit: { headers }, ...(spec.oauth && { authProvider: provider, fetch: async (to: string | URL, init?: RequestInit) => {
         const r = await fetch(to, init);
         if (r.status === 401 && String(to) === url.href) provider.refused = true;
+        provider.down = r.status >= 500;
         return r;
       } }) };
       if (workspaceMcp(url)) {
@@ -511,9 +558,10 @@ export function openMcp(o: McpOptions): McpHub {
     const wrap = 'builtin' in spec && builtins.get(server)?.wrap;
     if (wrap) client = wrap(client);
     try {
-      const has = await usable(server, spec, await client.listTools({}, { timeout }), provider);
+      const listed = await client.listTools({}, { timeout });
+      const has = await usable(server, spec, listed, provider);
       // 服务自己报的名字：自己加的、主人没起名的那台拿它给人看。
-      return { client, calls, ...has, title: client instanceof Client ? client.getServerVersion()?.title : undefined };
+      return { client, calls, listed, ...has, title: client instanceof Client ? client.getServerVersion()?.title : undefined };
     } catch (e) { await client.close(); throw e; } finally { opening.delete(raw); }
   };
 
@@ -538,7 +586,7 @@ export function openMcp(o: McpOptions): McpHub {
   const shut = async (s: Live) => {
     const client = s.client;
     for (const [name, current] of live) if (current === s) {
-      pages.delete(name); snapshots.delete(name); landed.delete(name); delete s.tabs; delete s.shot; s.revision = randomUUID();
+      pages.delete(name); forgetPage(name); landed.delete(name); delete s.tabs; delete s.shot; s.revision = randomUUID();
     }
     clearTimeout(s.retry);
     s.client = undefined; s.tools = []; delete s.why; delete s.denied;
@@ -549,14 +597,17 @@ export function openMcp(o: McpOptions): McpHub {
   const reopen = async (server: string, s: Live, timeout: number, still: Still, tries = 0) => {
     clearTimeout(s.retry);
     try {
-      if (oauthOf(s.spec) && !(await providerOf(server).tokens())) { if (still()) s.state = 'auth'; return; }
-      const { client, calls, tools, denied } = await open(server, s.spec, timeout, still);
+      if (oauthOf(s.spec) && !(await providerOf(server).tokens())) { if (still()) { s.state = 'auth'; s.tools = []; } return; }
+      const { client, calls, listed, tools, denied } = await open(server, s.spec, timeout, still);
       if (!still()) { await client.close(); return; }
       delete s.why;
       Object.assign(s, { state: 'on', client, calls, tools, denied });
+      remember(server, s.spec, listed);
       void learn(server);
     } catch (e) {
       if (!still()) return;
+      // 启动时照旧单子先放上的，没连上就收回，不给元看用不了的工具。
+      s.tools = [];
       if (e instanceof UnauthorizedError || (refused(e) && canLogin(server, s.spec))) { delete s.why; s.state = 'auth'; return; }
       s.state = 'failed';
       if (worthRetry(e)) s.retry = setTimeout(() => { void again(server, s, tries + 1); }, (RETRY_MIN[tries] ?? 30) * 60_000).unref();
@@ -639,7 +690,7 @@ export function openMcp(o: McpOptions): McpHub {
       for (const id of joined(group)) info ??= await providerOf(id).clientInformation();
       if (info) await provider.saveClientInformation(info);
       const scopes = await Promise.all(list.map(async (e) => (e.client?.scope ?? (await discoverOAuthProtectedResourceMetadata(e.url, undefined, reach)).scopes_supported?.join(' ') ?? '').split(' ').filter(Boolean)));
-      await auth(provider, { serverUrl: (list[0] as OAuthEntry).url, scope: [...new Set(scopes.flat())].join(' ') });
+      await auth(provider, { serverUrl: (list[0] as OAuthEntry).url, scope: [...new Set(scopes.flat())].join(' '), fetchFn: watched(provider) });
       if (!still()) return {};
       // 浏览器里登着别的 Google 账号时，不说清楚它会直接用那一个：知道是谁就点名，又连着别的账号就让主人选。
       const email = emailOf(group);
@@ -698,20 +749,20 @@ export function openMcp(o: McpOptions): McpHub {
 
   const forget = async (server: string) => { providers.delete(server); await secrets.delete(`mcp-${server}`); };
   // 连上的放进已连接：已有的换掉旧 client，打开开关。号不对就收掉，回 false。login：连成了才写进钥匙串的那份新凭据。
-  const land = async (server: string, spec: ServerSpec, { title, ...opened }: Awaited<ReturnType<typeof open>>, still: Still, login?: { provider: McpOAuth; keep: Keep; account?: string }): Promise<boolean> => {
+  const land = async (server: string, spec: ServerSpec, { title, client, calls, tools, denied }: Awaited<ReturnType<typeof open>>, still: Still, login?: { provider: McpOAuth; keep: Keep; account?: string }): Promise<boolean> => {
     if (login && oauthOf(spec) && still()) {
       await login.keep(`mcp-${server}`);
       // 写到一半断开了：断开那边已经删过一次，这里把刚写的也删掉。
       if (still() || live.has(server)) providers.set(server, login.provider);
       else await forget(server);
     }
-    if (!still()) { await opened.client.close(); return false; }
+    if (!still()) { await client.close(); return false; }
     const s = live.get(server);
     if (login) spec.account = login.account;
     // 整组登录回来，主人自己关着的只换凭据，不替他打开；下次打开直接用新的。
-    if (spec.off) { delete s?.relogin; save(); await opened.client.close(); return true; }
+    if (spec.off) { delete s?.relogin; save(); await client.close(); return true; }
     if (title && !entryOf(server, spec)) spec.title ??= title;
-    live.set(server, { spec, state: 'on', ...opened });
+    live.set(server, { spec, state: 'on', client, calls, tools, denied });
     clear(server);
     clients.delete(groupOf(server) ?? server);
     save();
@@ -729,7 +780,8 @@ export function openMcp(o: McpOptions): McpHub {
     // 什么地址都回网页的站，拿到的「元数据」是一页 HTML：也是没有。
     const page = provider.refused && !found && (e instanceof SyntaxError || (e as Error).name === 'ZodError');
     if (page || (found && !found.authorizationServerMetadata?.registration_endpoint)) return { why: '需要访问令牌', token: true };
-    return { why: found && e instanceof OAuthError && !e.message.startsWith('HTTP 5') ? '该服务只接受已登记的应用' : why };
+    // 对方照规范回了 JSON 错误体时，SDK 抛的错里没有状态码。
+    return { why: found && e instanceof OAuthError && !provider.down ? '该服务只接受已登记的应用' : why };
   };
 
   // 带着登录去连：不要登录就直接连上；要就回登录页地址，等回调里 finish 接着连。凭据先放内存，连成了才换掉钥匙串里那份。
@@ -747,7 +799,7 @@ export function openMcp(o: McpOptions): McpHub {
     const own = clientOf(id);
     try {
       // 自备客户端的服务不带凭据可能也连得上，连一下看不出要不要登录：直接去要授权，和撞到 401 走同一条路。
-      if ((own || s?.relogin) && await auth(provider, { serverUrl: spec.url, ...(own?.scope && { scope: own.scope }) }) === 'REDIRECT') throw new UnauthorizedError();
+      if ((own || s?.relogin) && await auth(provider, { serverUrl: spec.url, fetchFn: watched(provider), ...(own?.scope && { scope: own.scope }) }) === 'REDIRECT') throw new UnauthorizedError();
       const opened = await open(id, spec, INTERACTIVE_MS, still, provider);
       // 没拿令牌就连上了，是对方不要登录：不记 oauth，不然重启后会当成没登录。
       if (!(await provider.tokens())) delete spec.oauth;
@@ -809,12 +861,15 @@ export function openMcp(o: McpOptions): McpHub {
   // 批准卡上给主人看的那张图：模型就是照它点的；点坐标时标出要点哪里（占宽高的百分比）。
   const shotOf = (server: string, args: Record<string, unknown>) => {
     const shot = live.get(server)?.shot;
-    if (!shot || shot.app !== args.app) return;
+    // 拖的标终点；终点不在最近这张图上就不带图。
+    if (typeof args.to === 'object') args = { app: args.to_app ?? args.app, ...args.to };
+    if (!shot || shot.app !== args.app || (args.shot ?? shot.id) !== shot.id) return;
     const [w, h] = shot.size.split('x').map(Number) as [number, number];
     return { data: shot.data, ...(typeof args.x === 'number' && typeof args.y === 'number' && { x: args.x / w * 100, y: args.y / h * 100 }) };
   };
   const hub: McpHub = {
     ready: Promise.resolve(),
+    toolsReady: Promise.resolve(),
     // 自带的浏览器、电脑操控是元和每个专岗都有的手，不归哪个岗。
     tools: (env) => [...live].filter(([server, s]) => 'builtin' in s.spec || (env.mcp?.(server) ?? true)).flatMap(offered).map((info, i, all): YuanTool => { const { server } = info; return {
       // 怎么选账号只在第一个工具上说一遍。
@@ -822,8 +877,15 @@ export function openMcp(o: McpOptions): McpHub {
       parameters: (mayGate(info) ? { ...info.inputSchema, properties: { ...(info.inputSchema as { properties?: object }).properties, asked: ASKED } } : info.inputSchema) as never,
       repeatable: () => harmless(live.get(server), info.name),
       execute: async (_id, params) => {
+        // 照旧单子先开工的，这台可能还在连：等它连完，要不要批按刚列出的新单子判。
+        // 等的时候主人点停，马上停，不等到连接超时。
+        const { signal } = env.turn;
+        if (!live.get(server)?.client && !signal.aborted) await Promise.race([reviving.get(server)?.done, new Promise<void>((resolve) => signal.addEventListener('abort', () => resolve(), { once: true }))]);
         // 停了的一轮晚到的调用不能再占上：它已经放过一次，没人会再替它放。
         if (env.turn.signal.aborted) return say('已停止，未投递这一步');
+        const s = live.get(server);
+        const down = s?.client ? undefined : s?.state === 'auth' ? '这台连接器要重新连接' : s?.why && `这台连接器没连上，${s.why}`;
+        if (down) return say(`没有执行 ${server}.${info.name}：${down}。照实告诉主人这一步没做。`);
         const { busy, note } = hub.hold(server, { id: env.turn.turnId, ...env.turn.who });
         if (busy) return say(busy);
         const head = note ? `${note}\n` : '';
@@ -882,6 +944,8 @@ export function openMcp(o: McpOptions): McpHub {
     call: async (server, tool, args, signal, turn, bound) => {
       const s = live.get(server);
       if (!s?.client || !s.tools.some((t) => t.info.name === tool && !t.off)) return { text: '没有这个外部工具', isError: true, unsent: true };
+      // 出卡以后主人才改成「禁止」的，批了也不执行。
+      if (pushesCode(tool, args) && o.pushDenied?.()) return { text: PUSH_OFF, isError: true, unsent: true };
       const guard = guardOf(server);
       const browser = guard && builtins.get(server)?.page;
       const _meta = turn === undefined ? undefined : { turn };
@@ -892,7 +956,7 @@ export function openMcp(o: McpOptions): McpHub {
       const at = guard?.(tool, input, pages.get(server), snapshots.get(server), s.tabs);
       let sent = false;
       const stop = (text: string): ToolOutcome => {
-        snapshots.delete(server);
+        forgetPage(server);
         delete s.shot;
         return { text: computer ? JSON.stringify({ status: 'blocked', reason: text, retry: false }) : text, isError: true, ...(!sent && { unsent: true }) };
       };
@@ -912,8 +976,11 @@ export function openMcp(o: McpOptions): McpHub {
       if ((_yuanBinding !== undefined || at?.target) && expected !== _yuanBinding) return stop('目标变了，停止操作');
       if (guard && s.busy) return stop('上一操作尚未结束，请重新观察');
       if (at?.target) Object.assign(input, { target: at.target, fingerprint: at.fingerprint });
-      if (guard) { delete s.shot; s.busy = true; s.revision = randomUUID(); }
-      snapshots.delete(server);
+      // 放大、看菜单、列名单不动界面：手上的引用和截图照样能用。
+      const peek = computer && ['zoom', 'read_menu', 'list_windows', 'list_apps', 'list_browsers'].includes(tool);
+      if (guard) { if (!peek) delete s.shot; s.busy = true; s.revision = randomUUID(); }
+      const shown = given.get(server);
+      if (!peek) forgetPage(server);
       try {
         if (browser && tool === 'browser_tabs' && input.action === 'select') {
           const index = Number(input.index);
@@ -957,6 +1024,7 @@ export function openMcp(o: McpOptions): McpHub {
           return { text: '这台连接器要重新连接', isError: true, unsent: true as const };
         };
         if (browser) delete input.effect;
+        if (browser && READS.has(tool)) delete input.filename;
         if (tool === 'browser_file_upload' && bound?.files?.length) input.paths = bound.files;
         const call: Call = { approved: bound?.approved === true };
         const send = async (client: ToolClient) => {
@@ -990,7 +1058,7 @@ export function openMcp(o: McpOptions): McpHub {
           const account = whose(server), ask = account ? `${account}：${call.ask}` : call.ask;
           return { text: '要主人点头，还没执行', isError: true, unsent: true, ask: client instanceof StatelessMcpClient ? ask : `${ask}\n${JSON.stringify(input)}` };
         }
-        const withheld = r._meta && guard && builtins.get(server)?.seen?.(input, r._meta as { window: number; page: string });
+        const withheld = r._meta && guard && builtins.get(server)?.seen?.(input, r._meta as Seen, (r.content as Part[]).flatMap(partText).join('\n'));
         if (withheld) return stop(withheld);
         const content = r.content as Part[];
         let text = inlineSnapshot(content.flatMap(partText).join('\n'));
@@ -1009,6 +1077,12 @@ export function openMcp(o: McpOptions): McpHub {
           if (!(input.paths as string[] | undefined)?.length) { r.isError = false; text = '网页上没有打开的文件选择框，不用关'; }
           else return stop('网页上没有打开的文件选择框，什么都没传。先点开上传按钮，再调一次');
         }
+        if (tool === 'browser_find' && browser && r.isError && /Provide (either|only one)|Invalid regular expression|"maxResults" must/.test(text)) {
+          sent = false;
+          if (previous) pages.set(server, previous);
+          if (approvedSite) landed.set(server, approvedSite);
+          return stop(`没有搜，参数不对：${text}`);
+        }
         if (tool === 'browser_file_upload' && browser && r.isError && text.includes('outside allowed roots')) {
           sent = false;
           if (previous) pages.set(server, previous);
@@ -1021,17 +1095,28 @@ export function openMcp(o: McpOptions): McpHub {
           : '浏览器操作失败，当前页面未确认，请重新列出标签页');
         if (s.client && r.isError !== true) {
           const image = computer && content.find((c) => c.type === 'image');
-          if (image) s.shot = { app: String(input.app), id: JSON.parse(text).shot, size: JSON.parse(text).size, data: image.data as string };
+          // 截图的第一行是 JSON，后面跟着图上认出来的字。
+          if (image && !peek) {
+            const { shot, size } = JSON.parse(text.split('\n')[0] as string) as { shot: string; size: string };
+            s.shot = { app: String(input.to_app ?? input.app), id: shot, size, data: image.data as string };
+          }
           if (browser && tool === 'browser_tabs') s.tabs = tabUrls(text);
           const pageOf = (s: string) => /^- Page URL: (.+)$/m.exec(s)?.[1] ?? (browser && /^- \d+: \(current\) \[.*?\]\(([^\s]+)\)$/m.exec(s)?.[1]);
+          // 只读了一块的：Playwright 按最近一次快照认编号，补读整页，别处的旧编号才还能点。
+          const part = browser && (tool === 'browser_find' || (tool === 'browser_snapshot' && (input.target ?? input.depth) !== undefined));
+          // 闸门和编号检查用的那份，始终是整页。
+          let full = text;
           let page = pageOf(text);
-          // 填字、按键这些 Playwright 只回一句做了什么，不说落在哪页：补读一次，顺带把新界面给模型；截图只补地址。
-          if (!page && browser && tool !== 'browser_close') {
+          // 填字、按键这些 Playwright 只回一句做了什么，不说落在哪页：补读一次，顺带把界面变化给模型；截图只补地址。
+          if ((!page || part) && browser && tool !== 'browser_close') {
             const now = await s.client.callTool({ name: 'browser_snapshot', arguments: {}, ...(_meta && { _meta }) });
             const seen = inlineSnapshot((now.content as { text?: string }[]).map((c) => c.text ?? '').join('\n'));
+            const read = page;
             page = now.isError ? undefined : pageOf(seen);
             if (!page) return stop('无法确认落点，请重新列出标签页');
-            if (tool !== 'browser_take_screenshot') text = `${text}\n${seen}`;
+            // 那一块读自另一个网站，下面只按现在这页判，不能一起给出去。
+            if (read && URL.parse(read)?.host !== URL.parse(page)?.host) return stop('读的时候页面跳走了，重新 browser_snapshot');
+            if (tool !== 'browser_take_screenshot') full = part ? seen : `${text}\n${seen}`;
           }
           if (page) {
             pages.set(server, page);
@@ -1045,11 +1130,20 @@ export function openMcp(o: McpOptions): McpHub {
               if (!bound?.within) landed.set(server, check.key);
             }
           }
-          if (text.includes('[ref=') || text.includes('### Modal state')) snapshots.set(server, text);
+          if (full.includes('[ref=') || full.includes('### Modal state')) snapshots.set(server, full);
+          if (browser) {
+            const who = turn ?? held.get(server)?.id;
+            text = pageView({ text: part ? text : full, tool, part, save: (whole) => saveResult(o.dataDir, who ?? server, tool, dataBlock(`mcp:${server}`, whole)),
+              ...(who !== undefined && shown?.who === who && { before: shown.text }) });
+            if (who !== undefined && !part && hasPage(full)) given.set(server, { who, text: full });
+            else if (shown && tool !== 'browser_close') given.set(server, shown);
+          }
+          if (server === 'browser' && page && googleRefused(page)) text = `${text}\n${GOOGLE_REFUSED}`;
         }
         if (computer && at && r.isError !== true) {
-          if (at.always) opened.add(at.key);
-          if (at.ask) landed.set(server, at.key);
+          for (const x of [at, at.also]) if (x?.always) opened.add(x.key);
+          const last = at.also ?? at;
+          if (last.ask) landed.set(server, last.key);
           else landed.delete(server);
         }
         const images = content.flatMap((c) => (c.type === 'image' ? [{ data: c.data as string, mimeType: c.mimeType as string }] : []));
@@ -1064,7 +1158,7 @@ export function openMcp(o: McpOptions): McpHub {
       held.set(server, { ...who, at: Date.now() });
       if (!last || last.of === who.of) return {};
       // 换了一件活：手上那份页面引用是上一件的，不能照着点。
-      snapshots.delete(server);
+      forgetPage(server);
       return { note: `上一个用${builtin.label}的是「${last.name}」，界面停在它那里，先看清是不是你要的再动。` };
     },
     release: (id) => { for (const h of held.values()) if (h.id === id) h.free = true; },
@@ -1072,6 +1166,7 @@ export function openMcp(o: McpOptions): McpHub {
       const found = live.get(server)?.tools.find((t) => t.info.name === tool);
       if (!found) return null;
       if (found.off) return { block: '主人在设置里禁止了这个工具' };
+      if (pushesCode(tool, args) && o.pushDenied?.()) return { block: PUSH_OFF };
       const { info } = found;
       // 截图过期的点击批了也点不成，别让主人白批一次。
       if (server === 'computer' && guardOf(server) && tool === 'click' && (args as { shot?: string }).shot !== live.get(server)?.shot?.id) return { block: '截图过期，先 screenshot' };
@@ -1081,7 +1176,7 @@ export function openMcp(o: McpOptions): McpHub {
       // 只是参数没写全：界面没动过，补上就能接着用这份快照。
       if (at?.block && at.again) return { block: at.block };
       if (at?.block) {
-        snapshots.delete(server);
+        forgetPage(server);
         const s = live.get(server);
         if (s) delete s.shot;
         return { block: at.block };
@@ -1095,10 +1190,13 @@ export function openMcp(o: McpOptions): McpHub {
       if (browser && byText && !effect && !gateOfCall(info, { ...(args as object), effect: 'none' }, snapshots.get(server))) return { block: '没写 effect，补上再调' };
       const declared = effect === 'unsure' ? 'external_send' : DECLARED[effect ?? 'none'] ?? at?.floor;
       const floor = declared === 'spend' ? 'spend' : byText ?? declared;
-      const enter = at?.ask !== undefined && at.key !== landed.get(server) && !(at.always && opened.has(at.key)) ? at.ask : undefined;
+      const doors = [at, at?.also].flatMap((x) => (x?.ask !== undefined && x.key !== landed.get(server) && !(x.always && opened.has(x.key)) ? [x] : []));
+      const enter = doors.length ? doors.map((x) => x.ask).join('；') : undefined;
+      // 两处都要问的，一个「始终允许」说不清是哪处。
+      const always = doors.length === 1 ? doors[0]?.always : undefined;
       const card = enter && builtins.get(server)?.card;
       const forced = at?.forced || effect === 'unsure' || live.get(server)?.spec.ask.includes(tool);
-      return floor || enter ? { ...(at?.say && { say: at.say() }), ...(forced && { forced: true }), ...(floor && { floor }), ...(enter && { enter, ...(at?.always && { always: at.always }) }), ...(card && { card }) } : null;
+      return floor || enter ? { ...(at?.say && { say: at.say() }), ...(forced && { forced: true }), ...(floor && { floor }), ...(enter && { enter, ...(always && { always }) }), ...(card && { card }) } : null;
     },
     // 还在连的作废、当场关掉，不然连上之后没人关。不等它们跑完：对方的登录服务器不回话时能卡几分钟。
     close: async () => {
@@ -1292,7 +1390,7 @@ export function openMcp(o: McpOptions): McpHub {
     let raw: unknown;
     const text = readFileSync(path, 'utf8');
     // init 拷来的模板只有注释，js-yaml 读它会报「没有文档」：当没有服务，不然自带的也起不来。
-    const blank = text.split('\n').every((l) => /^\s*(#.*)?$/.test(l));
+    const blank = text.split(/[\r\n]/).every((l) => /^\s*(#.*)?$/.test(l));
     // 只记原因和行号：js-yaml 的报错带原文片段，里面可能有令牌。
     try { raw = blank ? {} : load(text) ?? {}; } catch (e) { o.log({ type: 'mcp_config_invalid', reason: (e as { reason?: string }).reason, line: (e as { mark?: { line: number } }).mark?.line }); return hub; }
     const parsed = file.safeParse(raw);
@@ -1306,9 +1404,21 @@ export function openMcp(o: McpOptions): McpHub {
     if ('builtin' in spec && !builtins.has(server)) continue;
     live.set(server, { spec, state: spec.off ? 'off' : 'connecting', tools: [] });
   }
-  hub.ready = Promise.all([...live].filter(([, s]) => !s.spec.off).map(([server, s]) => start(reviving, server, undefined, async (still) => {
-    await reopen(server, s, STARTUP_MS, still);
-    o.changed?.();
-  }))).then(() => undefined);
+  const first = [...live].filter(([, s]) => !s.spec.off).map(([server, s]) => {
+    const done = start(reviving, server, undefined, async (still) => {
+      await reopen(server, s, STARTUP_MS, still);
+      o.changed?.();
+    });
+    const last = before[server];
+    if (last?.key !== keyOf(server, s.spec)) return { done, shown: done };
+    const shown = usable(server, s.spec, last.listed, providerOf(server)).then(({ tools }) => {
+      // 真连接先有了结果，以它为准。
+      if (s.state === 'connecting' && !s.client) s.tools = tools;
+      // 钥匙串读不出来：连接那边会撞上同一个错，由它记日志、标没连上，这里只等它。
+    }).catch(() => done);
+    return { done, shown };
+  });
+  hub.ready = Promise.all(first.map((f) => f.done)).then(() => undefined);
+  hub.toolsReady = Promise.all(first.map((f) => f.shown)).then(() => undefined);
   return hub;
 }

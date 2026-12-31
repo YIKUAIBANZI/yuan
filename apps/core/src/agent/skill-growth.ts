@@ -9,6 +9,7 @@ import { turnEpisode } from '../episodes/episodes.ts';
 import type { Ledger } from '../ledger/db.ts';
 import { resultDigest } from '../ledger/worker-results.ts';
 import { zonedTimestamp } from '../memory/archive.ts';
+import { forgetsSoFar } from '../memory/forget.ts';
 import { memoryJSON, memoryModelReady } from '../memory/llm.ts';
 import { redact } from '../memory/redact.ts';
 import { ROLES } from '../metrics/calls.ts';
@@ -111,6 +112,8 @@ const answerSchema = z.object({ candidates: z.array(z.unknown()).default([]), ve
 /** 从做成的活里找能存的做法：补进已有的，或者新建。没有新做成的活就不调模型。每件新做成的事回一句着落。 */
 async function findCandidates(ctx: DreamContext, lastAt: string, now: Date): Promise<string[]> {
   const { ledger, dataDir } = ctx;
+  const forgets = forgetsSoFar(ledger);
+  const unlessForgot = () => { if (forgetsSoFar(ledger) !== forgets) throw new Error('等模型时有话被忘掉，这次归纳的不要'); };
   const sources = finishedWork(ledger, new Date(now.getTime() - SOURCE_MS), now);
   const fresh = sources.filter((e) => e.done_at > lastAt);
   if (!fresh.length) return [];
@@ -141,6 +144,7 @@ async function findCandidates(ctx: DreamContext, lastAt: string, now: Date): Pro
     dataBlock('skills', [all.map((s) => `${s.name}：${s.description}${open.some((o) => o.name === s.name) ? '（能补）' : ''}`).join('\n'), ...open.map((o) => `「${o.name}」现在的正文：\n${o.body}`)].join('\n\n')),
   ].join('\n\n');
   const { value: answer } = await memoryJSON({ ...ctx, prompt, parse: (v) => answerSchema.parse(v), record: { ledger, dataDir, role: ROLES.skillCandidates } });
+  unlessForgot();
 
   const known = new Set(sources.map((e) => e.id));
   const landed = new Map<string, string[]>();
@@ -161,9 +165,12 @@ async function findCandidates(ctx: DreamContext, lastAt: string, now: Date): Pro
     const domain = c.data.domain || old?.domain; const kind = c.data.kind ?? old?.kind;
     const draft: SkillDraft = { name, description: c.data.description, body: c.data.body, ...(domain && { domain }), ...(kind === 'sop' && { kind }) };
     const bot = botOfEpisodes(ledger, from);
+    // 存每一个都要再等一次审查。
+    unlessForgot();
     const { state } = await submitSkill(ctx, { dataDir, evidence: skillEvidence(ledger, { episodes: from }), by: 'dream', ...(bot && { bot }) }, draft);
     note(`${old ? '补进' : '新建'}「${name}」${state === 'live' ? '' : '没成：去掉没来历的就不剩什么了'}`);
   }
+  unlessForgot();
   // 真落地的以代码知道的为准，模型说的只用来解释为什么没存。
   return fresh.map((e) => `${title(e)}：${landed.get(e.id)?.join('；') ?? (flat(redact(answer.verdicts.find((v) => v.id === e.id)?.say ?? '').text).trim() || '没说')}`);
 }

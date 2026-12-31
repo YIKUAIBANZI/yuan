@@ -12,7 +12,8 @@ type Seg = { text: string; at: number };
 type Block =
   | { kind: 'p'; lines: Seg[] }
   | { kind: 'h'; seg: Seg; level: number }
-  | { kind: 'code'; text: string; lang: string }
+  /** from、to：头一行围栏和最后一行在原文里的位置。 */
+  | { kind: 'code'; text: string; lang: string; from: number; to: number }
   | { kind: 'hr' }
   | { kind: 'quote'; blocks: Block[] }
   | { kind: 'alert'; tone: Tone; blocks: Block[] }
@@ -65,7 +66,7 @@ function parse(lines: Seg[]): Block[] {
       const body: string[] = []; i++;
       // 没等到收尾的围栏（还在流）也当代码块画到末尾。
       while (i < lines.length && !(lines[i] as Seg).text.trimStart().startsWith(fence[1] as string)) { body.push((lines[i] as Seg).text); i++; }
-      i++; out.push({ kind: 'code', lang: (fence[2] ?? '').toLowerCase(), text: body.join('\n') }); continue;
+      i++; out.push({ kind: 'code', lang: (fence[2] ?? '').toLowerCase(), text: body.join('\n'), from: line.at, to: (lines[Math.min(i, lines.length) - 1] as Seg).at }); continue;
     }
     const heading = HEADING.exec(line.text);
     if (heading) { const seg = cut(line, heading[0].length); out.push({ kind: 'h', level: line.text.trimStart().search(/[^#]/), seg: { ...seg, text: seg.text.replace(/\s+#*\s*$/, '') } }); i++; continue; }
@@ -111,6 +112,15 @@ function parse(lines: Seg[]): Block[] {
     out.push({ kind: 'p', lines: para });
   }
   return out;
+}
+
+const linesOf = (text: string): Seg[] => { let at = 0; return text.split('\n').map(line => { const seg = { text: line, at }; at += line.length + 1; return seg; }); };
+
+/** 原文里哪几段是代码块，连同围栏。编辑器照这个画，和排出来的是同一套算法。 */
+export function codeSpans(text: string): { from: number; to: number }[] {
+  const find = (blocks: Block[]): { from: number; to: number }[] => blocks.flatMap(b => b.kind === 'code' ? [{ from: b.from, to: b.to }]
+    : b.kind === 'list' ? b.items.flatMap(item => find(item.blocks)) : b.kind === 'quote' || b.kind === 'alert' ? find(b.blocks) : []);
+  return find(parse(linesOf(text)));
 }
 
 const TOKEN = /(`[^`\n]+`)|(!?\[[^\]\n]*\]\([^)\s]+\))|(\*\*(?=\S)[^\n]*?\S\*\*)|(~~(?=\S)[^\n]*?\S~~)|(\*(?=\S)[^*\n]*?\S\*)|(https?:\/\/[^\s<>"'，。；：！？、）】」』]+)/g;
@@ -168,11 +178,30 @@ export function CodeBlock({ text, lang = '', copyable = true }: { text: string; 
   </div>;
 }
 
-function render(blocks: Block[], fresh: readonly number[], copyable: boolean): ReactNode[] {
+// 仅把整组都是「加粗的时间 + 事项」的回复排成两列。保留行内标记及流式片段在原文里的位置。
+const TIME = /^\*\*(?:[01]?\d|2[0-3])[:：][0-5]\d(?:\s*[-–—~～至]\s*(?:[01]?\d|2[0-3])[:：][0-5]\d)?\*\*(?=\s+\S)/;
+function timeLine({ blocks, done }: Item, fresh: readonly number[]) {
+  const block = blocks[0];
+  if (done !== undefined || blocks.length !== 1 || block?.kind !== 'p' || block.lines.length !== 1) return null;
+  const line = block.lines[0] as Seg;
+  if (!TIME.test(line.text)) return null;
+  const [time, ...body] = inline(line, fresh);
+  return <li key={line.at}>{time}<span>{body}</span></li>;
+}
+
+// 旧回复有时把结论单独写成首段。只提亮现成的短句，不在段内断句。
+function hasLead(blocks: Block[]): boolean {
+  const first = blocks[0];
+  if (first?.kind !== 'p' || first.lines.length !== 1 || blocks[1]?.kind !== 'p') return false;
+  const text = first.lines[0]?.text.trim() ?? '';
+  return /^[^。！？!?]{1,39}[。！？]$/u.test(text) && text.search(TOKEN) < 0;
+}
+
+function render(blocks: Block[], fresh: readonly number[], copyable: boolean, reply = false): ReactNode[] {
   const paragraph = (lines: Seg[]) => lines.flatMap((line, n) => [...(n > 0 ? ['\n'] : []), ...inline(line, fresh)]);
   return blocks.map((block, key) => {
     switch (block.kind) {
-      case 'p': return <p key={key}>{paragraph(block.lines)}</p>;
+      case 'p': return <p key={key} className={reply && key === 0 && hasLead(blocks) ? 'md-lead' : undefined}>{paragraph(block.lines)}</p>;
       case 'h': return <h3 key={key} data-level={block.level}>{inline(block.seg, fresh)}</h3>;
       case 'code': return <CodeBlock key={key} text={block.text} lang={block.lang} copyable={copyable} />;
       case 'hr': return <hr key={key} />;
@@ -183,6 +212,10 @@ function render(blocks: Block[], fresh: readonly number[], copyable: boolean): R
         <tbody>{block.rows.map((row, r) => <tr key={r}>{row.map((cell, n) => <td key={n} data-right={block.right[n] || undefined}>{inline(cell, fresh)}</td>)}</tr>)}</tbody>
       </table></div>;
       case 'list': {
+        if (reply && !block.ordered && block.items.length > 1) {
+          const rows = block.items.map(item => timeLine(item, fresh));
+          if (rows.every(row => row !== null)) return <ul key={key} className="md-times">{rows}</ul>;
+        }
         // 只有一段话的条目不再套一层段落，行距才紧。
         const items = block.items.map(({ blocks: item, done }, n) => <li key={n} data-check={done === undefined ? undefined : done ? 'done' : 'open'}>{item.length === 1 && item[0]?.kind === 'p' ? paragraph(item[0].lines) : render(item, fresh, copyable)}</li>);
         return block.ordered ? <ol key={key} style={block.start === 1 ? undefined : { counterReset: `item ${block.start - 1}` }}>{items}</ol> : <ul key={key}>{items}</ul>;
@@ -194,8 +227,6 @@ function render(blocks: Block[], fresh: readonly number[], copyable: boolean): R
 const NONE: readonly number[] = [];
 /** fresh：还没落定的片段在原文里的起点（升序），只有流式那一条会给。
  *  copyable：代码块带不带复制钮；文档缩略图整张卡就是一个按钮，里面不能再套按钮。 */
-export const Markdown = memo(function Markdown({ text, fresh = NONE, copyable = true }: { text: string; fresh?: readonly number[]; copyable?: boolean }) {
-  let at = 0;
-  const lines = text.replaceAll('\r\n', '\n').split('\n').map(line => { const seg = { text: line, at }; at += line.length + 1; return seg; });
-  return <div className="md">{render(parse(lines), fresh, copyable)}</div>;
+export const Markdown = memo(function Markdown({ text, fresh = NONE, copyable = true, reply = false }: { text: string; fresh?: readonly number[]; copyable?: boolean; reply?: boolean }) {
+  return <div className="md">{render(parse(linesOf(text.replaceAll('\r\n', '\n'))), fresh, copyable, reply)}</div>;
 });

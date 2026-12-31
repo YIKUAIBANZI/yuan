@@ -93,7 +93,7 @@ it('groupTasks：等回话的事没有任务归属，进 loose，浮窗是 need'
 
 const doneTask = (over: Partial<TaskView> = {}) => ({ id: 'd', title: '导出 PDF', status: 'completed', ticket_status: 'ended', outcome: 'done', accepted_at: null, branch_discarded_at: null, steers: [], delegations: [], wording: { recorded: '', delivered: null, confirmed: null }, ...over }) as unknown as TaskView;
 
-it('做完了没标完成的任务：行首有空勾，点它交给 onDone、不打开任务；已完成的收进「已完成」折叠、没有空勾', () => {
+it('做完了没标完成的任务：行首有空勾，点它交给 onDone、不打开任务；已完成的收进「已结束」折叠、没有空勾', () => {
   const r = render([], 0, [doneTask()]);
   const check = r.all.find(e => e.props.onCheck);
   expect(check?.props.sub).toBe('已交付');
@@ -103,5 +103,5 @@ it('做完了没标完成的任务：行首有空勾，点它交给 onDone、不
   const accepted = render([], 0, [doneTask({ accepted_at: '2026-11-08T00:00:00Z' })]);
   expect(accepted.all.some(e => e.props.onCheck)).toBe(false);
   expect(accepted.all.some(e => e.props.attrs && (e.props.attrs as Record<string, string>)['data-row-task'])).toBe(false);
-  expect(text(accepted.all.find(e => e.props['data-fold'] === 'settled'))).toBe('已完成1');
+  expect(text(accepted.all.find(e => e.props['data-fold'] === 'settled'))).toBe('已结束1');
 });

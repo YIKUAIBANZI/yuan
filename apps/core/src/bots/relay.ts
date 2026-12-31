@@ -4,6 +4,7 @@ import { existsSync, mkdirSync, realpathSync, statSync } from 'node:fs';
 import { join, sep } from 'node:path';
 import { z } from 'zod';
 import type { HandBack, PeerAsk, Ticket, Upstream } from '@yuan/shared';
+import { SHARE_DIRS } from '../agent/hands/paths.ts';
 import type { YuanTool } from '../agent/types.ts';
 import type { Ledger } from '../ledger/db.ts';
 import { resultDigest } from '../ledger/worker-results.ts';
@@ -97,7 +98,7 @@ export function handTool(acceptance: string[], resolve: (path: string) => string
   return {
     name: 'hand_back', label: '填交接单',
     description: ['这一步做完时填一次，下一步的人只看得到这张单子和你交的文件，看不到你的过程。填完说一句结论，这一轮就结束。',
-      'summary 结论，两三句；outputs 交的文件（path 路径，what 是什么），没有文件就空着；checks 把「怎么算好」逐条填上（n 是第几条，met 照实填 yes / no / unknown，how 你怎么看出来的）；decisions 你定了什么，还有要提醒下一步的事（哪个数是推断的、哪处没查）；open 只写不先解决、下一步就没法做，得元或主人来定的，没有就空着。',
+      `summary 结论，两三句；outputs 交的文件（path 路径，what 是什么），只能交${SHARE_DIRS}里的，别处的先复制到工作目录，没有文件就空着；checks 把「怎么算好」逐条填上（n 是第几条，met 照实填 yes / no / unknown，how 你怎么看出来的）；decisions 你定了什么，还有要提醒下一步的事（哪个数是推断的、哪处没查）；open 只写不先解决、下一步就没法做，得元或主人来定的，没有就空着。`,
       '没验过的填 unknown，别填 yes。有 no、unknown 或 open，元会先来看；都做到了就直接交给下一步。'].join('\n'),
     parameters: { type: 'object', properties: { summary: { type: 'string' },
       outputs: { type: 'array', items: { type: 'object', properties: { path: { type: 'string' }, what: { type: 'string' } }, required: ['path', 'what'], additionalProperties: false } },

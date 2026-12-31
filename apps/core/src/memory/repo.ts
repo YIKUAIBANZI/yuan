@@ -5,10 +5,10 @@ import { tmpdir } from 'node:os';
 import { dirname, isAbsolute, join, relative, resolve, sep } from 'node:path';
 import type { ConsolidationRun, MemoryBatchEdit, MemoryBatchMeta, MemoryChange, MemoryEdit, MemoryEditMeta, MemoryEditResult, MemoryOp, MemorySnapshot } from '@yuan/shared/memory';
 import { isBanzSaid, readArchiveLines } from './archive.ts';
-import { isMemoryStatus, memoryId, parseMemory, serializeMemory } from './format.ts';
+import { isMemoryStatus, itemComment, itemLine, memoryId, parseMemory, serializeMemory, tagLine } from './format.ts';
 import type { MemoryItem } from './format.ts';
 import { redact } from './redact.ts';
-import { ForgetError } from './forget.ts';
+import { ForgetError, wholeId } from './forget.ts';
 
 export class MemoryConflict extends Error {
   constructor() { super('记忆内容已变化，请重新读取'); this.name = 'MemoryConflict'; }
@@ -119,6 +119,8 @@ export class MemoryRepo {
     if (!this.git(['status', '--porcelain', '--untracked-files=all']).trim()) return false;
     this.git(['add', '-A']);
     const files = this.git(['diff', '--cached', '--name-only', '-z']).split('\0').filter(Boolean);
+    // 上次提交没成、文件已经放回去的，暂存区还留着改动，加完就什么都没有了。
+    if (!files.length) return false;
     this.git(['commit', '-m', 'human edit']);
     this.changed({ actor: 'banz', text: `提交主人手改记忆：${files.join('、')}`, file: files.length === 1 ? files[0] ?? '.' : '.',
       item_ids: [], commit: this.git(['rev-parse', 'HEAD']).trim(), src_event_ids: [] });
@@ -149,18 +151,20 @@ export class MemoryRepo {
     const textFile = join(temporary, 'text'); const messageFile = join(temporary, 'message');
     // filter-repo 按 bytes 运行；全部转为十六进制正则，关键词里的 regex:/==>/反斜线都是普通文字。
     const hex = (text: string) => [...Buffer.from(text)].map(byte => `\\x${byte.toString(16).padStart(2, '0')}`).join('');
-    const token = (id: string) => `(?<![A-Za-z0-9_-])${hex(id)}(?![A-Za-z0-9_:-])`;
-    const sourceLines = eventIds.map(id => `regex:(?m)^[^\\n]*${token(id)}[^\\n]*$==>[已忘掉]`);
+    const token = (id: string) => wholeId(hex(id));
+    // 和 splitLines 一个切法：孤立的回车也算换行。
+    const start = '(?<![^\\r\\n])'; const rest = '[^\\r\\n]*';
+    const sourceLines = eventIds.map(id => `regex:${start}${rest}${token(id)}${rest}==>[已忘掉]`);
     const replacements = terms.map(term => `regex:${hex(term)}==>[已忘掉]`);
     // 现在的文件里整行删的，历史里也整行删：留个空壳，撤那次整理时会和旁边的行撞上；留着删掉那条的旧版本，一撤又回来了。
-    const drop = (start: string, hits: string[]) => hits.map(hit => `regex:(?m)^${start}[^\\n]*${hit}[^\\n]*(?:\\n|\\Z)==>`);
+    const drop = (head: string, hits: string[]) => hits.map(hit => `regex:${start}${head}${rest}${hit}${rest}(?:\\r\\n|\\n|\\r|\\Z)==>`);
     // 墓碑也在这个仓库里，关键词碰巧撞上它的哈希时只擦字，不能把整条墓碑删了。
     const gone = [...drop('- ', [...eventIds, ...itemIds.map(id => `m:${id}`)].map(token)), ...drop('(?!\\{"tombstone_id":)', terms.map(hex))];
     // 上次跑过的标记放过一天，filter-repo 会停下来问要不要接着上次，这里没人答。
     const ran = join(this.root, '.git', 'filter-repo', 'already_ran'); if (existsSync(ran)) unlinkSync(ran);
     try {
       writeFileSync(textFile, [...gone, ...sourceLines, ...replacements].join('\n') + '\n', { mode: 0o600, flag: 'wx' });
-      const sourceMessages = eventIds.map(id => `regex:(?s)\\A(?=.*src: ${hex(id)}(?![A-Za-z0-9_:-])).*\\Z==>[已忘掉]`);
+      const sourceMessages = eventIds.map(id => `regex:(?s)\\A(?=.*src: ${token(id)}).*\\Z==>[已忘掉]`);
       writeFileSync(messageFile, [...sourceMessages, ...sourceLines, ...replacements, ...eventIds.map(id => `regex:${token(id)}==>[已忘掉]`)].join('\n') + '\n', { mode: 0o600, flag: 'wx' });
       execFileSync('git', ['-c', 'core.hooksPath=/dev/null', '-c', 'commit.gpgsign=false', '-C', this.root,
         'filter-repo', '--force', '--replace-text', textFile, '--replace-message', messageFile], {
@@ -183,6 +187,9 @@ export class MemoryRepo {
     }));
   }
 
+  /** 这个提交里有没有动到哪一条记忆。 */
+  changesItems(commit: string): boolean { return /^[+-]- .*<!--\s*m:/m.test(this.git(['show', '--format=', '--unified=0', commit])); }
+
   private validate(item: MemoryItem, by: MemoryEditMeta['by']): void {
     // 不查 item.text：新写的字在各操作里查过，剩下的是文件里本来就有的，主人写了什么都不能让整理一直失败。
     if (item.status && !isMemoryStatus(item.status)) throw new Error('记忆状态无效');
@@ -193,10 +200,6 @@ export class MemoryRepo {
     if (item.src.some(id => !events.has(id))) throw new MemoryRejected('src_unknown');
     // D26①：亲口说只认 Banz 的 user_message；元的回复（含守卫改写文本）、工人、工具摘要一条都不能混进 stated/confirmed 的依据。
     if ((item.status === 'stated' || item.status === 'confirmed') && !item.src.every(id => isBanzSaid(events.get(id)))) throw new MemoryRejected('needs_owner_source');
-  }
-
-  private comment(item: MemoryItem): string {
-    return `<!-- m:${item.id} src:${item.src.join(',')} at:${item.at} by:${item.by} -->`;
   }
 
   private applyOps(text: string, ops: MemoryOp[], meta: MemoryEditMeta, knownIds?: Set<string>): { text: string; ids: string[]; sources: string[] } {
@@ -222,7 +225,7 @@ export class MemoryRepo {
           if (next >= 0) index = next;
         }
         const previous = doc.lines[index - 1]; if (previous && !previous.eol) previous.eol = eol;
-        doc.lines.splice(index, 0, { raw: `- [${item.status}] ${item.text} ${this.comment(item)}`, eol });
+        doc.lines.splice(index, 0, { raw: itemLine(item.status, item.text, itemComment(item)), eol });
         ids.push(item.id ?? ''); item.src.forEach(src => sources.add(src));
       } else if (op.type === 'update' || op.type === 'supersede' || op.type === 'backfill_id') {
         const item = doc.items.find(item => op.type === 'backfill_id' ? item.lineIndex === op.lineIndex : item.id === op.id);
@@ -235,7 +238,7 @@ export class MemoryRepo {
           const human = item.by === 'human';
           item.src = human ? [] : [...meta.srcEventIds]; item.by = human ? 'banz' : meta.by; item.at = this.now().toISOString().slice(0, 10);
           this.validate(item, item.by);
-          line.raw = `${line.raw}${/\s$/.test(line.raw) ? '' : ' '}${this.comment(item)}`;
+          line.raw = tagLine(line.raw, item);
         } else {
           if (op.type === 'supersede') {
             if (op.by === item.id || !doc.items.some(candidate => candidate.id === op.by) && !knownIds?.has(op.by)) throw new Error('取代条目不存在或指向自身');
@@ -253,7 +256,7 @@ export class MemoryRepo {
             const said = item.src.filter(id => !events.has(id) || isBanzSaid(events.get(id))); if (said.length) item.src = said;
           }
           this.validate(item, meta.by);
-          line.raw = `- ${item.status ? `[${item.status}] ` : ''}${item.text} ${this.comment(item)}`;
+          line.raw = itemLine(item.status, item.text, itemComment(item));
         }
         ids.push(item.id ?? ''); item.src.forEach(src => sources.add(src));
       } else throw new Error('不支持的记忆操作（没有 delete）');
@@ -268,6 +271,19 @@ export class MemoryRepo {
     writeFileSync(temporary, text, { flag: 'wx', mode: 0o600 });
     // 写临时文件后再验证路径，rename 不会跟随目标文件软链。
     this.path(file); renameSync(temporary, path);
+  }
+
+  /** 写文件和提交是一步：提交不成就把文件放回去，不然下次会当成主人手改交上去，重做又多出一份。调用前都先 commitHumanEdits。 */
+  private save(files: { file: string; text: string }[], message: string): string {
+    const before = files.map(({ file }) => ({ path: this.path(file), file, text: existsSync(this.path(file)) ? readFileSync(this.path(file), 'utf8') : null }));
+    try {
+      for (const { file, text } of files) this.atomicWrite(file, text);
+      this.git(['add', '-A']); this.git(['commit', '--allow-empty', '-m', message]);
+    } catch (error) {
+      for (const { path, file, text } of before) if (text !== null) this.atomicWrite(file, text); else if (existsSync(path)) unlinkSync(path);
+      throw error;
+    }
+    return this.git(['rev-parse', 'HEAD']).trim();
   }
 
   // op 随记忆内容同一次 git commit 持久化，补齐 commit 后、回执前崩溃的窗口。
@@ -291,10 +307,7 @@ export class MemoryRepo {
     if (this.read(file).text === next) return { ...this.read(file), commit: this.git(['rev-parse', 'HEAD']).trim() };
     const index = !existsSync(this.path(file)) && file !== 'MEMORY.md' ? this.read('MEMORY.md') : undefined;
     if (this.read(file).hash !== baseHash) throw new MemoryConflict();
-    this.atomicWrite(file, next);
-    if (index) this.atomicWrite('MEMORY.md', `${index.text}${index.text && !index.text.endsWith('\n') ? '\n' : ''}- ${file} — 主人看板编辑\n`);
-    this.git(['add', '-A']); this.git(['commit', '-m', `board edit: ${file}`]);
-    const commit = this.git(['rev-parse', 'HEAD']).trim();
+    const commit = this.save([{ file, text: next }, ...index ? [{ file: 'MEMORY.md', text: `${index.text}${index.text && !index.text.endsWith('\n') ? '\n' : ''}- ${file} — 主人看板编辑\n` }] : []], `board edit: ${file}`);
     this.changed({ actor: 'banz', text: `看板编辑记忆：${file}`, file, item_ids: [], commit, src_event_ids: [] });
     return { text: next, hash: hash(next), commit };
   }
@@ -318,11 +331,8 @@ export class MemoryRepo {
     }
     // 校验之后、真正落盘之前再比一次；同步单写入者不跨 await。
     if (this.read(edit.file).hash !== edit.baseHash || (index && this.read('MEMORY.md').hash !== index.hash)) throw new MemoryConflict();
-    this.atomicWrite(edit.file, updated.text);
-    if (indexText !== undefined) this.atomicWrite('MEMORY.md', indexText);
     const message = `${redact(edit.message).text}\n\n${updated.sources.map(id => `src: ${id}`).join('\n')}${edit.opId ? `\n\nMemory-Op: ${edit.opId}\nMemory-File: ${JSON.stringify(edit.file)}\nMemory-Items: ${JSON.stringify(updated.ids)}` : ''}`;
-    this.git(['add', '-A']); this.git(['commit', '-m', message]);
-    const commit = this.git(['rev-parse', 'HEAD']).trim();
+    const commit = this.save([{ file: edit.file, text: updated.text }, ...indexText !== undefined ? [{ file: 'MEMORY.md', text: indexText }] : []], message);
     this.changed({ actor: edit.by, text: redact(edit.message).text, file: edit.file, item_ids: updated.ids, commit, src_event_ids: updated.sources });
     return { commit, itemIds: updated.ids };
   }
@@ -365,12 +375,9 @@ export class MemoryRepo {
     if (this.read('MEMORY.md').hash !== index.hash) throw new MemoryConflict();
     if (updates.some(u => u.file === 'MEMORY.md') && indexText !== index.text) throw new Error('不能同时改目录和新建文件');
     // 所有文件和来源先校验完成，再同步落盘；不会在 await 期间留下半批修改。
-    for (const next of updates) this.atomicWrite(next.file, next.text);
-    if (indexText !== index.text) this.atomicWrite('MEMORY.md', indexText);
     const run = meta.run;
     const message = `${redact(meta.message).text}\n\n${[...sources].map(id => `src: ${id}`).join('\n')}${run ? `\n\nConsolidation-Run: ${JSON.stringify(run)}\nSeq-Range: ${run.device_id} ${run.from_seq}..${run.to_seq}` : ''}`;
-    this.git(['add', '-A']); this.git(['commit', '--allow-empty', '-m', message]);
-    const commit = this.git(['rev-parse', 'HEAD']).trim(); const itemIds = updates.flatMap(u => u.ids);
+    const commit = this.save([...updates, ...indexText !== index.text ? [{ file: 'MEMORY.md', text: indexText }] : []], message); const itemIds = updates.flatMap(u => u.ids);
     this.changed({ actor: 'yuan', text: redact(meta.message).text, file: updates.length === 1 ? updates[0]?.file ?? '.' : '.', item_ids: itemIds, commit, src_event_ids: [...sources] });
     return { commit, itemIds };
   }
@@ -409,8 +416,7 @@ export class MemoryRepo {
     if (!file.startsWith('repos/')) throw new Error('仓库经验只写 repos/');
     sourceIds(sources); this.ensure(); this.commitHumanEdits();
     if (this.read(file).text !== text) {
-      this.atomicWrite(file, text);
-      this.git(['add', '--', file]); this.git(['commit', '-m', `repo notes: ${file}${sources.length ? `\n\n${sources.map(id => `src: ${id}`).join('\n')}` : ''}`]);
+      this.save([{ file, text }], `repo notes: ${file}${sources.length ? `\n\n${sources.map(id => `src: ${id}`).join('\n')}` : ''}`);
     }
     return { commit: this.git(['rev-parse', 'HEAD']).trim() };
   }

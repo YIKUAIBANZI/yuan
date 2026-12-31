@@ -38,7 +38,7 @@ test('换了机器人以后，编号和旧机器人撞上的新消息照样落�
   expect(g.bodies()).toEqual(['旧机器人的第一句', '新机器人的第一句']);
 });
 
-test.fails('平台没给消息编号时，两条不同的微信消息都收得下', async () => {
+test('平台没给消息编号时，两条不同的微信消息都收得下', async () => {
   const wx = await startFakeWeixin(); const real = globalThis.fetch;
   const sink = fakeSink();
   writeFileSync(join(sink.dir, 'creds.json'), JSON.stringify({ token: 't', botId: 'b@im.bot', userId: 'o@im.wechat', baseUrl: wx.url }));
@@ -99,7 +99,7 @@ test('重连和断开一个做完再做下一个时，最多一个实例在收�
   expect(await violations(false)).toEqual([]);
 });
 
-test.fails('重连和断开连着点时，最多一个实例在收、停完为零', async () => {
+test('重连和断开连着点时，最多一个实例在收、停完为零', async () => {
   expect(await violations(true)).toEqual([]);
 });
 
@@ -115,7 +115,7 @@ test('进程不重启时，自己发的话回流不会当成主人的话', async
   await a.stop();
 });
 
-test.fails('重启后平台补来元自己发过的话，不当成主人的话', async () => {
+test('重启后平台补来元自己发过的话，不当成主人的话', async () => {
   const wa = fakeWhatsapp(); const s = fakeSink(); const jid = `${WA_ME}@s.whatsapp.net`;
   writeFileSync(join(s.dir, 'creds.json'), '{}');
   const boot = async () => {
@@ -146,7 +146,7 @@ test('飞书先发的图和后发的字，按发出顺序交给元', async () =>
   } finally { await adapter.stop(); }
 });
 
-test.fails('语音转写没完时后到的字不会抢在语音前面落盘', async () => {
+test('语音转写没完时后到的字不会抢在语音前面落盘', async () => {
   const f = yuanFixture();
   const voice = join(f.dataDir, 'a.opus'); writeFileSync(voice, 'x');
   const adapter: ChannelAdapter = { id: 'feishu', binding: 'code', start: async x => x.setState({ state: 'connected' }), stop: async () => {}, send: async () => {} };
@@ -156,6 +156,19 @@ test.fails('语音转写没完时后到的字不会抢在语音前面落盘', as
   const base = { channel: 'feishu' as const, sender: 'o', senderLabel: 'me', chatId: 'c' };
   await Promise.all([receive({ ...base, platformMsgId: '1', text: '[语音]', files: [voice] }), receive({ ...base, platformMsgId: '2', text: '后打的字', files: [] })]);
   expect((f.ledger.db.prepare('SELECT platform_msg_id AS p FROM inbound ORDER BY rowid').all() as { p: string }[]).map(r => r.p)).toEqual(['1', '2']);
+});
+
+test('前面的语音转写失败，后到的字照样落盘，先后不变', async () => {
+  const f = yuanFixture();
+  const voice = join(f.dataDir, 'a.opus'); writeFileSync(voice, 'x');
+  const adapter: ChannelAdapter = { id: 'feishu', binding: 'code', start: async x => x.setState({ state: 'connected' }), stop: async () => {}, send: async () => {} };
+  const manager = new ChannelManager({ ledger: f.ledger, dataDir: f.dataDir, emit: () => {}, log: () => {}, factories: [() => adapter] });
+  const receive = createGateway({ ledger: f.ledger, writer: f.writer, yuan: { ...f.yuan, kick: () => {}, agentStatus: () => f.yuan.agentStatus() } as typeof f.yuan, emit: () => {}, manager, onDecided: () => {}, transcribe: async () => { await tick(60); throw new Error('转不了'); } });
+  manager.start(receive); manager.bind('feishu', { id: 'o', label: 'me', chatId: 'c' });
+  const base = { channel: 'feishu' as const, sender: 'o', senderLabel: 'me', chatId: 'c' };
+  await Promise.all([receive({ ...base, platformMsgId: '1', text: '[语音]', files: [voice] }), receive({ ...base, platformMsgId: '2', text: '后打的字', files: [] })]);
+  const bodies = f.ledger.db.prepare('SELECT body FROM inbound ORDER BY rowid').pluck().all() as string[];
+  expect(bodies).toEqual([expect.stringContaining('[语音没转成字：转不了]'), '后打的字']);
 });
 
 test('只有换机器人那个渠道的旧消息号作废；同一个机器人重连后重推仍只记一次', async () => {

@@ -67,7 +67,7 @@ it('暂停：没确认前只说正在暂停；确认后停在原处；继续是�
   expect(prompts(f)).toHaveLength(2); expect(prompts(f)[1]).toContain('主人按了暂停'); expect(prompts(f)[1]).toContain('不要重做已完成的部分');
 });
 
-it('暂停不进「等你」、不出汇报、不叫醒元；元看到的是主人暂停了', async () => {
+it('暂停不进「等你」、不出汇报、不叫醒元；元看到的是暂停着', async () => {
   const f = fixture(); await paused(f);
   stageReports(f.ledger, Date.now()); stageReports(f.ledger, Date.now() + 3_600_000);
   expect(f.ledger.pending()).toEqual([]);
@@ -220,7 +220,7 @@ it('清单里的一步暂停：清单停在那步等着，不算停、不叫醒�
   expect(stagePlans(f.ledger, deps)).toEqual({ woke: false, changed: [], missed: [] });
   const plan = present(planViews(f.ledger).find(p => p.id === r.plan.id));
   expect(plan.status).toBe('active'); expect(plan.steps.map(s => s.status)).toEqual(['running', 'pending']);
-  expect(planBlock(f.ledger, 'thr-main')).toContain('主人暂停了');
+  expect(planBlock(f.ledger, 'thr-main')).toContain('暂停着，等主人点继续');
   rmSync(ticketTmpPath(id), { recursive: true, force: true });
 });
 

@@ -30,18 +30,18 @@ test('普通单行文字配任一状态，写进去什么读出来什么', () =>
   expect(everyOne(STATES.map((status, i) => [status, texts[i] as string] as const), ([status, text]) => expect(f.add(status, text).read()).toMatchObject({ status, text }))).toBe(5);
 });
 
-test.fails('无状态条目改成带状态词开头的文字，读出来不会多出状态', () => {
+test('无状态条目改成带状态词开头的文字，读出来不会多出状态', () => {
   const item = setup().rewriteBare('[stated] 我喜欢甲');
   expect(item).toMatchObject({ text: '[stated] 我喜欢甲' });
   expect(item?.status).toBeUndefined();
 });
 
-test.fails('文字为空时状态还在，文字还是空', () => {
+test('文字为空时状态还在，文字还是空', () => {
   const f = setup();
   expect(f.add('stated', '').read()).toMatchObject({ status: 'stated', text: '' });
 });
 
-test.fails('文字尾部的空白读出来还在', () => {
+test('文字尾部的空白读出来还在', () => {
   const f = setup();
   expect(f.add('stated', '喜欢茶  ').read()).toMatchObject({ text: '喜欢茶  ' });
 });

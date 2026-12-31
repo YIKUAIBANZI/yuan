@@ -93,6 +93,11 @@ export function insertRun(ledger: Ledger, r: { scheduleId: string; dueAt: Date; 
   return id;
 }
 
+/** 记了要跑、来话没收成的（写盘失败、崩在中间）记成失败，不再重跑。返回是哪几条定时的。 */
+export function failUnstarted(ledger: Ledger, now: Date): string[] {
+  return ledger.db.prepare("UPDATE schedule_runs SET status='failed',ended_at=?,note='到点时没起成' WHERE status='running' AND inbound_id IS NULL RETURNING schedule_id").pluck().all(now.toISOString()) as string[];
+}
+
 /** 这些 inbound 对应的、还没定下来的运行：失败的来话会留着重试，结果以最后一轮为准。 */
 export function runsForInbound(ledger: Ledger, inboundIds: string[]): { id: string; schedule_id: string }[] {
   const q = ledger.db.prepare("SELECT id,schedule_id FROM schedule_runs WHERE inbound_id=? AND status IN ('running','failed')");

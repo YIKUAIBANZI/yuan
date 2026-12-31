@@ -1,5 +1,7 @@
 import { useEffect, useState } from 'react';
 import type { MessageSearchResponse } from '@yuan/shared';
+import { getJson } from './get-json.ts';
+import { reportLine } from './conclusion.ts';
 import { shortTime } from './side-rows.tsx';
 import type { BoardRead } from './task-thread.tsx';
 
@@ -17,10 +19,7 @@ export function useMessageSearch(read: BoardRead, q: string, composing: boolean)
     if (composing) return;
     let live = true;
     const timer = setTimeout(() => {
-      void read(`/api/messages/search?q=${encodeURIComponent(q)}`).then(async r => {
-        const hits = r.ok ? (await r.json() as MessageSearchResponse).hits : null;
-        if (live && hits) setFound({ q, hits });
-      });
+      void getJson<MessageSearchResponse>(read, `/api/messages/search?q=${encodeURIComponent(q)}`).then(got => { if (live && got.ok) setFound({ q, hits: got.value.hits }); });
     }, SETTLE_MS);
     return () => { live = false; clearTimeout(timer); };
   }, [read, q, composing]);
@@ -43,9 +42,12 @@ export function marked(text: string, q: string): { text: string; hit: boolean }[
 }
 
 /** 一条聊过的话：哪条对话、什么时候，下面是谁说的那一句。 */
-export function MessageLine({ hit, archived, who, q }: { hit: MessageHit; archived: boolean; who: string; q: string }) {
+export function MessageLine({ hit, archived, who, q, titles }: { hit: MessageHit; archived: boolean; who: string; q: string; titles: readonly string[] }) {
+  // 汇报换成气泡里那句；换完搜的词不在了，或者只截到半句换不成，就只去掉开头的「1 个任务：」：命中的字要标得出来。
+  const says = hit.actor === 'yuan' ? [reportLine(hit.snippet, titles), hit.snippet].map(t => t.replace(/^1 个任务：/, '')) : [];
+  const text = says.find(t => t.toLowerCase().includes(q)) ?? hit.snippet;
   return <>
     <span className="side-msg-head"><span className="side-msg-conv">{hit.conv_title}{archived && ' · 已归档'}</span><time dateTime={hit.at}>{shortTime(hit.at)}</time></span>
-    <span className="side-msg-text">{who}：{marked(hit.snippet, q).map((part, i) => part.hit ? <mark key={i}>{part.text}</mark> : part.text)}</span>
+    <span className="side-msg-text">{who}：{marked(text, q).map((part, i) => part.hit ? <mark key={i}>{part.text}</mark> : part.text)}</span>
   </>;
 }

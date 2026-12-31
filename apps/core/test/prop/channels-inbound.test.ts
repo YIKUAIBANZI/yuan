@@ -37,7 +37,7 @@ it('正常落盘的消息重推几次都只收一次命令只执行一次', asyn
   expect(r.chat()).toEqual([{ body: '/pulse', platform_msg_id: 'm1' }]);
 });
 
-it.fails('落盘失败后平台重推同一条命令副作用仍只发生一次', async () => {
+it('落盘失败后平台重推同一条命令副作用仍只发生一次', async () => {
   const r = await rig(true);
   r.failNext();
   await expect(r.receive(r.msg('m1', '/pulse'))).rejects.toThrow('磁盘满了');
@@ -45,9 +45,19 @@ it.fails('落盘失败后平台重推同一条命令副作用仍只发生一次'
   expect(r.ledger.db.prepare("SELECT count(*) FROM setting_changes WHERE key='pulse'").pluck().get()).toBe(1);
 });
 
-it.fails('落盘和记平台消息号之间断掉后重推仍只有一条来话', async () => {
+it('命令落了盘却没执行成，回一句带原因的话，重推也不再执行', async () => {
+  const r = await rig(true);
+  r.ledger.db.exec("CREATE TRIGGER cut BEFORE INSERT ON settings WHEN NEW.key='pulse' BEGIN SELECT RAISE(ABORT, '写不进去'); END");
+  await r.receive(r.msg('m1', '/pulse'));
+  r.ledger.db.exec('DROP TRIGGER cut');
+  await r.receive(r.msg('m1', '/pulse'));
+  expect(getSetting(r.ledger, 'pulse')).toBeUndefined();
+  expect(r.archive().flatMap((e) => e.type === 'assistant_message' ? [e.text] : [])).toEqual(['没执行成：写不进去']);
+});
+
+it('写了流水、账本没记上就断掉，重推仍只有一条来话', async () => {
   const r = await rig(false);
-  r.ledger.db.exec("CREATE TRIGGER cut BEFORE UPDATE OF platform_msg_id ON inbound BEGIN SELECT RAISE(ABORT, '断在两句之间'); END");
+  r.ledger.db.exec("CREATE TRIGGER cut BEFORE INSERT ON inbound BEGIN SELECT RAISE(ABORT, '断在两句之间'); END");
   await expect(r.receive(r.msg('m1', '帮我看看'))).rejects.toThrow('断在两句之间');
   r.ledger.db.exec('DROP TRIGGER cut');
   reconcile(r.dataDir, r.config.agent.device_id, r.ledger);

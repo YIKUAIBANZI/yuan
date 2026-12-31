@@ -1,7 +1,8 @@
 // 文档编辑器的规矩：一行是什么、哪些记号不给看、回车退格和工具栏怎么改。磁盘上一直是原样的 Markdown，这里只算改哪几个字。
 // 不碰界面，好单测；怎么画在 doc-view.tsx。
-import { EditorSelection, findClusterBreak } from '@codemirror/state';
-import type { ChangeSpec, EditorState, Line, StateCommand, Text } from '@codemirror/state';
+import { EditorSelection, MapMode, findClusterBreak } from '@codemirror/state';
+import type { ChangeSpec, EditorState, Line, StateCommand, Text, Transaction } from '@codemirror/state';
+import { codeSpans } from './markdown.tsx';
 
 /** memory：记忆里的档案、偏好。只有分组标题和一条一条，条目后面带着看不见的编号和出处。 */
 export type DocMode = 'doc' | 'memory';
@@ -15,6 +16,8 @@ export type Shape = {
   /** 正文前面、后面那两截记号的分界，从行首数。 */
   lead: number; tail: number;
   id?: string; status?: string;
+  /** 正文就是以「[状态]」开头的：元在前面垫了一个反斜线，算在 lead 里不给看。 */
+  padded?: boolean;
   /** 被后来那条顶掉的旧记忆：整行不给看，原样留在文件里。 */
   gone: boolean;
 };
@@ -26,9 +29,10 @@ const ITEM = /^(\s*)([-*+]|\d{1,9}[.)])\s+/;
 // 记忆里的编号保存时换成「- 」，所以只认两位以内的；更长的是主人写的数，比如年份。
 const MEMORY_ITEM = /^(\s*)([-*+]|\d{1,2}[.)])\s+/;
 const QUOTE = /^ {0,3}>\s?/;
-const FENCE = /^ {0,3}(?:```|~~~)/;
 const RULE = /^ {0,3}([-*_])(?:\s*\1){2,}\s*$/;
 const STATUS = /^\[(stated|confirmed|proposed|clue|external|superseded→[0-9A-Z]+)\] ?/;
+// 和 core 的 memory/format.ts 一个认法。
+const PADDED = /^\\(?=\\*\[(?:stated|confirmed|proposed|clue|external|superseded→[0-9A-Z]+)\] )/;
 const NOTE = /\s*<!--\s*m:(\S+)[\s\S]*?-->\s*$/;
 
 function shapeOf(text: string, mode: DocMode): Shape {
@@ -42,10 +46,14 @@ function shapeOf(text: string, mode: DocMode): Shape {
     const marker = item[2] as string;
     const li: Shape = { ...base, kind: 'li', ordered: /\d/.test(marker), marker, depth: Math.floor((item[1] as string).length / 2), lead: item[0].length };
     if (mode === 'doc') return li;
-    const status = STATUS.exec(text.slice(li.lead));
     const note = NOTE.exec(text);
-    const lead = li.lead + (status?.[0].length ?? 0);
-    return { ...li, lead, tail: note ? Math.max(note.index, lead) : text.length, gone: status?.[1]?.startsWith('superseded') ?? false,
+    // 手打的少个空格也算状态，收拾时补上；元写过的行空格从来不少，少了就是正文。
+    const found = STATUS.exec(text.slice(li.lead));
+    const status = note && !found?.[0].endsWith(' ') ? null : found;
+    // 编号前那个空格是元加的，不算正文。
+    const padded = PADDED.test(note ? text.slice(li.lead, text.indexOf('<!--', note.index) - 1) : text.slice(li.lead));
+    const lead = li.lead + (status?.[0].length ?? Number(padded));
+    return { ...li, lead, ...padded && { padded }, tail: note ? Math.max(note.index, lead) : text.length, gone: status?.[1]?.startsWith('superseded') ?? false,
       ...note && { id: note[1] as string }, ...status && { status: status[1] as string } };
   }
   const quote = QUOTE.exec(text);
@@ -58,14 +66,9 @@ const known: Record<DocMode, WeakMap<Text, Shape[]>> = { doc: new WeakMap(), mem
 export function shapes(doc: Text, mode: DocMode): Shape[] {
   const had = known[mode].get(doc);
   if (had) return had;
-  const out: Shape[] = [];
-  let fenced = false;
-  for (const text of doc.iterLines()) {
-    const fence = mode === 'doc' && FENCE.test(text);
-    if (fenced || fence) out.push({ kind: 'code', level: 0, ordered: false, depth: 0, marker: '', lead: 0, tail: text.length, gone: false });
-    else out.push(shapeOf(text, mode));
-    if (fence) fenced = !fenced;
-  }
+  const code = new Set<number>();
+  if (mode === 'doc') for (const { from, to } of codeSpans(doc.toString())) for (let n = doc.lineAt(from).number; n <= doc.lineAt(to).number; n++) code.add(n);
+  const out = Array.from(doc.iterLines(), (text, i): Shape => code.has(i + 1) ? { kind: 'code', level: 0, ordered: false, depth: 0, marker: '', lead: 0, tail: text.length, gone: false } : shapeOf(text, mode));
   known[mode].set(doc, out);
   return out;
 }
@@ -298,7 +301,7 @@ export const list = (mode: DocMode, ordered: boolean): StateCommand => ({ state,
   const off = touched(state, mode).every(([, s]) => s.kind === 'li' && s.ordered === ordered);
   // 记忆里除了标题就是条目，没有「不是条目」这一说。
   if (off && mode === 'memory') return true;
-  dispatch(state.update({ changes: relead(state, mode, (s, n) => off ? '' : `${'  '.repeat(s.depth)}${ordered ? `${n}.` : '-'} `, true), scrollIntoView: true, userEvent: 'input' }));
+  dispatch(state.update({ changes: relead(state, mode, (s, n) => off ? '' : `${'  '.repeat(s.depth)}${ordered ? `${n}.` : '-'} ${s.padded ? '\\' : ''}`, true), scrollIntoView: true, userEvent: 'input' }));
   return true;
 };
 
@@ -363,18 +366,31 @@ export function splitHead(text: string, mode: DocMode): [head: string, body: str
   return [head, text.slice(head.length)];
 }
 
+/** 垫着的反斜线只跟着「[状态]」开头的正文：这一下改得不像了就一起去掉，不露给主人。 */
+export function unpad(tr: Transaction): ChangeSpec[] {
+  return shapes(tr.startState.doc, 'memory').flatMap((s, i): ChangeSpec[] => {
+    const at = s.padded ? tr.changes.mapPos(tr.startState.doc.line(i + 1).from + s.lead - 1, 1, MapMode.TrackAfter) : null;
+    if (at === null) return [];
+    const line = tr.newDoc.lineAt(at); const now = shapes(tr.newDoc, 'memory')[line.number - 1] as Shape;
+    return now.padded && line.from + now.lead - 1 === at ? [] : [{ from: at, to: at + 1 }];
+  });
+}
+
 /** 记忆写完收拾一遍：空条目、空标题、丢了正文的编号去掉；直接写的一行也算一条。元只认顶格的「- 」「- [状态] 」「## 」，别的写法换成这几种。原来就在文件里的行不动。 */
 export function tidy(doc: Text, before: string): ChangeSpec[] {
-  const old = new Set(before.split('\n'));
+  // 按行数，不按字：原来有一行的，只抵一行，新写了一样的照样收拾。
+  const old = new Map<string, number>();
+  for (const text of before.split('\n')) old.set(text, (old.get(text) ?? 0) + 1);
   return shapes(doc, 'memory').flatMap((s, i): ChangeSpec[] => {
     const line = doc.line(i + 1);
-    if (old.has(line.text)) return [];
+    const left = old.get(line.text) ?? 0;
+    if (left > 0) { old.set(line.text, left - 1); return []; }
     const orphan = s.kind === 'p' && /^\s*<!--\s*m:/.test(line.text);
     if (orphan || ((s.kind === 'li' || s.kind === 'h') && body(line, s).trim() === '') || /^\s*(?:[-*+]|#{1,6})\s*$/.test(line.text)) return [{ from: line.from, to: Math.min(line.to + 1, doc.length) }];
     if (s.kind === 'rule' || s.kind === 'blank') return [];
     const text = s.kind === 'p' || s.kind === 'quote' ? `- ${line.text.slice(s.lead).trimStart()}` : line.text;
     const as = shapeOf(text, 'memory');
-    const lead = as.kind === 'h' ? '## ' : as.status ? `- [${as.status}] ` : '- ';
+    const lead = as.kind === 'h' ? '## ' : as.status ? `- [${as.status}] ` : as.padded ? '- \\' : '- ';
     const had = line.text.length - (text.length - as.lead);
     return line.text.slice(0, had) === lead ? [] : [{ from: line.from, to: line.from + had, insert: lead }];
   });

@@ -31,6 +31,14 @@ it('工人最后一条消息 2 万字：摘要不超过上限，头尾都在、�
   ledger.close();
 });
 
+it('工人标了没验的：交代很长从中间截短时，前台那一轮照样看得到', () => {
+  const said = `改好了\n${'前'.repeat(4000)}\n- [ ] 支付按钮没测，要账号\n${'后'.repeat(4000)}`;
+  const digest = resultDigest(JSON.stringify(repoReport({ worker_claim: claim(said) })));
+  expect(estimateTokens(digest)).toBeLessThanOrEqual(DIGEST_TOKENS);
+  expect(digest).toContain('…略…');
+  expect(digest).toContain('支付按钮没测，要账号');
+});
+
 it('工人说得不长时原样保留', () => {
   expect(resultDigest(JSON.stringify(repoReport()))).toContain('工人说（未核实）：\n做了A。');
 });

@@ -1,9 +1,9 @@
 import { spawnSync } from 'node:child_process';
 import { existsSync } from 'node:fs';
 import { isAbsolute, relative, resolve, sep } from 'node:path';
-import { TESTS_NOT_RUN_TEXT, type AgentFile, type DeliveryCheck, type DeliveryNote, type ResultCardResponse, type ResultRow } from '@yuan/shared';
+import { testsNotRunText, type DeliveryNote, type ResultCardResponse, type ResultRow } from '@yuan/shared';
 import { plainTaskDir, workerName } from '../workers/task-dir.ts';
-import { selectDeliverables } from '../workers/deliverables.ts';
+import { deliveredFiles } from '../ledger/delivered.ts';
 import type { Ledger } from '../ledger/db.ts';
 import { checkLines, type VerifyReport } from '../verify/index.ts';
 import { LEVEL_NAMES } from '../workers/verify-level.ts';
@@ -57,7 +57,7 @@ export function resultCard(ledger: Ledger, id: string, git: GitRead = readGit): 
   const ticket = db.prepare('SELECT id,mandate FROM tickets WHERE id=?').get(id) as { id: string; mandate: string } | undefined;
   if (!ticket) return null;
   if (plainTaskDir(ticket.mandate) !== null) return plainCard(ledger, id);
-  const mandate = json<{ repo?: unknown; tests_not_run?: unknown; tests_not_run_reason?: unknown }>(ticket.mandate) ?? {};
+  const mandate = json<{ repo?: unknown; tests_not_run?: string; tests_not_run_reason?: string }>(ticket.mandate) ?? {};
   const repo = typeof mandate.repo === 'string' ? mandate.repo : null;
   const session = db.prepare('SELECT s.cwd,s.branch,s.baseline FROM assignments a JOIN sessions s ON s.id=a.session_id WHERE a.ticket_id=? ORDER BY a.rowid DESC LIMIT 1').get(id) as { cwd: string | null; branch: string | null; baseline: string | null } | undefined;
   const rows: ResultRow[] = [];
@@ -129,6 +129,8 @@ export function resultCard(ledger: Ledger, id: string, git: GitRead = readGit): 
   const inbound = db.prepare("SELECT body FROM inbound WHERE ticket_id=? AND source='worker' ORDER BY rowid DESC").all(id) as { body: string }[];
   const facts = inbound.map(r => json<{ report_managed?: unknown; verification?: unknown; test_result?: unknown; test_output_tail?: unknown }>(r.body)).find(f => f?.report_managed === true);
   const verdict = Array.isArray(facts?.verification) ? (facts.verification as { criterion?: unknown; status?: unknown; reason?: unknown }[]).find(v => v?.criterion === 'tests_pass') : undefined;
+  // 和汇报、元转述的是同一句，Banz 在几处看到的字一样。
+  const notRun = testsNotRunText(mandate);
   if (verdict) {
     const tail = typeof facts?.test_output_tail === 'string' && facts.test_output_tail ? `\n${lines(facts.test_output_tail, 8)}` : '';
     const raw = `tests_pass · ${String(verdict.status)} · ${typeof verdict.reason === 'string' ? verdict.reason : ''}${tail}`;
@@ -136,10 +138,8 @@ export function resultCard(ledger: Ledger, id: string, git: GitRead = readGit): 
     if (verdict.status === 'pass') rows.push({ id: 'tests', kind: 'did', text: '测试通过', source, evidence: raw });
     else if (verdict.status === 'fail') rows.push({ id: 'tests', kind: 'no', text: '测试没通过', source, evidence: raw });
     else rows.push({ id: 'tests', kind: 'no', text: `测试没跑：${typeof verdict.reason === 'string' ? clip(verdict.reason, 40) : '原因缺失'}`, source, evidence: raw });
-  } else if (mandate.tests_not_run === 'repo_unconfigured' || mandate.tests_not_run === 'repo_exempt') {
-    // 和汇报、元转述的是同一句，Banz 在两处看到的字一样。
-    const text = mandate.tests_not_run === 'repo_exempt' ? `核实没跑测试（仓库豁免${typeof mandate.tests_not_run_reason === 'string' ? `：${clip(mandate.tests_not_run_reason, 40)}` : ''}）` : TESTS_NOT_RUN_TEXT;
-    rows.push({ id: 'tests', kind: 'no', text, source: '账本 · tickets 测试豁免记录', evidence: `tests_not_run: ${mandate.tests_not_run}` });
+  } else if (notRun) {
+    rows.push({ id: 'tests', kind: 'no', text: notRun, source: '账本 · tickets 测试豁免记录', evidence: `tests_not_run: ${mandate.tests_not_run}` });
   }
 
   // 验收逐条：只认 core 核实后写的 verify 事件，取最后一次。
@@ -167,27 +167,13 @@ export function resultCard(ledger: Ledger, id: string, git: GitRead = readGit): 
   return { id, did, not, summary, judge: judgeNotes(ledger, id), elapsed_ms, ...folderOf(ledger, id) };
 }
 
-const IMAGE = /\.(?:png|jpe?g|gif|webp|svg)$/i;
-
 /** 没仓库的任务：三格是产物、用时、工人；工人说的原样放 worker_said，不进 did/not。 */
 function plainCard(ledger: Ledger, id: string): ResultCardResponse {
   const db = ledger.db;
-  const artifacts = db.prepare('SELECT * FROM agent_files WHERE ticket_id=? ORDER BY rowid').all(id) as AgentFile[];
   const span = db.prepare('SELECT (SELECT started_at FROM assignments WHERE ticket_id=? ORDER BY rowid LIMIT 1) AS started_at, (SELECT ended_at FROM assignments WHERE ticket_id=? ORDER BY rowid DESC LIMIT 1) AS ended_at, (SELECT worker FROM assignments WHERE ticket_id=? ORDER BY rowid DESC LIMIT 1) AS worker').get(id, id, id) as { started_at: string | null; ended_at: string | null; worker: string | null };
   const done = db.prepare("SELECT json_extract(body,'$.worker_said') AS said FROM inbound WHERE ticket_id=? AND source='worker' AND json_extract(body,'$.outcome')='done' ORDER BY rowid DESC LIMIT 1").get(id) as { said: string | null } | undefined;
   const elapsed_ms = span.started_at && span.ended_at ? Date.parse(span.ended_at) - Date.parse(span.started_at) : null;
-  // 每轮交活都可能标关键交付物，合起来算；一轮都没标才按文档挑。
-  const rounds = (db.prepare("SELECT body FROM inbound WHERE ticket_id=? AND source='worker' AND json_extract(body,'$.outcome')='done' ORDER BY rowid").all(id) as { body: string }[])
-    .map(r => JSON.parse(r.body) as { deliverables?: string[]; deliverables_marked?: boolean; task_dir?: string; delivery?: DeliveryCheck[] });
-  const marked = rounds.some(r => r.deliverables) ? rounds.flatMap(r => r.deliverables ?? []) : undefined;
-  // 归档了的文档不列，到设置 → 归档里恢复。
-  const archived = new Set((db.prepare('SELECT id FROM agent_files WHERE ticket_id=? AND archived_at IS NOT NULL').all(id) as { id: string }[]).map(r => r.id));
-  // 工人一轮都没亲手标时，任务目录顶层的图也算：画图的活，图就是成品，看板上缩略卡直接看得到。
-  // （runner 记的 deliverables 是筛过的结果，标没标看 deliverables_marked。）
-  const root = rounds.at(-1)?.task_dir;
-  const picked = new Set(selectDeliverables(artifacts, marked, root).map(f => f.id));
-  const pictures = !rounds.some(r => r.deliverables_marked) ? artifacts.filter(f => IMAGE.test(f.name) && !(root ? relative(root, f.path) : f.rel_path ?? f.name).includes('/')) : [];
-  const docs = artifacts.filter(f => (picked.has(f.id) || pictures.includes(f)) && !archived.has(f.id));
+  const { artifacts, docs, rounds } = deliveredFiles(ledger, id);
   return {
     id, did: [], not: [], judge: judgeNotes(ledger, id),
     summary: artifacts.length ? `交了 ${artifacts.length} 个文件` : '没有产物',

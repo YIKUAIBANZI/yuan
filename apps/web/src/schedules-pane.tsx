@@ -1,13 +1,14 @@
 import { useEffect, useRef, useState } from 'react';
 import type { FormEvent } from 'react';
 import type { BotView, PulseView, ScheduleRun, ScheduleView } from '@yuan/shared';
-import { MAX_TEXT_LENGTH } from '@yuan/shared';
 import { SaveState, useAutosave } from './autosave.tsx';
 import { Avatar } from './avatar.tsx';
 import { Icon } from './icon.tsx';
 import { useReminders } from './notebook.tsx';
 import { groupByOwner, nextText, pastText, runTitle, sortSchedules, subLine, timeLine, type BotRow } from './schedule-text.ts';
+import { tryWrite } from './settings/use-settings.ts';
 import { ThreadBody } from './thread-body.tsx';
+import { TooLong, overAbout, overText } from './too-long.tsx';
 
 type Read = (path: string, init?: RequestInit) => Promise<Response>;
 export type Schedules = ScheduleView[] | 'loading' | 'failed';
@@ -148,6 +149,8 @@ export function ScheduleDetail({ schedule, bot, timezone, read, merge, onBack, o
   const [deleteError, setDeleteError] = useState('');
   const lastPrompt = useRef(schedule.prompt);
   const save = useAutosave(async text => {
+    // 超了不存，框底下写着超了多少；删到够短自己接着存。
+    if (overText(text) > 0) return 'conflict';
     const response = await read(`/api/schedules/${schedule.id}`, { method: 'PATCH', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ prompt: text }) });
     if (!response.ok) return 'failed';
     merge(await response.json() as ScheduleView);
@@ -160,26 +163,25 @@ export function ScheduleDetail({ schedule, bot, timezone, read, merge, onBack, o
     const next = !enabled;
     setEnabled(next);
     setSwitchError(false);
-    const response = await read(`/api/schedules/${schedule.id}`, { method: 'PATCH', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ enabled: next }) });
-    if (response.ok) { merge(await response.json() as ScheduleView); return; }
+    const response = await read(`/api/schedules/${schedule.id}`, { method: 'PATCH', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ enabled: next }) }).catch(() => null);
+    if (response?.ok) { merge(await response.json() as ScheduleView); return; }
     setEnabled(!next);
     setSwitchError(true);
     window.setTimeout(() => setSwitchError(false), 3000);
   };
   const runNow = async () => {
     setRunning(true);
-    const response = await read(`/api/schedules/${schedule.id}/run`, { method: 'POST' });
-    if (!response.ok) setRunning(false);
+    if (await tryWrite(read, `/api/schedules/${schedule.id}/run`, 'POST') !== null) setRunning(false);
   };
   const remove = async () => {
     setConfirm(false); setDeleteError('');
-    const response = await read(`/api/schedules/${schedule.id}`, { method: 'DELETE', body: '{}' });
-    if (response.ok) { onDeleted(); return; }
-    setDeleteError((await response.json() as { error?: string }).error ?? `删不掉（${response.status}）`);
+    const why = await tryWrite(read, `/api/schedules/${schedule.id}`, 'DELETE');
+    if (why === null) onDeleted(); else setDeleteError(why);
   };
+  const over = overAbout('schedule', schedule.name, say.trim());
   const submit = (event: FormEvent) => {
     event.preventDefault();
-    if (say.trim() === '') return;
+    if (say.trim() === '' || over > 0) return;
     onSay(say.trim()); setSay('');
   };
   const line = timeLine({ ...schedule, enabled }, now, timezone);
@@ -198,9 +200,10 @@ export function ScheduleDetail({ schedule, bot, timezone, read, merge, onBack, o
     <ThreadBody>
       <section className="ws-group" aria-label="提示词">
         <div className="label-row"><h3 className="ws-group-title">提示词</h3><SaveState status={save.status} onRetry={() => save.retry(prompt)} /></div>
-        <textarea className="prompt" aria-label="提示词" value={prompt} maxLength={MAX_TEXT_LENGTH}
+        <textarea className="prompt" aria-label="提示词" value={prompt}
           onChange={event => { setPrompt(event.target.value); lastPrompt.current = event.target.value; save.change(event.target.value); }}
           onBlur={save.flush} />
+        <TooLong over={overText(prompt)} />
       </section>
       <section className="ws-group" aria-label="最近 7 次">
         <div className="label-row"><h3 className="ws-group-title">最近 7 次</h3></div>
@@ -217,9 +220,10 @@ export function ScheduleDetail({ schedule, bot, timezone, read, merge, onBack, o
         {deleteError && <p className="form-error" role="alert">{deleteError}</p>}
       </div>
     </ThreadBody>
+    <TooLong className="thread-error" over={over} />
     <form className="bar thread-input" onSubmit={submit}>
-      <input className="bar-input" aria-label={talk} placeholder={talk} value={say} maxLength={MAX_TEXT_LENGTH} onChange={event => setSay(event.target.value)} />
-      {say.trim() !== '' && <button className="bar-go" type="submit" aria-label="发送" title="发送"><Icon name="send" /></button>}
+      <input className="bar-input" aria-label={talk} placeholder={talk} value={say} onChange={event => setSay(event.target.value)} />
+      {say.trim() !== '' && <button className="bar-go" type="submit" aria-label="发送" title="发送" disabled={over > 0}><Icon name="send" /></button>}
     </form>
   </section>;
 }

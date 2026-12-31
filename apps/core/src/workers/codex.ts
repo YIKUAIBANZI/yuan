@@ -151,7 +151,11 @@ export function normalizeCodexPermission(params: unknown, cwd: string, open = fa
   // codex-acp 2.5.0 的 MCP 工具审批在顶层 _meta 打标；Codex 只配了元的桥这一台 MCP，白名单和审批在桥那头。
   // 直连对话带的是主人自己的 MCP，不是元的桥：去掉这个标，按外部工具走权限策略。
   if (mcp) return { ...p, _meta: {}, toolCall: { name: mcp.name, rawInput: mcp.args }, codex_request: call };
-  if ((params as { _meta?: { is_mcp_tool_approval?: unknown } } | null)?._meta?.is_mcp_tool_approval === true) return { ...p, toolCall: { name: 'mcp__yuan__codex', rawInput: {} }, codex_request: call };
+  if ((params as { _meta?: { is_mcp_tool_approval?: unknown } } | null)?._meta?.is_mcp_tool_approval === true) {
+    // 对不上前面那条 tool_call 时，codex-acp 单独起一个请求，服务名写在 rawInput.serverName 里，工具名没有。
+    if ((raw.serverName ?? 'yuan') !== 'yuan') return { ...p, _meta: {}, toolCall: { name: `mcp__${String(raw.serverName)}__未知`, rawInput: raw }, codex_request: call };
+    return { ...p, toolCall: { name: 'mcp__yuan__codex', rawInput: {} }, codex_request: call };
+  }
   let root: string;
   // 认不出的目录和命令一律按未知请求交给权限策略拒。
   try { root = realpathSync(cwd); } catch { return unknown; }

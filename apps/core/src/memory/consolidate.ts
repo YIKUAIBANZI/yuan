@@ -7,7 +7,8 @@ import type { Ledger } from '../ledger/db.ts';
 import { logConsolidate, logFailure } from '../log.ts';
 import { dataBlock } from '../agent/data.ts';
 import { isBanzSaid, readArchiveLines, zonedTimestamp, type ReadableArchiveLine as ArchiveLine } from './archive.ts';
-import { isMemoryStatus, memoryId, parseMemory } from './format.ts';
+import { isMemoryStatus, memoryId, parseMemory, tagLine } from './format.ts';
+import type { MemoryItem } from './format.ts';
 import { live } from '../versions/index.ts';
 import { syncPrompt } from '../dream/prompts.ts';
 import { relinkConsolidations } from './forget.ts';
@@ -87,7 +88,7 @@ function advance(ledger: Ledger, device: string, to: number, at: string): void {
     WHERE excluded.last_consolidated_seq>COALESCE(memory_progress.last_consolidated_seq,0)`).run(device, to, at);
 }
 export function recoverConsolidation({ writer, ledger, config, now }: Pick<ConsolidateOptions, 'writer' | 'ledger' | 'config' | 'now'>): void {
-  relinkConsolidations(ledger, writer.rewrittenCommits());
+  relinkConsolidations(ledger, writer);
   for (const entry of writer.consolidationCommits()) {
     if (entry.device !== config.agent.device_id || entry.to <= progress(ledger, entry.device)) continue;
     ledger.db.transaction(() => {
@@ -107,12 +108,15 @@ function editsFor(options: ConsolidateOptions, files: ({ file: string } & Memory
     const snapshot = files.find(f => f.file === file) ?? options.writer.readMemory(file);
     const next = { file, baseHash: snapshot.hash, ops: [] as MemoryOp[] }; edits.set(file, next); return next;
   };
-  const seen = new Map<string, { id?: string; status?: string }>();
-  for (const file of docs) for (const item of file.doc.items) if (!item.supersededBy) seen.set(`${file.file}\0${normalized(item.text)}`, { id: item.id, status: item.status });
+  // 眼下看得见的条目，按文字找；这一批里取代、改写过的跟着变，后面的动作才不会对着旧样子做。
+  const seen = new Map<string, Pick<MemoryItem, 'id' | 'status'>>();
+  const key = (file: string, text: string) => `${file}\0${normalized(text)}`;
+  for (const file of docs) for (const item of file.doc.items) if (!item.supersededBy) seen.set(key(file.file, item.text), item);
+  const unsee = (file: string, item: MemoryItem) => { if (seen.get(key(file, item.text))?.id === item.id) seen.delete(key(file, item.text)); };
   const prepare = (input: { text: string; condition?: string | null; src: string[] }): string => {
     if (input.src.some(id => !byId.has(id))) throw new MemoryRejected('src_unknown');
     // 条件留没留全由模型判：拿原话逐字比对会把换了说法的、原话里碰巧带「但是」的整条丢掉。
-    const condition = input.condition?.split(/[，,；;。、]/u).map(clause => clause.trim())
+    const condition = [...new Set(input.condition?.split(/[，,；;。、]/u).map(clause => clause.trim()))]
       .filter(clause => clause && !input.text.includes(clause)).join('；');
     return condition ? `${input.text}（条件：${condition}）` : input.text;
   };
@@ -126,9 +130,9 @@ function editsFor(options: ConsolidateOptions, files: ({ file: string } & Memory
     if (input.kind === 'event') return null;
     const text = prepare(input);
     const file = memoryFile(options.dataDir, input.file);
-    const key = `${file}\0${normalized(redact(text).text)}`;
+    const at = key(file, redact(text).text);
     const { status, src } = sourced(input.status, input.src);
-    const same = seen.get(key);
+    const same = seen.get(at);
     if (same) {
       // 文字没变、主人点了头：就地把元的建议转正，不然会被当成重复，一直停在 proposed。
       if (!same.id || same.status !== 'proposed' || (status !== 'stated' && status !== 'confirmed')) return { id: same.id };
@@ -136,9 +140,11 @@ function editsFor(options: ConsolidateOptions, files: ({ file: string } & Memory
       return { id: same.id, promoted: true };
     }
     const id = memoryId();
-    edit(file).ops.push({ type: 'add', id, section: input.section, status, text, src, at: date }); seen.set(key, { id, status });
+    edit(file).ops.push({ type: 'add', id, section: input.section, status, text, src, at: date }); seen.set(at, { id, status });
     return { id, written: true };
   };
+  // 主人亲口定的、亲手写的，要有他的原话才能改写或取代；没有就留着原来那条。
+  const ownerSet = (item: MemoryItem) => item.status === 'stated' || item.status === 'confirmed' || item.by !== 'yuan';
   for (const action of actions) {
     if (action.op === 'keep') { counts.keep++; continue; }
     if (action.op === 'add') { if (add(action)?.written) counts.add++; continue; }
@@ -146,15 +152,18 @@ function editsFor(options: ConsolidateOptions, files: ({ file: string } & Memory
     const old = file?.doc.items.find(i => i.id === action.id);
     if (!file || !old) throw new Error('整理引用未知记忆 id');
     if (old.supersededBy) { counts.keep++; continue; }
+    const basis = action.op === 'supersede' ? action.replacement.src : action.src;
+    if (ownerSet(old) && !basis.some(id => isBanzSaid(byId.get(id)))) { counts.keep++; continue; }
     if (action.op === 'supersede') {
       const next = add(action.replacement);
       if (!next?.id || next.id === old.id) { if (!next?.promoted) counts.keep++; continue; }
-      const target = edit(file.file); target.ops.push({ type: 'supersede', id: action.id, by: next.id }); target.srcEventIds = [...new Set([...(target.srcEventIds ?? []), ...action.replacement.src])]; counts.supersede++;
+      const target = edit(file.file); target.ops.push({ type: 'supersede', id: action.id, by: next.id }); unsee(file.file, old); old.supersededBy = next.id; target.srcEventIds = [...new Set([...(target.srcEventIds ?? []), ...action.replacement.src])]; counts.supersede++;
     } else {
       const text = prepare(action);
       const { status, src } = sourced(old.status, action.src);
       if (status && !isMemoryStatus(status)) throw new Error('记忆状态无效');
       edit(file.file).ops.push({ type: 'update', id: action.id, text, status, src }); counts.update++;
+      unsee(file.file, old); old.text = redact(text).text; old.status = status; seen.set(key(file.file, old.text), old);
     }
   }
   return [...edits.values()];
@@ -185,7 +194,7 @@ export async function consolidate(options: ConsolidateOptions): Promise<Consolid
           for (const item of doc.items.filter(i => !i.id)) {
             const id = memoryId(); const line = doc.lines[item.lineIndex]; if (!line) continue;
             ops.push({ type: 'backfill_id', lineIndex: item.lineIndex, id });
-            line.raw += `${/\s$/.test(line.raw) ? '' : ' '}<!-- m:${id} src: at:${now().toISOString().slice(0, 10)} by:banz -->`;
+            line.raw = tagLine(line.raw, { id, src: [], at: now().toISOString().slice(0, 10), by: 'banz' });
           }
           if (ops.length) backfills.push({ file: file.file, baseHash: file.hash, ops });
           return { ...file, text: doc.lines.map(line => line.raw + line.eol).join('') };

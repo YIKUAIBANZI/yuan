@@ -59,11 +59,13 @@ export type BotPatch = { notes?: string; checks?: string; name?: string; role?: 
 /** bot 的配置变了（建了、改了、归档了、恢复了、回头看了一眼）：看板重读 GET /api/bots。对话列表另有 conversations.changed。 */
 export type BotStreamEvent = { type: 'bots.changed'; data: Record<string, never> };
 
-/** 元交给 bot 的东西，落在 bot 那条对话里：一张票，或者元对它提问的回答。看板把它画成一张「元交来」的卡。 */
+/** 元交给 bot 的东西，落在 bot 那条对话里：一张票、元对它提问的回答，或者元给在做的票补的话。看板把它画成一张「元交来」的卡。 */
 export type Handoff =
   | { kind: 'ticket'; ticket_id: string; title: string; goal: string; deliverable: string; acceptance: string[]; context?: string; avoid?: string; /** 清单里的一步：直接上一步交来的。有这个字段（空的也算）就是接力里的活。 */ upstream?: Upstream[] }
   /** from 不给是元答的；给了是上一步那个专岗答的。 */
   | { kind: 'answer'; ticket_id: string; text: string; from?: string }
+  /** 元给没做完的票补的一句：推进、补充、纠偏。 */
+  | { kind: 'steer'; ticket_id: string; text: string }
   /** 下一步的专岗在问：ticket_id 是被问的那张旧票，asker 是在等的那张。 */
   | { kind: 'ask'; ticket_id: string; asker: string; from: string; to: string; title: string; text: string };
 

@@ -70,15 +70,18 @@ function clip(text: string, max: number): string {
 // 没仓库的票只查打不打得开，没人核实内容，不能说成完成了。
 export const endedLabel = (outcome: string | null, plain: boolean) => outcome === 'done' ? (plain ? '已交付，内容没核实' : '已完成') : outcome === 'cancelled' ? '已确认停止' : outcome === 'failed' ? '失败' : '已结束，未核实完成';
 const STATUS_LABEL: Record<string, string> = { open: '待开工', running: '进行中', waiting_user: '等主人' };
-export const liveLabel = (status: string, paused: unknown): string => paused ? '主人暂停了' : STATUS_LABEL[status] ?? status;
+export const liveLabel = (status: string, paused: unknown): string => paused ? '暂停着' : STATUS_LABEL[status] ?? status;
 const CHECK_LABEL: Record<string, string> = { pass: '通过', fail: '没过', skipped: '跳过' };
 
 type Facts = {
   ticket_id?: string; task_dir?: string; status?: string; outcome?: string | null; verdict?: string; verification?: { criterion: string; status: string; reason?: string }[];
   diff_stat?: string; artifacts?: { name: string; path: string }[]; deliverables?: string[]; denied_actions?: { action: string; detail?: string }[]; pending_approvals?: { action: string; detail?: string }[];
   blocked_actions?: { action: string; attempted: boolean }[]; tests_not_run?: string; test_output_tail?: string; worker_claim?: { text?: string }; result?: string; executed_actions?: string[];
-  checks?: CheckResult[]; tamper?: string[]; test_edits?: TestEdits; delivery?: DeliveryCheck[]; redo_failed?: string;
+  checks?: CheckResult[]; tamper?: string[]; test_edits?: TestEdits; delivery?: DeliveryCheck[]; refs_touched?: string[]; redo_failed?: string; choices?: string[];
 };
+
+/** 工人自己标的没验的那几行，只留内容。 */
+export const uncheckedLines = (text: string): string[] => [...text.matchAll(/^\s*[-*+] \[ \] +(.+)$/gm)].map(m => (m[1] as string).trim());
 
 /** 回报 JSON → 进前台上下文的那段文本。状态和结果用账本此刻的，不用回报里那一刻的。 */
 export function resultDigest(body: string, now?: { status: string; outcome: string | null; title?: string; paused?: unknown }): string {
@@ -112,6 +115,7 @@ export function resultDigest(body: string, now?: { status: string; outcome: stri
   const checked = (facts.delivery ?? []).filter(c => c.status !== 'fail'); const faulty = (facts.delivery ?? []).filter(c => c.status === 'fail');
   if (checked.length) lines.push(`core 查过：${checked.slice(0, CHECKED_MAX).map(c => `${c.target} ${c.text}`).join('；')}${checked.length > CHECKED_MAX ? `；等 ${checked.length} 处` : ''}${checked.some(c => c.text.includes('没法判断')) ? '（没法判断的多是网站挡机器，不是毛病，不用跟主人提）' : ''}`);
   if (faulty.length) lines.push(`没过：${faulty.map(c => `${c.target} ${c.text}`).join('；')}`);
+  if (facts.refs_touched) lines.push(...facts.refs_touched);
   if (facts.redo_failed) lines.push(`让工人改的那一轮没做完：${facts.redo_failed}`);
   // 详情是整份权限请求：只带动作类别和 core 给的理由，原始请求留在账本。
   const actions = (list: { action: string; detail?: string }[] | undefined) => (list ?? []).map(a => {
@@ -125,9 +129,14 @@ export function resultDigest(body: string, now?: { status: string; outcome: stri
   if (facts.tests_not_run) lines.push(facts.tests_not_run);
   const failed = (facts.verdict && facts.verdict !== 'pass') || checks.some(v => v.status !== 'pass');
   if (failed && facts.test_output_tail?.trim()) lines.push('测试输出（最后 40 行）：\n' + facts.test_output_tail.trimEnd().split('\n').slice(-40).join('\n'));
-  const head = lines.join('\n');
+  if (facts.choices?.length) lines.push(`工人先定下的选择：${facts.choices.join('；').replace(/\s+/g, ' ')}`);
   const said = facts.worker_claim?.text?.trim();
-  const room = Math.min(CLAIM_TOKENS, DIGEST_TOKENS - estimateTokens(head) - 12);
+  const roomLeft = () => Math.min(CLAIM_TOKENS, DIGEST_TOKENS - estimateTokens(lines.join('\n')) - 12);
+  // 交代太长要从中间截时，没验的先单独拿出来。
+  const unchecked = said && estimateTokens(said) > roomLeft() ? uncheckedLines(said) : [];
+  if (unchecked.length) lines.push(`工人没验的：${unchecked.join('；')}`);
+  const head = lines.join('\n');
+  const room = roomLeft();
   const out = said && room > 0 ? `${head}\n工人说（未核实）：\n${clip(said, room)}` : head;
   return clip(out, DIGEST_TOKENS);
 }

@@ -95,8 +95,7 @@ it('仓库路径的各种写法：~ 当主人目录展开，~user 拒，不存�
   for (const [name, count] of Object.entries(seen)) expect(count, name).toBeGreaterThan(3);
 });
 
-// 现在还不成立：路径是个文件时，列下属仓库那一步抛出系统英文。
-it.fails('派出去的是一个文件（~/file.txt）时，拒绝的话也是中文', () => {
+it('派出去的是一个文件（~/file.txt）时，拒绝的话也是中文', () => {
   const { home } = tree();
   expect(() => validateRepo(join(home, basename('file.txt')))).toThrow(/^这个路径不是 git 仓库的根目录/u);
 });

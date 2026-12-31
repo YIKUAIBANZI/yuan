@@ -65,20 +65,27 @@ function isArchiveLine(value: unknown): value is ReadableArchiveLine {
 }
 
 // 一轮对话要读七八次流水，看板每次拉消息也读：按文件记解析结果，只重读变了的那份（平时只追加当天的，forget 原子改名换 inode）。
-type FileCache = { key: string; lines: ReadableArchiveLine[] };
+type FileCache = { key: string; lines: ReadableArchiveLine[]; topSeq: number };
 type MergedCache = { keys: string; lines: ReadableArchiveLine[]; events?: ArchiveEvent[]; view?: ArchiveView };
 type RootCache = { files: Map<string, FileCache>; merged: Map<string, MergedCache> };
 const caches = new Map<string, RootCache>();
 
-function parseArchiveFile(file: string): ReadableArchiveLine[] {
+/** 最后一句被忘掉时留下的一行：只有用到几号了。别处读流水都不认它，只有接着编号的 Writer 看。 */
+export const seqMark = (seq: number) => `${JSON.stringify({ type: 'seq_mark', device_seq: seq })}\n`;
+const isSeqMark = (value: unknown): value is { device_seq: number } => (value as { type?: unknown } | null)?.type === 'seq_mark' && Number.isSafeInteger((value as { device_seq?: unknown }).device_seq);
+
+function parseArchiveFile(file: string): Pick<FileCache, 'lines' | 'topSeq'> {
   const lines: ReadableArchiveLine[] = [];
+  let topSeq = 0;
   for (const line of readFileSync(file, 'utf8').split('\n')) {
     try {
       const value: unknown = JSON.parse(line);
       if (isArchiveLine(value)) lines.push(value);
+      // 坏行里的编号不算数。
+      if (isArchiveLine(value) || isSeqMark(value)) topSeq = Math.max(topSeq, value.device_seq);
     } catch { /* 崩溃半行保留，读取时跳过。 */ }
   }
-  return lines;
+  return { lines, topSeq };
 }
 
 function archiveCache(dataDir: string, suffix: string): { root: string; cache: RootCache; files: string[]; keys: string[]; parsed: FileCache[] } | undefined {
@@ -96,7 +103,7 @@ function archiveCache(dataDir: string, suffix: string): { root: string; cache: R
     const key = `${stat.ino}:${stat.size}:${stat.mtimeMs}`;
     keys.push(`${file}\0${key}`);
     let hit = cache.files.get(file);
-    if (hit?.key !== key) cache.files.set(file, hit = { key, lines: parseArchiveFile(file) });
+    if (hit?.key !== key) cache.files.set(file, hit = { key, ...parseArchiveFile(file) });
     parsed.push(hit);
   }
   const listed = new Set(files);
@@ -104,14 +111,21 @@ function archiveCache(dataDir: string, suffix: string): { root: string; cache: R
   return { root, cache, files, keys, parsed };
 }
 
-/** 逐个流水文件的解析结果；key 的第一段是 inode，只追加时不变，改写过就换了。 */
+/** 逐个流水文件的解析结果；key 不变就是文件没动过。 */
 export function archiveFiles(dataDir: string): { file: string; key: string; lines: readonly ReadableArchiveLine[] }[] {
   const found = archiveCache(dataDir, '.jsonl');
   return found ? found.files.map((file, i) => ({ file, ...(found.parsed[i] as FileCache) })) : [];
 }
 
+const deviceSuffix = (deviceId: string) => `.${encodeURIComponent(deviceId)}.jsonl`;
+
+/** 这台设备用过的最大编号，已经忘掉的也算。 */
+export function highestSeq(dataDir: string, deviceId: string): number {
+  return Math.max(0, ...(archiveCache(dataDir, deviceSuffix(deviceId))?.parsed ?? []).map((f) => f.topSeq));
+}
+
 function mergedArchive(dataDir: string, deviceId?: string): MergedCache | undefined {
-  const found = archiveCache(dataDir, deviceId === undefined ? '.jsonl' : `.${encodeURIComponent(deviceId)}.jsonl`);
+  const found = archiveCache(dataDir, deviceId === undefined ? '.jsonl' : deviceSuffix(deviceId));
   if (!found) return undefined;
   const { cache, keys, parsed } = found;
   const joined = keys.join('\n');

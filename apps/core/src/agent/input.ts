@@ -1,4 +1,4 @@
-import { folderLine, type AssistantMessage, type MessageAbout, type MessageEntity, type CoreEvent, type UserMessage, type Via } from '@yuan/shared';
+import { folderLine, folderOfLine, type AssistantMessage, type MessageAbout, type MessageEntity, type CoreEvent, type UserMessage, type Via } from '@yuan/shared';
 import type { Ledger } from '../ledger/db.ts';
 import type { MemoryWriter } from '../memory/writer.ts';
 import { assignEpisode, chars, recordAttention } from '../episodes/episodes.ts';
@@ -11,14 +11,18 @@ import type { YuanApi } from './types.ts';
 export function acceptInput(deps: { writer: MemoryWriter; ledger: Ledger; yuan: Pick<YuanApi, 'kick'> },
   input: { source: 'chat'; via: Via; text: string; threadId?: string; platformMsgId?: string; files?: string[]; folders?: string[]; conv?: string; replyTo?: string; about?: MessageAbout; entities?: MessageEntity[] } | { source: 'schedule'; runId?: string; scheduleName: string; text: string; conv?: string }): UserMessage {
   const files = input.source === 'chat' ? input.files ?? [] : [];
+  const folders = input.source === 'chat' ? input.folders ?? [] : [];
   // 别的对话的话落在它自己的线程上，账本按线程号认出是哪条对话（迁移 0047 的触发器）。
   const user = input.source === 'chat'
-    ? deps.writer.user([withFileLines(input.text, files), ...(input.folders ?? []).map(folderLine)].filter(Boolean).join('\n'),
-      input.conv !== undefined ? convThread(input.conv) : input.threadId ?? 'thr-main', input.via, input.conv, input.replyTo, input.about, input.entities)
+    ? deps.writer.user([withFileLines(input.text, files), ...folders.map(folderLine)].filter(Boolean).join('\n'),
+      input.conv !== undefined ? convThread(input.conv) : input.threadId ?? 'thr-main', input.via, input.conv, input.replyTo, input.about, input.entities, {
+        ...(input.platformMsgId !== undefined && { platform_msg_id: input.platformMsgId }),
+        // 主人自己打的字也可能长得像这一行，记下有几行是真的。
+        ...((folders.length || input.text.split('\n').some((l) => folderOfLine(l) !== null)) && { folder_lines: folders.length }),
+      })
     : deps.writer.user(input.text, input.conv !== undefined ? convThread(input.conv) : 'thr-main', `schedule:${input.scheduleName}`, input.conv);
   deps.ledger.recordUser(user);
   if (input.source === 'chat') {
-    if (input.platformMsgId !== undefined) deps.ledger.db.prepare('UPDATE inbound SET platform_msg_id=? WHERE id=?').run(input.platformMsgId, user.event_id);
     recordFiles(deps.ledger, user.event_id, files, user.recorded_at);
     // 「事」只在主线上归；别的对话的第一句话顺手当标题（主人改过名就不动）。
     typed(deps.ledger, user, input.conv === undefined ? assignEpisode(deps.ledger, user.event_id) : null, input.text);
@@ -37,9 +41,8 @@ export function answerByCode(deps: { writer: MemoryWriter; ledger: Ledger; emit:
   const { writer, ledger } = deps;
   const thread = o.conv !== undefined ? convThread(o.conv) : o.threadId ?? 'thr-main';
   const files = o.files ?? [];
-  const user = writer.user(withFileLines(o.text, files), thread, o.via, o.conv, undefined, undefined, o.entities);
+  const user = writer.user(withFileLines(o.text, files), thread, o.via, o.conv, undefined, undefined, o.entities, o.platformMsgId === undefined ? {} : { platform_msg_id: o.platformMsgId });
   ledger.recordUser(user);
-  if (o.platformMsgId !== undefined) ledger.db.prepare('UPDATE inbound SET platform_msg_id=? WHERE id=?').run(o.platformMsgId, user.event_id);
   recordFiles(ledger, user.event_id, files, user.recorded_at);
   ledger.db.prepare('UPDATE inbound SET episode_id=? WHERE id=?').run(o.episodeId ?? null, user.event_id);
   typed(ledger, user, o.episodeId ?? null, o.text);

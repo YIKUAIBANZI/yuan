@@ -59,6 +59,8 @@ export function filesOnMacText(files: { path: string; size: number }[]): string 
   return `${head}微信里发不了文件，回到 Mac 在看板里能打开。`;
 }
 export function sizeText(bytes: number): string {
-  if (bytes < 1024 * 1024) return `${Math.max(1, Math.round(bytes / 1024))} KB`;
+  // 先取整再看进不进位，不然差一点到 1 MB 的会写成 1024 KB。
+  const kb = Math.max(1, Math.round(bytes / 1024));
+  if (kb < 1024) return `${kb} KB`;
   return `${(bytes / 1024 / 1024).toFixed(1).replace(/\.0$/, '')} MB`;
 }

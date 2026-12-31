@@ -25,10 +25,10 @@ it('任意账号增删、接着同一段对话聊：每一轮给元的清单都�
       f.say('看看'); await f.yuan.settled();
       const input = brain.inputs.at(-1);
       const given = [input?.prompt.turn, ...(input?.prompt.standing ?? []).map((s) => s.text)].join('\n');
-      for (const s of SERVERS) {
-        if (!on.has(s)) { expect(given).not.toContain(`- ${s}：`); expect(given).not.toContain(`- ${s}（`); continue; }
-        if (s === 'notes') { expect(given).toContain('- notes：'); seen.plain++; } else { expect(given).toContain(`- ${s}（账号 ${s}@x.com）：`); seen.labelled++; }
-      }
+      const listed = /调 list_worker_tools）：(.*)/.exec(given)?.[1]?.split('、') ?? [];
+      expect(listed).toEqual([...on].map((s) => s === 'notes' ? s : `${s}（账号 ${s}@x.com）`));
+      if (on.has('notes')) seen.plain++;
+      seen.labelled += [...on].filter((s) => s !== 'notes').length;
       expect(given.includes('先问')).toBe([...on].some((s) => s !== 'notes'));
       if (k > 0 && how === 'add' && !had) seen.addedMidway++;
       if (k > 0 && how === 'remove' && had) seen.removedMidway++;

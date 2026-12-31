@@ -1,6 +1,7 @@
 // 元替你办的小事（记下了、补充送到了、已请求停止）：那一轮回话下面一行小字。
 import { useEffect, useState } from 'react';
 import type { ActionReceiptView } from '@yuan/shared/receipts';
+import { getJson } from './get-json.ts';
 import { Icon, type IconName } from './icon.tsx';
 import type { BoardRead } from './task-thread.tsx';
 import { MAIN_THREAD } from './thread-state.ts';
@@ -14,7 +15,7 @@ export function useReceipts(read: BoardRead, stamp: number): Receipts {
   const [receipts, setReceipts] = useState<Receipts>({});
   useEffect(() => {
     let live = true;
-    void read(`/api/receipts?thread_id=${MAIN_THREAD}`).then(async r => { if (r.ok && live) setReceipts((await r.json() as { receipts: Receipts }).receipts); });
+    void getJson<{ receipts: Receipts }>(read, `/api/receipts?thread_id=${MAIN_THREAD}`).then(got => { if (got.ok && live) setReceipts(got.value.receipts); });
     return () => { live = false; };
   }, [read, stamp]);
   return receipts;

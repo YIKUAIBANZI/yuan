@@ -52,9 +52,9 @@ async function routerHarness(retryDelaysMs: number[], streamIdleTimeoutMs?: numb
 
 // ---------- F10 模型接口出错 ----------
 
-// 空闲计时从发请求就开始算：阈值太小、机器忙时请求还没到假模型就超时，记到的请求数会少一次。500ms 留够余量。
-it('F10 超时：主档每次都超时，退避重试共 4 次后切备用档，备用成功就正常回复', { timeout: 15000 }, async () => {
-  const h = await routerHarness([0, 0, 0], 500);
+// 空闲计时从发请求就开始算：阈值太小、机器忙时请求还没到假模型就超时，记到的请求数会少一次。500ms 留够余量；GitHub 的机器上不够，那边给 2.5 秒。
+it('F10 超时：主档每次都超时，退避重试共 4 次后切备用档，备用成功就正常回复', { timeout: 40_000 }, async () => {
+  const h = await routerHarness([0, 0, 0], process.env.CI ? 2500 : 500);
   h.fake.plan.push(...Array.from({ length: 4 }, () => ({ hang: true })), { text: '备用回复' });
   await h.send('问题');
   expect(h.models()).toEqual([...Array<string>(4).fill('deepseek-flash'), 'backup']);

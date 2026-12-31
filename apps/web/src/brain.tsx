@@ -4,6 +4,7 @@ import { useCallback, useRef, useState } from 'react';
 import type { CSSProperties, KeyboardEvent, MouseEvent, PointerEvent as ReactPointerEvent, ReactNode } from 'react';
 import type { AgentInput, BrainId, BrainLoginResponse, BrainModelError, BrainModelPrefs, BrainModelView, BrainPick, BrainResponse, BrainView, CustomModelInput, IntentInput, LinkMode, RegistryResponse } from '@yuan/shared';
 import { VIA_LABELS } from '@yuan/shared';
+import { getJson } from './get-json.ts';
 import { Icon } from './icon.tsx';
 import { ProvidersGroup } from './providers.tsx';
 import { UNCONFIRMED } from './settings/use-settings.ts';
@@ -103,20 +104,9 @@ export function useBrain(read: Read): Brain {
     const mySeq = ++loadSeq.current;
     setLoading(true);
     setLoadError(null);
-    void read('/api/brain').then(async r => {
+    void getJson<BrainResponse>(read, '/api/brain').then(got => {
       if (loadSeq.current !== mySeq) return;
-      if (!r.ok) {
-        const why = await r.json().then((b: BrainModelError) => b.error).catch(() => `读取失败（${r.status}）`);
-        setLoading(false);
-        setLoadError(why);
-        return;
-      }
-      const next = await r.json() as BrainResponse;
-      latest.current = next; setData(next); setLoading(false); setLoadError(null);
-    }, () => {
-      if (loadSeq.current !== mySeq) return;
-      setLoading(false);
-      setLoadError(UNCONFIRMED);
+      if (got.ok) apply(got.value); else { setLoading(false); setLoadError(got.error); }
     });
   }, [read]);
   const mutate = (path: string, body: unknown, optimistic?: (d: BrainResponse) => BrainResponse, method: 'PUT' | 'DELETE' = 'PUT') => {
@@ -155,7 +145,7 @@ export function useBrain(read: Read): Brain {
     setError(null);
     return { id: next.brains.find(b => !before.has(b.id))?.id ?? null };
   };
-  const registry = useCallback(async () => { const r = await read('/api/brain/registry'); return r.ok ? await r.json() as RegistryResponse : null; }, [read]);
+  const registry = useCallback(async () => { const got = await getJson<RegistryResponse>(read, '/api/brain/registry'); return got.ok ? got.value : null; }, [read]);
   const patchBrain = (id: BrainId, edit: (b: BrainView) => BrainView) => (d: BrainResponse): BrainResponse => ({
     ...d, brains: d.brains.map(b => b.id === id ? edit(b) : b),
   });

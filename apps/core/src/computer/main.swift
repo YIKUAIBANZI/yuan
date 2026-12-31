@@ -1,7 +1,7 @@
 // 电脑操控的小助手：查和要系统权限、列应用和浏览器；两条路操作一个应用，都在后台做，不动主人的鼠标、不换最前的应用。
 // 无障碍树：读界面元素（tree），按路径点（press）、填字（set）。读不到的（微信这类）走截图加坐标：
-// 截一扇窗口、按坐标点、贴字、按键，点之前能看坐标底下是什么。坐标以截图的像素为准（1 像素 = 1 屏幕点），左上角是 (0,0)。
-// 投递在 background.swift，元自己的光标在 cursor.swift，认浏览器在 browsers.swift。
+// 截一扇窗口、按坐标点、贴字、按键，点之前能看坐标底下是什么。这里的坐标都是窗口里的点，左上角是 (0,0)；截图上的像素由 server.ts 换算。
+// 截图、识字、比图、等界面画完在 look.swift，投递在 background.swift，元自己的光标在 cursor.swift，认浏览器在 browsers.swift。
 // core 用 swiftc -O 编到 <dataDir>/run/computer-helper。用法：helper <动词> [bundle id] [参数…]，动词见最后几个 switch。
 // 状态：verified 回读证实了；accepted 系统收下了，有没有生效要看界面；unknown、partial 说不准，不能重放。
 import AppKit
@@ -313,9 +313,24 @@ func windows(_ app: NSRunningApplication) -> [Window] {
 func window(_ app: NSRunningApplication, _ id: String = "") -> Window? { windows(app).first { id.isEmpty || String($0.id) == id } }
 func windowOf(_ target: String) -> String { let parts = target.split(separator: ":"); return parts.count > 2 ? String(parts[2]) : "" }
 
+/// 进程什么时候起的，问内核要：NSRunningApplication 的 launchDate 访达没有。
+func startTime(_ pid: pid_t) -> Int {
+  var mib = [CTL_KERN, KERN_PROC, KERN_PROC_PID, pid], info = kinfo_proc(), size = MemoryLayout<kinfo_proc>.stride
+  guard sysctl(&mib, 4, &info, &size, nil, 0) == 0, size > 0 else { fail("应用已经退了") }
+  return info.kp_proc.p_starttime.tv_sec * 1_000_000 + Int(info.kp_proc.p_starttime.tv_usec)
+}
+func sizeOf(_ w: Window) -> String { "\(Int(w.frame.width))x\(Int(w.frame.height))" }
+// 坐标都是相对窗口的，窗口挪了位置照样点得准，所以只记大小。第三段是窗口号，server.ts 和 windowOf 按这个取。
 func identity(_ app: NSRunningApplication, _ w: Window) -> String {
-  guard let launch = app.launchDate else { fail("无法确认应用实例") }
-  return "\(app.processIdentifier):\(launch.timeIntervalSince1970):\(w.id):\(w.frame)"
+  "\(app.processIdentifier):\(startTime(app.processIdentifier)):\(w.id):\(sizeOf(w))"
+}
+/// 和当初看的那扇比，变的是什么；没变回 nil。
+func drift(_ app: NSRunningApplication, _ target: String) -> String? {
+  let was = target.split(separator: ":").map(String.init)
+  guard was.count == 4 else { return "没认准是哪扇窗口" }
+  guard was[0] == String(app.processIdentifier), was[1] == String(startTime(app.processIdentifier)) else { return "应用重开过" }
+  guard let now = window(app, was[2]) else { return "原来那扇窗口没了，或者不在当前桌面" }
+  return sizeOf(now) == was[3] ? nil : "窗口大小从 \(was[3]) 变成 \(sizeOf(now))"
 }
 
 func attribute(_ el: AXUIElement, _ key: String) -> CFTypeRef? {
@@ -359,12 +374,13 @@ func ownerBusy(_ app: NSRunningApplication, _ win: Window) -> Bool {
 
 // label 为空是读不出这里写着什么（微信这类、没名字的图标）：窗口还是认得准的，由闸门决定要不要问主人。
 // 回 nil 只有一种意思：这个点、这个焦点不在目标窗口上。
+func digest(_ text: String) -> String { Data(SHA256.hash(data: Data(text.utf8))).base64EncodedString() }
+// 那个点上读不出元素时的指纹：只认得出窗口，里面换了内容也看不出来。
+let BLIND = digest("window")
 func probe(_ app: NSRunningApplication, _ win: Window, _ point: CGPoint?) -> [String: String]? {
   let root = AXUIElementCreateApplication(app.processIdentifier)
-  func result(_ label: String, _ signature: String) -> [String: String] {
-    ["label": label, "target": identity(app, win), "fingerprint": Data(SHA256.hash(data: Data(signature.utf8))).base64EncodedString()]
-  }
-  let blind = result("", "window")
+  func result(_ label: String, _ fingerprint: String) -> [String: String] { ["label": label, "target": identity(app, win), "fingerprint": fingerprint] }
+  let blind = result("", BLIND)
   var hit: AXUIElement?
   if let point {
     guard win.frame.contains(point) else { return nil }
@@ -382,7 +398,60 @@ func probe(_ app: NSRunningApplication, _ win: Window, _ point: CGPoint?) -> [St
   let input = ["textbox", "searchbox", "combobox"].contains(role)
   let shown = input ? [kAXTitleAttribute, kAXDescriptionAttribute, kAXHelpAttribute].compactMap { attribute(el, $0) as? String }.filter { !$0.isEmpty } : words
   return result(named ? ([role] + shown).joined(separator: " ") : "",
-    ([role] + words).joined(separator: " ") + String(describing: frameOf(el)) + (attribute(el, kAXIdentifierAttribute) as? String ?? ""))
+    digest(([role] + words).joined(separator: " ") + String(describing: frameOf(el)?.offsetBy(dx: -win.frame.minX, dy: -win.frame.minY)) + (attribute(el, kAXIdentifierAttribute) as? String ?? "")))
+}
+
+/// 那个点（没给就是焦点）还是批的时候的那个。
+func holds(_ app: NSRunningApplication, _ target: String, _ fingerprint: String, _ point: CGPoint?) -> Bool {
+  guard drift(app, target) == nil, let win = window(app, windowOf(target)), let p = probe(app, win, point) else { return false }
+  return p["fingerprint"] == fingerprint
+}
+
+/// 怎么点：哪个键、几下、按住什么。空的就是左键单击。
+struct ClickWay: Decodable {
+  var button: String?, count: Int?, hold: [String]?
+  init(_ text: String) { self = text.isEmpty ? ClickWay() : try! JSONDecoder().decode(ClickWay.self, from: Data(text.utf8)) }
+  init() {}
+  var flags: CGEventFlags { flagsOf(hold ?? []) }
+  /// 按住 ctrl 点左键，系统也当右键。
+  var opensMenu: Bool { button == "right" || flags.contains(.maskControl) }
+  func click(_ pointer: Pointer, _ point: CGPoint, still: () -> Bool) -> Bool {
+    pointer.click(point, button: button == "right" ? .right : .left, count: count ?? 1, flags: flags, still: still)
+  }
+}
+func flagsOf(_ hold: [String]) -> CGEventFlags {
+  hold.reduce(into: CGEventFlags()) { $0.insert(["cmd": .maskCommand, "shift": .maskShift, "option": .maskAlternate, "ctrl": .maskControl][$1]!) }
+}
+/// 点完等界面画完；弹出了右键菜单就把菜单项带上（它是另一扇窗，截图里没有）。
+func clicked(_ app: NSRunningApplication, _ win: Window, _ way: ClickWay, _ key: String) async -> [String: Any] {
+  await settle(win)
+  var out: [String: Any] = ["status": "accepted", key: "posted"]
+  for _ in 0..<10 where way.opensMenu && out["menu"] == nil {
+    if let items = contextItems(app, path: [])["items"] { out["menu"] = items } else { usleep(50_000) }
+  }
+  return out
+}
+/// 元素露在窗口里的那块的正中。滚到外面、被别的东西盖住的，那个点上是别人，回 nil。
+func reach(_ app: NSRunningApplication, _ win: Window, _ el: AXUIElement) -> CGPoint? {
+  guard let frame = frameOf(el)?.intersection(win.frame), !frame.isEmpty else { return nil }
+  let point = CGPoint(x: frame.midX, y: frame.midY)
+  var hit: AXUIElement?
+  guard AXUIElementCopyElementAtPosition(AXUIElementCreateApplication(app.processIdentifier), Float(point.x), Float(point.y), &hit) == .success, let hit else { return point }
+  // 点到的是它里面的字，或者只认得出外面那层，都算。
+  func within(_ inner: AXUIElement, _ outer: AXUIElement) -> Bool {
+    var at: AXUIElement? = inner
+    for _ in 0..<60 { guard let now = at else { return false }; if CFEqual(now, outer) { return true }; at = attribute(now, kAXParentAttribute).map { $0 as! AXUIElement } }
+    return false
+  }
+  return within(hit, el) || within(el, hit) ? point : nil
+}
+/// 按路径找元素。页面刚开时工具栏还在冒按钮，路径会挪：原处不是它了，就按角色和名字找，只有一个才认。
+func locate(_ ax: AXUIElement, _ path: String, _ role: String, _ name: String) -> AXUIElement? {
+  func same(_ el: AXUIElement) -> Bool { let f = facts(el); return f.role == role && f.name == name }
+  if let there = element(ax, path), same(there) { return there }
+  visited = 0
+  let alike = name.isEmpty ? [] : walk(ax, "w0", DEPTH_MAX).filter { $0["role"] as? String == role && $0["name"] as? String == name }
+  return alike.count == 1 ? element(ax, alike[0]["ref"] as! String).flatMap { same($0) ? $0 : nil } : nil
 }
 
 if verb == "probe" {
@@ -403,7 +472,7 @@ let INPUTS: Set<String> = ["textbox", "searchbox", "combobox"]
 let VISIT_MAX = 4000
 let DEPTH_MAX = 60
 var visited = 0
-// 动作收下后等界面画完再回，紧跟着读到的才是点完的样子。
+// 没有截屏权限、看不出界面画没画完时等这么久；贴字也要等这么久，目标才读得到剪贴板。
 let SETTLE: UInt32 = 300_000
 // 窗口在同一个桌面上被挡住、在后台都行；窗口在别的桌面时系统不给窗口（回空）。
 // 路径是 w<窗口下标>.<子节点下标>…：助手不留状态，每次从应用现走一遍；按路径动手前核对角色和名字，界面变了就不动。
@@ -411,7 +480,9 @@ if ["tree", "press", "set"].contains(verb) {
   needInput()
   guard let app = running else { fail("\(bundle) 没在运行，先 open_app") }
   wakeFully(app, bundle)
-  let chosen = verb == "tree" ? args.count > 5 ? args[5] : "" : windowOf(args.last!)
+  let expected = verb == "tree" ? args.count > 4 ? args[4] : "" : args.last!
+  if !expected.isEmpty, let why = drift(app, expected) { fail("\(why)，先 ui_tree") }
+  let chosen = verb == "tree" ? args.count > 5 ? args[5] : "" : windowOf(expected)
   guard let win = window(app, chosen) else {
     if verb == "tree" && chosen.isEmpty { json(["nodes": [], "cut": false]); exit(0) }
     fail("这扇窗口没了，或者不在当前桌面")
@@ -423,64 +494,166 @@ if ["tree", "press", "set"].contains(verb) {
     // 锁屏时系统把每个应用的窗口元素都收走，截图和按坐标点还能用。
     fail(locked() ? "屏幕锁着，系统不给界面元素，弹出来的文件选择框也认不出来。能用 screenshot 看图，看到选择框就别再点；要主人解锁的照实说" : "无法唯一确认目标窗口")
   }
-  func unchanged() -> Bool {
-    window(app, String(win.id)).map { identity(app, $0) == target } ?? false
-  }
+  func unchanged() -> Bool { drift(app, target) == nil }
   if verb == "tree" {
-    guard args.count == 6, args[4].isEmpty || args[4] == target else { fail("目标窗口变了") }
+    guard args.count == 6 else { fail("tree 要元素、窗口和窗口号") }
     if args[3].isEmpty, pageURL(bundle, ax) != nil { waitLoaded(app, win, seconds: 2) }
     let path = args[3].isEmpty ? "w0" : args[3]
     guard let el = element(ax, path) else { fail("界面变了，先 ui_tree") }
     let nodes = walk(el, path, DEPTH_MAX)
-    guard unchanged() else { fail("目标窗口变了") }
+    if let why = drift(app, target) { fail("读界面的时候\(why)，再读一次") }
     json(["nodes": nodes, "target": target, "cut": visited >= VISIT_MAX, "window": Int(win.id), "page": pageURL(bundle, ax) ?? ""]); exit(0)
   }
-  guard args.count == (verb == "press" ? 7 : 9), args.last == target else { fail("界面变了，先 ui_tree") }
-  // 页面刚开时工具栏还在冒按钮，路径会挪：原处不是它了，就按角色和名字找，只有一个才认。
-  func same(_ el: AXUIElement) -> Bool { let f = facts(el); return f.role == args[4] && f.name == args[5] }
-  let there = element(ax, args[3]).flatMap { same($0) ? $0 : nil }
-  let alike = there != nil || args[5].isEmpty ? [] : walk(ax, "w0", DEPTH_MAX).filter { $0["role"] as? String == args[4] && $0["name"] as? String == args[5] }
-  guard let el = there ?? (alike.count == 1 ? element(ax, alike[0]["ref"] as! String) : nil) else { fail("界面变了，先 ui_tree") }
+  guard args.count == (verb == "press" ? 8 : 9) else { fail("\(verb) 的参数不对") }
+  guard let el = locate(ax, args[3], args[4], args[5]) else { fail("界面变了，先 ui_tree") }
   let f = facts(el)
   let acts = actions(el)
   guard f.role == args[4], f.name == args[5], unchanged() else { fail("界面变了，先 ui_tree") }
+  // 滑块、步进器只有加和减：点它的正中等于乱改数值。
+  let adjustable = acts.contains(kAXIncrementAction) || acts.contains(kAXDecrementAction)
+  if verb == "press", !args[6].isEmpty {
+    let way = ClickWay(args[6])
+    if ownerBusy(app, win) { fail("主人正在用这个应用的另一扇窗，右键、双击会串过去，等他用完") }
+    guard let point = reach(app, win, el) else { fail("这个元素没露出来，先滚到看得见") }
+    focusInside(app.processIdentifier, win.id)
+    guard way.click(Pointer(pid: app.processIdentifier, window: win.id, frame: win.frame), point, still: { unchanged() && facts(el).name == f.name }) else { fail("界面变了，先 ui_tree") }
+    json(await clicked(app, win, way, "press")); exit(0)
+  }
   if verb == "press" {
+    if adjustable, Set(acts).isDisjoint(with: [kAXPressAction, kAXConfirmAction, kAXPickAction]), !INPUTS.contains(f.role) { fail("这是调数值的，点它会乱改：用 type_into 填想要的数值") }
     // 输入区没有「按下」的，点它就是把焦点给它；别的没有「按下」的按坐标点一下，只给焦点等于没点。
     guard acts.contains(kAXPressAction) || INPUTS.contains(f.role) && AXUIElementSetAttributeValue(el, kAXFocusedAttribute as CFString, kCFBooleanTrue) == .success else {
       guard let frame = frameOf(el)?.intersection(win.frame), !frame.isEmpty, !ownerBusy(app, win) else { fail("这个元素不能点") }
       focusInside(app.processIdentifier, win.id)
       _ = Pointer(pid: app.processIdentifier, window: win.id, frame: win.frame).click(CGPoint(x: frame.midX, y: frame.midY)) { true }
-      usleep(SETTLE)
+      await settle(win)
       json(["status": "accepted", "press": "posted"]); exit(0)
     }
     let err = acts.contains(kAXPressAction) ? AXUIElementPerformAction(el, kAXPressAction as CFString) : .success
     let accepted = err == .success
-    if accepted { usleep(SETTLE) }
+    if accepted { await settle(win) }
     json(["status": accepted ? "accepted" : err == .cannotComplete ? "unknown" : "rejected",
           "press": accepted ? "accepted" : "error \(err.rawValue)", "readable": attribute(el, kAXRoleAttribute) != nil])
     exit(0)
   }
   var settable: DarwinBoolean = false
-  guard AXUIElementIsAttributeSettable(el, kAXValueAttribute as CFString, &settable) == .success, settable.boolValue else { fail("这个元素的内容改不了") }
-  json(writeValue(args[6], submit: args[7] == "1",
+  AXUIElementIsAttributeSettable(el, kAXValueAttribute as CFString, &settable)
+  if adjustable, let before = attribute(el, kAXValueAttribute) as? NSNumber {
+    guard let wanted = Double(args[6]) else { fail("这里只能填数值，现在是 \(before)") }
+    let low = attribute(el, kAXMinValueAttribute) as? NSNumber, high = attribute(el, kAXMaxValueAttribute) as? NSNumber
+    if let low, let high, wanted < low.doubleValue || wanted > high.doubleValue { fail("超出范围，只能填 \(low) 到 \(high)") }
+    func reached(_ now: NSNumber) -> Bool { abs(now.doubleValue - wanted) < 1e-4 * max(1, abs(wanted)) }
+    if settable.boolValue {
+      let err = AXUIElementSetAttributeValue(el, kAXValueAttribute as CFString, NSNumber(value: wanted))
+      guard err == .success else { fail("系统没收下这个数值（\(err.rawValue)）") }
+    } else {
+      // 步进器的值不让直接写，一格一格按过去；一格跨过了头就停在那儿。
+      let up = wanted > before.doubleValue
+      for _ in 0..<200 {
+        guard let now = attribute(el, kAXValueAttribute) as? NSNumber, !reached(now), (wanted > now.doubleValue) == up,
+              AXUIElementPerformAction(el, (up ? kAXIncrementAction : kAXDecrementAction) as CFString) == .success,
+              attribute(el, kAXValueAttribute) as? NSNumber != now else { break }
+      }
+    }
+    await settle(win)
+    guard let now = attribute(el, kAXValueAttribute) as? NSNumber else { json(["status": "unknown", "set": "unverified"]); exit(0) }
+    // 有刻度的会停在最近的一格：照实说停在哪。
+    if !reached(now), now == before { fail("数值没动，还是 \(now)") }
+    json(["status": reached(now) ? "verified" : "accepted", "set": reached(now) ? "verified" : "snapped", "value": now]); exit(0)
+  }
+  guard settable.boolValue else { fail("这个元素的内容改不了") }
+  let written = writeValue(args[6], submit: args[7] == "1",
     set: { AXUIElementSetAttributeValue(el, kAXValueAttribute as CFString, args[6] as CFString) },
     read: { attribute(el, kAXValueAttribute) as? String },
     supports: { actions(el).contains(kAXConfirmAction) }, unchanged: unchanged,
-    confirm: { AXUIElementPerformAction(el, kAXConfirmAction as CFString) }))
-  usleep(100_000)
+    confirm: { AXUIElementPerformAction(el, kAXConfirmAction as CFString) })
+  await settle(win)
+  json(written)
   exit(0)
 }
 
 guard let app = running else { fail("\(bundle) 没在运行，先 open_app") }
+// 这个应用的每一扇，连收起来的和在别的桌面的。看不见的里面混着应用自己藏着用的，没标题又不在无障碍名单里的不列。
+if verb == "windows" {
+  let list = CGWindowListCopyWindowInfo([.optionAll, .excludeDesktopElements], kCGNullWindowID) as? [[String: Any]] ?? []
+  let known = Dictionary(children(AXUIElementCreateApplication(app.processIdentifier), kAXWindowsAttribute).compactMap { el in windowID(el).map { ($0, el) } }) { a, _ in a }
+  let front = window(app)?.id
+  json(list.compactMap { w -> [String: Any]? in
+    guard w[kCGWindowOwnerPID as String] as? pid_t == app.processIdentifier, w[kCGWindowLayer as String] as? Int == 0,
+          let id = w[kCGWindowNumber as String] as? CGWindowID, let bounds = w[kCGWindowBounds as String],
+          let frame = CGRect(dictionaryRepresentation: bounds as! CFDictionary), frame.width >= 100, frame.height >= 100 else { return nil }
+    let onscreen = w[kCGWindowIsOnscreen as String] as? Bool ?? false
+    let title = known[id].flatMap { attribute($0, kAXTitleAttribute) as? String } ?? w[kCGWindowName as String] as? String ?? ""
+    guard onscreen || known[id] != nil || !title.isEmpty else { return nil }
+    return ["window": Int(id), "title": title, "size": sizeOf((id, frame)), "onscreen": onscreen,
+            "minimized": known[id].flatMap { attribute($0, kAXMinimizedAttribute) as? Bool } ?? false, "front": id == front]
+  })
+  exit(0)
+}
+// 菜单栏和右键菜单。路径是标题的 JSON 数组；右键菜单开着的时候这个应用不管别的，用完要关。
+if ["menu", "menu-pick", "context", "context-pick", "context-close"].contains(verb) {
+  needInput()
+  if verb == "context-close" {
+    contextClose(app)
+    for _ in 0..<25 where contextItems(app, path: [])["items"] != nil { usleep(20_000) }
+    json(["status": "accepted"]); exit(0)
+  }
+  guard args.count == 6, let path = try? JSONDecoder().decode([String].self, from: Data(args[3].utf8)) else { fail("\(verb) 要路径、窗口和窗口号") }
+  if !args[4].isEmpty, let why = drift(app, args[4]) { fail("\(why)，先重新看界面") }
+  // 没开窗口的应用菜单照样能用（访达关光了窗口还能新建）。
+  let win = window(app, args[4].isEmpty ? args[5] : windowOf(args[4]))
+  if let win, let panel = filePanel(app, win) { json(panel); exit(0) }
+  if let win, ownerBusy(app, win) { fail("主人正在用这个应用的另一扇窗，菜单会作用到他那扇，等他用完") }
+  keepFront(bundle, window: win?.id)
+  let out = verb == "menu" ? menuItems(app, window: win?.id, path: path) : verb == "menu-pick" ? menuPick(app, window: win?.id, path: path)
+    : verb == "context" ? contextItems(app, path: path) : contextPick(app, path: path)
+  if out["status"] as? String == "accepted" { if let win { await settle(win) } else { usleep(SETTLE) } }
+  json(out); exit(0)
+}
+// 拖。两端各说在哪个应用、哪扇窗：给坐标的（窗口里的点）带指纹和当时的截图，给元素的带路径、角色、名字。
+struct DragSpec: Decodable {
+  struct Point: Decodable { let x: Double, y: Double }
+  struct End: Decodable { let bundle: String, target: String; let x: Double?, y: Double?, fingerprint: String?, shot: String?; let path: String?, role: String?, name: String? }
+  let from: End, to: End
+  var via: [Point]?, hold: [String]?, holdMs: Int?, mouse: Bool?
+}
+if verb == "drag" {
+  needInput()
+  let spec = try JSONDecoder().decode(DragSpec.self, from: Data(args[3].utf8))
+  func resolve(_ end: DragSpec.End, _ which: String) async -> (end: DragEnd, win: Window, still: () -> Bool) {
+    let running = instances(end.bundle)
+    guard running.count == 1 else { fail("\(which)的应用没在运行，或者开了好几个") }
+    let app = running[0]
+    wakeFully(app, end.bundle)
+    if let why = drift(app, end.target) { fail("\(which)：\(why)，先重新看界面") }
+    let win = window(app, windowOf(end.target))!
+    if let panel = filePanel(app, win) { json(panel); exit(0) }
+    if ownerBusy(app, win) { fail("主人正在用\(which)那个应用的另一扇窗，拖会串过去，等他用完") }
+    keepFront(end.bundle, window: win.id)
+    if let x = end.x, let y = end.y {
+      let point = CGPoint(x: win.frame.minX + x, y: win.frame.minY + y), fingerprint = end.fingerprint ?? ""
+      if fingerprint == BLIND, let shot = end.shot, let why = await moved(win, since: shot, at: CGPoint(x: x, y: y)) { fail("\(which)：\(why)") }
+      return (DragEnd(point: point, pid: app.processIdentifier, window: win.id), win, { holds(app, end.target, fingerprint, point) })
+    }
+    guard let ax = axWindow(app, win), let el = locate(ax, end.path ?? "", end.role ?? "", end.name ?? "") else { fail("\(which)：界面变了，先 ui_tree") }
+    guard let point = reach(app, win, el) else { fail("\(which)那个元素没露出来，先滚到看得见") }
+    return (DragEnd(point: point, pid: app.processIdentifier, window: win.id), win, { drift(app, end.target) == nil && reach(app, win, el) == point })
+  }
+  let from = await resolve(spec.from, "起点"), to = await resolve(spec.to, "终点")
+  focusInside(from.end.pid, from.end.window)
+  let via = (spec.via ?? []).map { CGPoint(x: from.win.frame.minX + $0.x, y: from.win.frame.minY + $0.y) }
+  let out = drag(from: from.end, to: to.end, fromFrame: from.win.frame, via: via, flags: flagsOf(spec.hold ?? []), holdMs: spec.holdMs ?? 120, mouse: spec.mouse ?? false) { from.still() && to.still() }
+  if out["status"] as? String == "accepted" { await settle(to.win) }
+  json(out); exit(0)
+}
 // 截图点名要哪扇；动作认绑定好的那扇，主人这会儿换了哪扇在前都不影响。
-guard let win = window(app, verb == "shot" ? args.last! : windowOf(verb == "scroll" ? args.last! : args[args.count - 2])) else { fail("这扇窗口没了，或者不在当前桌面") }
+let bound = verb == "shot" ? "" : ["scroll", "zoom"].contains(verb) ? args.last! : args[args.count - 2]
+if !bound.isEmpty, let why = drift(app, bound) { fail("\(why)，先重新看界面") }
+guard let win = window(app, verb == "shot" ? args.count > 4 ? args[4] : "" : windowOf(bound)) else { fail("这扇窗口没了，或者不在当前桌面") }
 if let panel = filePanel(app, win) { json(panel); exit(0) }
 keepFront(bundle, window: win.id)
 let pointer = Pointer(pid: app.processIdentifier, window: win.id, frame: win.frame)
-func matches(_ point: CGPoint? = nil) -> Bool {
-  guard let current = window(app, String(win.id)), identity(app, current) == args[args.count - 2], let p = probe(app, current, point) else { return false }
-  return p["fingerprint"] == args.last
-}
+func matches(_ point: CGPoint? = nil) -> Bool { holds(app, bound, args.last!, point) }
 func needQuiet() { if ownerBusy(app, win) { fail("主人正在用这个应用的另一扇窗，按坐标点和按键会串过去：改用 ui_tree 加 click_element、type_into，或者等他用完") } }
 let source = CGEventSource(stateID: .hidSystemState)
 let keycodes: [String: CGKeyCode] = [
@@ -507,32 +680,62 @@ func press(_ combo: String) {
   }
 }
 // 没有辅助功能权限时系统把按键和点击悄悄吞掉，不报错；先查，照实说。
+func needScreen() { if !CGPreflightScreenCaptureAccess() { fail("没有屏幕录制权限：请主人在设置 → 电脑操控里授权") } }
 func needInput() { if !AXIsProcessTrusted() { fail("没有辅助功能权限：请主人在设置 → 电脑操控里授权") } }
 
 switch verb {
+// 带上一张图（before）就顺便比一比这一步之后变没变。
 case "shot":
-  guard args.count == 5 else { fail("shot 要输出路径和窗口") }
-  guard CGPreflightScreenCaptureAccess() else { fail("没有屏幕录制权限：请主人在设置 → 电脑操控里授权") }
+  guard args.count == 6 else { fail("shot 要输出路径、窗口和上一张图") }
+  needScreen()
+  let target = identity(app, win)
+  var out: [String: Any] = ["origin": [Int(win.frame.minX), Int(win.frame.minY)], "target": target, "window": Int(win.id),
+                            "page": axWindow(app, win).flatMap { pageURL(bundle, $0) } ?? ""]
   do {
-    let content = try await SCShareableContent.excludingDesktopWindows(false, onScreenWindowsOnly: true)
-    guard let target = content.windows.first(where: { $0.windowID == win.id }) else { fail("截不到 \(bundle) 的窗口") }
-    let config = SCStreamConfiguration(); config.width = Int(win.frame.width); config.height = Int(win.frame.height); config.showsCursor = false
-    let image: CGImage = try await SCScreenshotManager.captureImage(contentFilter: SCContentFilter(desktopIndependentWindow: target), configuration: config)
-    guard let png = NSBitmapImageRep(cgImage: image).representation(using: .png, properties: [:]) else { fail("转 PNG 失败") }
-    try png.write(to: URL(fileURLWithPath: args[3]))
+    let camera = try await Camera(win)
+    var full = try await camera.full(), image = camera.shown(full)
+    let scale = Double(image.width) / win.frame.width
+    out["size"] = "\(image.width)x\(image.height)"; out["scale"] = scale
+    if let before = readPNG(args[5]) {
+      var d = compare(before, image, scale: scale)
+      // 慢的应用要过一会儿才有动静：说没变之前再看一次。
+      if !d.changed {
+        usleep(700_000)
+        full = try await camera.full(); image = camera.shown(full)
+        d = compare(before, image, scale: scale)
+      }
+      out["changed"] = d.changed; out["share"] = d.share
+    }
+    do { out["words"] = try recognize(full).map { ["text": $0.text, "x": Int($0.x * Double(image.width)), "y": Int($0.y * Double(image.height))] } }
+    catch { out["wordsError"] = error.localizedDescription }
+    if let why = drift(app, target) { fail("截图的时候\(why)，再截一次") }
+    try writePNG(image, args[3])
   } catch { fail("截图失败：\(error.localizedDescription)") }
-  guard let current = window(app, String(win.id)), identity(app, current) == identity(app, win) else { fail("窗口已变化") }
-  json(["size": "\(Int(win.frame.width))x\(Int(win.frame.height))", "origin": [Int(win.frame.minX), Int(win.frame.minY)], "target": identity(app, win), "window": Int(win.id),
-        "page": axWindow(app, win).flatMap { pageURL(bundle, $0) } ?? ""])
+  json(out)
+case "zoom":
+  guard args.count == 9, let x = Double(args[4]), let y = Double(args[5]), let width = Double(args[6]), let height = Double(args[7]) else { fail("zoom 要输出路径、x、y、宽、高和窗口") }
+  needScreen()
+  let area = CGRect(x: x, y: y, width: width, height: height).intersection(CGRect(origin: .zero, size: win.frame.size))
+  guard area.width >= 1, area.height >= 1 else { fail("这一块不在窗口里") }
+  do {
+    let camera = try await Camera(win), full = try await camera.full(), scale = Double(full.width) / win.frame.width
+    guard let part = full.cropping(to: area.applying(CGAffineTransform(scaleX: scale, y: scale)).integral) else { fail("这一块不在窗口里") }
+    let fit = fitted(CGSize(width: part.width, height: part.height), 1), image = resized(part, fit.width, fit.height)
+    try writePNG(image, args[3])
+    json(["size": "\(image.width)x\(image.height)", "window": Int(win.id), "page": axWindow(app, win).flatMap { pageURL(bundle, $0) } ?? ""])
+  } catch { fail("截图失败：\(error.localizedDescription)") }
 case "click":
-  guard args.count == 7, let x = Double(args[3]), let y = Double(args[4]) else { fail("click 要 x y") }
+  guard args.count == 9, let x = Double(args[3]), let y = Double(args[4]) else { fail("click 要 x、y、当时的截图、怎么点、窗口和指纹") }
   needInput()
   needQuiet()
   let point = CGPoint(x: win.frame.minX + x, y: win.frame.minY + y)
+  // 读不出元素的地方，窗口没变不等于内容没变（来一条新消息，整个列表往下挪一行）：和截图上那一块比。
+  // 要在给它焦点之前比，拿到焦点选中的那行会换颜色。
+  if args.last == BLIND, let why = await moved(win, since: args[5], at: CGPoint(x: x, y: y)) { fail(why) }
+  let way = ClickWay(args[6])
   focusInside(app.processIdentifier, win.id)
-  guard matches(point), pointer.click(point, still: { matches(point) }) else { fail("目标已变化，停止点击") }
-  usleep(SETTLE)
-  json(["status": "accepted", "click": "posted"])
+  guard matches(point), way.click(pointer, point, still: { matches(point) }) else { fail("那个位置的元素变了，没有点，先重新 screenshot") }
+  json(await clicked(app, win, way, "click"))
 case "type":
   guard args.count == 6 else { fail("type 要文字") }
   needInput()
@@ -551,9 +754,10 @@ case "type":
         e?.keyboardSetUnicodeString(stringLength: part.count, unicodeString: part); e?.postToPid(app.processIdentifier); usleep(10_000)
       }
     }
-    usleep(SETTLE)
+    await settle(win)
     json(["status": "accepted", "clipboard": "untouched"]); exit(0)
   }
+  await settle(win)
   json(["status": ["unsupported", "cancelled"].contains(result) ? "blocked" : result == "restored" ? "accepted" : "unknown", "clipboard": result])
 case "key":
   guard args.count == 6 else { fail("key 要按键") }
@@ -561,7 +765,7 @@ case "key":
   needQuiet()
   focusInside(app.processIdentifier, win.id)
   guard matches() else { fail("无法确认焦点") }
-  press(args[3]); usleep(SETTLE)
+  press(args[3]); await settle(win)
   json(["status": "accepted", "key": "posted"])
 case "scroll":
   guard args.count == 9, let pages = Double(args[4]) else { fail("scroll 要方向、几屏、x、y、元素、窗口") }
@@ -576,8 +780,10 @@ case "scroll":
   }
   guard win.frame.contains(point) else { fail("这个位置不在窗口里") }
   // 一屏留两成重叠，分几下滚，列表才来得及加载。
-  pointer.scroll(point, pixels: Int32(win.frame.height * 0.8 * pages) * (args[3] == "up" ? 1 : -1))
-  usleep(SETTLE)
+  let sideways = ["left", "right"].contains(args[3]), sign: Int32 = ["up", "left"].contains(args[3]) ? 1 : -1
+  let distance = Int32((sideways ? win.frame.width : win.frame.height) * 0.8 * pages) * sign
+  pointer.scroll(point, pixels: sideways ? 0 : distance, dx: sideways ? distance : 0)
+  await settle(win)
   json(["status": "accepted", "scroll": "posted"])
 default: fail("不认识的动作：\(verb)")
 }

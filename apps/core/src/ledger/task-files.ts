@@ -94,6 +94,11 @@ export function discardTarget(t: Tickets, dataDir: string, id: string): {
     throw new Error('账本分支或 worktree 不属于本票');
   if (t.ledger.db.prepare('SELECT 1 FROM sessions s JOIN assignments a ON a.session_id=s.id WHERE a.ticket_id<>? AND (s.branch=? OR s.cwd=?)').get(id, s.branch, cwd))
     throw new Error('分支或 worktree 被其他任务引用');
+  // 排着的票只在任务授权里写着要接这条分支、要读它的产物，工人开工定下基线以后才有自己的会话记录。
+  const waiting = t.ledger.db.prepare(`SELECT title FROM tickets w WHERE w.status<>'ended'
+    AND (json_extract(w.mandate,'$.continue_from.ticket_id')=? OR EXISTS (SELECT 1 FROM json_each(w.mandate,'$.inputs') i WHERE json_extract(i.value,'$.ticket_id')=?))
+    AND NOT EXISTS (SELECT 1 FROM assignments x JOIN sessions s ON s.id=x.session_id WHERE x.ticket_id=w.id AND s.baseline IS NOT NULL)`).get(id, id) as { title: string } | undefined;
+  if (waiting) throw new Error(`「${waiting.title}」还没开工，要用这条分支`);
   if (existsSync(cwd) && (realpathSync(cwd) !== cwd || git(cwd, ['symbolic-ref', '--quiet', 'HEAD']) !== `refs/heads/${s.branch}` || git(cwd, ['rev-parse', '--git-common-dir']) !== git(repo, ['rev-parse', '--path-format=absolute', '--git-common-dir'])))
     throw new Error('worktree 身份核验失败');
   const entries = git(repo, ['worktree', 'list', '--porcelain'], Number.MAX_SAFE_INTEGER).split('\n\n');

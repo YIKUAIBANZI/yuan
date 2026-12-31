@@ -1,13 +1,16 @@
+import { createHash } from 'node:crypto';
 import { relative } from 'node:path';
 import { MAIN_CONV, withoutAbout } from '@yuan/shared';
 import type Database from 'better-sqlite3';
 import type { Ledger } from '../ledger/db.ts';
-import { archiveFiles, inChat, isConversationEvent } from './archive.ts';
+import { archiveFiles, inChat, isConversationEvent, type ReadableArchiveLine } from './archive.ts';
 
 export type Found = { event_id: string; conv: string; actor: string; type: string; at: string; about: string; text: string };
 
 // 流水没变时连表都不用读。
 const synced = new WeakMap<Database.Database, string>();
+
+const digest = (lines: readonly ReadableArchiveLine[]) => createHash('sha256').update(JSON.stringify(lines)).digest('hex');
 
 /** 把索引补到和流水一致。启动时、每次搜之前跑；平时只插新长出来的几行。 */
 export function syncArchiveIndex(ledger: Ledger): void {
@@ -21,11 +24,11 @@ export function syncArchiveIndex(ledger: Ledger): void {
     const add = db.prepare('INSERT INTO archive_index (file,event_id,conv,actor,type,at,ms,shown,about,text) VALUES (?,?,?,?,?,?,?,?,?,?)');
     const mark = db.prepare('INSERT INTO archive_index_files (file,inode,lines,last) VALUES (?,?,?,?) ON CONFLICT(file) DO UPDATE SET inode=excluded.inode,lines=excluded.lines,last=excluded.last');
     for (const { file, key, lines } of files) {
-      const inode = key.slice(0, key.indexOf(':'));
       const prior = known.get(file);
       known.delete(file);
-      const grown = prior !== undefined && prior.inode === inode && lines.length >= prior.lines && (prior.lines === 0 || lines[prior.lines - 1]?.event_id === prior.last);
-      if (grown && lines.length === prior.lines) continue;
+      if (prior?.inode === key) continue;
+      // 文件动过：收过的那几行一字没变才算只是往后追加；就地改了哪一行，行数和末行都看不出来。
+      const grown = prior !== undefined && digest(lines.slice(0, prior.lines)) === prior.last;
       if (prior && !grown) drop.run(file);
       for (const e of grown ? lines.slice(prior.lines) : lines) {
         if (!isConversationEvent(e)) continue;
@@ -34,7 +37,7 @@ export function syncArchiveIndex(ledger: Ledger): void {
         add.run(file, e.event_id, e.conv ?? MAIN_CONV, e.actor, e.type, e.occurred_at, Date.parse(e.occurred_at) || 0, shown ? 1 : 0,
           e.type === 'user_message' && e.about ? e.text.slice(0, e.text.length - withoutAbout(e.text, e.about).length) : '', e.text);
       }
-      mark.run(file, inode, lines.length, lines.at(-1)?.event_id ?? '');
+      mark.run(file, key, lines.length, digest(lines));
     }
     const gone = db.prepare('DELETE FROM archive_index_files WHERE file=?');
     for (const file of known.keys()) { drop.run(file); gone.run(file); }
@@ -63,18 +66,17 @@ export function searchArchive(ledger: Ledger, query: string, limit: number, opti
     .all(value, limit) as Found[];
 }
 
-/** 搜索结果里那一小段，最多 60 字：左栏只画两行，命中的词前面最多留 10 个字，不然会被截掉。 */
-export function excerpt(text: string, query: string): string {
+/** 命中的词是第几个字；没有给 -1。有的字母转小写会变长（İ 变两个），小写串里的位置不能直接拿来切原文。 */
+function hitAt(text: string, chars: string[], query: string): number {
   const found = text.toLowerCase().indexOf(query.toLowerCase());
-  const at = [...text.slice(0, Math.max(0, found))].length;
-  return at <= 10 ? [...text].slice(0, 60).join('') : `…${[...text].slice(at - 10, at + 49).join('')}`;
+  let at = 0;
+  for (let n = 0; n < found; at++) n += (chars[at] as string).toLowerCase().length;
+  return found < 0 ? -1 : at;
 }
 
-/** 从 text 里截一段，命中在里面：前面留 before 个字，一共最多 size 个。 */
-export function around(text: string, query: string, before: number, size: number): string {
+/** 搜索结果里那一小段，最多 60 字：左栏只画两行，命中的词前面最多留 10 个字，不然会被截掉。 */
+export function excerpt(text: string, query: string): string {
   const chars = [...text];
-  const found = text.toLowerCase().indexOf(query.toLowerCase());
-  const position = found < 0 ? 0 : [...text.slice(0, found)].length;
-  const start = Math.max(0, Math.min(position - before, chars.length - size));
-  return chars.slice(start, start + size).join('');
+  const at = hitAt(text, chars, query);
+  return at <= 10 ? chars.slice(0, 60).join('') : `…${chars.slice(at - 10, at + 49).join('')}`;
 }

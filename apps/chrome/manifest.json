@@ -1,12 +1,12 @@
 {
   "manifest_version": 3,
   "name": "元",
-  "version": "1.0",
+  "version": "1.1",
   "description": "让元认得你开着的标签页，它自己开的页收进一个标签组。",
   "key": "MIIBIjANBgkqhkiG9w0BAQEFAAOCAQ8AMIIBCgKCAQEAoYOQvTe+dsdXPRe2H+ImQzyzZ2GOXxKawsoKxS5h+xoNy8lr2WhJl3uIABkRZHdyFp0vu/MTAqN2OaGvSDk5M3u8E4wC2X+KIRM1QukEGYpPUo8LMDt+WaG8b6rSTo+y9m141UCqCX/KBxRE8orZ703tmsHW1pyPQvSbNcnxvl2v2700OEskX0m/Fr7BYkVrtD3C8cWd1GYD/AQSHDnbikV6+ScpWOAnMhWwEvn/e1hBnbPZMqBA/y7796tvQG2f++2XxCJlm2KJrHjBJXPHXoLbVToTwLXSQ/f/yClSqtYXq4RWQ3J5qQ6di6fobQdmOG460SO/YW8MHFwy2n7vgQIDAQAB",
   "minimum_chrome_version": "125",
-  "permissions": ["tabs", "tabGroups", "debugger", "alarms"],
+  "permissions": ["tabs", "tabGroups", "debugger", "alarms", "storage"],
   "background": { "service_worker": "worker.js" },
   "action": { "default_title": "元" },
-  "icons": { "128": "icon.png" }
+  "icons": { "16": "icon-16.png", "32": "icon-32.png", "128": "icon.png" }
 }

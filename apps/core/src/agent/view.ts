@@ -2,6 +2,7 @@
 import { createHash } from 'node:crypto';
 import type { ArchiveEvent, Ticket } from '@yuan/shared';
 import { endedLabel, labelWorkerResult, resultDigest } from '../ledger/worker-results.ts';
+import { brief, QUESTION_MAX } from '../workers/question.ts';
 import { assembleMemoryPrefix, estimateTokens } from '../memory/inject.ts';
 import type { Standing } from './brain/types.ts';
 import { dataBlock } from './data.ts';
@@ -12,7 +13,7 @@ const HISTORY_NOTE = '（更早的原文没带上，用 recall 搜）';
 
 // plain：没仓库的票（SQLite 的 0/1），结束时只算交付了，不算完成。
 // bot：交给哪个专岗的票，它的名字。
-export type ContextTask = Pick<Ticket, 'id' | 'title' | 'status' | 'outcome' | 'created_at' | 'updated_at'> & { has_live_assignment: number; plain?: number; paused?: number; bot?: string | null };
+export type ContextTask = Pick<Ticket, 'id' | 'title' | 'status' | 'outcome' | 'created_at' | 'updated_at'> & { has_live_assignment: number; plain?: number; paused?: number; bot?: string | null; /** 工人正在问主人、还没答的那句。 */ question?: string | null; /** 工人先做了再说的那几句，新的在前，JSON 数组。 */ choices?: string | null };
 export type ViewInput = {
   stable: string;
   memory: { index: string; profile: string; preferences: string; taste: string; intro?: string };
@@ -50,7 +51,7 @@ export type View = {
 };
 
 // 清单叫醒、元交给专岗的活和回答、专岗交回的话、到岗那段话：头几行是 core 写的，别人的话已经在里面用 dataBlock 包好了。
-const coreWritten = (e: ArchiveEvent) => e.type === 'task_event' && ['plan:', 'report:', 'assign:', 'answer:', 'bot:', 'opener:'].some((p) => e.event_id.startsWith(p));
+const coreWritten = (e: ArchiveEvent) => e.type === 'task_event' && ['plan:', 'report:', 'assign:', 'answer:', 'steer:', 'bot:', 'opener:'].some((p) => e.event_id.startsWith(p));
 
 export function contextText(event: ArchiveEvent): string {
   if (coreWritten(event)) return event.text;
@@ -132,9 +133,14 @@ const eventTokens = (e: ArchiveEvent) => estimateTokens(contextText(e));
 
 const ENDED_RECENT_MS = 24 * 3600_000;
 const ENDED_RECENT_MAX = 5;
+// 主人点了那句下面的改法，元得知道是哪张票、改哪一处。
+function madeChoices(t: ContextTask) {
+  const said = (JSON.parse(t.choices ?? '[]') as string[]).map(oneLine);
+  return said.length ? { '工人先定下的选择（主人要改就用 steer_task 转给工人）': said } : {};
+}
 function taskRows(tasks: ContextTask[], now: number): string[] {
   const live = tasks.filter(t => t.status !== 'ended').map(t => JSON.stringify(t.bot ? { ticket_id: t.id, title: t.title, status: t.status, 交给: t.bot }
-    : { ticket_id: t.id, title: t.title, status: t.paused ? '主人暂停了' : t.status, 工人在跑: !!t.has_live_assignment, 可补一句: true }));
+    : { ticket_id: t.id, title: t.title, status: t.paused ? '暂停着，等主人点继续' : t.status, 工人在跑: !!t.has_live_assignment, 可补一句: true, ...(t.question && { 在问主人: brief(t.question, QUESTION_MAX) }), ...madeChoices(t) }));
   const ended = tasks.filter(t => t.status === 'ended').sort((a, b) => b.updated_at.localeCompare(a.updated_at));
   const shown = ended.filter(t => now - Date.parse(t.updated_at) <= ENDED_RECENT_MS).slice(0, ENDED_RECENT_MAX);
   const older = ended.length - shown.length;

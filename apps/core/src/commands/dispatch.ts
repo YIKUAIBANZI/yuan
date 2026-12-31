@@ -7,6 +7,7 @@ import {
   fuzzyScore,
   parseCommandInput,
   REPORT_MODES,
+  REPORT_MODE_LABELS,
   type CommandsResponse,
   type CoreEvent,
   type MessageAbout,
@@ -16,7 +17,7 @@ import {
 } from '@yuan/shared';
 import type { Config } from '../config.ts';
 import type { BrainDesk } from '../http/brain.ts';
-import { acceptInput, answerByCode } from '../agent/input.ts';
+import { acceptInput, answerByCode, replyByCode } from '../agent/input.ts';
 import { listSkills } from '../agent/skills.ts';
 import { tasksRunning } from '../agent/status.ts';
 import { changeBrain } from '../agent/tools/brain-setting.ts';
@@ -131,15 +132,15 @@ export async function dispatchMessage(deps: CommandDispatchDeps, input: Dispatch
     body = parsed.body;
   }
 
-  // 1) In-chat Command：独占本条消息，同步短路执行。
+  // 1) In-chat Command：独占本条消息，短路执行。参数不对的当场退回、不落盘；对的先落盘带上编号再执行，重发、重推撞上编号就停，不会执行两遍。
   const cmdEntity = entities.find((e): e is Extract<MessageEntity, { type: 'command' }> => e.type === 'command');
   if (cmdEntity) {
     const known = catalog.commands.find((c) => c.kind === 'action' && c.name.toLowerCase() === cmdEntity.name.toLowerCase());
     if (!known) return { ok: false, error: `没有这个命令：/${cmdEntity.name}` };
     const args = cmdEntity.args ?? body;
-    const reply = await executeAction(deps, { name: known.name, args, via: input.via, ...(input.conv !== undefined && { conv: input.conv }), catalog });
-    if (!reply.ok) return reply;
-    const res = answerByCode({ writer: deps.writer, ledger: deps.ledger, emit: deps.emit }, {
+    const action = prepareAction(deps, { name: known.name, args, via: input.via, ...(input.conv !== undefined && { conv: input.conv }), catalog });
+    if (!action.ok) return action;
+    const { user } = answerByCode(deps, {
       via: input.via,
       text: input.text,
       ...(input.threadId !== undefined && { threadId: input.threadId }),
@@ -147,9 +148,13 @@ export async function dispatchMessage(deps: CommandDispatchDeps, input: Dispatch
       ...(input.platformMsgId !== undefined && { platformMsgId: input.platformMsgId }),
       ...(input.files?.length && { files: input.files }),
       entities,
-      reply: reply.text,
+      reply: null,
     });
-    return { ok: true, kind: 'command', event_id: res.user.event_id };
+    let reply: string;
+    // 话已经落了盘，重推不会再来一遍：没执行成也得在这里说。
+    try { reply = await action.run(); } catch (error) { reply = `没执行成：${error instanceof Error ? error.message : String(error)}`; }
+    replyByCode(deps, { user, via: input.via, reply });
+    return { ok: true, kind: 'command', event_id: user.event_id };
   }
 
   // 2) 校验所有显式 /skill 实体。
@@ -229,10 +234,11 @@ function validateParticipant(
   return { ok: true, target: workerName };
 }
 
-async function executeAction(
+/** 只认参数，不动手；run 才真的执行，回给主人看的那句话。 */
+function prepareAction(
   deps: CommandDispatchDeps,
   o: { name: string; args: string; via: Via; conv?: string; catalog: CommandsResponse },
-): Promise<{ ok: true; text: string } | { ok: false; error: string }> {
+): { ok: true; run: () => string | Promise<string> } | { ok: false; error: string } {
   const { ledger, config, live, emit } = deps;
   const apply = (key: 'pulse' | 'mac.keep_awake' | 'report.mode', value: boolean | ReportMode, before: boolean | ReportMode) => {
     if (live) {
@@ -244,17 +250,16 @@ async function executeAction(
   };
 
   if (o.name === 'stop') {
-    if (o.conv !== undefined && deps.stopConv) {
-      const r = await deps.stopConv(o.conv);
-      return { ok: true, text: r === 'stopped' ? '已请求停止当前这一轮。' : '现在没有在跑的对话。' };
-    }
-    const running = deps.yuan.agentStatus(o.conv).turn_id !== null;
-    if (running) {
-      void deps.yuan.stop(o.via, o.conv);
-      return { ok: true, text: '已请求停止当前这一轮。' };
-    }
-    const n = tasksRunning(ledger);
-    return { ok: true, text: n ? `现在没有在跑的对话，后台还有 ${n} 个任务在跑。` : '现在没有在跑的对话。' };
+    return { ok: true, run: async () => {
+      if (o.conv !== undefined && deps.stopConv)
+        return await deps.stopConv(o.conv) === 'stopped' ? '已请求停止当前这一轮。' : '现在没有在跑的对话。';
+      if (deps.yuan.agentStatus(o.conv).turn_id !== null) {
+        void deps.yuan.stop(o.via, o.conv);
+        return '已请求停止当前这一轮。';
+      }
+      const n = tasksRunning(ledger);
+      return n ? `现在没有在跑的对话，后台还有 ${n} 个任务在跑。` : '现在没有在跑的对话。';
+    } };
   }
 
   if (o.name === 'pulse') {
@@ -262,8 +267,7 @@ async function executeAction(
     const parsed = parseBoolArg(o.args);
     if (parsed === 'invalid') return { ok: false, error: '用法：/pulse on | off（不带参数直接切换）' };
     const next = parsed === null ? !cur : parsed;
-    apply('pulse', next, cur);
-    return { ok: true, text: `已${next ? '开启' : '关闭'}主动模式。` };
+    return { ok: true, run: () => { apply('pulse', next, cur); return `已${next ? '开启' : '关闭'}主动模式。`; } };
   }
 
   if (o.name === 'awake') {
@@ -271,17 +275,16 @@ async function executeAction(
     const parsed = parseBoolArg(o.args);
     if (parsed === 'invalid') return { ok: false, error: '用法：/awake on | off（不带参数直接切换）' };
     const next = parsed === null ? !cur : parsed;
-    apply('mac.keep_awake', next, cur);
-    return { ok: true, text: `已${next ? '开启' : '关闭'}干活防休眠。` };
+    return { ok: true, run: () => { apply('mac.keep_awake', next, cur); return `已${next ? '开启' : '关闭'}干活防休眠。`; } };
   }
 
   if (o.name === 'report') {
     const cur = getSetting(ledger, 'report.mode') ?? config.report.default_mode;
     const mode = o.args.trim();
-    if (!mode) return { ok: true, text: `当前汇报方式：${cur}（可选：${REPORT_MODES.join(' / ')}）。` };
-    if (!(REPORT_MODES as readonly string[]).includes(mode)) return { ok: false, error: `汇报方式只能选：${REPORT_MODES.join(' / ')}` };
-    apply('report.mode', mode as ReportMode, cur);
-    return { ok: true, text: `汇报方式已改为 ${mode}。` };
+    const reportModes = REPORT_MODES.map(m => `${m}（${REPORT_MODE_LABELS[m]}）`).join('、');
+    if (!mode) return { ok: true, run: () => `当前汇报方式：${REPORT_MODE_LABELS[cur]}。可选：${reportModes}。` };
+    if (!(REPORT_MODES as readonly string[]).includes(mode)) return { ok: false, error: `汇报方式只能选：${reportModes}` };
+    return { ok: true, run: () => { apply('report.mode', mode as ReportMode, cur); return `汇报方式已改为：${REPORT_MODE_LABELS[mode as ReportMode]}。`; } };
   }
 
   if (o.name === 'brain') {
@@ -293,13 +296,12 @@ async function executeAction(
       ...(parts[1] !== undefined && { model: parts[1].toLowerCase() === 'default' ? null : parts[1] }),
       ...(parts[2] !== undefined && { effort: parts[2] }),
     };
-    return { ok: true, text: await changeBrain(desk, want) };
+    return { ok: true, run: () => changeBrain(desk, want) };
   }
 
   if (o.name === 'undo') {
     if (!live) return { ok: false, error: '当前环境不支持撤销设置' };
-    const undone = undoLatest({ ledger, live, emit });
-    return { ok: true, text: undone ? `已撤回：${undone}` : '没有可撤回的设置改动。' };
+    return { ok: true, run: () => { const undone = undoLatest({ ledger, live, emit }); return undone ? `已撤回：${undone}` : '没有可撤回的设置改动。'; } };
   }
 
   if (o.name === 'status') {
@@ -312,7 +314,7 @@ async function executeAction(
     const workers = o.catalog.participants.filter((p) => p.kind === 'worker').length;
     return {
       ok: true,
-      text: `大脑：${head} · 在跑任务：${running} · 主动：${pulse ? '开' : '关'} · 防休眠：${awake ? '开' : '关'} · 汇报：${report} · 专岗 ${bots} / 工人 ${workers}`,
+      run: () => `大脑：${head} · 在跑任务：${running} · 主动：${pulse ? '开' : '关'} · 防休眠：${awake ? '开' : '关'} · 汇报：${report} · 专岗 ${bots} / 工人 ${workers}`,
     };
   }
 
@@ -323,7 +325,7 @@ async function executeAction(
       const label = p.models.find(m => m.id === p.id && m.id === p.default_model)?.label ?? p.label;
       return label === p.id ? `@${p.id}` : `@${p.id}（${label}）`;
     }).join('、') || '无';
-    return { ok: true, text: `快捷命令：${actions}\n技能：${skills}\n指派对象：${parts}\n用法示例：/pulse off、/skill 说明、@worker [型号] [档位] 任务内容` };
+    return { ok: true, run: () => `快捷命令：${actions}\n技能：${skills}\n指派对象：${parts}\n用法示例：/pulse off、/skill 说明、@worker [型号] [档位] 任务内容` };
   }
 
   return { ok: false, error: `没有这个命令：/${o.name}` };

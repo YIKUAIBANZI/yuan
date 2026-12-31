@@ -1,12 +1,12 @@
 import { RefreshClaude } from './refresh-claude.tsx';
 import { useId, useRef } from 'react';
 import type { ClipboardEvent, CSSProperties, FormEvent, KeyboardEvent, ReactNode, RefObject, SyntheticEvent } from 'react';
-import { MAX_TEXT_LENGTH } from '@yuan/shared';
 import type { ConversationView, SpeechState } from '@yuan/shared';
 import { AttachButton, FileChips, type HeldFolder } from './attach.tsx';
 import type { HighlightSegment, GhostPreview, SuggestionGroup, SuggestionItem } from './composer-commands.ts';
 import { Icon } from './icon.tsx';
 import { menuKeys, menuToggled } from './menu.tsx';
+import { TooLong } from './too-long.tsx';
 
 export type CommandMenuView = {
   open: boolean;
@@ -24,7 +24,7 @@ const keepFocus = (event: { preventDefault: () => void }) => event.preventDefaul
 /** 输入框一行：加号、（直连对话的）模型胶囊、字、发送；正在回的那句和挂着的文件在框里。不用 hook：看板单测直接调它拿到里面的框和表单。 */
 export function Composer({ away, below, live, onLatest, reply, onClearReply, steerTitle, onClearSteer, above, waiting, onSubmit, dropOver,
   files, folders, onRemoveFile, onRemoveFolder, onFiles, textareaRef, label, placeholder, draft, onDraft, onKeyDown, onPaste, onSelect,
-  locating, working, onStop, onMic, speechState = 'idle', speechPartial = '', speechLevelRef, capsule, error, highlights, backdropRef, commandMenu, ghost }: {
+  locating, over = 0, working, onStop, onMic, speechState = 'idle', speechPartial = '', speechLevelRef, capsule, error, highlights, backdropRef, commandMenu, ghost }: {
   away: boolean; below: boolean; live: boolean; onLatest: () => void;
   /** 正在回的那句：回谁、引的哪段。 */
   reply: { who: string; quote: string } | null; onClearReply: () => void; steerTitle: string | null; onClearSteer: () => void;
@@ -34,7 +34,9 @@ export function Composer({ away, below, live, onLatest, reply, onClearReply, ste
   textareaRef: RefObject<HTMLTextAreaElement | null>; label: string; placeholder: string; draft: string; onDraft: (text: string) => void;
   onKeyDown: (event: KeyboardEvent<HTMLTextAreaElement>) => void; onPaste: (event: ClipboardEvent<HTMLTextAreaElement>) => void;
   onSelect?: (cursor: number) => void;
-  locating: boolean; working: boolean; onStop: () => void; onMic: () => void;
+  locating: boolean;
+  /** 要发出去的那段超了上限几个字：超着不发。 */
+  over?: number; working: boolean; onStop: () => void; onMic: () => void;
   speechState?: SpeechState; speechPartial?: string;
   /** 录音时挂在停止钮上，音量写成它的 --speech-level。 */
   speechLevelRef?: RefObject<HTMLButtonElement | null>;
@@ -93,7 +95,7 @@ export function Composer({ away, below, live, onLatest, reply, onClearReply, ste
             <textarea ref={textareaRef} className="bar-input composer-input" role="combobox" aria-autocomplete="both"
               aria-expanded={menuOpen} aria-controls={menuOpen ? commandMenu?.listboxId : undefined}
               aria-activedescendant={menuOpen ? commandMenu?.activeId : undefined}
-              aria-label={label} placeholder={placeholder} rows={1} maxLength={MAX_TEXT_LENGTH}
+              aria-label={label} placeholder={placeholder} rows={1}
               value={draft}
               onChange={event => { onDraft(event.target.value); onSelect?.(event.target.selectionStart ?? event.target.value.length); }}
               onSelect={event => onSelect?.(event.currentTarget.selectionStart ?? draft.length)}
@@ -107,13 +109,14 @@ export function Composer({ away, below, live, onLatest, reply, onClearReply, ste
               title={speechState === 'starting' ? '取消语音输入' : '停止语音输入'} disabled={speechState === 'finishing'} onMouseDown={keepFocus} onClick={onMic}><Icon name="stop" /></button>
             : filled || working
             ? <button key="go" className={filled ? 'bar-go composer-send' : 'bar-go bar-stop composer-stop'} type={filled ? 'submit' : 'button'}
-              aria-label={filled ? '发送' : '停'} title={filled ? '发送' : '停'} disabled={filled && locating} onClick={filled ? undefined : onStop}>
+              aria-label={filled ? '发送' : '停'} title={filled ? '发送' : '停'} disabled={filled && (locating || over > 0)} onClick={filled ? undefined : onStop}>
               <Icon name={filled ? 'send' : 'stop'} />
             </button>
             : <button key="mic" type="button" className="icon-btn composer-tool" aria-label="语音输入" title="语音输入" onMouseDown={keepFocus} onClick={onMic}><Icon name="mic" /></button>}
         </div>
         {speechState !== 'idle' && <p className="composer-speech" role="status" aria-live="polite">{speechPartial || (speechState === 'starting' ? '正在准备麦克风…' : speechState === 'finishing' ? '正在转写…' : '正在听…')}</p>}
       </div>
+      <TooLong over={over} />
       {error && <p className="form-error" role="alert">{error}</p>}
     </form>
   </div>;

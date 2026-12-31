@@ -100,7 +100,6 @@ function Body({ shape, faces }: { shape: LookShape; faces: Mood | null }) {
 }
 
 const eye = <rect className="look-ink" x="-3.2" y="-7.5" width="6.4" height="15" rx="3.2" />;
-const blush = <><ellipse className="look-blush" cx="-18" cy="7.5" rx="4.5" ry="2.4" /><ellipse className="look-blush" cx="18" cy="7.5" rx="4.5" ry="2.4" /></>;
 // 圈距要比线宽大得多，不然几圈糊成一坨；所以它用细线，不跟着尺寸变粗。
 const swirl = <path data-p="swirl" className="look-line look-fine" d="M0 0C.4 0 .6 .7 0 1.1C-.6 1.4-1.8 1.1-2.1 0C-2.5-1.1-1.7-2.9 0-3.2C1.7-3.6 3.9-2.2 4.3 0C4.6 2.2 2.8 5 0 5.4C-2.8 5.7-6.1 3.4-6.4 0C-6.8-3.4-3.9-7.1 0-7.5" />;
 /** 键是这张脸在哪几种样子里露面；后三种只在戳它、眨单眼时露一下。静的头像只画自己那张。 */
@@ -109,12 +108,11 @@ const FACES: Record<string, ReactElement> = {
   working: <path className="look-line" d="M-16-13-5.5-9M16-13 5.5-9" />,
   waiting: <><rect className="look-ink" x="-13.5" y="-8" width="4.8" height="16" rx="2.4" />
     <g transform="translate(9 0)"><g data-p="ask"><path className="look-line" d="M-4.2-5.5C-4.2-10 5-10 5-5C5-1.8.5-1 .5 2.5" /><circle className="look-ink" cx=".5" cy="7.5" r="2.1" /></g></g></>,
-  done: <>{blush}<path className="look-line" d="M-16.5 1Q-10.5-8.5-4.5 1M4.5 1Q10.5-8.5 16.5 1M-5 7Q0 11.5 5 7" /></>,
+  done: <path className="look-line" d="M-16.5 1Q-10.5-8.5-4.5 1M4.5 1Q10.5-8.5 16.5 1" />,
   stuck: <path className="look-line" d="M-15-5-6 4M-6-5-15 4M6-5 15 4M15-5 6 4M-4.5 10H4.5" />,
-  shy: <>{blush}<path className="look-line" d="M-15.5-5-7 0-15.5 5M15.5-5 7 0 15.5 5" /></>,
+  shy: <path className="look-line" d="M-15.5-5-7 0-15.5 5M15.5-5 7 0 15.5 5" />,
   wink: <><g transform="translate(-10.5 0)">{eye}</g><path className="look-line" d="M14.5-5.5 7 0 14.5 5.5" /></>,
-  dizzy: <>{blush}<g transform="translate(-10.5 0)">{swirl}</g><g transform="translate(10.5 0) scale(-1 1)">{swirl}</g>
-    <path className="look-line" d="M-4 10Q-2 8 0 10Q2 12 4 10" /></>,
+  dizzy: <><g transform="translate(-10.5 0)">{swirl}</g><g transform="translate(10.5 0) scale(-1 1)">{swirl}</g></>,
 };
 
 /** 整机右上角、伸到圈外的那个符号；在干活的是三道短线，和探头的共用。 */

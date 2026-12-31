@@ -6,6 +6,7 @@ import type { ToolFactory } from '../agent/types.ts';
 import { choices, nextEffort, usable } from '../agent/tools/brain-setting.ts';
 import type { BrainDesk } from '../http/brain.ts';
 import type { Bots } from './service.ts';
+import { named } from './store.ts';
 
 const change = { brain: z.string().nullable().optional(), model: z.string().nullable().optional(), effort: z.string().optional() };
 const yuanArgs = z.strictObject({ bot: z.string(), ...change });
@@ -111,7 +112,7 @@ export const botBrainTools = (bots: Bots, desk: () => BrainDesk | undefined): To
       if (!p.success) throw new Error('要 bot（专岗的名字）；brain 填家的 id 或 null，model 填型号 id 或 null，effort 填档位。');
       const { bot: name, ...want } = p.data;
       const all = bots.list().bots;
-      const bot = all.find((b) => b.name === name.trim());
+      const bot = named(all, name.trim());
       if (!bot) throw new Error(`没有叫「${name}」的专岗。现有的：${all.map((b) => b.name).join('、')}`);
       return say(await changeBotBrain(deskNow(), bots, bot.id, `「${bot.name}」`, want));
     },

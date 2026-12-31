@@ -7,10 +7,11 @@ import type { BlobStore } from '../secrets.ts';
 // SDK 存下去的两样都带 issuer，原样存、原样读回，它靠这个认是不是同一家授权服务器。
 type Stored = { client?: OAuthClientInformationMixed; tokens?: OAuthTokens };
 
-/** redirect：最近一次 SDK 要主人去点的授权页，带着 state。refused：对方回过 401。 */
+/** redirect：最近一次 SDK 要主人去点的授权页，带着 state。refused：对方回过 401。down：最近一次回的是 5xx。 */
 export type McpOAuth = OAuthClientProvider & {
   redirect?: URL;
   refused?: true;
+  down?: boolean;
   saveClientInformation: NonNullable<OAuthClientProvider['saveClientInformation']>;
   invalidateCredentials: NonNullable<OAuthClientProvider['invalidateCredentials']>;
 };

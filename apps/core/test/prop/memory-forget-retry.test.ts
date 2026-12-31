@@ -29,7 +29,7 @@ test('一次做成的忘掉会带走只按来源挂着的派生物', () => {
   expect(f.left()).toEqual({ taste: 0, files: 0 });
 });
 
-test.fails('忘掉失败后用同样的词重做，结果和一次做成的一样', () => {
+test('忘掉失败后用同样的词重做，结果和一次做成的一样', () => {
   const survivors: Record<string, unknown> = {};
   for (const step of ['history', 'sessions', 'ledger'] as const) {
     const f = seed();

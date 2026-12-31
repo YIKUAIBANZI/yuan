@@ -21,9 +21,13 @@ type Step = { id: number; at: string; text: string; base: string; count: number;
 type Said = { kind: 'said'; id: number; at: string; text: string; assignment: string; final: boolean };
 type Tools = { kind: 'tools'; id: number; at: string; steps: Step[] };
 
+// 工人用 echo 说的「先做了的选择」。单引号里是原样的 JSON，双引号里的引号带反斜杠。
+const CHOICE_ECHO = /^[ \t]*echo[ \t]+(['"])YUAN_CHOICE:[ \t]*(\{.*?\})[ \t]*\1[ \t]*(?:&&|;)?[ \t]*/gm;
+export const choiceEchoes = (command: string): string[] => [...command.matchAll(CHOICE_ECHO)].map(m => m[1] === '"' ? (m[2] ?? '').replaceAll('\\"', '"') : m[2] ?? '');
+
 /**
  * 任务详情的对话流：工人连着说的话拼成一条，连着的工具步骤合成一条。
- * 步骤的折法和看板 stepEntries 一致：同一次调用的后续更新只换标题和成败，相邻标题相同折成"×N"，没有工具标题的不算步骤。
+ * 看板那行的步骤也从这里取：同一次调用的后续更新只换标题和成败，相邻标题相同折成"×N"，没有工具标题的不算步骤。
  * 其余事件（思考、计划、核验……）不出条目，也不打断正在拼的那段话。工人事件是数据：只取已知字段当纯文本。
  */
 export function taskTranscript(events: readonly WorkerEvent[]): TaskTranscriptEntry[] {
@@ -72,14 +76,19 @@ export function taskTranscript(events: readonly WorkerEvent[]): TaskTranscriptEn
     if (call !== null) calls.set(`${event.assignment_id}:${call}`, lastStep);
   }
   return entries.flatMap((entry): TaskTranscriptEntry[] => {
-    if (entry.kind === 'tools') return [{ kind: 'tools', id: entry.id, at: entry.at, steps: entry.steps.map(({ id, at, text, tool, failed }): TaskStep => ({ id, at, text, tool, ...failed && { failed } })) }];
-    const said = entry.text.trim();
+    if (entry.kind === 'tools') {
+      // 只为说选择的那条命令不算步骤，和别的命令写在一起的去掉那一句。
+      const steps = entry.steps.map(({ id, at, text, tool, failed }): TaskStep => ({ id, at, text: text.replace(CHOICE_ECHO, '').trim(), tool, ...failed && { failed } })).filter(s => s.text !== '');
+      return steps.length ? [{ kind: 'tools', id: entry.id, at: entry.at, steps }] : [];
+    }
+    // 先做了的选择那一行元当场转告过，不是说给主人的话。
+    const said = entry.text.replace(/^YUAN_CHOICE:.*(?:\n|$)/gm, '').trim();
     return said === '' ? [] : [{ kind: 'said', id: entry.id, at: entry.at, text: said, ...entry.final && { final: true } }];
   });
 }
 
 const OUTPUT_MAX = 20_000;
-const commandOf = (value: unknown): string | null => Array.isArray(value) && value.every(v => typeof v === 'string') ? (value.length === 3 && /^-l?c$/.test(value[1] as string) ? value[2] as string : value.join(' ')) : text(value);
+export const commandOf = (value: unknown): string | null => Array.isArray(value) && value.every(v => typeof v === 'string') ? (value.length === 3 && /^-l?c$/.test(value[1] as string) ? value[2] as string : value.join(' ')) : text(value);
 
 /** 一步的原始内容：这次调用先后来的几条更新合起来看，后来的盖前面的。 */
 export function taskStep(events: readonly WorkerEvent[]): TaskStepResponse {

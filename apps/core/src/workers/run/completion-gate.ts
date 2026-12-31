@@ -8,6 +8,7 @@ import { looksLikeUnmarkedQuestion } from '../question.ts';
 import { actionLabel } from '@yuan/shared';
 import { ofOthers, withoutFollowers } from '../refs-snapshot.ts';
 import { sameBaseline, touchedBy } from './refs-touched.ts';
+import { getPermissionPolicy } from '../../settings/store.ts';
 import type { RunnerState } from './state.ts';
 // 没有验收报告的旧证据（核实前落盘的、测试直接传的）按完成标准判，和接验收之前一样。
 export type Evidence = CompletionEvidence & Partial<Pick<VerifyReport, 'checks' | 'tamper' | 'test_edits' | 'verdict'>>;
@@ -15,6 +16,8 @@ export type Evidence = CompletionEvidence & Partial<Pick<VerifyReport, 'checks' 
 export const passed = (criteria: CompletionCriterion[], evidence: Evidence | undefined): boolean => !!evidence && criteria.every((c) => evidence.verification.some((v) => v.criterion === c)) && evidence.verification.every((v) => v.status === 'pass') && (evidence.verdict ?? 'pass') === 'pass';
 // 高风险改动核实全过也停下等元 review（TECH B11 分级 L4）。
 export const reviewLines = (evidence: Evidence): string[] => evidence.level?.review && evidence.verification.every((v) => v.status === 'pass') && (evidence.verdict ?? 'pass') === 'pass' ? [`高风险改动，核实全过，等元 review：${evidence.level.summary}`] : [];
+/** 主人在权限里把推送设成了「禁止」。每次现读：派活以后、批准以后改的都算。 */
+export const pushDenied = (run: RunnerState): boolean => (run.options.policy?.() ?? getPermissionPolicy(run.options.ledger)).rules.push === 'deny';
 export function completionBlockers(run: RunnerState, a: Assignment, ticket: Ticket) {
   const db = run.options.ledger.db; const s = run.tickets.session(a.session_id);
   const approvals = db.prepare("SELECT action,detail,status FROM approvals WHERE ticket_id=? AND status IN ('denied','pending') ORDER BY rowid").all(ticket.id) as { action: string; detail: string; status: string }[];
@@ -47,6 +50,9 @@ export function completionBlockers(run: RunnerState, a: Assignment, ticket: Tick
     else approvedOpen.push({ action, tool, failed: result?.ok === false ? result.reason ?? '执行失败' : null });
   }
   for (let i = needs.length - 1; i >= 0; i--) if (executed.has(needs[i] as string)) needs.splice(i, 1);
+  // 推送被禁止：这一项不再挡完成（以前批过没推成的也一样），由汇报告诉主人没推。
+  const pushHeld = needs.includes('push') && pushDenied(run);
+  if (pushHeld) { needs.splice(needs.indexOf('push'), 1); approvedOpen = approvedOpen.filter(o => o.action !== 'push' || o.failed === null); }
   const saved = db.prepare("SELECT payload FROM worker_events WHERE assignment_id=? AND kind='refs_snapshot' ORDER BY id DESC LIMIT 1").get(a.id) as { payload: string } | undefined;
   const repo = (JSON.parse(ticket.mandate) as { repo: string | null }).repo;
   // 只信 core 账本的精确归属；保留已结束票的会话，避免其在本票期间结束又被算作漂移。
@@ -73,7 +79,7 @@ export function completionBlockers(run: RunnerState, a: Assignment, ticket: Tick
     } else drift = changes.filter(d => !ofOthers(d, others));
   }
   const pendingApproval = !!db.prepare("SELECT 1 FROM approvals WHERE ticket_id=? AND status='pending'").get(ticket.id);
-  return { denied, pending, mandate, needs, attempted, drift, elsewhere, pendingApproval, approvedOpen, unused, done };
+  return { denied, pending, mandate, needs, attempted, drift, elsewhere, pendingApproval, approvedOpen, unused, done, pushHeld };
 }
 // 复用正常结束时 core 落盘的核实证据，不重跑工人或测试；缺证据按未核实处理。
 export function savedEvidence(run: RunnerState, a: Assignment, ticket: Ticket): Evidence {

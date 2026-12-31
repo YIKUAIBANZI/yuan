@@ -112,7 +112,7 @@ button.who-main:focus-visible .who-tag { outline: 2px solid var(--ring); outline
 /* 节奏：一轮里的东西贴着，换人说话拉开，元连着说的几句之间留半步。 */
 .chat-column > :not(.msg-banz, .chat-time, .chat-sys) + .msg-banz,
 .chat-column > .msg-banz + :not(.msg-banz, .chat-time, .chat-sys) { margin-top: var(--s4); }
-.chat-column > .msg-yuan + .msg-yuan, .chat-column > .msg-yuan + .steps { margin-top: var(--s2); }
+.chat-column > .msg-yuan + .msg-yuan, .chat-column > .msg-yuan + .steps, .chat-column > .past + .msg-yuan { margin-top: var(--s2); }
 .chat-time, .chat-sys { align-self: center; color: var(--ink-2); font-size: var(--f-s); text-align: center; }
 /* 归档留下的那行和时间行一样上下留白，看得出是另起的一行。 */
 .chat-time, .chat-sys { padding: var(--s4) 0 var(--s2); }
@@ -362,13 +362,18 @@ button.chat-task:active { transform: scale(.99); }
 .md h3 { margin-top: .5em; font-size: var(--f-l); font-weight: 600; line-height: var(--lh); }
 .md > h3:first-child { margin-top: 0; }
 .md h3[data-level]:is([data-level="3"], [data-level="4"], [data-level="5"], [data-level="6"]) { font-size: inherit; }
-.md strong { font-weight: 600; }
+.md strong, .md:not(:has(strong, em)) > .md-lead { font-weight: 600; }
 .md ul, .md ol { display: flex; flex-direction: column; gap: .3em; padding-left: 1.5em; }
 .md ul ul, .md ol ol, .md ul ol, .md ol ul { margin-top: .3em; }
 .md li { position: relative; }
 /* 一个条目里有几块（段落、代码、表格）时块和块之间的距离；只有一段话的条目里是行内字，不算；嵌套列表和分隔线照各自那条。 */
 .md li > :is(p, h3, div, hr, blockquote, ul, ol) + :not(ul, ol, hr) { margin-top: .5em; }
 .md ul > li::before { content: ''; position: absolute; left: -1em; top: calc(.5lh - 2.5px); width: 5px; height: 5px; border-radius: 50%; background: var(--ink-3); }
+.md .md-times { display: grid; grid-template-columns: max-content minmax(0, 1fr); column-gap: var(--s3); padding-left: 0; }
+.md .md-times > li { display: grid; grid-column: 1 / -1; grid-template-columns: subgrid; align-items: baseline; }
+.md .md-times > li::before { content: none; }
+.md .md-times > li > strong { font-size: var(--f-sm); font-weight: 500; font-variant-numeric: tabular-nums; color: var(--ink-2); }
+.chat-column[data-tight] .md .md-times { grid-template-columns: minmax(0, 1fr); }
 .md ol { counter-reset: item; }
 .md ol > li { counter-increment: item; }
 .md ol > li::before { content: counter(item) '.'; position: absolute; right: 100%; margin-right: .45em; white-space: nowrap; color: var(--ink-2); font-variant-numeric: tabular-nums; }
@@ -457,6 +462,19 @@ button.step-row:active { background: var(--pressed); }
   white-space: pre-wrap; overflow-wrap: anywhere;
 }
 
+/* 过去了的中途汇报：同一套行和展开。它是单独的一行，不贴着下一句；跳过来时那句底色闪一下，两边留出底色的边。 */
+.past { margin-bottom: 0; }
+.past-count { flex: none; white-space: nowrap; }
+.past > .fold { max-width: calc(100% + var(--s2)); margin-left: calc(var(--s2) * -1); }
+.past-list { display: grid; grid-template-columns: max-content minmax(0, 1fr); padding: var(--s1) 0 var(--s15); color: var(--ink-2); font-size: var(--f-s); }
+.past-item { grid-column: 1 / -1; display: grid; grid-template-columns: subgrid; column-gap: var(--s3); padding: var(--s1) var(--s2); border-radius: var(--r-chip); scroll-margin: 120px; overflow-wrap: anywhere; }
+.past-item:focus { outline: none; }
+.past-item[data-flash] { animation: past-flash 1.4s ease; }
+@keyframes past-flash { 0%, 55% { background-color: var(--hl); } }
+.past-reactions { display: flex; flex-wrap: wrap; gap: var(--s1); margin-top: var(--s1); }
+.past-reactions > .msg-reaction { margin: 0; font-size: var(--f-sm); }
+.past-item > time { font-variant-numeric: tabular-nums; }
+
 /* ---------- 文件卡 ---------- */
 .file-cards { display: flex; flex-direction: column; gap: var(--s1); }
 .file-card { position: relative; width: 320px; max-width: 100%; border-radius: var(--r-row); background: var(--surface); transition: background-color var(--t-1) ease, transform var(--t-1) var(--ease); }
@@ -494,6 +512,13 @@ button.step-row:active { background: var(--pressed); }
 .msg-thumbs[data-many] .msg-thumb { max-width: 100%; }
 .msg-thumbs[data-many] .msg-thumb img { height: var(--thumb-row); max-height: none; object-fit: contain; }
 .msg-thumbs[data-many] .msg-thumb img[data-sized] { width: calc(var(--thumb-row) * var(--w) / var(--h)); }
+/* 做完的汇报挂的那张：大到扫一眼就看得出成品什么样。整页长截图露最上面一截，下沿淡掉，看得出底下还有，点开看全。 */
+.msg-cover { margin-top: var(--s05); }
+.msg-cover .msg-thumb { max-width: min(var(--cover-w), 100%); }
+.msg-cover img { max-height: var(--cover-h); }
+.msg-cover img[data-sized] { width: min(var(--w) * 1px, var(--cover-w), var(--cover-h) * var(--w) / var(--h)); }
+.msg-cover [data-long] > img { width: min(var(--w) * 1px, var(--cover-w)); height: min(var(--h) * 1px, var(--cover-h)); aspect-ratio: auto; object-fit: cover; object-position: top; }
+.msg-cover [data-long]::after { background: linear-gradient(to top, var(--page), transparent var(--s10)); }
 
 /* ---------- 你发的文件 ---------- */
 /* 图在上、话在下，都靠右；时间照旧站在这一行左边（排法见 .msg-banz > .msg-row）。 */

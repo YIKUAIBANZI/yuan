@@ -1,5 +1,5 @@
 import { execFileSync, spawnSync } from 'node:child_process';
-import { existsSync, mkdtempSync, readFileSync, readdirSync, symlinkSync, writeFileSync } from 'node:fs';
+import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, symlinkSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { delimiter, join } from 'node:path';
 import { expect, it, vi } from 'vitest';
@@ -8,6 +8,7 @@ import { forgetPreview, getForgetProposal } from '../src/memory/forget.ts';
 import { createBackup, takeBackupLock } from '../src/ops/backup.ts';
 import { restoreBackup } from '../src/ops/restore.ts';
 import { MemoryWriter } from '../src/memory/writer.ts';
+import { keptDir, ticketVersions } from '../src/ledger/kept.ts';
 import { Tickets } from '../src/ledger/tickets.ts';
 import { taskTools } from '../src/agent/tools/tasks.ts';
 import { loadWorkers } from '../src/workers/registry.ts';
@@ -163,6 +164,15 @@ it('预览拒绝软链，不搜索或改写树外文件', async () => {
   const f = forgetFixture(); symlinkSync(join(f.dataDir, 'config'), join(f.dataDir, 'backups/escape'));
   await expect(f.propose()).rejects.toThrow();
 });
+it.skipIf(!filterAvailable)('忘掉一张票，拷进数据目录的那张图一起删；别的票的图不动', async () => {
+  const f = forgetFixture();
+  const put = (ticket: string) => { const dir = join(f.dataDir, 'pictures', ticket); mkdirSync(dir, { recursive: true }); writeFileSync(join(dir, 'home.png'), 'png'); return join(dir, 'home.png'); };
+  const gone = put(f.ticket.id); const kept = put('tkt-other');
+  const { proposal } = await f.propose();
+  f.writer.forgetExecute(f.confirmation(proposal.id, proposal.digest), proposal);
+  expect(existsSync(gone)).toBe(false);
+  expect(existsSync(kept)).toBe(true);
+});
 it.skipIf(!filterAvailable)('执行中途失败：标 failed、日志带具体阶段与已改写提示，绝不写墓碑', async () => {
   const f = forgetFixture(); const { proposal } = await f.propose(); const confirmation = f.confirmation(proposal.id, proposal.digest);
   const spy = vi.spyOn(f.ledger.db, 'pragma').mockImplementation(() => { throw new Error('injected checkpoint failure'); });
@@ -237,4 +247,26 @@ it('备份进行中 forget 不动手：卡在 backup_lock、标 failed、业务�
   expect(contentHash(f.dataDir, ['archive', 'memory', 'backups'])).toBe(before);
   const logs = readdirSync(join(f.dataDir, 'logs')).map(p => readFileSync(join(f.dataDir, 'logs', p), 'utf8')).join('');
   expect(logs).toContain('backup_lock');
+});
+
+it.skipIf(!filterAvailable)('忘记：命中的任务旧版副本整个删、版本行清空；没命中的留着，内容命中关键词的副本也删', async () => {
+  const f = forgetFixture();
+  const other = new Tickets(f.ledger).dispatch('dispatch-kept', { title: '跑步计划', goal: '排一周', repo: null, worker: 'claude-code', threadId: 'thr-main', nodeId: 'mac' });
+  const copy = (ticketId: string, rel: string, text: string) => {
+    const path = join(keptDir(f.dataDir, ticketId), 'v1', rel);
+    mkdirSync(join(path, '..'), { recursive: true }); writeFileSync(path, text); chmodSync(path, 0o444);
+    return { rel, path };
+  };
+  const doomed = copy(f.ticket.id, 'a.md', '没有关键词');
+  const kept = copy(other.id, 'keep.md', '跑步');
+  const hit = copy(other.id, 'sub/hit.jsonl', '外贸一行\n别的一行\n');
+  const row = f.ledger.db.prepare("INSERT INTO ticket_versions (ticket_id,n,saved_at,files) VALUES (?,1,'2026-12-30',?)");
+  row.run(f.ticket.id, JSON.stringify([doomed])); row.run(other.id, JSON.stringify([kept, hit]));
+  const { proposal } = await f.propose();
+  expect(f.writer.forgetExecute(f.confirmation(proposal.id, proposal.digest), proposal)).toMatchObject({ ok: true });
+  expect(existsSync(keptDir(f.dataDir, f.ticket.id))).toBe(false);
+  expect(existsSync(hit.path)).toBe(false);
+  expect(readFileSync(kept.path, 'utf8')).toBe('跑步');
+  expect(f.ledger.db.prepare('SELECT files FROM ticket_versions WHERE ticket_id=?').get(f.ticket.id)).toEqual({ files: '[]' });
+  expect(ticketVersions(f.ledger, other.id)[0]?.files).toEqual([kept.path]);
 });

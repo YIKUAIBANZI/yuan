@@ -1,3 +1,4 @@
+import { taskTranscript } from '@yuan/shared';
 import type { TaskView, WorkerEvent } from '@yuan/shared';
 
 /** 同一任务换成新视图，新任务放最前（和 /api/tasks 的顺序一致）。 */
@@ -14,12 +15,14 @@ export function addOlder(tasks: TaskView[], older: TaskView[]): TaskView[] {
   return [...merged, ...fresh.values()];
 }
 
-/** 保留快照之后收到的视图；新任务在前，其余沿用快照顺序。快照只有一页：手上结束得早的那些接在后面。 */
+/** 保留快照之后收到的视图；新任务在前，其余沿用快照顺序。快照只有一页：手上结束得早的那些接在后面。
+ *  没结束的快照里一张不落，rev 又是整个 core 共用一个往上数：不在里面、号还比它旧的，是断线期间结束、排到后面几页去了，不留着装在办。 */
 export function mergeSnapshot(current: TaskView[], snapshot: TaskView[]): TaskView[] {
   const existing = new Map(current.map((task) => [task.id, task]));
   const ids = new Set(snapshot.map((task) => task.id));
+  const newest = Math.max(...snapshot.map((task) => task.rev));
   const extra = current.filter((task) => !ids.has(task.id));
-  return [...extra.filter((task) => task.ticket_status !== 'ended'), ...snapshot.map((task) => {
+  return [...extra.filter((task) => task.ticket_status !== 'ended' && task.rev >= newest), ...snapshot.map((task) => {
     const prior = existing.get(task.id);
     return prior && prior.rev > task.rev ? prior : task;
   }), ...extra.filter((task) => task.ticket_status === 'ended')];
@@ -105,28 +108,7 @@ export function writingNow(events: readonly WorkerEvent[]): boolean {
   return start !== undefined && parse(start).kind === 'edit';
 }
 
-/**
- * 线程步骤（Banz 11-08 a）：只要有工具标题的行——工具调用、工具更新、带工具标题的拒绝。
- * 同一次调用（toolCallId 相同）的后续更新只换成最新标题，不另起一行；相邻文字相同折成"×N"。
- * 没有人话的事件（核验、分支起点、工人自述、结束本轮、无标题的工具进展）不进步骤，只在原始详情里。
- */
+/** 工人的步骤，一行一步。折法只有任务详情那一份，这里只把步骤挑出来。 */
 export function stepEntries(events: readonly WorkerEvent[]): { key: number; text: string }[] {
-  const steps: { key: number; text: string; base: string; count: number; call: string | null }[] = [];
-  for (const event of events) {
-    if (event.kind !== 'tool_call' && event.kind !== 'tool_result' && event.kind !== 'permission_denied') continue;
-    let payload: Payload & { toolCallId?: unknown } = {};
-    try {
-      const parsed: unknown = JSON.parse(event.payload);
-      if (parsed !== null && typeof parsed === 'object') payload = parsed as typeof payload;
-    } catch { continue; }
-    const denied = event.kind === 'permission_denied';
-    const title = denied ? (text(payload.request?.toolCall?.title) === null ? null : describeEvent(event)) : text(payload.title);
-    if (title === null) continue;
-    const call = denied ? null : text(payload.toolCallId);
-    const last = steps.at(-1);
-    if (last && call !== null && last.call === call && last.count === 1) { last.base = last.text = title; continue; }
-    if (last && last.base === title) { last.count += 1; last.text = `${title} ×${last.count}`; last.call = call; continue; }
-    steps.push({ key: event.id, text: title, base: title, count: 1, call });
-  }
-  return steps.map(({ key, text }) => ({ key, text }));
+  return taskTranscript(events).flatMap((entry) => entry.kind === 'tools' ? entry.steps.map(({ id, text }) => ({ key: id, text })) : []);
 }

@@ -49,6 +49,7 @@ describe('inboxCard', () => {
     expect(callOf(one, 'w')).toEqual({ method: 'POST', path: '/api/inbox/ib-1/quota', body: { choice: 'wait' } });
     expect(callOf(one, 's')).toEqual({ method: 'POST', path: '/api/inbox/ib-1/quota', body: { choice: 'switch', worker: 'claude-code' } });
 
+    expect(inboxCard(item({ kind: 'alert', quota: { workers: ['api-1'] } }), () => '通义')?.keys.map(k => k.label)).toContain('换给 通义');
     const many = inboxCard(item({ kind: 'alert', quota: { workers: ['claude-code', 'codex'] } }));
     expect(many?.keys.find(k => k.key === 's')?.label).toBe('换工人 <claude-code|codex>');
     expect(callOf(many, 's', 'codex')).toMatchObject({ body: { choice: 'switch', worker: 'codex' } });
@@ -163,6 +164,7 @@ describe('印出来的字', () => {
   it('taskLines：首次见到说派给谁，进入开工/结局各一行，没变化不印', () => {
     const t = (over: Partial<TaskView>) => ({ id: 'tk-1', title: '清理旧接口', worker: 'codex', ticket_status: 'running', status: 'running', wording: { recorded: '在做', delivered: null, confirmed: null }, ...over }) as TaskView;
     expect(taskLines(undefined, t({ ticket_status: 'open', status: 'queued' as TaskView['status'] }))).toEqual(['派给 codex：清理旧接口']);
+    expect(taskLines(undefined, t({ ticket_status: 'open', status: 'queued' as TaskView['status'], worker: 'api-1' }), () => '通义')).toEqual(['派给 通义：清理旧接口']);
     expect(taskLines('queued', t({}))).toEqual(['清理旧接口 · 开工']);
     // 开头那一页里没有的旧票被收下：不是新派的活。
     expect(taskLines(undefined, t({ ticket_status: 'ended', accepted_at: 'x' }))).toEqual([]);

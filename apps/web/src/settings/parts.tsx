@@ -1,6 +1,7 @@
 // 设置各分区共用的几块：一组（小标题 + 一张卡）、一行（名字 + 控件）、点上去就能改的一行字、就地确认、开关。
 import { useRef, useState } from 'react';
 import type { ChangeEvent, KeyboardEvent, ReactNode } from 'react';
+import { imeKey } from '../ime.ts';
 import { Icon, type IconName } from '../icon.tsx';
 import { Logo } from './logo.tsx';
 
@@ -60,7 +61,8 @@ export function InlineEdit({ value, label, className = '', placeholder, multilin
     ref: input, className: `set-inline ${className}`, 'aria-label': label, placeholder, value: text, onBlur: commit,
     onChange: (e: ChangeEvent<HTMLInputElement | HTMLTextAreaElement>) => setText(e.target.value),
     onKeyDown: (e: KeyboardEvent<HTMLInputElement | HTMLTextAreaElement>) => {
-      if (e.key === 'Enter' && !e.nativeEvent.isComposing && e.keyCode !== 229) { e.preventDefault(); input.current?.blur(); }
+      if (imeKey(e)) return;
+      if (e.key === 'Enter') { e.preventDefault(); input.current?.blur(); }
       // Esc 只还原这一格，不顺手关掉整张卡。
       if (e.key === 'Escape') { e.preventDefault(); setText(value); requestAnimationFrame(() => input.current?.blur()); }
     },
@@ -105,7 +107,7 @@ export function AddRow({ label, hint, mono, onAdd }: { label: string; hint: stri
     <span className="set-add-mark"><Icon name="plus" /></span>
     <input className={mono ? 'add-row-input mono' : 'add-row-input'} autoFocus autoComplete="off" spellCheck={false} aria-label={label} placeholder={hint} value={text} onChange={e => setText(e.target.value)}
       onKeyDown={e => {
-        if (e.key === 'Enter' && (e.nativeEvent.isComposing || e.keyCode === 229)) e.preventDefault();
+        if (imeKey(e)) { if (e.key === 'Enter') e.preventDefault(); return; }
         // Esc 只收这一行，不顺手关掉整张卡。
         if (e.key === 'Escape') { e.preventDefault(); e.stopPropagation(); shut(); }
       }} />

@@ -1,5 +1,6 @@
 import { useEffect, useState } from 'react';
 import type { StepTool, TaskStep, TaskStepResponse, WorkerReport } from '@yuan/shared';
+import { getJson } from './get-json.ts';
 import { Icon, type IconName } from './icon.tsx';
 import { lineDiff } from './line-diff.ts';
 import { CodeBlock, Markdown } from './markdown.tsx';
@@ -24,10 +25,7 @@ function StepBody({ step, read, clean }: { step: TaskStep } & Pick<Shared, 'read
   const [error, setError] = useState('');
   useEffect(() => {
     let live = true;
-    void read(`/api/ui/steps/${step.id}`).then(async response => {
-      const value = await response.json() as TaskStepResponse & { error?: string };
-      if (live) { if (response.ok) setGot(value); else setError(value.error ?? '读取失败'); }
-    });
+    void getJson<TaskStepResponse>(read, `/api/ui/steps/${step.id}`).then(got => { if (live) { if (got.ok) setGot(got.value); else setError(got.error); } });
     return () => { live = false; };
   }, [read, step.id]);
   if (error) return <p className="card-note" role="alert">{error}</p>;

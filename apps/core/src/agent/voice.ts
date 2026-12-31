@@ -103,7 +103,11 @@ export function stoppedPrompt(o: { quote?: string; schedule?: string }): string 
 }
 
 export function reportPrompt(raw: string): string {
-  return `后台任务有新情况要转告主人。用自然口吻一两句话说明白，保留任务名和需要主人处理的事，别像系统通知模板。\n${dataBlock('report', raw)}`;
+  return `后台任务有新情况要转告主人。用自然口吻一两句话说明白，保留任务名和需要主人处理的事，别像系统通知模板。
+- 工人在问主人的，把问的是什么说清楚，有选项就带上选项，不能只说「有问题在等你」。
+- 有进展的，说做完了什么、接着做什么；还在跑、没有新进展的任务不提。
+- 直接说事，不用称呼打头。
+${dataBlock('report', raw)}`;
 }
 
 export function gatewayPrompt(o: { userText: string; fact: string; keep?: string[] }): string {

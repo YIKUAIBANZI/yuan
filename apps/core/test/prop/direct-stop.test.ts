@@ -112,8 +112,8 @@ it('工人那一轮做完、做砸、被停掉，等批的卡跟着收走；还�
   }
 });
 
-it.fails('直连轮抛错之后不等主人开口就不再重试', async () => {
-  // 票的临时目录建不出来：这一步在兜错的范围之外。
+it('直连轮抛错之后不等主人开口就不再重试', async () => {
+  // 票的临时目录建不出来。
   vi.stubEnv('YUAN_TEST_TICKET_TMP_ROOT', join(dir, 'missing', 'root'));
   const { agents, conv } = direct({ start: async () => { throw new Error('到不了'); } } as unknown as WorkerAdapter);
   let turns = 0; let timerRan = false;
@@ -121,6 +121,25 @@ it.fails('直连轮抛错之后不等主人开口就不再重试', async () => {
   setTimeout(() => { timerRan = true; }, 0);
   agents.kick(conv);
   await waitFor(() => timerRan, 3000);
+  expect(agents.failure(conv)).toContain('没接上');
+  expect(ledger.pendingIn(conv)).toEqual([]);
   await agents.close();
   expect(turns).toBeLessThanOrEqual(1);
+});
+
+it('直连轮连账本都写不进、收不了尾：只记一次错，主人再说一句才重来', async () => {
+  const { agents, conv } = direct({ start: async () => ({ result: Promise.resolve({ stopReason: 'end_turn', lastMessage: '' }), cancel: async () => {}, kill: async () => {} }) } as unknown as WorkerAdapter);
+  let turns = 0; let timerRan = false;
+  vi.spyOn(console, 'error').mockImplementation(() => { if (++turns === 50) void agents.close(); });
+  const broken = vi.spyOn(ledger.db, 'transaction').mockImplementation(() => { throw new Error('写不进'); });
+  setTimeout(() => { timerRan = true; }, 0);
+  agents.kick(conv);
+  await waitFor(() => timerRan, 3000);
+  expect(turns).toBe(1);
+  expect(agents.failure(conv)).toContain('写不进');
+  broken.mockRestore();
+  ledger.recordUser(writer.user('再来', convThread(conv), 'web', conv));
+  agents.kick(conv);
+  await waitFor(() => ledger.pendingIn(conv).length === 0, 3000);
+  await agents.close();
 });

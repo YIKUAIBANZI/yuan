@@ -1,7 +1,7 @@
 // 设置页「汇报」：汇报方式、主动消息的渠道先后，另外改名字。
 import type { Hono } from 'hono';
 import { z } from 'zod';
-import { CHANNEL_IDS, REPORT_MODES, VIA_LABELS, type NotifyResponse, type ReportOption } from '@yuan/shared';
+import { CHANNEL_IDS, REPORT_MODES, REPORT_MODE_LABELS, VIA_LABELS, type NotifyResponse, type ReportOption } from '@yuan/shared';
 import { proactiveCandidates } from '../channels/sender.ts';
 import { change, type SettingsDeps } from './http.ts';
 
@@ -9,11 +9,12 @@ const reportBody = z.strictObject({ mode: z.enum(REPORT_MODES) });
 const orderBody = z.strictObject({ order: z.array(z.enum(CHANNEL_IDS)).refine(o => new Set(o).size === o.length) });
 const nameBody = z.strictObject({ name: z.string().transform(s => s.trim()).pipe(z.string().min(1).max(20)) });
 
-export const OPTIONS: ReportOption[] = [
-  { id: 'phase', label: '每个阶段', sample: ['先把预约表整理出来了，正在核对日期。', '日期核对完了，下面排版。', '预约表做好了，一共 12 个人，已经放进文件夹。'] },
-  { id: 'all_done', label: '仅完成时', sample: ['预约表做好了，一共 12 个人，已经放进文件夹。'] },
-  { id: 'mute', label: '不通知', sample: [] },
+const SAMPLES: Omit<ReportOption, 'label'>[] = [
+  { id: 'phase', sample: ['刚做完登录页，接着做支付页（2/5）。', '刚做完支付页，接着做订单页（3/5）。', '网站做好了，五个页面手机上也正常。'] },
+  { id: 'mute', sample: ['除了支付页，其余都做完了。商户后台登录好了回我「好了」，我接着做。', '网站做好了，五个页面手机上也正常。'] },
+  { id: 'all_done', sample: ['网站和海报都做好了，网站五个页面手机上也正常。'] },
 ];
+export const OPTIONS: ReportOption[] = SAMPLES.map(o => ({ ...o, label: REPORT_MODE_LABELS[o.id] }));
 
 function view(deps: SettingsDeps): NotifyResponse {
   const { ledger, channels, live } = deps;

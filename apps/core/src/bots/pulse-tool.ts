@@ -2,6 +2,7 @@
 import { z } from 'zod';
 import type { ToolFactory } from '../agent/types.ts';
 import type { Bots } from './service.ts';
+import { named } from './store.ts';
 
 const selfArgs = z.strictObject({ on: z.boolean() });
 const yuanArgs = z.strictObject({ bot: z.string(), on: z.boolean() });
@@ -36,7 +37,7 @@ export const botPulseTools = (bots: Bots): ToolFactory => (env) => {
       const p = yuanArgs.safeParse(raw);
       if (!p.success) throw new Error('要 bot（专岗的名字）和 on（true 或 false）。');
       const all = bots.list().bots;
-      const bot = all.find((b) => b.name === p.data.bot.trim());
+      const bot = named(all, p.data.bot.trim());
       if (!bot) throw new Error(`没有叫「${p.data.bot}」的专岗。现有的：${all.map((b) => b.name).join('、')}`);
       return turn(bots, bot.id, `「${bot.name}」`, p.data.on);
     },

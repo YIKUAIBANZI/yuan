@@ -50,7 +50,7 @@ describe('会把提交送到远端的写法', () => {
 
   // gh 2.83.2 的 help 列着 ALIASES「gh repo new」，布尔开关也收 --push=true。
   const other = ['gh repo new x --source . --push', 'gh repo create x --source . --push=true'];
-  it.fails(`另两种合法写法也要拦：${other.join('；')}`, () => {
+  it(`另两种合法写法也要拦：${other.join('；')}`, () => {
     for (const c of other) expect({ c, classed: classed(c), ran: ran(c) }).toEqual({ c, classed: true, ran: false });
   });
 

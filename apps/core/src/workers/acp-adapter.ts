@@ -6,13 +6,14 @@ import { basename, delimiter, dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { Readable, Writable } from 'node:stream';
 import { client, methods, ndJsonStream, PROTOCOL_VERSION, RequestError, type ClientCapabilities } from '@agentclientprotocol/sdk';
-import type { WorkerAdapter, WorkerHandle, WorkerResult, WorkerStart } from '@yuan/shared';
+import { QUOTA_OUT, type WorkerAdapter, type WorkerHandle, type WorkerResult, type WorkerStart } from '@yuan/shared';
 import type { KeyedApiModel } from '../agent/brain/api-models.ts';
 import { agentDirs, agentOf, scanAgents } from '../agent/brain/catalog.ts';
 import { noteFailure } from '../agent/brain/failure.ts';
 import { baseWorkerEnv, buildWorkerEnv } from './env.ts';
 import { openLlmPort, type LlmPort } from './llm-port.ts';
 import { srtSettings } from './sandbox.ts';
+import { withoutNotes } from './deliverables.ts';
 import { FinalWorkerMessage } from './question.ts';
 import { modelMatches } from './models.ts';
 import { claudeQuota, parseApiQuota, parseCodexQuota, parseThirdQuota, parseWorkerQuota, WorkerQuotaError, type ClaudeRateLimit } from './quota.ts';
@@ -91,7 +92,7 @@ export function codexQuotaFromError(error: unknown) {
   const parsed = typeof message === 'string' ? parseCodexQuota(message) : null;
   if (parsed) return parsed;
   const raw = typeof message === 'string' && message.trim() ? message.trim().slice(0, 500) : 'usageLimitExceeded';
-  return { raw, reset_text: null, message: `工人额度用完；重置时间未知（${raw}）` };
+  return { raw, reset_text: null, message: `工人${QUOTA_OUT}；重置时间未知（${raw}）` };
 }
 type ConfigSelect = { value: string; name: string; description?: string | null };
 type ConfigOption = { id: string; category?: string | null; type: string; currentValue?: unknown; options?: unknown };
@@ -402,7 +403,7 @@ export class AcpAdapter implements WorkerAdapter {
           const quota = !ok ? null : own ? parseApiQuota(rpcSaid) : third ? parseThirdQuota(rpcSaid) ?? parseThirdQuota(lastMessage.text()) : codex ? codexQuotaFromError(error) ?? parseCodexQuota(lastMessage.text()) : parseWorkerQuota(lastMessage.text());
           if (quota) throw new WorkerQuotaError(quota);
           await explain(error);
-          const said = lastMessage.text().trim();
+          const said = withoutNotes(lastMessage.text()).trim();
           if (said && error instanceof Error && !(error instanceof WorkerSafetyError)) error.message += `；工人最后一句：${said.slice(-300)}`;
           throw retrying && error instanceof RequestError ? new WorkerUpstreamError(error.message) : error;
         } finally { watch?.stop(); llm?.close(); connection.close(); await kill(); }

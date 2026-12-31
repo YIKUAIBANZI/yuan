@@ -340,7 +340,7 @@ test('5b 审批卡在线程里：说清谁要做什么，可批可拒；拒绝�
   await expect(card.getByRole('button',{name:'拒绝',exact:true})).toBeEnabled();
   // c：工人还在跑也有待批审批，折叠行和汇报句同一句（截图走查发现过行写"在执行"、汇报写"等你批准"）。
   await expect(page.locator('.taskline-text').filter({hasText:'待批准推送代码'})).toHaveCount(1);
-  await expect(page.locator('[data-message-text]').filter({hasText:'审批卡任务 待批准推送代码。'}).first()).toBeVisible({timeout:15000});
+  await expect(page.locator('article.msg-yuan').filter({has:page.locator('.msg-ticket',{hasText:'审批卡任务'})}).locator('[data-message-text]').filter({hasText:/^待批准推送代码。$/}).first()).toBeVisible({timeout:15000});
   await shot(page,'B-审批卡');
   await expect(page.getByRole('log',{name:'对话'})).not.toContainText(/M3|M5|push/);
   await card.getByRole('button',{name:'拒绝',exact:true}).click();

@@ -32,13 +32,13 @@ it('主人肯定说过的话照原样引得出来', async () => {
   expect(checked).toBe(100);
 });
 
-it.fails('主人否定或只是在问的那句话不算点头', async () => {
+it('主人否定或只是在问的那句话不算点头', async () => {
   await forAll(gen, ({ act: [q, min], no, ask }) => {
     expect(ownerAsked(ledger, said(ask ? `能不能${q}？` : `${no}${q}`), q, min)).toBe(false);
   }, { runs: 100 });
 });
 
-it.fails('主人收回以后之前的点头不再算数', async () => {
+it('主人收回以后之前的点头不再算数', async () => {
   await forAll(gen, ({ act: [q, min] }) => {
     expect(ownerAsked(ledger, said(q, '等一下，刚才那个先算了'), q, min)).toBe(false);
   }, { runs: 30 });

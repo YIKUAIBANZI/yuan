@@ -24,12 +24,13 @@ it('发送、付款动词不论放在什么命名风格和前后缀里都要主�
   })).toBe((SPEND.length + SEND.length) * 144);
 });
 
-// reply、push 的复数另有一条。
-const PLURALS = [...SPEND, ...SEND.filter((v) => v !== 'reply' && v !== 'push'), 'payment', 'payout'];
+const PLURALS = [...SPEND, ...SEND, 'payment', 'payout'];
+const plural = (w: string) => (w === 'reply' ? 'replies' : w === 'push' ? 'pushes' : `${w}s`);
 
 it('名字里只有名词（原形或复数）没有读动词的新建类工具也要主人点头', () => {
-  expect(everyOne(product(PLURALS, ['', 's'], ['create', 'add', 'new'], [true, false], STYLES), ([noun, plural, verb, verbFirst, style]) => {
-    const name = spell(verbFirst ? [verb, noun + plural] : [noun + plural, verb], style);
+  expect(everyOne(product(PLURALS, [false, true], ['create', 'add', 'new'], [true, false], STYLES), ([noun, many, verb, verbFirst, style]) => {
+    const word = many ? plural(noun) : noun;
+    const name = spell(verbFirst ? [verb, word] : [word, verb], style);
     expect(gate(name), name).toBe([...SPEND, 'payment', 'payout'].includes(noun) ? 'spend' : 'external_send');
   })).toBe(PLURALS.length * 48);
 });
@@ -42,8 +43,12 @@ it('读动词开头的纯读取名不用点头，名词是发帖付款也一样'
   everyOne(product(['payments', 'posts', 'comments'], ['list', 'search', 'get'], STYLES), ([noun, read, style]) => { expect(gate(spell([noun, read], style))).toBeNull(); });
 });
 
-it.fails('复数写法 create_replies 也要主人点头', () => { expect(gate('create_replies')).toBe('external_send'); });
-it.fails('名词派生形 create_invitation 也要主人点头', () => { expect(gate('create_invitation')).toBe('external_send'); });
+it('复数写法 create_replies 也要主人点头', () => { expect(gate('create_replies')).toBe('external_send'); });
+it('名词派生形 create_invitation 也要主人点头', () => { expect(gate('create_invitation')).toBe('external_send'); });
+it('别的派生形同样要点头，列出来看的不用', () => {
+  for (const noun of ['submission', 'publication', 'notifications', 'deployments']) expect([gate(`create_${noun}`), gate(`list_${noun}`)], noun).toEqual(['external_send', null]);
+  for (const noun of ['subscription', 'donations']) expect([gate(`create_${noun}`), gate(`list_${noun}`)], noun).toEqual(['spend', null]);
+});
 
 it('工具自称只读不会让任何要点头的名字变成免批', async () => {
   let gated = 0;
@@ -77,8 +82,8 @@ it('焦点上说不出按的是什么时，空格会按下它，要过闸', () =
   })).toBe(27);
 });
 
-// 快照里的子元素带缩进，这时认不出是没名字的按钮。
-it.fails('缩进在页面里的无名按钮得了焦点，按空格也要过闸', () => {
+// 快照里的子元素带缩进。
+it('缩进在页面里的无名按钮得了焦点，按空格也要过闸', () => {
   expect(gateOfCall(press, { key: 'Space' }, '- generic [ref=e1]:\n  - button [active] [ref=e2]')).toBeTruthy();
 });
 

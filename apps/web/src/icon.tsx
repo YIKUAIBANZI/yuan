@@ -1,6 +1,6 @@
 import type { ReactNode } from 'react';
 
-export type IconName = 'pause' | 'play' | 'swap' | 'pin' | 'unpin' | 'remove' | 'calendar' | 'tag' | 'minus' | 'back' | 'terminal' | 'close' | 'stop' | 'send' | 'list' | 'bell' | 'bellOff' | 'check' | 'ring' | 'dot' | 'cross' | 'chevron' | 'file' | 'image' | 'blank' | 'folder' | 'copy' | 'bullets' | 'numbers' | 'tasks' | 'clock' | 'settings' | 'sidebar' | 'thumbUp' | 'thumbDown' | 'plus' | 'mic' | 'eye' | 'eyeOff' | 'grip' | 'search' | 'more' | 'usage' | 'models' | 'runtime' | 'connectors' | 'globe' | 'skills' | 'access' | 'channels' | 'lock' | 'wrench' | 'pencil' | 'bulb' | 'refresh' | 'external' | 'star' | 'starOn' | 'expand' | 'shrink' | 'quote' | 'archive' | 'branch' | 'computer' | 'smile' | 'reply' | 'mail' | 'heart' | 'book' | 'layers' | 'badge' | 'hand' | 'ban' | 'drop' | 'key';
+export type IconName = 'pause' | 'play' | 'swap' | 'pin' | 'unpin' | 'remove' | 'calendar' | 'tag' | 'minus' | 'back' | 'terminal' | 'close' | 'stop' | 'send' | 'list' | 'bell' | 'bellOff' | 'check' | 'ring' | 'dot' | 'cross' | 'chevron' | 'file' | 'image' | 'video' | 'blank' | 'folder' | 'copy' | 'bullets' | 'numbers' | 'tasks' | 'clock' | 'settings' | 'sidebar' | 'thumbUp' | 'thumbDown' | 'plus' | 'mic' | 'eye' | 'eyeOff' | 'grip' | 'search' | 'more' | 'usage' | 'models' | 'runtime' | 'connectors' | 'globe' | 'skills' | 'access' | 'channels' | 'lock' | 'wrench' | 'pencil' | 'bulb' | 'refresh' | 'external' | 'star' | 'starOn' | 'expand' | 'shrink' | 'quote' | 'archive' | 'branch' | 'computer' | 'smile' | 'reply' | 'mail' | 'heart' | 'book' | 'layers' | 'badge' | 'hand' | 'ban' | 'drop' | 'key' | 'puzzle';
 const ICONS: Record<IconName, ReactNode> = {
   // 任务菜单：暂停、继续、换工人、置顶、移除。
   pause: <path d="M5.8 3.8v8.4M10.2 3.8v8.4" strokeWidth="2" />,
@@ -26,6 +26,7 @@ const ICONS: Record<IconName, ReactNode> = {
   cross: <path d="M5 5l6 6M11 5l-6 6" />,
   chevron: <path d="M6 3.5 10.5 8 6 12.5" />,
   image: <><rect x="2.5" y="3" width="11" height="10" rx="2" /><circle cx="6" cy="6.6" r="1.1" /><path d="M3 11.5 6.6 8.6l2.2 1.8 1.8-1.5 2.6 2.3" /></>,
+  video: <><rect x="2" y="3.2" width="12" height="9.6" rx="2.2" /><path d="M6.7 6v4a.4.4 0 0 0 .61.34l3.2-2a.4.4 0 0 0 0-.68l-3.2-2A.4.4 0 0 0 6.7 6z" fill="currentColor" stroke="none" /></>,
   blank: <><path d="M4 2.5h5l3 3v8H4z" /><path d="M9 2.5v3h3" /></>,
   folder: <path d="M2.5 5.2V12a1 1 0 0 0 1 1h9a1 1 0 0 0 1-1V6.2a1 1 0 0 0-1-1H8L6.6 3.6H3.5a1 1 0 0 0-1 1z" />,
   copy: <><rect x="5.5" y="5.5" width="7.5" height="7.5" rx="1.6" /><path d="M10.5 5.5V4.1A1.1 1.1 0 0 0 9.4 3H4.1A1.1 1.1 0 0 0 3 4.1v5.3a1.1 1.1 0 0 0 1.1 1.1h1.4" /></>,
@@ -88,6 +89,8 @@ const ICONS: Record<IconName, ReactNode> = {
   ban: <><circle cx="8" cy="8" r="5.6" /><path d="m4.1 4.1 7.8 7.8" /></>,
   drop: <path d="M8 2.6v6.6M5.2 6.6 8 9.4l2.8-2.8M2.8 10.4v1.5a1.5 1.5 0 0 0 1.5 1.5h7.4a1.5 1.5 0 0 0 1.5-1.5v-1.5" />,
   key: <><circle cx="5.3" cy="10.7" r="2.7" /><path d="m7.3 8.7 5.5-5.5M10.4 5.6l1.8 1.8" /></>,
+  // 浏览器扩展。
+  puzzle: <path d="M6.2 4.2a1.55 1.55 0 1 1 3 0h2.1a1 1 0 0 1 1 1v2.1a1.55 1.55 0 1 1 0 3v2.2a1 1 0 0 1-1 1H4.1a1 1 0 0 1-1-1v-2.2a1.55 1.55 0 1 0 0-3V5.2a1 1 0 0 1 1-1z" />,
   badge: <><rect x="2.8" y="3.4" width="10.4" height="10" rx="2" /><path d="M6.4 3.4V2.2h3.2v1.2M5.4 11.2a2.7 2.7 0 0 1 5.2 0" /><circle cx="8" cy="7.4" r="1.4" /></>,
 };
 export function Icon({ name }: { name: IconName }) {

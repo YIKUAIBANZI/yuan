@@ -58,7 +58,7 @@ test('撤销关闭只放回那次撤下的提醒，取消过和删过的不复�
   expect(checked).toBeGreaterThan(10);
 });
 
-test.fails('停用着的提醒，办完再撤销之后仍是停用的', () => {
+test('停用着的提醒，办完再撤销之后仍是停用的', () => {
   explore(ledger.db, { ops: { ...ops, ...pause }, key, depth: 2, invariant: () => { undoRestores(); } });
 });
 

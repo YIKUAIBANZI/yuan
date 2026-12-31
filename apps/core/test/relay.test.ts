@@ -96,6 +96,14 @@ it('中途改要求：改到的那步和等它的重做，前面做好的不动'
   expect(text(botReqs(r, '核价').at(-1)?.body ?? '')).toContain('轻松的稿子');
 }, 40000);
 
+it('步骤里专岗的名字大小写写错也派给它，清单上记它现在的名字', async () => {
+  const { r, R } = await crew(); await make(r, 'Ops');
+  R.bot('Ops').push(hand('看过了', 1), { text: '看完了' });
+  R.main.push(call('plan', { title: '巡检', steps: [{ key: 'look', title: '看一眼', expect: '一句话', bot: 'ops', checks: ['看了'] }] }), { text: '派了' });
+  await r.say('让 ops 看一眼'); await reach(r, 'look=judging');
+  expect((await plan(r))?.steps[0]?.bot?.name).toBe('Ops');
+}, 40000);
+
 it('做到一半重启：接着做完，不重复交付', async () => {
   const { r, R, start } = await crew();
   R.bot('调研').push(hand('三款都查了', 2), { text: '查完了' });
@@ -123,12 +131,14 @@ it('写作问调研一句：直接送到、答完接着做，元不用转；第�
   const { r, R, start } = await crew();
   R.bot('调研').push(hand('三款都查了', 2), { text: '查完了' });
   R.bot('写作').push(call('ask_peer', { to: '调研', question: 'Loom 是按人收费吗' }), { text: '在等调研' });
-  R.bot('调研').push({ text: '按人，每人每月 15 刀' });
+  R.bot('调研').push(call('write_file', { path: 'x.md', content: '改一下' }), { text: '按人，每人每月 15 刀' });
   R.bot('写作').push(call('ask_peer', { to: '调研', question: '再问一句' }), hand('稿子写好了', 1), { text: '写完了' });
   await start(); await reach(r, 'draft=passed');
   const asked = botReqs(r, '调研').at(-1)?.body ?? '';
   expect(text(asked)).toContain('Loom 是按人收费吗');
-  expect(toolsOf(asked)).not.toContain('write_file');
+  // 同一段会话，工具清单不能变；答一句的这一轮动手会被挡下。
+  expect(toolsOf(asked)).toEqual(toolsOf(botReqs(r, '调研')[0]?.body ?? ''));
+  expect(text(asked)).toContain('这一轮只是答下一步问的一句');
   const reqs = botReqs(r, '写作').map((q) => text(q.body));
   expect(reqs.some((b) => b.includes('「调研」回答了你') && b.includes('按人，每人每月 15 刀'))).toBe(true);
   expect(reqs.some((b) => b.includes('这一步已经问过一次了'))).toBe(true);

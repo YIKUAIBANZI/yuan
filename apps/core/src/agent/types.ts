@@ -16,6 +16,9 @@ export type Hands = { /** 命令在哪跑、相对路径从哪算。 */ workspac
 /** repeatable：上次做没做成不知道时，能不能放心再跑一遍（只读）；false 是可能往外发。不给就按内置那几样认。 */
 export type YuanTool = AgentTool<object, unknown> & { repeatable?(args: unknown): boolean };
 
+/** 工具在动手之前就拒了：参数不对、没点头、策略不让。只有确实什么都没做才抛它；做到一半报的错、说不准做没做成的抛普通错误，之后不会自动重做。 */
+export class NotRun extends Error {}
+
 export type ToolEnv = {
   dataDir: string;
   config: Config;

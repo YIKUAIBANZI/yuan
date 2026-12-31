@@ -10,6 +10,7 @@
 .set-change { display: flex; align-items: center; gap: var(--s1); color: var(--ink-2); font-size: var(--f-s); animation: rise var(--t-2) var(--ease); }
 .set-change[data-undone] > span:first-child { text-decoration: line-through; color: var(--ink-3); }
 .set-change-word { color: var(--ink-2); }
+.set-change > .set-why { padding: 0; }
 
 /* ================= 设置大卡：外壳 ================= */
 .settings-page { flex: 1 1 auto; min-height: 0; display: flex; flex-direction: column; outline: none; view-transition-name: settings-page; }
@@ -127,7 +128,7 @@
 .set-empty { padding: var(--s6) var(--s35); color: var(--ink-2); font-size: var(--f-sm); text-align: center; }
 /* 从搜索落过来的那一条亮一下：一行亮整行，一组亮它的卡。 */
 @keyframes found { 0%, 55% { background-color: var(--hl); } }
-[data-found=""]:not(.set-group), .set-group[data-found=""] > .set-card, .set-group[data-found=""] > .reports > .report { animation: found 1.4s ease; }
+[data-found=""]:not(.set-group), .set-group[data-found=""] > .set-card, .set-group[data-found=""] > :is(.reports, .themes) > * { animation: found 1.4s ease; }
 .set-confirm { margin-left: auto; align-self: center; white-space: nowrap; }
 
 /* 展开的箭头：开着就朝下。 */
@@ -264,7 +265,7 @@
 .skill-ver[data-state="proposed"] .skill-ver-state, .skill-ver[data-state="canary"] .skill-ver-state { color: var(--warn); }
 .skill-ver-why { flex: 1 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--ink-2); }
 .skill-ver-at { flex: none; color: var(--ink-2); font-size: var(--f-xs); font-variant-numeric: tabular-nums; }
-.skill-versions .set-why { padding: 0 var(--s1); }
+.skill-body > .set-why { padding: 0 var(--s1); }
 /* 归档提议不用点开：行不跟着悬停变色。 */
 .skill-row:has(div.skill-main:hover) { background: none; }
 .skill-body .diff-file { max-height: var(--skill-body-max); overflow-y: auto; overscroll-behavior-y: contain; }
@@ -322,7 +323,7 @@ span.rule-text { padding: var(--s05) 0; color: var(--ink-2); }
 .app-check { flex: none; color: var(--brand-ink); opacity: 0; scale: .6; transition: opacity var(--t-1) ease, scale var(--t-3) var(--spring); }
 .app-option[aria-selected="true"] .app-check { opacity: 1; scale: 1; }
 
-/* ================= 三张小样挑一张：外观、长任务汇报 ================= */
+/* ================= 三张小样挑一张：外观、任务汇报 ================= */
 .reports, .themes { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: var(--s25); }
 .report, .theme {
   display: flex; flex-direction: column; gap: var(--s25); padding: var(--s15) var(--s15) var(--s25);
@@ -347,6 +348,17 @@ span.rule-text { padding: var(--s05) 0; color: var(--ink-2); }
 .theme-window > .theme-you { top: 18%; right: 7%; width: 30%; height: 13%; background: var(--bubble-me); }
 .theme-window > .theme-yuan { top: 40%; left: 33%; width: 38%; height: 13%; background: var(--surface); }
 .theme-window > .theme-bar { right: 7%; bottom: 14%; left: 33%; height: 16%; background: var(--well); }
+/* 挑颜色的一排圆点：每颗自己带 data-color，画的就是换过去以后的主色；选中的大一圈、有勾。 */
+.swatches { flex: none; display: flex; gap: var(--s1); }
+.swatch { display: grid; place-items: center; width: var(--h-m); height: var(--h-m); padding: 0; border: none; border-radius: 50%; background: transparent; }
+.swatch-dot { isolation: isolate; display: grid; place-items: center; width: var(--swatch-size); height: var(--swatch-size); border-radius: 50%; background: var(--swatch); box-shadow: var(--shadow-card); color: var(--swatch-mark); transition: scale var(--t-2) var(--spring); }
+.swatch-dot .icon { width: 13px; height: 13px; opacity: 0; scale: .6; transition: opacity var(--t-1) ease, scale var(--t-2) var(--spring); }
+.swatch:hover .swatch-dot { scale: 1.1; }
+.swatch[aria-checked="true"] .swatch-dot { scale: 1.25; }
+.swatch[aria-checked="true"] .icon { opacity: 1; scale: 1; }
+.swatch:active .swatch-dot { scale: .94; }
+/* 黑白那颗一半白一半黑：勾落在哪半就反着来。 */
+.swatch[data-color="mono"] .icon { mix-blend-mode: difference; }
 
 /* ================= 渠道 ================= */
 .notify-order .brain-main { min-height: var(--h-row-l); }

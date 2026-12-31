@@ -5,6 +5,7 @@ import type { Ledger } from './db.ts';
 import { createHash } from 'node:crypto';
 import { rmSync } from 'node:fs';
 import { LEDGER_ONLY_EVENT_KINDS, PROGRESS_EVENT_KINDS, COMPLETION_CRITERIA, testsNotRunText } from '@yuan/shared';
+import { progressOf } from './worker-plan.ts';
 import { recordWorkerReport, recordReport, classifyReport } from './reports.ts';
 import { removeTicketTmp, uploadsDir } from '../workers/sandbox.ts';
 import { workerName } from '../workers/task-dir.ts';
@@ -24,13 +25,20 @@ import { handoverOf, successorOf, successors, unfinished } from '../workers/take
 // 看板按 rev 决定要不要换上新视图、重取结果卡：内容没变就给同一个号，变了一定给更大的号。
 let lastRev = 0;
 const revs = new WeakMap<Database.Database, Map<string, { stamp: string; rev: number }>>();
+const REVS_PER_RUN = 1e9;
+/** 这次从几号发起。顺手把下次的起点记高一大截：只看系统时钟的话，时钟往回拨过再重启，号就变小，看板会不认新的。 */
+function firstRev(db: Database.Database): number {
+  const kept = db.prepare("SELECT value FROM settings WHERE key='task.rev'").pluck().get() as string | undefined;
+  const first = Math.max(Number(kept ?? 0), Date.now());
+  db.prepare("INSERT INTO settings(key,value,updated_at) VALUES('task.rev',?,?) ON CONFLICT(key) DO UPDATE SET value=excluded.value,updated_at=excluded.updated_at").run(String(first + REVS_PER_RUN), new Date().toISOString());
+  return first;
+}
 function revOf(db: Database.Database, id: string, content: unknown): number {
-  let seen = revs.get(db);
-  if (!seen) revs.set(db, seen = new Map());
+  const seen = revs.get(db) as Map<string, { stamp: string; rev: number }>;
   const stamp = createHash('sha1').update(JSON.stringify(content)).digest('base64');
   const prior = seen.get(id);
   if (prior?.stamp === stamp) return prior.rev;
-  lastRev = Math.max(lastRev + 1, Date.now());
+  lastRev += 1;
   seen.set(id, { stamp, rev: lastRev });
   return lastRev;
 }
@@ -55,7 +63,7 @@ export function ticketTransition(from: TicketStatus, to: TicketStatus, reopen?: 
   return to;
 }
 // 没仓库的票：projectDir 是同一件事几单共用的目录，taskDir 是这一单的工作目录（项目目录本身或它下面的子目录）；joinedProject 是接进了已有的项目。
-export type DispatchInput = { title: string; goal: string; repo?: string | null; taskDir?: string; projectDir?: string; joinedProject?: boolean; originVia?: Via; worker: string; threadId: string; nodeId: string; paths?: string[]; actions?: string[]; needsApproval?: string[]; preapproved?: string[]; pushRemote?: string; floorAllowed?: string[]; asked?: string; completion?: string[]; testsNotRun?: boolean; testsExemptReason?: string; srcEventIds?: string[]; acceptance?: AcceptanceCheck[]; allowTestEdits?: boolean; verifyLevel?: number; tools?: string[]; brief?: string; continueFrom?: ContinueFrom; inputs?: InputProduct[]; model?: string; effort?: string;
+export type DispatchInput = { title: string; goal: string; repo?: string | null; taskDir?: string; projectDir?: string; joinedProject?: boolean; originVia?: Via; worker: string; threadId: string; nodeId: string; paths?: string[]; actions?: string[]; needsApproval?: string[]; preapproved?: string[]; pushRemote?: string; floorAllowed?: string[]; asked?: string; completion?: string[]; testsNotRun?: boolean; testsExemptReason?: string; srcEventIds?: string[]; acceptance?: AcceptanceCheck[]; allowTestEdits?: boolean; verifyLevel?: number; tools?: string[]; brief?: string; continueFrom?: ContinueFrom; inputs?: InputProduct[]; refs?: RefProduct[]; model?: string; effort?: string;
   /** bot 做元交来的活时派的：那张 bot 票的票号，工人的汇报出来后那张票才交回元。 */
   forTicket?: string;
   /** 主人点名要这个工人：额度用完也不自己换人，以后同类的活照着派。 */
@@ -65,6 +73,8 @@ export type DispatchInput = { title: string; goal: string; repo?: string | null;
 export type ContinueFrom = { ticket_id: string; title: string; branch?: string; dir?: string; worker?: string; reason?: string };
 // 新票要用的前几单产物：没仓库的给目录和文件的绝对路径，有仓库的给仓库和分支。派工时定死，工人按这份去拿。
 export type InputProduct = { ticket_id: string; title: string; dir?: string; files?: string[]; repo?: string; branch?: string };
+// 只借来参考的：take 是取用范围，files 给固定副本（from 是原件，sha256 是取用时的内容）；带仓库的来源记仓库和当时的提交。不进验收，也不定目录。
+export type RefProduct = { ticket_id: string; title: string; take: string; at: string; accepted: boolean; excerpt?: string; files?: { name: string; path: string; from: string; sha256: string }[]; repo?: string; commit?: string };
 /** 清单里的票只在清单做完、它又是终点票时才等验收；中间的票和重做前的旧票随终点票一起收。 */
 export function planHeld(ledger: Ledger, ticketId: string): boolean {
   const row = ledger.db.prepare(`SELECT s.ticket_id=? AND p.status='done' AND NOT EXISTS (SELECT 1 FROM plan_steps o, json_each(o.after) a WHERE o.plan_id=s.plan_id AND a.value=s.key) AS terminal
@@ -96,7 +106,9 @@ export class Tickets {
   private readonly defaultMode: Ticket['report_mode'];
   // 看板一次列几千张票，每张十来条查询；同一条 SQL 每张票都重新 prepare 比查询本身还贵。
   private readonly stmts = new Map<string, Database.Statement>();
-  constructor(ledger: Ledger, report?: Pick<Config['report'], 'default_mode'>) { this.ledger = ledger; this.defaultMode = report?.default_mode ?? 'phase'; }
+  constructor(ledger: Ledger, report?: Pick<Config['report'], 'default_mode'>) { this.ledger = ledger; this.defaultMode = report?.default_mode ?? 'phase';
+    if (!revs.has(ledger.db)) { revs.set(ledger.db, new Map()); lastRev = Math.max(lastRev, firstRev(ledger.db)); }
+  }
   private q(sql: string): Database.Statement { let s = this.stmts.get(sql); if (!s) this.stmts.set(sql, s = this.ledger.db.prepare(sql)); return s; }
   get(id: string): Ticket | undefined { return this.q('SELECT * FROM tickets WHERE id = ?').get(id) as Ticket | undefined; }
   assignment(id: string): Assignment { const a = this.ledger.db.prepare('SELECT * FROM assignments WHERE id = ?').get(id) as Assignment | undefined; if (!a) throw new Error('Assignment 不存在'); return a; }
@@ -127,8 +139,8 @@ export class Tickets {
       const forbidden = ['push', 'merge', 'publish', 'external_send', 'credentials'].filter((a) => !input.floorAllowed?.includes(a));
       const said = { ...(input.floorAllowed?.length && { floor_allowed: input.floorAllowed }), ...(input.asked && { asked: input.asked }) };
       const mandate = input.taskDir !== undefined
-        ? JSON.stringify({ src_event_ids: [...new Set(input.srcEventIds ?? [])], repo: null, task_dir: input.taskDir, ...(input.projectDir !== undefined && { project_dir: input.projectDir }), ...(input.joinedProject && { project_joined: true }), completion: [], allowed: ['task_dir_read_write'], forbidden, declared_actions: input.actions ?? [], needs_approval: input.needsApproval ?? [], ...said, ...(input.tools?.length && { tools: input.tools }), ...(input.continueFrom && { continue_from: input.continueFrom }), ...(input.inputs?.length && { inputs: input.inputs }), ...(input.model && { model: input.model }), ...(input.effort && { effort: input.effort }), ...(input.forTicket && { for_ticket: input.forTicket }), ...(input.keepWorker && { keep_worker: true }) })
-        : JSON.stringify({ src_event_ids: [...new Set(input.srcEventIds ?? [])], completion: input.completion ?? [...COMPLETION_CRITERIA], ...(input.testsExemptReason !== undefined ? { tests_not_run: 'repo_exempt', tests_not_run_reason: input.testsExemptReason } : input.testsNotRun === true ? { tests_not_run: 'repo_unconfigured' } : {}), repo: input.repo, allowed: ['worktree_read_write', 'test', 'local_commit'], forbidden, paths: input.paths ?? [], declared_actions: input.actions ?? [], needs_approval: input.needsApproval ?? [], ...(input.preapproved?.length && { preapproved: input.preapproved, push_remote: input.pushRemote ?? 'origin' }), ...said, ...(input.allowTestEdits === true && { allow_test_edits: true }), ...(input.verifyLevel !== undefined && { verify_level: input.verifyLevel }), ...(input.tools?.length && { tools: input.tools }), ...(input.continueFrom && { continue_from: input.continueFrom }), ...(input.inputs?.length && { inputs: input.inputs }), ...(input.model && { model: input.model }), ...(input.effort && { effort: input.effort }), ...(input.forTicket && { for_ticket: input.forTicket }), ...(input.keepWorker && { keep_worker: true }) });
+        ? JSON.stringify({ src_event_ids: [...new Set(input.srcEventIds ?? [])], repo: null, task_dir: input.taskDir, ...(input.projectDir !== undefined && { project_dir: input.projectDir }), ...(input.joinedProject && { project_joined: true }), completion: [], allowed: ['task_dir_read_write'], forbidden, declared_actions: input.actions ?? [], needs_approval: input.needsApproval ?? [], ...said, ...(input.tools?.length && { tools: input.tools }), ...(input.continueFrom && { continue_from: input.continueFrom }), ...(input.inputs?.length && { inputs: input.inputs }), ...(input.refs?.length && { refs: input.refs }), ...(input.model && { model: input.model }), ...(input.effort && { effort: input.effort }), ...(input.forTicket && { for_ticket: input.forTicket }), ...(input.keepWorker && { keep_worker: true }) })
+        : JSON.stringify({ src_event_ids: [...new Set(input.srcEventIds ?? [])], completion: input.completion ?? [...COMPLETION_CRITERIA], ...(input.testsExemptReason !== undefined ? { tests_not_run: 'repo_exempt', tests_not_run_reason: input.testsExemptReason } : input.testsNotRun === true ? { tests_not_run: 'repo_unconfigured' } : {}), repo: input.repo, allowed: ['worktree_read_write', 'test', 'local_commit'], forbidden, paths: input.paths ?? [], declared_actions: input.actions ?? [], needs_approval: input.needsApproval ?? [], ...(input.preapproved?.length && { preapproved: input.preapproved, push_remote: input.pushRemote ?? 'origin' }), ...said, ...(input.allowTestEdits === true && { allow_test_edits: true }), ...(input.verifyLevel !== undefined && { verify_level: input.verifyLevel }), ...(input.tools?.length && { tools: input.tools }), ...(input.continueFrom && { continue_from: input.continueFrom }), ...(input.inputs?.length && { inputs: input.inputs }), ...(input.refs?.length && { refs: input.refs }), ...(input.model && { model: input.model }), ...(input.effort && { effort: input.effort }), ...(input.forTicket && { for_ticket: input.forTicket }), ...(input.keepWorker && { keep_worker: true }) });
       db.prepare('INSERT INTO tickets (id,title,goal,status,mandate,origin_thread_id,created_at,updated_at,report_mode,origin_via,acceptance,brief) VALUES (?,?,?,?,?,?,?,?,?,?,?,?)').run(ticketId, input.title, input.goal, 'open', mandate, input.threadId, at, at, this.defaultMode, input.originVia ?? 'web', input.acceptance ? JSON.stringify(input.acceptance) : null, input.brief ?? null);
       for (const id of [input.threadId, card]) db.prepare('INSERT INTO subscriptions VALUES (?,?)').run(id, ticketId);
       db.prepare('INSERT INTO sessions (id,worker,node_id,created_at) VALUES (?,?,?,?)').run(sessionId, input.worker, input.nodeId, at);
@@ -423,10 +435,4 @@ export class Tickets {
     const next = successors(this.ledger);
     return this.views(ids, { used: usedByMany(this.ledger), next: t => next.get(t), plan: t => plans.get(t) });
   }
-}
-/** ACP 的 plan 更新每次发整份清单，取最后一份数完成项。 */
-function progressOf(payload: string | undefined): { done: number; total: number } | undefined {
-  const entries = payload === undefined ? undefined : (JSON.parse(payload) as { entries?: { status?: string }[] }).entries;
-  if (!entries?.length) return undefined;
-  return { done: entries.filter(e => e.status === 'completed').length, total: entries.length };
 }

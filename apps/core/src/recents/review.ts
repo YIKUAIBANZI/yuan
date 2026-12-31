@@ -3,7 +3,7 @@ import { dataBlock } from '../agent/data.ts';
 import { unansweredBots } from '../bots/store.ts';
 import { unansweredFollows } from '../pulse/store.ts';
 import { localDate } from '../scheduler/timing.ts';
-import { askTarget, liveRecent, liveRecents, markAsked, recentLine, type Recent } from './store.ts';
+import { addDays, askTarget, liveRecent, liveRecents, markAsked, recentLine, type Recent } from './store.ts';
 
 const DAY = 86400000;
 const week = 7 * DAY;
@@ -33,11 +33,15 @@ function followUp(ledger: Ledger, timezone: string, now: Date): Recent | undefin
   return past ? liveRecent(ledger, past) : todo;
 }
 
+// 最近一份报告交给元的那件。回复发出时照它记，不重挑：写回复这会儿主人可能改过近期的事，重挑会挑到没问过的另一件。
+const shown = new WeakMap<Ledger, string | undefined>();
+
 export function reportBlock(ledger: Ledger, timezone: string, now: Date, report: 'morning' | 'evening') {
-  const [day, label] = report === 'morning' ? [localDate(now, timezone), '今天'] : [localDate(new Date(+now + DAY), timezone), '明天'];
+  const [day, label] = report === 'morning' ? [localDate(now, timezone), '今天'] : [addDays(localDate(now, timezone), 1), '明天'];
   const agenda = liveRecents(ledger).filter(r => r.kind === 'context' && r.on_date && r.on_date <= day && (r.end_date ?? r.on_date) >= day)
     .sort((a, b) => (a.at_time ?? '').localeCompare(b.at_time ?? ''));
   const row = followUp(ledger, timezone, now);
+  shown.set(ledger, row?.id);
   const bots = report === 'morning' ? unansweredBots(ledger.db, new Date(+now - DAY)) : [];
   const follows = report === 'morning' ? unansweredFollows(ledger.db, new Date(+now - DAY)) : [];
   return [
@@ -51,9 +55,9 @@ export function reportBlock(ledger: Ledger, timezone: string, now: Date, report:
 }
 
 /** 回复发出就算问过。交给元的只有这一件，不比对文字：它换个说法就漏计，会天天问。 */
-export function recordMention(ledger: Ledger, timezone: string, now: Date) {
-  const row = followUp(ledger, timezone, now);
-  if (!row) return;
-  ledger.db.prepare('UPDATE recents SET last_mentioned_at=?,mentions=mentions+1 WHERE id=?').run(now.toISOString(), row.id);
-  if (row.kind === 'context') markAsked(ledger, row.id, now);
+export function recordMention(ledger: Ledger, now: Date) {
+  const id = shown.get(ledger);
+  if (!id) return;
+  ledger.db.prepare('UPDATE recents SET last_mentioned_at=?,mentions=mentions+1 WHERE id=?').run(now.toISOString(), id);
+  if (liveRecent(ledger, id)?.kind === 'context') markAsked(ledger, id, now);
 }

@@ -1,6 +1,7 @@
 // 统一策略决策点（PDP）：单份解析与分类表，供前台 ACP、元的手 bash、工人权限回调、命令垫片共用。
 // 评估顺序严格遵守 deny > ask > allow（拒绝优先）；静态解析不完备的高危写法按 fail-safe 处理。
-import { basename, join, relative, resolve, sep } from 'node:path';
+import { realpathSync } from 'node:fs';
+import { basename, dirname, join, relative, resolve, sep } from 'node:path';
 import type { PermissionPolicy, PolicyAction, PolicyEffect, SteerAction } from '@yuan/shared';
 import { DEFAULT_PERMISSION_POLICY, POLICY_EFFECT_RANK, normalizePermissionPolicy } from '@yuan/shared';
 import { copiesKeys, eatsNext, innerCommand, normalizeRemote } from './remote-command.ts';
@@ -18,6 +19,8 @@ export type PolicyDecision = {
 export type CommandContext = {
   cwd?: string;
   home?: string;
+  /** 这条命令里 cd 过的地方加上 cwd，删的时候可能在其中任何一处；null 是说不准在哪。 */
+  dirs?: (string | null)[];
   /** 命令在别的电脑上跑，或是 PowerShell、cmd 的写法。 */
   remote?: true;
 };
@@ -33,7 +36,7 @@ const WRAPPER_LONG_VALUED = new Set([
   '--unset', '--chdir', '--signal', '--kill-after', '--adjustment', '--user', '--group', '--prompt', '--host', '--role', '--type', '--other-user', '--chroot',
   '--close-from', '--command-timeout', '--max-args', '--max-procs', '--max-chars', '--delimiter', '--arg-file', '--input', '--output', '--error',
 ]);
-const GIT_VALUED = new Set(['-C', '-c', '--git-dir', '--work-tree', '--namespace']);
+const GIT_VALUED = new Set(['-C', '-c', '--git-dir', '--work-tree', '--namespace', '--config-env', '--attr-source', '--shallow-file']);
 const SHELLS = ['bash', 'sh', 'zsh', 'dash'];
 
 const READ_ONLY_BINS = new Set([
@@ -260,6 +263,8 @@ type Unwrapped = {
   sawSudo: boolean;
   /** 经 xargs 跑：还有一截参数从标准输入来，这里看不到。 */
   viaXargs: boolean;
+  /** 包装器先换了目录再跑（env -C、sudo -D）。 */
+  moved: boolean;
   /** 包装器自己就不只是读：xargs 接进来的看不到，time -o 写文件。 */
   writes: boolean;
 };
@@ -270,6 +275,7 @@ function unwrapCommand(rawWords: string[], remote?: true): Unwrapped {
   let i = 0;
   let sawSudo = false;
   let viaXargs = false;
+  let moved = false;
   let writes = false;
   while (i < words.length) {
     const w = words[i] as string;
@@ -286,7 +292,8 @@ function unwrapCommand(rawWords: string[], remote?: true): Unwrapped {
       if (opt === '--') break;
       if (base === 'time' && /^(?:-[a-zA-Z]*o|--output)/.test(opt)) writes = true;
       // command -v 只查在不在，后面那个词不会跑。
-      if (base === 'command' && /^-p*[vV]/.test(opt)) return { tool: 'type', rest: words.slice(i), sawSudo, viaXargs, writes };
+      if (base === 'command' && /^-p*[vV]/.test(opt)) return { tool: 'type', rest: words.slice(i), sawSudo, viaXargs, moved, writes };
+      if ((base === 'env' && /^(?:-[a-zA-Z]*C|--chdir)/.test(opt)) || (base === 'sudo' && /^(?:-[a-zA-Z]*[DR]|--ch(?:dir|root))/.test(opt))) moved = true;
       const split = base === 'env' ? /^(?:-[iv0]*S|--split-string(?:=|$))(.*)$/s.exec(opt) : null;
       if (split) {
         const text = split[1] || (words[i++] ?? '');
@@ -297,12 +304,60 @@ function unwrapCommand(rawWords: string[], remote?: true): Unwrapped {
     i += wrapper.skip ?? 0;
   }
   const head = words[i];
-  return { tool: head && toolName(head, remote), rest: words.slice(i + 1), sawSudo, viaXargs, writes };
+  return { tool: head && toolName(head, remote), rest: words.slice(i + 1), sawSudo, viaXargs, moved, writes };
 }
 
 function insideDir(root: string, target: string): boolean {
   const rel = relative(root, target);
   return rel !== '' && rel !== '..' && !rel.startsWith(`..${sep}`) && !rel.startsWith('/');
+}
+
+/** cd、pushd 之后在哪；变量、cd -、~别人 这类认不出来的返回 null。 */
+function changedDir(tool: string, rest: string[], from: string | null, home: string | undefined): string | null {
+  const options = rest.findIndex((a) => !/^-[a-zA-Z@]+$/.test(a));
+  const args = options < 0 ? [] : rest.slice(rest[options] === '--' ? options + 1 : options);
+  const [to] = args;
+  if (to === undefined) return (tool === 'cd' && home) || null;
+  if (args.length > 1 || to === '-' || /[$`*?[\]{}]|^\+\d/.test(to)) return null;
+  const path = expandHome(to, home);
+  return path === null || (from === null && !path.startsWith('/')) ? null : resolve(from ?? '/', path);
+}
+
+function expandHome(path: string, home: string | undefined): string | null {
+  if (!path.startsWith('~')) return path;
+  return home && (path === '~' || path.startsWith('~/')) ? join(home, path.slice(1)) : null;
+}
+
+/** 从 start 起跑完这几段，可能待过的目录。只加不减：cd 可能没成，也可能在子 shell 里。 */
+function dirsVisited(segments: string[], start: (string | null)[], home: string | undefined): (string | null)[] {
+  const dirs = new Set(start);
+  for (const segment of segments) {
+    if (!/cd|pushd|eval/.test(segment)) continue;
+    const { tool, rest } = unwrapCommand(tokenizeSegment(stripRedirects(segment).text));
+    if (tool === 'eval') for (const d of dirsVisited(splitShellSegments(rest.join(' ')), [...dirs], home)) dirs.add(d);
+    if (tool === 'cd' || tool === 'pushd') for (const d of [...dirs]) dirs.add(changedDir(tool, rest, d, home));
+    // 一条命令里换很多次目录时，可能的组合会成倍涨：太多就算说不准。
+    if (dirs.size > 64) return [null];
+  }
+  return [...dirs];
+}
+
+/** rm 真正会动到的位置：中间的软链和 .. 照文件系统走，最后一截是链接本身就不跟。说不准就是 null。 */
+function deletedPath(from: string, target: string): string | null {
+  const parts = [...(target.startsWith('/') ? [] : from.split('/')), ...target.split('/')];
+  const last = parts.length - 1;
+  let at = '/';
+  for (const [i, part] of parts.entries()) {
+    if (part === '' || part === '.') continue;
+    if (part === '..') { at = dirname(at); continue; }
+    const next = join(at, part);
+    if (i === last) return next;
+    try { at = realpathSync(next); } catch (error) {
+      if ((error as NodeJS.ErrnoException).code !== 'ENOENT') return null;
+      at = next;
+    }
+  }
+  return at;
 }
 
 /** 判断 rm/rmdir/unlink 的所有目标参数是否全部严格落在 /tmp 或 /private/tmp 下（不含变量/通配符/tmp 根本身）。 */
@@ -315,14 +370,18 @@ function allDeleteTargetsInTmp(args: string[], ctx: CommandContext): boolean {
     targets.push(a);
   }
   if (targets.length === 0) return false;
-  const cwd = ctx.cwd ?? '/tmp';
-  const home = ctx.home;
+  const dirs = ctx.dirs ?? [ctx.cwd ?? null];
   for (const raw of targets) {
     // 含变量或通配符/括号展开时无法静态确认不越界，按 fail-safe 视为非 /tmp。
     if (/[$*?[\]{}]/.test(raw)) return false;
-    const expanded = raw === '~' && home ? home : raw.startsWith('~/') && home ? join(home, raw.slice(2)) : raw;
-    const abs = resolve(cwd, expanded);
-    if (!insideDir('/tmp', abs) && !insideDir('/private/tmp', abs)) return false;
+    const path = expandHome(raw, ctx.home);
+    if (path === null) return false;
+    for (const dir of path.startsWith('/') ? ['/'] : dirs) {
+      if (dir === null) return false;
+      // 别的电脑上的软链看不到，只能按字面算。
+      const at = ctx.remote ? resolve(dir, path) : deletedPath(dir, path);
+      if (at === null || (!insideDir('/tmp', at) && !insideDir('/private/tmp', at))) return false;
+    }
   }
   return true;
 }
@@ -480,11 +539,11 @@ function classifySegment(segment: string, ctx: CommandContext, allowTmpDelete: b
 
 function classifyWords(words: string[], ctx: CommandContext, allowTmp: boolean): PolicyAction[] {
   const hits: PolicyAction[] = [];
-  const { tool, rest, sawSudo, viaXargs, writes } = unwrapCommand(words, ctx.remote);
+  const { tool, rest, sawSudo, viaXargs, moved, writes } = unwrapCommand(words, ctx.remote);
   if (sawSudo) hits.push('privilege');
   if (!tool) return hits.length || !writes ? hits : ['write_cmd'];
-  // xargs 接进来的目标看不到，不能按临时目录放过。
-  const allowTmpDelete = allowTmp && !viaXargs;
+  // xargs 接进来的目标看不到，换了目录的不知道落在哪，都不能按临时目录放过。
+  const allowTmpDelete = allowTmp && !viaXargs && !moved;
 
   // 嵌套 shell：bash/sh/zsh -c '...'
   const script = shellInner(tool, rest);
@@ -549,10 +608,11 @@ function classifyWords(words: string[], ctx: CommandContext, allowTmp: boolean):
   let ghReadOnly = false;
   if (tool === 'gh') {
     const { first: group, second: verb } = subcommand(rest, GH_VALUED);
-    if ((group === 'pr' || group === 'issue') && (verb === 'create' || verb === 'comment')) hits.push('external_send');
+    const creates = verb === 'create' || verb === 'new';
+    if ((group === 'pr' || group === 'issue') && (creates || verb === 'comment')) hits.push('external_send');
     else if (group === 'pr' && verb === 'merge') hits.push('merge');
-    else if (group === 'release' && verb === 'create') hits.push('publish');
-    else if (group === 'repo' && verb === 'create' && rest.includes('--push')) hits.push('push');
+    else if (group === 'release' && creates) hits.push('publish');
+    else if (group === 'repo' && creates && rest.some((a) => /^--push(?:=|$)/.test(a))) hits.push('push');
     else if ((sub === 'pr' || sub === 'issue' || sub === 'repo' || sub === 'run') && ['list', 'view', 'status', 'diff', 'checks'].includes(arg ?? '')) ghReadOnly = true;
     else if (sub === 'auth' && arg === 'status') ghReadOnly = true;
   }
@@ -568,11 +628,12 @@ function classifyWords(words: string[], ctx: CommandContext, allowTmp: boolean):
 export function classifyCommandActions(command: string | string[], ctx: CommandContext = {}, allowTmpDelete = true): PolicyAction[] {
   const hits: PolicyAction[] = [];
   const segments = typeof command === 'string' ? splitShellSegments(ctx.remote ? normalizeRemote(command) : command) : command;
+  const here = { ...ctx, dirs: dirsVisited(segments, ctx.dirs ?? [ctx.cwd ?? null], ctx.home) };
   const piped = stdinScript(segments);
-  if (piped) hits.push(...classifyCommandActions(piped.script, ctx, allowTmpDelete));
+  if (piped) hits.push(...classifyCommandActions(piped.script, here, allowTmpDelete));
   for (const seg of segments) {
-    hits.push(...classifySegment(seg, ctx, allowTmpDelete));
-    for (const sub of extractEmbeddedSubshells(seg)) hits.push(...classifyCommandActions(sub, ctx, allowTmpDelete));
+    hits.push(...classifySegment(seg, here, allowTmpDelete));
+    for (const sub of extractEmbeddedSubshells(seg)) hits.push(...classifyCommandActions(sub, here, allowTmpDelete));
   }
   return [...new Set(hits)];
 }
@@ -602,10 +663,11 @@ export function pushDirs(command: string | string[], cwd: string | null, home: s
     }
     const { text, fed } = stripRedirects(segment);
     const words = [...tokenizeSegment(text), ...(fed ? [fed] : [])];
-    const { tool, rest } = unwrapCommand(words);
+    const { tool, rest, moved } = unwrapCommand(words);
     if (heredoc && sawSsh && classifyFloorActions(segment).includes('push')) return 'remote';
     if (tool && innerCommand(tool, rest)?.via === 'ssh') sawSsh = true;
-    if (tool === 'cd') { dir = to(dir, rest[0] ?? home); continue; }
+    if (tool === 'cd' || tool === 'pushd') { dir = changedDir(tool, rest, dir, home); continue; }
+    if (tool === 'popd') { dir = null; continue; }
     const script = tool && shellInner(tool, rest);
     if (script) {
       const dirs = pushDirs(script, dir, home);
@@ -613,17 +675,16 @@ export function pushDirs(command: string | string[], cwd: string | null, home: s
       out.push(...dirs); continue;
     }
     if (!tool || !classifyWords(words, {}, true).includes('push')) continue;
-    // find 逐个换目录跑，说不准在哪个仓库。
-    if (tool === 'find') return null;
+    // find 逐个换目录跑、env -C 换了目录再跑，说不准在哪个仓库。
+    if (tool === 'find' || moved) return null;
     // PowerShell、cmd 里怎么换目录不跟，按认不出处理。
     const inner = innerCommand(tool, rest);
     if (inner) return inner.via === 'ssh' ? 'remote' : null;
     let at = dir;
     // gh repo create --push 推的是 --source 指的目录，没给就是当前目录。
     if (tool === 'gh') {
-      const s = rest.findIndex((w) => w === '--source' || w === '-s' || w.startsWith('--source='));
-      const source = rest[s]?.startsWith('--source=') ? rest[s]?.slice('--source='.length) : rest[s + 1];
-      if (s >= 0) at = to(at, source);
+      const s = rest.findIndex((w) => /^(?:-s|--source(?:=|$))/.test(w));
+      if (s >= 0) at = to(at, rest[s]?.replace(/^(?:--source|-s)=?/, '') || rest[s + 1]);
     }
     for (let i = 0; tool === 'git' && rest[i]?.startsWith('-'); i += GIT_VALUED.has(rest[i] ?? '') ? 2 : 1) if (rest[i] === '-C') at = to(at, rest[i + 1]);
     if (at === null) return null;
@@ -686,7 +747,8 @@ export function extractCwd(rawInput?: Record<string, unknown>): string | undefin
 
 /** 判断这次 ACP 权限请求是不是在调元自己的 MCP 工具（元的工具自己在执行点拦截，无需 ACP 外层再弹一次卡）。 */
 export function isYuanMcpToolCall(input: ToolCallInput): boolean {
-  if (input.requestMeta?.is_mcp_tool_approval === true) return true;
+  // 前台 Codex 只接了元的桥；请求里另写了服务名的，看写的是谁。
+  if (input.requestMeta?.is_mcp_tool_approval === true) return (input.rawInput?.serverName ?? 'yuan') === 'yuan';
   if (typeof input.name === 'string' && input.name.startsWith('mcp__yuan__')) return true;
   const mcp = input.meta?.mcp as { server?: unknown } | undefined;
   if (mcp?.server === 'yuan') return true;

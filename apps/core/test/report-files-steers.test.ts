@@ -2,6 +2,7 @@ import { expect, it } from 'vitest';
 import { insertBot } from '../src/bots/store.ts';
 import { settleTicket } from '../src/bots/assign.ts';
 import { fixture } from './m3-fixture.ts';
+import { planned } from './plan-step.ts';
 import { filesFor } from '../src/agent/turns.ts';
 import { steerViewsFor, requestSteer } from '../src/ledger/steers.ts';
 import { recordReport, stageReports } from '../src/ledger/reports.ts';
@@ -26,9 +27,11 @@ it('汇报轮下不挂任务交的文件（文件在任务详情里）；本轮�
 
 it('进展汇报不带文件', () => {
   const f = fixture();
-  recordReport(f.ledger, 'progress:1', f.ticket.id, 'progress', Date.now() - 20 * 60_000);
+  f.ledger.db.prepare("UPDATE tickets SET status='running' WHERE id=?").run(f.ticket.id);
+  planned(f, f.ticket.id, ['甲'], { at: Date.now() - 20 * 60_000 });
   stageReports(f.ledger, Date.now());
-  const report = (f.ledger.db.prepare("SELECT id FROM inbound WHERE source='report'").get() as { id: string }).id;
+  const { id: report, body } = f.ledger.db.prepare("SELECT id,body FROM inbound WHERE source='report'").get() as { id: string; body: string };
+  expect(body).toContain('刚做完「甲」');
   addFile(f, 'f1', null, f.ticket.id, 'a.md');
   expect(filesFor(f.ledger, [`turn-${report}`])).toEqual({});
 });

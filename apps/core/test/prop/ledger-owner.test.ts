@@ -42,7 +42,7 @@ test('验收下游票不会把失败的上游票标成已验收', () => {
   expect({ outcome: r.ticket().outcome, accepted: r.ticket().accepted_at !== null }).toEqual({ outcome: 'failed', accepted: false });
 });
 
-test.fails('只批一次的授权只被一轮工人用到', async () => {
+test('只批一次的授权只被一轮工人用到', async () => {
   const r = rig();
   await r.startWorker();
   const x = r.f.latest().id;
@@ -56,7 +56,7 @@ test.fails('只批一次的授权只被一轮工人用到', async () => {
   expect([seenByX, liveGrants(r.f.ledger, r.id, y).length]).not.toEqual([1, 1]);
 });
 
-test.fails('票还停在核实没过的那一轮时，卡不会消失', async () => {
+test('票还停在核实没过的那一轮时，卡不会消失', async () => {
   const r = rig();
   const a = r.f.latest().id;
   for (const to of ['starting', 'running', 'completed'] as const) r.f.tickets.transition(a, to);
@@ -83,7 +83,7 @@ test('额度卡开着时票一定还停在额度上', async () => {
   expect(open()).toBe(0);
 });
 
-test.fails('超预算停下的票，主人能在原票里决定继续', async () => {
+test('超预算停下的票，主人能在原票里决定继续', async () => {
   const r = rig();
   await r.startWorker();
   r.rounds[0]?.input.onEvent('usage', { tokens: 100 });
@@ -94,6 +94,26 @@ test.fails('超预算停下的票，主人能在原票里决定继续', async ()
   let steered = '';
   try { requestSteer(r.f.ledger, { ticketId: r.id, source: 'router', text: '继续', op: 'go', reopen: true }); } catch (error) { steered = (error as Error).message; }
   expect({ ticket: r.ticket().status, steered }).toEqual({ ticket: 'waiting_user', steered: '' });
+});
+
+test('超预算停稳后卡还开着；点继续卡收掉，再用掉一份预算才又停', async () => {
+  const r = rig();
+  await r.startWorker();
+  const scan = () => { new Watchdog({ ledger: r.f.ledger, config: watchdogSchema.parse({ budget: { tokens: 50 } }), log: () => {}, settling: (id) => r.f.runner.settling(id) }).runOnce(); };
+  const cards = () => r.rows("SELECT id FROM inbox_items WHERE json_extract(body,'$.rule')='budget' AND status='open'").length;
+  r.rounds[0]?.input.onEvent('usage', { tokens: 1000 });
+  scan();
+  await r.f.execute('send_cancel'); await r.settled('stopped');
+  expect([r.ticket().status, cards()]).toEqual(['waiting_user', 1]);
+  expect(r.f.tickets.resume(r.id)).toBe(true);
+  expect(cards()).toBe(0);
+  await r.f.execute('resume'); await waitFor(() => r.f.latest().status === 'running');
+  r.rounds[1]?.input.onEvent('usage', { tokens: 50 });
+  scan();
+  expect([r.f.latest().status, cards()]).toEqual(['running', 0]);
+  r.rounds[1]?.input.onEvent('usage', { tokens: 1 });
+  scan();
+  expect([r.f.latest().status, cards()]).toEqual(['stop_requested', 1]);
 });
 
 test('收起的工人票又跑起来时回到主列表', async () => {

@@ -9,4 +9,4 @@ it('请求发出前耽搁到两百毫秒，超时用例记到的请求次数还�
   // 耽搁越久越难过，取大的这一档就盖住了下面的；再大，加上机器本身的慢就顶到 500 毫秒了。
   const out = await runAgain(['apps/core/test/m5-faults.test.ts', '-t', 'F10 超时'], { NODE_OPTIONS: busy(200) });
   expect(out).toMatch(/Tests\s+1 passed/);
-}, 30_000);
+});

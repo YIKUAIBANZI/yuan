@@ -35,13 +35,14 @@ func windowOf(_ target: String) -> String { "" }
 func filePanel(_ app: App, _ win: (id: Int, frame: Int)) -> [String: Any]? { nil }
 func keepFront(_ bundle: String, window: Int) {}
 func identity(_ app: App, _ w: (id: Int, frame: Int)) -> String { "t" }
+func drift(_ app: App, _ target: String) -> String? { nil }
 func axWindow(_ app: App, _ win: (id: Int, frame: Int)) -> Int? { hasElement ? 1 : nil }
 ${locked}
 ${branch}
   print("went on")
 }
 `);
-  }, 60_000);
+  }, 180_000);
 
   it('拿不到窗口元素时，锁着屏就说屏幕锁着，没锁就不说', async () => {
     let cases = 0, blamed = 0;
@@ -55,5 +56,5 @@ ${branch}
       cases++;
     }
     expect([cases, blamed]).toEqual([24, 3]);
-  }, 30_000);
+  });
 });

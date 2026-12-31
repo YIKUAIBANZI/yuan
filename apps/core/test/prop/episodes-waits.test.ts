@@ -31,7 +31,7 @@ function ask(title: string, inbound: string): string {
   return id as string;
 }
 
-it.fails('撤回不做了以后这件事重新开着且下一拍不收掉它', () => {
+it('撤回不做了以后这件事重新开着且下一拍不收掉它', () => {
   const msg = say('订机票和酒店'); const episode = episodeOf(msg);
   const a = ask('机票', msg); const b = ask('酒店', msg);
   const drop = (id: string, at: number) => settleWait(ledger, { id, outcome: 'drop', timezone: 'Asia/Shanghai', now: new Date(now.getTime() + at) });

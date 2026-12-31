@@ -1,8 +1,8 @@
 // 挑日子和时间：月历、时间格、点一下就定的几个快捷选项。系统自带的日期框要一段段改数字，这里点一下就行。
-import { useEffect, useId, useRef, useState } from 'react';
+import { Fragment, useEffect, useId, useRef, useState } from 'react';
 import type { KeyboardEvent, ReactNode } from 'react';
 import { Icon, type IconName } from './icon.tsx';
-import { addDays, addMonths, dayText, monthGrid, shiftTime, WEEKDAYS } from './when.ts';
+import { addDays, addMonths, dayText, monthGrid, shiftWall, WEEKDAYS, type Wall } from './when.ts';
 
 const KEYS: Record<string, number> = { ArrowLeft: -1, ArrowRight: 1, ArrowUp: -7, ArrowDown: 7 };
 export function Calendar({ value, min, today, onPick }: { value: string; min?: string; today: string; onPick: (date: string) => void }) {
@@ -45,14 +45,15 @@ export function Calendar({ value, min, today, onPick }: { value: string; min?: s
   </div>;
 }
 
-/** 时、分两格：直接打数字，或 ↑↓、右边的加减；分一次走 5。 */
-export function TimeField({ value, onChange, label }: { value: string; onChange: (time: string) => void; label: string }) {
+/** 时、分两格：直接打数字只改当天的时分；↑↓ 和两边的加减跨过午夜就换一天。分一次走 5。
+ *  unset：还没设，格里的只是个起点。 */
+export function TimeField({ value, onChange, label, unset = false }: { value: Wall; onChange: (at: Wall) => void; label: string; unset?: boolean }) {
   const [draft, setDraft] = useState<{ part: 0 | 1; text: string } | null>(null);
   const minute = useRef<HTMLInputElement>(null);
-  const parts = value.split(':') as [string, string];
+  const parts = value.slice(11).split(':') as [string, string];
   const set = (part: 0 | 1, text: string) => {
     const n = Math.min(Number(text), part === 0 ? 23 : 59);
-    onChange((part === 0 ? [String(n).padStart(2, '0'), parts[1]] : [parts[0], String(n).padStart(2, '0')]).join(':'));
+    onChange(`${value.slice(0, 10)}T${(part === 0 ? [String(n).padStart(2, '0'), parts[1]] : [parts[0], String(n).padStart(2, '0')]).join(':')}`);
   };
   const cell = (part: 0 | 1) => <input ref={part === 1 ? minute : undefined} className="time-cell" inputMode="numeric" role="spinbutton" aria-label={`${label}，${part === 0 ? '时' : '分'}`}
     aria-valuenow={Number(parts[part])} aria-valuemin={0} aria-valuemax={part === 0 ? 23 : 59} value={draft?.part === part ? draft.text : parts[part]}
@@ -67,12 +68,12 @@ export function TimeField({ value, onChange, label }: { value: string; onChange:
     onKeyDown={e => {
       if (e.key !== 'ArrowUp' && e.key !== 'ArrowDown') return;
       e.preventDefault(); setDraft(null);
-      onChange(shiftTime(value, (e.key === 'ArrowUp' ? 1 : -1) * (part === 0 ? 60 : 5)));
+      onChange(shiftWall(value, (e.key === 'ArrowUp' ? 1 : -1) * (part === 0 ? 60 : 5)));
     }} />;
-  return <span className="time-field" role="group" aria-label={label}>
-    <button type="button" className="time-step" aria-label="提前 30 分钟" title="提前 30 分钟" onClick={() => onChange(shiftTime(value, -30))}><Icon name="minus" /></button>
+  return <span className="time-field" role="group" aria-label={label} data-unset={unset || undefined}>
+    <button type="button" className="time-step" aria-label="提前 30 分钟" title="提前 30 分钟" onClick={() => onChange(shiftWall(value, -30))}><Icon name="minus" /></button>
     <span className="time-cells">{cell(0)}<span aria-hidden="true">:</span>{cell(1)}</span>
-    <button type="button" className="time-step" aria-label="推后 30 分钟" title="推后 30 分钟" onClick={() => onChange(shiftTime(value, 30))}><Icon name="plus" /></button>
+    <button type="button" className="time-step" aria-label="推后 30 分钟" title="推后 30 分钟" onClick={() => onChange(shiftWall(value, 30))}><Icon name="plus" /></button>
   </span>;
 }
 
@@ -92,7 +93,8 @@ export function FoldRow({ icon, label, value, empty = '未设置', open, onOpen,
     <div className="fold-row-line">
       <button type="button" className="fold-row-head" aria-expanded={open} aria-controls={id} onClick={() => onOpen(!open)}>
         <Icon name={icon} /><span className="fold-row-label">{label}</span>
-        <span className="fold-row-value" data-empty={value === null || undefined}>{value ?? empty}</span>
+        {/* 一行放不下就在词之间折行，不省略：日期和时分要看得全。 */}
+        <span className="fold-row-value" data-empty={value === null || undefined}>{(value ?? empty).split(/(?<=[ ，年])/).map((word, i) => <Fragment key={i}>{i > 0 && <wbr />}<span>{word.trimEnd()}</span>{word.endsWith(' ') && ' '}</Fragment>)}</span>
         <span className="fold-row-chev"><Icon name="chevron" /></span>
       </button>
       {onClear && value !== null && <button type="button" className="icon-btn fold-row-clear" aria-label={`清除${label}`} title="清除" onClick={onClear}><Icon name="close" /></button>}

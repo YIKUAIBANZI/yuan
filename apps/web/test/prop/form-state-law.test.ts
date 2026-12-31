@@ -17,9 +17,12 @@ import { FilePreview } from '../../src/file-preview.tsx';
 import { ModelForm } from '../../src/model-form.tsx';
 import { PlanPage } from '../../src/plan-page.tsx';
 import { Segmented } from '../../src/segmented.tsx';
+import { ScheduleDetail } from '../../src/schedules-pane.tsx';
+import { SettingChanges, useSettingChanges } from '../../src/settings/changes.tsx';
 import { AddRow } from '../../src/settings/parts.tsx';
 import { SkillsSection } from '../../src/settings/skills.tsx';
 import { useSettings } from '../../src/settings/use-settings.ts';
+import { SkillCardView } from '../../src/skill-card.tsx';
 import { ThreadBody } from '../../src/thread-body.tsx';
 import { mount, nodes, renderHook, text, type El } from '../intro-harness.ts';
 import { everyOne, forAll, product } from '../../../core/test/prop/kit.ts';
@@ -30,7 +33,7 @@ const json = (body: unknown, status = 200) => new Response(JSON.stringify(body),
 const flush = async () => { for (let i = 0; i < 5; i++) await new Promise(r => setImmediate(r)); };
 beforeEach(() => {
   vi.stubGlobal('localStorage', fakeStorage());
-  vi.stubGlobal('window', { setTimeout: (f: () => void, ms: number) => setTimeout(f, ms), clearTimeout: (t: number) => clearTimeout(t), addEventListener: noop, removeEventListener: noop });
+  vi.stubGlobal('window', { setTimeout: (f: () => void, ms: number) => setTimeout(f, ms), clearTimeout: (t: number) => clearTimeout(t), setInterval: () => 0, clearInterval: noop, addEventListener: noop, removeEventListener: noop });
   vi.stubGlobal('document', { addEventListener: noop, removeEventListener: noop, getSelection: () => null });
   vi.stubGlobal('requestAnimationFrame', () => 0);
 });
@@ -204,11 +207,27 @@ it('技能启用、忽略、归档、元提议的改动被拒：列表不动，�
   expect(n).toBe(40);
 });
 
-test.fails('技能被拒也说出原因（反例：待确认的「启用」和「归档」被拒后一个字不显示）', async () => {
-  for (const label of ['启用', '确认归档']) {
+test('技能的启用、忽略、归档被拒也说出原因', async () => {
+  for (const label of ['启用', '忽略', '确认归档']) {
     const got = await decideSkill(409, label);
     expect(got.shown, label).toContain('技能被拒原因');
   }
+});
+
+it('存技能的卡、定时的立即运行和删除断在半路：说没有收到确认，按钮还能再点', async () => {
+  const cut = async (_path: string, init?: RequestInit) => { if (init?.method) throw new TypeError('Failed to fetch'); return json({}); };
+  const card = mount((p: object) => SkillCardView(p as never), { card: { id: 'c', name: '甲', description: 'd', body: 'b', from: '链接' }, state: 'open', read: cut, onSettled: noop });
+  const enable = () => all(card.tree).find(e => e.type === 'button' && text(e) === '启用') as El;
+  await press(enable()); await card.settle();
+  expect(text(card.tree)).toContain('没有收到确认'); expect(enable().props.disabled).toBe(false);
+
+  const schedule = { id: 's', name: '早报', prompt: 'p', enabled: true, runs: [], cron: '0 8 * * *', next_at: null };
+  const page = mount((p: object) => ScheduleDetail(p as never), { schedule, bot: null, read: cut, timezone: 'Asia/Shanghai', merge: noop, onDeleted: noop, onBack: noop, onJump: noop, onSay: noop }, { opaque: [ThreadBody] });
+  const button = (label: string) => all(page.tree).find(e => e.type === 'button' && text(e) === label) as El;
+  await press(button('立即运行')); await page.settle();
+  expect(button('立即运行').props.disabled).toBe(false);
+  await press(button('删除')); await press(button('删除')); await page.settle();
+  expect(text(page.tree)).toContain('没有收到确认');
 });
 
 it('加一行：没加上且期间没改字就还是原文，改过就留新打的，加上了才收起', async () => {
@@ -286,4 +305,15 @@ it('清单开着时哪一步换了状态或交了新路径就重取产出，没�
   }, { runs: 30 });
   expect(changed).toBeGreaterThan(40);
   expect(same).toBeGreaterThan(20);
+});
+
+it('撤销元改的设置没成：原因写在那一行，按钮还在', async () => {
+  const changes = [{ id: 1, turn_id: 't', text: '主动关了', undone: false }, { id: 2, turn_id: 't', text: '换了模型', undone: false }];
+  const read = async (_path: string, init?: RequestInit) => init?.method ? json({ error: '这项后来又改过' }, 409) : json({ changes });
+  const hook = renderHook(() => useSettingChanges(read, 0)); await flush();
+  const row = mount((p: object) => SettingChanges(p as never), { changes, onUndo: hook.result.undo });
+  const undo = () => all(row.tree).filter(e => e.type === 'button' && text(e) === '撤销');
+  await press(undo()[1] as El); await row.settle();
+  expect(undo()).toHaveLength(2);
+  expect(text(row.tree)).toMatch(/换了模型撤销这项后来又改过$/);
 });

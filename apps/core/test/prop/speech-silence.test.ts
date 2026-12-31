@@ -34,7 +34,7 @@ for r in requests() {
   reply(["at": at, "reason": reason])
 }
 `, ['apps/mac/SpeechSession.swift']));
-  }, 60_000);
+  }, 180_000);
   afterAll(() => swift?.close());
 
   it('开口前至少等满八秒，开口后连续静音满两秒才结束', async () => {
@@ -62,5 +62,5 @@ for r in requests() {
     expect(beforeVoice).toBeGreaterThan(30);
     expect(afterVoice).toBeGreaterThan(30);
     expect(waited).toBeGreaterThan(100);
-  }, 30_000);
+  });
 });

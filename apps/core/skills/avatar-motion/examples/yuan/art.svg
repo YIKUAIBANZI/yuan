@@ -1,0 +1,16 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="4 1 112 112">
+  <style>.shell{fill:#D8E2FF}.screen{fill:#F8F7FC}.ink{fill:#3C315B}.line{fill:none}.line,.shell,.screen{stroke:#3C315B;stroke-width:3.2;stroke-linecap:round;stroke-linejoin:round}.fine{stroke-width:2.2}</style>
+  <radialGradient id="s"><stop offset="0" stop-color="#3C315B" stop-opacity=".25"/><stop offset=".54" stop-color="#3C315B" stop-opacity=".11"/><stop offset="1" stop-color="#3C315B" stop-opacity="0"/></radialGradient>
+  <g data-part="shade" data-pivot="60 93" fill="url(#s)" opacity=".86"><ellipse cx="60" cy="93" rx="32.1" ry="4.8"/><ellipse cx="60" cy="93" rx="19.6" ry="2.7"/></g>
+  <g data-part="body" data-pivot="60 60"><g transform="rotate(-7 60 60) translate(60 51) scale(.86) translate(-60 -69)">
+    <rect data-part="knob" class="shell" x="14" y="59" width="11" height="21" rx="5"/><rect data-part="knob" class="shell" x="95" y="59" width="11" height="21" rx="5"/>
+    <rect class="shell" x="21" y="35" width="78" height="70" rx="17"/><rect class="screen" x="29.5" y="43.5" width="61" height="53" rx="11"/>
+    <g data-part="face" transform="translate(60 69)">
+      <g data-face="idle"><rect data-part="eyes eye-l" class="ink" x="-13.7" y="-7.5" width="6.4" height="15" rx="3.2"/><rect data-part="eyes eye-r" class="ink" x="7.3" y="-7.5" width="6.4" height="15" rx="3.2"/></g>
+      <path data-face="shy" class="line" d="M-15.5-5-7 0-15.5 5M15.5-5 7 0 15.5 5"/>
+      <g data-face="wink"><rect class="ink" x="-13.7" y="-7.5" width="6.4" height="15" rx="3.2"/><path class="line" d="M14.5-5.5 7 0 14.5 5.5"/></g>
+      <path data-face="done" class="line" d="M-16.5 1Q-10.5-8.5-4.5 1M4.5 1Q10.5-8.5 16.5 1"/>
+      <g data-face="dizzy"><g transform="translate(-10.5 0)"><path data-part="swirl" data-pivot="0 0" class="line fine" d="M0 0C.4 0 .6 .7 0 1.1C-.6 1.4-1.8 1.1-2.1 0C-2.5-1.1-1.7-2.9 0-3.2C1.7-3.6 3.9-2.2 4.3 0C4.6 2.2 2.8 5 0 5.4C-2.8 5.7-6.1 3.4-6.4 0C-6.8-3.4-3.9-7.1 0-7.5"/></g><g transform="translate(10.5 0) scale(-1 1)"><path data-part="swirl" data-pivot="0 0" class="line fine" d="M0 0C.4 0 .6 .7 0 1.1C-.6 1.4-1.8 1.1-2.1 0C-2.5-1.1-1.7-2.9 0-3.2C1.7-3.6 3.9-2.2 4.3 0C4.6 2.2 2.8 5 0 5.4C-2.8 5.7-6.1 3.4-6.4 0C-6.8-3.4-3.9-7.1 0-7.5"/></g></g>
+    </g>
+  </g></g>
+</svg>

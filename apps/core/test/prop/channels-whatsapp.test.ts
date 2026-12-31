@@ -37,7 +37,7 @@ it('自己发出去的话、文件、表情，回流几遍、什么顺序，都�
     const adapter = createWhatsapp({ proxy: null, socket: wa.factory, download: wa.download });
     await adapter.start(s.sink);
     const echoes: unknown[] = [];
-    wa.sockets[0]!.ev.on('messages.upsert', ({ messages }: { messages: WAMessage[] }) => { for (const m of messages) if (m.key.id?.startsWith('out-')) echoes.push(m); });
+    wa.sockets[0]!.ev.on('messages.upsert', ({ messages }: { messages: WAMessage[] }) => { for (const m of messages) if (!m.key.id?.startsWith('in-')) echoes.push(m); });
     const doc = join(s.dir, 'd.txt'); writeFileSync(doc, 'x');
     const said: string[] = [];
     for (const [i, { op, n, type }] of ops.entries()) {

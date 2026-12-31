@@ -7,6 +7,8 @@ import Database from 'better-sqlite3';
 import { spawnYuan, startYuan, type AcceptCtx, type Yuan } from '../accept/harness.ts';
 import { pair } from '../src/chat/client.ts';
 import { loadConfig } from '../src/config.ts';
+import { fixture } from './m3-fixture.ts';
+import { present, waitFor } from './helpers.ts';
 import { runChat } from '../src/chat/run.ts';
 
 const cleanups: (() => unknown)[] = [];
@@ -249,4 +251,39 @@ describe('yuan chat 端到端：清单', () => {
     expect(r.out.at(-1)).toMatch(/^收工 · .*出过 1 张卡/);
     expect(r.code).toBe(0);
   }, 90_000);
+});
+
+describe('yuan chat 收工', () => {
+  // 只替掉看板接口：要的是「票做完了、只见过停在核实时那条汇报」这一拍。
+  it('停在核实时的那条汇报不算报完：票做完后等到做完的汇报才收工', async () => {
+    const f = fixture();
+    f.ledger.db.prepare("UPDATE tickets SET status='running' WHERE id=?").run(f.ticket.id);
+    const running = present(f.tickets.view(f.ticket.id));
+    f.tickets.setState(f.ticket.id, 'ended', 'done');
+    const ended = present(f.tickets.view(f.ticket.id));
+    const report = (state: 'doubt' | 'awaiting') => ({ type: 'assistant_message', event_id: state, report_tickets: [{ id: f.ticket.id, title: 'task', state }] });
+    const messages = [report('doubt')];
+    let polls = 0; let current = running; let events!: ReadableStreamDefaultController<Uint8Array>;
+    const json = (body: unknown, status = 200) => new Response(JSON.stringify(body), { status, headers: { 'content-type': 'application/json' } });
+    const spy = vi.spyOn(globalThis, 'fetch').mockImplementation(async (input, init) => {
+      const { pathname } = new URL(input as string);
+      if (pathname === '/api/stream') return new Response(new ReadableStream<Uint8Array>({ start: (c) => { events = c; init?.signal?.addEventListener('abort', () => c.close()); } }));
+      if (pathname === '/api/meta') return json({ name: '元' });
+      if (pathname === '/api/brain') return json({ brains: [] });
+      if (pathname === '/api/inbox') return json({ items: [] });
+      if (pathname === '/api/tasks') return json({ tasks: [current], plans: [] });
+      if (pathname === '/api/agent/status') return json({ state: 'idle', turn_id: null });
+      if (init?.method === 'POST') { current = ended; events.enqueue(new TextEncoder().encode(`event: task.updated\ndata: ${JSON.stringify(ended)}\n\n`)); return json({}, 202); }
+      polls++;
+      return json({ messages, pending: [] });
+    });
+    cleanups.push(() => spy.mockRestore());
+    const out: string[] = [];
+    const done = runChat({ base: 'http://chat.invalid', cookie: '' }, { lines: (async function* () { yield '做好了吗'; })(), print: (line) => { out.push(line); }, color: false, pipe: true });
+    await waitFor(() => polls >= 4);
+    expect(out.some((l) => l.startsWith('收工'))).toBe(false);
+    messages.push(report('awaiting'));
+    expect(await done).toBe(0);
+    expect(out.at(-1)).toMatch(/^收工 · /);
+  });
 });

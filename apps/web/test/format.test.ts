@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { elapsedWords, excerpt, fileSize, fileIcon, previewKind, placeSys, summaryText } from '../src/format.ts';
+import { clock, elapsedWords, excerpt, fileSize, fileIcon, previewKind, placeSys, summaryText } from '../src/format.ts';
 
 describe('fileSize', () => {
   it('B、KB 取整，MB 以上一位小数', () => {
@@ -20,6 +20,18 @@ describe('elapsedWords', () => {
   });
 });
 
+describe('clock', () => {
+  it('不到一小时写 分:秒，一小时起写 时:分:秒，秒数四舍五入', () => {
+    expect(clock(0)).toBe('0:00');
+    expect(clock(8)).toBe('0:08');
+    expect(clock(12 * 60 + 30)).toBe('12:30');
+    expect(clock(59.6)).toBe('1:00');
+    expect(clock(3599)).toBe('59:59');
+    expect(clock(3599.6)).toBe('1:00:00');
+    expect(clock(3600 + 2 * 60 + 30)).toBe('1:02:30');
+  });
+});
+
 describe('fileIcon', () => {
   it('按扩展名挑图标', () => {
     expect(fileIcon('a.md')).toBe('file');
@@ -28,15 +40,23 @@ describe('fileIcon', () => {
     expect(fileIcon('a.zip')).toBe('blank');
     expect(fileIcon('Makefile')).toBe('blank');
   });
+  it('视频单独一种图标，大小写都认', () => {
+    for (const name of ['a.mp4', 'a.M4V', 'a.Mov', 'a.WEBM']) expect(fileIcon(name), name).toBe('video');
+  });
 });
 
 describe('previewKind', () => {
   it('图片、文本、其余', () => {
     expect(previewKind('a.png')).toBe('image');
     expect(previewKind('notes.md')).toBe('text');
-    expect(previewKind('a.pdf')).toBe('none');
+    expect(previewKind('a.pdf')).toBe('pdf');
     expect(previewKind('page.html')).toBe('web');
     expect(previewKind('Page.HTM')).toBe('web');
+  });
+  it('PDF 和视频，大小写都认；不认的照旧看不了', () => {
+    expect(previewKind('报告.PDF')).toBe('pdf');
+    for (const name of ['a.mp4', 'a.M4V', 'a.Mov', 'a.WEBM']) expect(previewKind(name), name).toBe('video');
+    for (const name of ['a.avi', 'a.mkv', 'mp4', 'pdf', 'a.zip']) expect(previewKind(name), name).toBe('none');
   });
 });
 

@@ -62,7 +62,7 @@ export function PanelMore({ item, actions: own, removable }: { item: PanelRef; a
 }
 export function PendingDrop({ op, undo, label = '已从列表移除' }: { op: string; undo: (op: string) => unknown; label?: string }) {
   const [error,setError] = useState('');
-  return <div className="panel-pending-drop" role="status"><span>{label}</span><button type="button" className="link-btn link-accent" onClick={async () => { try { await undo(op); } catch(e) { setError(e instanceof Error ? e.message : '请重试'); } }}>撤销</button>{error && <span role="alert">{error}</span>}</div>;
+  return <div className="panel-pending-drop" role="status"><span>{label}</span><button type="button" className="link-btn link-accent" onClick={async () => { setError(''); try { await undo(op); } catch(e) { setError(e instanceof Error ? e.message : '请重试'); } }}>撤销</button>{error && <span role="alert">{error}</span>}</div>;
 }
 export function usePanelMenu() {
   const [anchor,setAnchor] = useState<MenuAnchor | null>(null);

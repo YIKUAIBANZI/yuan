@@ -73,7 +73,7 @@ SOFTWARE.
 
 ## Cua Driver
 
-- 引入方式：没装包，也没有逐行抄；`apps/core/src/computer/background.swift` 往后台窗口投递鼠标、给目标窗口发焦点记录的办法（用哪些系统私有接口、事件字段号、那条记录的字节位置、先在窗口外空点一下）照它的源码和文章写。
+- 引入方式：没装包，也没有逐行抄；`apps/core/src/computer/background.swift` 往后台窗口投递鼠标、给目标窗口发焦点记录的办法（用哪些系统私有接口、事件字段号、那条记录的字节位置、先在窗口外空点一下）照它的源码和文章写。后台投系统拖放的事件字段、按拖放图那层窗口判断有没有拖起来，也参考它的 `mouse.rs` 和 `drag.rs`。
 - 上游：<https://github.com/trycua/cua>（`libs/cua-driver`），许可 `MIT`。
 
 ```
@@ -305,3 +305,9 @@ LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
 OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 SOFTWARE.
 ```
+
+## pdf.js 6.5.438（pdfjs-dist）
+
+- 引入方式：看板直接依赖；`apps/web/src/styles/workspace.css` 里 `.pdf-text` 那几条从它的 `pdf_viewer.css` 摘出来改的。
+- 上游：<https://github.com/mozilla/pdf.js>，Copyright Mozilla Foundation，许可 `Apache-2.0`（全文：<https://www.apache.org/licenses/LICENSE-2.0>）。
+- 构建时原样带进看板的字表、替补字体（Foxit、Liberation）和解码器（OpenJPEG、JBIG2、qcms），各自的许可文件跟着放在 `assets/pdfjs-<版本>/` 里。

@@ -1,8 +1,9 @@
 import { existsSync, readdirSync, readFileSync, realpathSync, statSync } from 'node:fs';
 import { COMPLETION_CRITERIA, type WorkerAdapterKind } from '@yuan/shared';
-import { basename, isAbsolute, join } from 'node:path';
+import { basename, dirname, isAbsolute, join } from 'node:path';
 import { z } from 'zod';
 import { agentOf } from '../agent/brain/catalog.ts';
+import { shellQuote } from '../command.ts';
 import { loadYamlConfig } from '../config.ts';
 import { inside, tokenizeBash, type WorkerTier } from './permission-policy.ts';
 const text = z.string().refine((s) => s.trim().length > 0, '不能为空');
@@ -71,9 +72,16 @@ const usesUnittest = (file: string) => IMPORTS_UNITTEST.test(readFileSync(file, 
 function pythonUnittest(repo: string): string | undefined {
   for (const dir of ['tests', 'test']) {
     if (!statSync(join(repo, dir), { throwIfNoEntry: false })?.isDirectory()) continue;
-    // discover 默认只找 test*.py；目录是包就以仓库根为顶层导入，不是包就把目录本身放上 sys.path。
+    // discover 默认只找 test*.py，而且只往是包的子目录里走：走不到的那几个目录各起一条。
+    // 目录是包就以仓库根为顶层导入，不是包就把目录本身放上 sys.path。
     const files = readdirSync(join(repo, dir), { recursive: true, encoding: 'utf8' }).filter((f) => /^test.*\.py$/.test(basename(f)));
-    if (files.some((f) => usesUnittest(join(repo, dir, f)))) return `python3 -m unittest discover -s ${dir}${existsSync(join(repo, dir, '__init__.py')) ? ' -t .' : ''}`;
+    const isPackage = (d: string) => existsSync(join(repo, d, '__init__.py'));
+    const starts = new Set(files.filter((f) => usesUnittest(join(repo, dir, f))).map((f) => {
+      let start = dirname(join(dir, f));
+      while (start !== dir && isPackage(start)) start = dirname(start);
+      return start;
+    }));
+    if (starts.size) return [...starts].sort().map((d) => `python3 -m unittest discover -s ${/^[\w./-]+$/.test(d) ? d : shellQuote(d)}${isPackage(d) ? ' -t .' : ''}`).join(' && ');
   }
   const root = readdirSync(repo).filter((f) => /^test_.*\.py$|_test\.py$/.test(f) && usesUnittest(join(repo, f)));
   if (root.some((f) => f.startsWith('test_'))) return 'python3 -m unittest discover -p "test_*.py"';

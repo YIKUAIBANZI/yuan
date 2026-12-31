@@ -67,8 +67,7 @@ it('管道命令超时，超时前写出的字都交得回来，后面的命令�
   } finally { rmSync(dir, { recursive: true, force: true }); }
 });
 
-// 现状的洞：生产端自己就叫 tail、cat、grep 时认不出它在干活，整组一起杀，下游攒着的字丢了。
-it.fails('超时的命令是 tail -f f.log | tail -40 时，已经写出的字也交得回来', async () => {
+it('超时的命令是 tail -f f.log | tail -40 时，已经写出的字也交得回来', async () => {
   const dir = mkdtempSync(join(tmpdir(), 'yuan-follow-'));
   try {
     writeFileSync(join(dir, 'f.log'), 'MARK-A\n');

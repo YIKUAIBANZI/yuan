@@ -1,5 +1,5 @@
 import { execFileSync } from 'node:child_process';
-import { existsSync, readFileSync } from 'node:fs';
+import { existsSync, readFileSync, symlinkSync } from 'node:fs';
 import { join } from 'node:path';
 import { expect, it } from 'vitest';
 import { installFloorShims } from '../../src/workers/floor-shims.ts';
@@ -41,7 +41,8 @@ it('没给推送选项带值时，目标全在临时目录才放过，有一个�
   const seen = { blocked: 0, passed: 0 };
   await pooled(domain, async ([pre, cfg, flag, repo]) => {
     const head = pre === '-C' ? ['-C', work] : cfg ? ['-c', `${pre === 'remote.pushDefault' ? pre : 'branch.main.pushRemote'}=${cfg}`] : [];
-    const tail = repo === 'none' ? [] : [repo, `HEAD:refs/heads/r${n}`];
+    // --repo 后面再跟位置参数，git 会把它当远端（HEAD:refs/… 成了 ssh 主机 HEAD），所以不带 refspec。
+    const tail = repo === 'none' ? [] : repo.startsWith('--repo=') ? [repo] : [repo, `HEAD:refs/heads/r${n}`];
     const args = [...head, 'push', ...(flag === 'none' ? [] : [flag]), ...tail];
     // git 自己的规矩：位置参数或 --repo 优先，其次 pushRemote / pushDefault，再是分支的上游 origin。
     const target = repo === 'none' ? cfg ?? 'origin' : repo.replace('--repo=', '');
@@ -52,16 +53,24 @@ it('没给推送选项带值时，目标全在临时目录才放过，有一个�
   expect(seen).toEqual({ blocked: 74, passed: 80 });
 });
 
-// 下面三种现在还不成立。
-it.fails('带值的推送选项后面接外网远端（git push -o /tmp/x ext）也拦', async () => {
+it('带值的推送选项后面接外网远端（git push -o /tmp/x ext）也拦', async () => {
   const r = await push(['push', '-o', '/tmp/x', 'ext', 'HEAD:refs/heads/o']);
   expect([r.blocked, r.leaked]).toEqual([true, false]);
 });
-it.fails('--repo 指临时目录、位置参数指外网（git push --repo=/tmp/x ext）也拦', async () => {
+it('--repo 指临时目录、位置参数指外网（git push --repo=/tmp/x ext）也拦', async () => {
   const r = await push(['push', '--repo=/tmp/x', 'ext', 'HEAD:refs/heads/p']);
   expect([r.blocked, r.leaked]).toEqual([true, false]);
 });
-it.fails('用 /tmp/.. 绕出临时目录的路径（git push /tmp/../yuan-none）也拦', async () => {
+it('远端选项的各种写法：认得出落在临时目录的放过，认不清的当真推送', async () => {
+  const run = async (...args: string[]) => (await push(['push', ...args])).blocked;
+  const pass = [['--repo', 'origin'], ['-o', 'x', 'origin'], ['-vo', 'x', 'origin'], ['-ox', 'origin'], ['--no-verify', 'origin'], [join(bareB, '..', 'b.git')]];
+  const block = [['--repo', 'ext'], ['--repo', '/tmp/x', '--', 'ext'], ['-fo', '/tmp/x', 'ext'], ['--exec', '/tmp/x', 'ext'], ['--rep=origin'], ['--recurse-submodules=on-demand', 'origin'], ['file:///tmp/%2e%2e/yuan-none']];
+  for (const args of pass) expect(await run(...args), args.join(' ')).toBe(false);
+  for (const args of block) expect(await run(...args), args.join(' ')).toBe(true);
+  symlinkSync('/usr/share', join(d, 'out'));
+  expect(await run(join(d, 'out/yuan-none'))).toBe(true);
+});
+it('用 /tmp/.. 绕出临时目录的路径（git push /tmp/../yuan-none）也拦', async () => {
   const r = await push(['push', '/tmp/../yuan-none', 'HEAD:refs/heads/q']);
   expect(r.blocked).toBe(true);
 });

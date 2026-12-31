@@ -1,4 +1,4 @@
-import { createContext, useContext, useEffect, useState, type ReactNode } from 'react';
+import { createContext, useContext, useEffect, useRef, useState, type ReactNode } from 'react';
 import type { Notebook, NotebookEntry as Entry, NotificationView, SchedulesResponse } from '@yuan/shared';
 import { fileUrl } from './file-url.ts';
 import { NotebookForm, type FormMode } from './notebook-form.tsx';
@@ -6,20 +6,61 @@ import { dayShort, wallNow } from './when.ts';
 import { Icon } from './icon.tsx';
 import { StatusMark } from './status-mark.tsx';
 import { PendingDrop } from './task-panel.tsx';
-import { command, type BoardRead } from './task-thread.tsx';
+import { command, HttpError, type BoardRead } from './task-thread.tsx';
 import { ThreadBody } from './thread-body.tsx';
 import './styles/notebook.css';
 
 type Book = {
   data: Notebook | null; error: string; busy: boolean; open: (id: string) => void;
   save: (args: object, success?: (id: string) => void) => void;
+  /** 收掉那行错话。 */
+  calm: () => void;
+  /** 办完一件。 */
+  finish: (r: Entry) => void;
+  /** 刚办完、还能撤销的几件。 */
+  done: Done[]; undo: (id: string) => Promise<void>; drop: (id: string) => void;
 };
+type Done = { id: string; name: string };
 const Context = createContext<Book | null>(null);
 const live = (r: Entry) => r.status === 'live' && !r.archived_at;
 const label = (r: Entry) => r.archived_at ? '已归档' : r.status === 'done' ? '已完成' : r.status === 'dropped' ? '已放弃' :
   r.status === 'expired' ? '已过期' : r.kind === 'legacy' ? '旧记录' : r.kind === 'idea' ? '随记' : r.kind === 'todo' ? '待办' : '近况';
 const title = (r: Entry) => r.kind === 'todo' ? r.goal ?? r.text : r.text;
 const time = (iso: string, timeZone: string) => new Intl.DateTimeFormat('sv-SE',{timeZone,year:'numeric',month:'2-digit',day:'2-digit',hour:'2-digit',minute:'2-digit'}).format(new Date(iso));
+
+const UNDO_MS = 8000;
+/** 刚办完的几件：各自留 8 秒撤销，撤哪件回哪件。放在最外层，换一页还在。 */
+function useFinished(run: (args: object) => Promise<string>) {
+  const [done,setDone] = useState<Done[]>([]);
+  const timers = useRef(new Map<string,number>());
+  const going = useRef(new Set<string>());
+  const drop = (id: string) => { window.clearTimeout(timers.current.get(id)); timers.current.delete(id); setDone(list=>list.filter(d=>d.id!==id)); };
+  const hold = (id: string) => { timers.current.set(id,window.setTimeout(()=>drop(id),UNDO_MS)); };
+  useEffect(()=>()=>timers.current.forEach(timer=>window.clearTimeout(timer)),[]);
+  /** 同一件在路上时再点不算。 */
+  const once = async (id: string, act: () => Promise<void>) => {
+    if (going.current.has(id)) return;
+    going.current.add(id);
+    try { await act(); } finally { going.current.delete(id); }
+  };
+  return { done, drop,
+    finish: (r: Entry) => once(r.id,async () => {
+      if (timers.current.has(r.id)) return;
+      await run({op:'close',id:r.id,how:'done'});
+      setDone(list=>[...list,{id:r.id,name:title(r)}]); hold(r.id);
+    }),
+    /** 没撤成就抛出去、再留 8 秒：那一行写着为什么，还能再点。 */
+    undo: (id: string) => once(id,async () => {
+      window.clearTimeout(timers.current.get(id));
+      try { await run({op:'restore',id,undo:true}); } catch(e) { hold(id); throw e; }
+      drop(id);
+    }),
+  };
+}
+function UndoList({done}: {done:Done[]}) {
+  const {undo} = useContext(Context) as Book;
+  return done.map(d=><PendingDrop key={d.id} op={d.id} label={`已完成「${d.name}」`} undo={undo}/>);
+}
 
 export function NotebookProvider({children,read,turns,open,refresh,schedules}: {
   children: ReactNode; read: BoardRead; turns: number; open: Book['open']; schedules: unknown;
@@ -43,19 +84,29 @@ export function NotebookProvider({children,read,turns,open,refresh,schedules}: {
     window.addEventListener('focus', update);
     return () => { current=false; window.clearInterval(timer); window.removeEventListener('focus',update); };
   },[read,turns,version,schedules]);
+  /** 写一下，成了就重读随记和日程。没成就抛给叫它的人。 */
+  const run = async (args: object) => {
+    const out = await command(read,'/api/notebook',args) as {id:string};
+    change(v=>v+1);
+    void (async () => {
+      const response = await read('/api/schedules');
+      if (response.ok) refresh((await response.json() as SchedulesResponse).schedules);
+    })().catch((e: Error)=>setError(e.message));
+    return out.id;
+  };
+  const failed = (e: unknown) => {
+    setError((e as Error).message);
+    // 409 是眼前这份已经落后：重读，让表单看得到别处改成了什么。
+    if (e instanceof HttpError && e.status === 409) change(v=>v+1);
+  };
   const save = async (args: object, success?: (id: string) => void) => {
     if (busy) return;
     setBusy(true); setError('');
-    try {
-      const out = await command(read,'/api/notebook',args) as {id:string};
-      change(v=>v+1);
-      success?.(out.id);
-      const response = await read('/api/schedules');
-      if (response.ok) refresh((await response.json() as SchedulesResponse).schedules);
-    } catch(e) { setError((e as Error).message); }
-    finally { setBusy(false); }
+    try { const id = await run(args); success?.(id); } catch(e) { failed(e); } finally { setBusy(false); }
   };
-  return <Context.Provider value={{data,error,busy,open,save}}>{children}</Context.Provider>;
+  const finished = useFinished(run);
+  const finish = (r: Entry) => { setError(''); void finished.finish(r).catch(failed); };
+  return <Context.Provider value={{data,error,busy,open,save,calm:()=>setError(''),...finished,finish}}>{children}</Context.Provider>;
 }
 
 export function Receipt({event}: {event:string}) {
@@ -89,26 +140,19 @@ export function NotebookLink() {
     随记与待办{count > 0 && <span className="ws-count">{count}</span>}<span className="nb-all">全部</span></button></h3>;
 }
 
-const UNDO_MS = 8000;
 const TOP = 3;
 /** 今天页里的一组：最先到期的几件，行首的框点了就是办完，原位留 8 秒撤销。 */
 export function TodoGroup() {
   const book = useContext(Context);
   const todos = useTodos();
-  const [done,setDone] = useState<string|null>(null);
-  useEffect(()=>{
-    if (!done) return;
-    const timer = window.setTimeout(()=>setDone(null),UNDO_MS);
-    return ()=>window.clearTimeout(timer);
-  },[done]);
   if (!book?.data) return null;
   const {today} = book.data;
   const due = (r: Entry) => !r.due_on ? null : r.due_on < today ? '逾期' : r.due_on === today ? '今天' : r.due_on.slice(5);
   return <section className="ws-group" aria-label="随记与待办" data-group="notebook">
     <NotebookLink/>
-    {done && <PendingDrop op={done} label="已办完" undo={id=>book.save({op:'restore',id,undo:true},()=>setDone(null))} />}
+    <UndoList done={book.done}/>
     <ul className="ws-rows">{todos.slice(0,TOP).map(r=><li key={r.id}><div className="task-pair">
-      <button type="button" className="row-mark row-check" aria-label={`办完 ${title(r)}`} title="办完" disabled={book.busy} onClick={()=>book.save({op:'close',id:r.id,how:'done'},setDone)}><StatusMark mark="todo"/></button>
+      <button type="button" className="row-mark row-check" aria-label={`办完 ${title(r)}`} title="办完" disabled={book.busy} onClick={()=>book.finish(r)}><StatusMark mark="todo"/></button>
       <button type="button" className="ws-row task-row" data-row-note={r.id} onClick={()=>book.open(r.id)}>
         <span className="ws-row-lines"><span className="ws-row-title">{title(r)}</span></span>
         {due(r) && <span className="task-row-time" data-tone={r.due_on && r.due_on <= today ? 'warn' : undefined}>{due(r)}</span>}
@@ -145,11 +189,10 @@ function ReminderHistory() {
 const pages: Record<string,string> = {home:'随记与待办',todo:'我的待办',idea:'全部随记',search:'搜索',legacy:'旧记录',history:'提醒历史',remind:'新建提醒',newIdea:'新建随记',newTodo:'新建待办'};
 export function NotebookPage({id,back,jump,alarms}: {id:string; back:()=>void; jump:(id:string,conv?:string)=>void; alarms:()=>void}) {
   const book = useContext(Context) as Book;
-  const {open,data,save,busy,error} = book;
+  const {open,data,save,busy,error,finish} = book;
   const [query,search] = useState('');
 
   const [tab,select] = useState(0);
-  const [undo,setUndo] = useState('');
   const [editing,edit] = useState<FormMode | ''>(id.endsWith(':convert') ? 'todo' : '');
   id = id.replace(/:convert$/,'');
   if (!data) return <p role="status">{error || '正在读取'}</p>;
@@ -157,7 +200,6 @@ export function NotebookPage({id,back,jump,alarms}: {id:string; back:()=>void; j
   const notification = data?.notifications.find(n=>n.id===id);
   const heading = pages[id] ?? (row ? label(row)+'详情' : '提醒详情');
   const mode: FormMode | '' = editing && !row && editing !== 'reschedule' ? '' : editing || (id==='newIdea'?'idea':id==='newTodo'?'todo':id==='remind'?'remind':'');
-  const finish = (r:Entry) => save({op:'close',id:r.id,how:'done'},setUndo);
   const list = (rows:Entry[]) => rows.length ? rows.map(r=>{
     const todo = r.kind==='todo';
     const active = live(r);
@@ -191,7 +233,7 @@ export function NotebookPage({id,back,jump,alarms}: {id:string; back:()=>void; j
   const pending = data?.notifications.filter(n=>n.recent_id===id && n.state==='待触发') ?? [];
   const done = () => editing ? edit('') : back();
   const form = (mode: FormMode) => <NotebookForm key={mode} mode={mode} row={row} today={data.today} timezone={data.timezone} busy={busy}
-    pending={pending.map(n=>wallNow(data.timezone,n.at))} onClose={done}
+    pending={mode==='reschedule' && notification ? [notification.at] : pending.map(n=>n.at)} onClose={done} error={error} onSettle={book.calm}
     save={args=>save(mode==='reschedule' ? {...args,id} : args,()=>mode==='reschedule' ? back() : done())}/>;
   return <section className="thread" aria-label={heading}>
     <header className="thread-head"><button className="icon-btn" aria-label="返回" onClick={editing?()=>edit(''):back}><Icon name="back"/></button>
@@ -200,8 +242,8 @@ export function NotebookPage({id,back,jump,alarms}: {id:string; back:()=>void; j
         <button className="icon-btn" aria-label="查看提醒" onClick={alarms}><Icon name="bell"/></button></>}
     </header>
     <ThreadBody><div className="nb">
-      {error && <p role="alert">{error}</p>}
-      {undo && <div className="nb-actions" role="status">已完成 <button className="link-btn" onClick={()=>save({op:'restore',id:undo,undo:true},()=>setUndo(''))}>撤销</button></div>}
+      {error && !mode && <p role="alert">{error}</p>}
+      {!mode && <UndoList done={row ? book.done.filter(d=>d.id===id) : book.done}/>}
       {mode ? form(mode) : id==='home' ? <>
         {section('todo')}{section('idea')}
         {data.entries.some(r=>r.kind==='legacy') && <button className="link-btn" onClick={()=>open('legacy')}>旧记录</button>}
@@ -216,7 +258,7 @@ export function NotebookPage({id,back,jump,alarms}: {id:string; back:()=>void; j
         {row.kind==='todo' && <p>截止 {row.due_on ?? '无期限'}<br/>跟进 {!live(row)?'已停止':row.paused?'等我主动提起':row.review_on ?? '按进度'}</p>}
         {data.notifications.filter(n=>n.recent_id===id).map(n=><small key={n.id}>提醒 {time(n.at,data.timezone)} · {n.state}</small>)}
         <div className="nb-actions">
-          {!live(row)?<button className="pill" onClick={()=>save({op:'restore',id},()=>setUndo(''))}>重新打开</button>:
+          {!live(row)?<button className="pill" onClick={()=>save({op:'restore',id},book.drop)}>重新打开</button>:
           row.kind==='todo'?<>
             <button className="pill" onClick={()=>finish(row)}>完成</button>
             <button className="pill" onClick={()=>edit('todo')}>编辑待办</button>

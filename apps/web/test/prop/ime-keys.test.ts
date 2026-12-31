@@ -1,6 +1,6 @@
 import { readdirSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
-import { afterEach, expect, it, test, vi } from 'vitest';
+import { afterEach, expect, it, vi } from 'vitest';
 
 vi.mock('react', async original => {
   const actual = await original<typeof import('react')>();
@@ -198,17 +198,12 @@ const quiet = async (name: string, key: Press, mark: Mark) => {
   if (FORM.includes(name) && key !== 'Esc') expect(got.blocked, `${name} ${mark} 没挡住交表单`).toBe(true);
 };
 
-// 眼下就红的组合，单列在下面。
-const ESC_LEAKS = ['对话改名', '称呼', '就地改字', '添加一行', '元的名字', '模型显示名'];
-const broken = (name: string, key: Press, mark: Mark) => key === 'Esc' ? ESC_LEAKS.includes(name) : name === '给外部AI发消息' && mark === '只剩229';
-
 it('每个输入框里，选词时的回车和 Esc 什么都不提交、不取消', async () => {
   let n = 0;
   for (const [name, key, mark] of product(Object.keys(boxes), Object.keys(presses) as Press[], Object.keys(marks) as Mark[])) {
-    if (broken(name, key, mark)) continue;
     n++; await quiet(name, key, mark);
   }
-  expect(n).toBe(Object.keys(boxes).length * 9 - ESC_LEAKS.length * 3 - 2);
+  expect(n).toBe(Object.keys(boxes).length * 9);
 });
 
 it('同样这些框，不在组字时的回车确实有动作', async () => {
@@ -217,12 +212,6 @@ it('同样这些框，不在组字时的回车确实有动作', async () => {
     const enter = await effects(name, '回车', null); const meta = await effects(name, '命令回车', null);
     expect(enter.did.length + meta.did.length + Number(enter.blocked) + Number(meta.blocked), name).toBeGreaterThan(0);
   }
-});
-
-test.fails('给外部 AI 发消息的框，只带 229 的选词回车也不发送', async () => { await quiet('给外部AI发消息', '回车', '只剩229'); });
-
-test.fails('对话改名、称呼、就地改字、添加行、元的名字、模型显示名里，组字时按 Esc 也不取消编辑', async () => {
-  for (const [name, mark] of product(ESC_LEAKS, Object.keys(marks) as Mark[])) await quiet(name, 'Esc', mark);
 });
 
 function escapeOnWindow(mark: Mark | null): number {
@@ -238,9 +227,13 @@ function escapeOnWindow(mark: Mark | null): number {
 }
 it('组字中的 Esc 到了整页上不退右栏，平常的 Esc 退', () => {
   expect(escapeOnWindow(null)).toBe(1);
-  expect(everyOne(['组字中', '两样都有'] as const, mark => expect(escapeOnWindow(mark)).toBe(0))).toBe(2);
+  expect(everyOne(Object.keys(marks) as Mark[], mark => expect(escapeOnWindow(mark)).toBe(0))).toBe(3);
 });
-test.fails('只带 229 的选词 Esc 到了整页上也不退右栏', () => { expect(escapeOnWindow('只剩229')).toBe(0); });
+
+it('认不认得出选词只有 ime.ts 一处说了算', () => {
+  const src = join(import.meta.dirname, '../../src');
+  expect((readdirSync(src, { recursive: true }) as string[]).filter(f => /\.tsx?$/.test(f) && /\.isComposing|keyCode/.test(readFileSync(join(src, f), 'utf8')))).toEqual(['ime.ts']);
+});
 
 it('源码里每个自己接按键提交的输入框所在文件，上面都覆盖到了', () => {
   const src = join(import.meta.dirname, '../../src');

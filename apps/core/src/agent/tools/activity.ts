@@ -4,7 +4,7 @@ import type { ActivityDetail, CoreEvent } from '@yuan/shared';
 import { markReviewed } from '../../activities/note.ts';
 import { clip, clipMiddle } from '../../activities/text.ts';
 import { activityDetail, activityOf, findActivities, markedActivities, ownerOf, reviewedAt } from '../../activities/view.ts';
-import { liveBots, type Bot } from '../../bots/store.ts';
+import { liveBots, named, type Bot } from '../../bots/store.ts';
 import type { Ledger } from '../../ledger/db.ts';
 import { result, say } from '../data.ts';
 import { localWhen } from '../prompt.ts';
@@ -41,7 +41,7 @@ export function activityTools(deps: { ledger: Ledger; timezone: string; bot?: Bo
     parameters: { type: 'object', properties: { which: { type: 'string', enum: ['marked', 'failed', 'all'] }, ...(!bot && { bot: { type: 'string' } }), id: { type: 'string' } }, required: ['which'], additionalProperties: false },
     execute: async (_id, raw) => {
       const p = args.parse(raw);
-      const target = bot ?? (p.bot === undefined ? undefined : liveBots(ledger.db).find((b) => b.name === p.bot));
+      const target = bot ?? (p.bot === undefined ? undefined : named(liveBots(ledger.db), p.bot));
       if (p.bot !== undefined && !target) return say(`没有叫 ${p.bot} 的专岗。`);
       if (p.id !== undefined) {
         const a = activityOf(ledger, p.id);

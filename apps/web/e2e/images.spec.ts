@@ -1,9 +1,10 @@
 import type { Locator, Page } from '@playwright/test';
-import { mkdirSync, writeFileSync } from 'node:fs';
+import { mkdirSync, rmSync, writeFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import { deflateSync } from 'node:zlib';
 import { createGate } from '../../core/test/fakes/fake-llm.ts';
 import { test, expect } from './fixture.ts';
+import type { Yuan } from './fixture.ts';
 
 // 图片的框贴着图：聊天里你发的、右栏工人交的走同一套（FileCards / .msg-thumb），这里两处各量一遍。
 const shot = async (page: Page, name: string) => { await page.screenshot({ path: test.info().outputPath(`${name}.png`) }); };
@@ -141,4 +142,70 @@ test.describe('工人交的图', () => {
     await thread.locator('button.doc-card[title="总览-a.png"]').click();
     await expect(page.locator('section.file-preview')).toBeVisible();
   });
+});
+
+// 做完的汇报挂的那张图。摆法：账本里停一张结束的票、交一张图，汇报那句拦接口添上；图和文件接口是真的。
+async function reported(page: Page, yuan: Yuan, data: Buffer, size: { width: number; height: number }) {
+  const ticket = yuan.tickets.dispatch('cover-e2e', { title: '官网首页', goal: '本地替身验收', repo: null, worker: 'claude-code', threadId: 'thr-main', nodeId: 'test' });
+  yuan.tickets.setState(ticket.id, 'ended', 'cancelled');
+  yuan.ledger.db.prepare('DELETE FROM report_facts WHERE ticket_id=?').run(ticket.id);
+  const path = join(yuan.data, 'workspace', ticket.id, '首页.png');
+  mkdirSync(dirname(path), { recursive: true }); writeFileSync(path, data);
+  yuan.ledger.db.prepare('INSERT INTO agent_files (id,turn_id,ticket_id,path,name,size,created_at) VALUES (?,NULL,?,?,?,?,?)').run('cover-file', ticket.id, path, '首页.png', data.length, new Date().toISOString());
+  const message = { schema_version: 1, event_id: 'mid-cover', type: 'assistant_message', actor: 'yuan', turn_id: 'turn-cover', thread_id: 'thr-main', device_seq: 100000, occurred_at: new Date().toISOString(), text: '首页改好了。',
+    report_tickets: [{ id: ticket.id, title: '官网首页', state: 'awaiting', cover: { id: 'cover-file', name: '首页.png', size: data.length, ...size } }] };
+  await yuan.open(page);
+  await page.route(/\/api\/bootstrap/, route => route.fulfill({ json: {} }));
+  await page.route(/\/api\/messages(\?.*)?$/, async route => {
+    if (route.request().method() !== 'GET') return route.continue();
+    const response = await route.fetch(); const body = await response.json() as { messages: object[] };
+    body.messages.push(message);
+    await route.fulfill({ response, json: body });
+  });
+  await page.reload();
+  const bubble = page.locator('article#message-mid-cover');
+  await expect(bubble).toBeVisible();
+  return { bubble, path };
+}
+
+for (const [name, width, height] of [['横图', 1280, 800], ['手机截图', 390, 844]] as const) {
+  test(`汇报挂图（${name}）：画在气泡下面、整张不裁，点开进右栏，没有验收和质疑钮`, async ({ page, yuan }) => {
+    const { bubble } = await reported(page, yuan, png(width, height), { width, height });
+    const thumbs = bubble.locator('.msg-cover .msg-thumb');
+    await loaded(thumbs, 1);
+    await fits(thumbs);
+    expect((await rect(thumbs.first())).y).toBeGreaterThanOrEqual((await rect(bubble.locator('[data-message-text]'))).y + (await rect(bubble.locator('[data-message-text]'))).height);
+    await shot(page, name);
+    await thumbs.first().click();
+    await expect(page.locator('section.file-preview[aria-label="首页.png"]')).toBeVisible();
+    await expect(page.getByRole('button', { name: /^(验收|质疑)$/ })).toHaveCount(0);
+  });
+}
+
+test('汇报挂长截图：只露最上面一截，不压扁；点开进右栏', async ({ page, yuan }) => {
+  const { bubble } = await reported(page, yuan, png(600, 3000), { width: 600, height: 3000 });
+  const thumbs = bubble.locator('.msg-cover .msg-thumb');
+  await loaded(thumbs, 1);
+  const frame = await rect(thumbs.first());
+  // 按整张缩进 420 高只剩 84 宽；露上面一截的话宽还是给足。
+  expect(frame.width).toBeGreaterThan(300);
+  expect(frame.height).toBeLessThanOrEqual(421);
+  await expect(thumbs.first().locator('img')).toHaveCSS('object-fit', 'cover');
+  await expect(thumbs.first().locator('img')).toHaveCSS('object-position', '50% 0%');
+  await shot(page, '长图');
+  await thumbs.first().click();
+  await expect(page.locator('section.file-preview[aria-label="首页.png"]')).toBeVisible();
+});
+
+test('汇报挂的图坏了退成能点开的文件卡；文件没了写「已不存在」、点不了', async ({ page, yuan }) => {
+  const { bubble, path } = await reported(page, yuan, Buffer.from('不是图'), { width: 1280, height: 800 });
+  const card = bubble.locator('.msg-cover .file-card');
+  await expect(card).toContainText('首页.png');
+  await expect(bubble.locator('.msg-cover img')).toHaveCount(0);
+  await card.locator('button.file-main').click();
+  await expect(page.locator('section.file-preview[aria-label="首页.png"]')).toBeVisible();
+  rmSync(path);
+  await page.reload();
+  await expect(card).toContainText('已不存在');
+  await expect(card.getByRole('button')).toHaveCount(0);
 });

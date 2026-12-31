@@ -11,13 +11,16 @@ import type { Ledger } from '../ledger/db.ts';
 import { resolveHands } from '../agent/hands/paths.ts';
 import { saveSoul, soulPath, soulText } from '../soul.ts';
 import { folderOf } from '../ui/result-card.ts';
+import { sendFile } from './send-file.ts';
 import { mountWebPage, pageUrl } from './web-page.ts';
 
 const IMAGES: Record<string, string> = { '.png': 'image/png', '.jpg': 'image/jpeg', '.jpeg': 'image/jpeg', '.gif': 'image/gif', '.webp': 'image/webp', '.svg': 'image/svg+xml' };
+const MEDIA: Record<string, string> = { '.pdf': 'application/pdf', '.mp4': 'video/mp4', '.m4v': 'video/mp4', '.mov': 'video/quicktime', '.webm': 'video/webm' };
 const BIG = 1024 * 1024;
 // 网页截一半就坏了，整份给（手机上读的是这份）。
 const WEB = ['.html', '.htm'];
 const HEAD = 200 * 1024;
+const SNIFF = 8 * 1024;
 const save = z.strictObject({ content: z.string(), base_mtime_ms: z.number(), force: z.boolean().optional() });
 
 const openInFinder = (path: string) => { spawn('open', ['-R', path], { stdio: 'ignore', detached: true }).unref(); };
@@ -91,18 +94,27 @@ export function mountAgentPage(app: Hono, o: { dataDir: string; config: Config; 
   app.get('/api/files/:id/raw', (c) => {
     const f = find(c.req.param('id'));
     if (!f || !existsSync(f.path)) return c.json({ error: '没有这个文件' }, 404);
-    const image = IMAGES[extname(f.path).toLowerCase()];
-    // SVG 能带脚本，直接打开这个地址就在看板同源跑；和图标接口一样上 sandbox。内嵌的 data: 位图要放行，网络来源不放。
+    const ext = extname(f.path).toLowerCase();
+    const image = IMAGES[ext];
+    // SVG 能带脚本，直接打开这个地址就在看板同源跑；和图标接口一样上 sandbox。内嵌的 data: 位图和字体要放行，网络来源不放。
     if (image === 'image/svg+xml') return c.body(readFileSync(f.path), 200, { 'content-type': image,
-      'content-security-policy': "default-src 'none'; img-src data:; style-src 'unsafe-inline'; sandbox", 'x-content-type-options': 'nosniff' });
+      'content-security-policy': "default-src 'none'; img-src data:; font-src data:; style-src 'unsafe-inline'; sandbox", 'x-content-type-options': 'nosniff' });
     if (image) return c.body(readFileSync(f.path), 200, { 'content-type': image });
-    const size = statSync(f.path).size;
-    if (size <= BIG || WEB.includes(extname(f.path).toLowerCase())) return c.body(readFileSync(f.path), 200, { 'content-type': 'text/plain; charset=utf-8' });
+    const text = { 'content-type': 'text/plain; charset=utf-8' };
+    if (WEB.includes(ext)) return c.body(readFileSync(f.path), 200, text);
     const buf = Buffer.alloc(HEAD);
     const fd = openSync(f.path, 'r');
-    readSync(fd, buf, 0, HEAD, 0);
+    const got = readSync(fd, buf, 0, HEAD, 0);
     closeSync(fd);
-    return c.body(buf, 200, { 'content-type': 'text/plain; charset=utf-8', 'x-truncated': '1' });
+    // 文字里不会有 NUL。截断只给文字：docx、zip 截一半就打不开了。
+    const type = MEDIA[ext] ?? (buf.subarray(0, Math.min(got, SNIFF)).includes(0) ? 'application/octet-stream' : null);
+    if (type) {
+      c.header('Content-Type', type);
+      c.header('X-Content-Type-Options', 'nosniff');
+      return sendFile(c, f.path);
+    }
+    if (statSync(f.path).size <= BIG) return c.body(readFileSync(f.path), 200, text);
+    return c.body(buf, 200, { ...text, 'x-truncated': '1' });
   });
 
   app.post('/api/files/:id/reveal', (c) => {

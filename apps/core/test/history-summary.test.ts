@@ -39,7 +39,7 @@ async function turn(f: Fixture, text = '在吗'): Promise<void> {
   f.fake.plan.push({ text: '在' }); f.say(text); await f.yuan.settled();
 }
 
-it('历史 2.9 万不压；3.1 万压，留下 ≥2k 整条原文，边界是元的回复', async () => {
+it('历史 2.9 万不压；3.1 万压，留下 ≥1 万整条原文，边界是元的回复', async () => {
   const under = stubModel(); const a = yuanFixture({ compactModel: under.model });
   seed(a, 29); await turn(a);
   expect(under.calls).toHaveLength(0); expect(readSummary(a.ledger.db, 'all')).toBeNull();
@@ -52,8 +52,9 @@ it('历史 2.9 万不压；3.1 万压，留下 ≥2k 整条原文，边界是元
   expect(b.archive().find(e => e.event_id === row?.uptoEventId)?.type).toBe('assistant_message');
   const left = raw(b);
   expect(tokens(left)).toBeGreaterThanOrEqual(KEEP_RAW);
-  expect(left[0]?.text).toBe(`${mark('p', 29)}${FILLER}`);
-  expect(over.calls[0]?.prompt).toContain(`${mark('p', 28)}${FILLER}`);
+  // 一对约 1005，凑够 1 万要留 10 对：p21 到 p30，再加这一轮。
+  expect(left[0]?.text).toBe(`${mark('p', 21)}${FILLER}`);
+  expect(over.calls[0]?.prompt).toContain(`${mark('p', 20)}${FILLER}`);
   expect(b.ledger.db.prepare('SELECT runs FROM history_summaries').get()).toEqual({ runs: 1 });
 });
 
@@ -63,15 +64,15 @@ it('只把要折的那段和旧摘要发给模型；时间写到分钟，标明�
   const first = s.calls[0]?.prompt ?? '';
   expect(s.calls[0]?.system).toContain('上下文压缩');
   expect(section(first, '已有摘要')).toBe('（无）');
-  expect(first).toContain(mark('p', 0)); expect(first).not.toContain(mark('p', 29)); expect(first).not.toContain('第一轮');
+  expect(first).toContain(mark('p', 0)); expect(first).not.toContain(mark('p', 21)); expect(first).not.toContain('第一轮');
   expect(first).toMatch(/\n\d{4}-\d{2}-\d{2} \d{2}:\d{2} \| 主人 \| 〔p0〕/);
   expect(first).toMatch(/\n\d{4}-\d{2}-\d{2} \d{2}:\d{2} \| 元 \| 好〔p0〕/);
 
   seed(f, 30, 'q'); await turn(f, '第二轮');
   const second = s.calls[1]?.prompt ?? '';
   expect(section(second, '已有摘要')).toBe('摘要1');
-  expect(second).not.toContain(mark('p', 0)); expect(second).not.toContain(mark('p', 28));
-  expect(second).toContain(mark('p', 29)); expect(second).toContain('第一轮');
+  expect(second).not.toContain(mark('p', 0)); expect(second).not.toContain(mark('p', 20));
+  expect(second).toContain(mark('p', 21)); expect(second).toContain('第一轮');
   expect(readSummary(f.ledger.db, 'all')?.text).toBe('摘要2');
   expect(f.ledger.db.prepare('SELECT runs FROM history_summaries').get()).toEqual({ runs: 2 });
 });
@@ -193,21 +194,21 @@ it('compact：摘要在上限以内，只调一次模型，原样返回', async 
 });
 
 it('compact：摘要超长，用删减提示词再调一次，带实际长度、上限和目标，返回第二次的结果', async () => {
-  const long = '长'.repeat(13_000);
+  const long = '长'.repeat(9_000);
   const s = scripted(long, '压短了的摘要');
   expect(await compact({ prior: '旧', fold: folded(), complete: s.complete })).toBe('压短了的摘要');
   expect(s.calls).toHaveLength(2);
   const second = s.calls[1]?.prompt ?? '';
   expect(second.startsWith(`下面这份摘要太长了：按估算有 ${estimateTokens(long)} 字`)).toBe(true);
-  expect(second).toContain(`上限是 ${SUMMARY_CAP} 字`); expect(SUMMARY_CAP).toBe(12_000);
-  expect(second).toContain('9000 字以内');
+  expect(second).toContain(`上限是 ${SUMMARY_CAP} 字`); expect(SUMMARY_CAP).toBe(8_000);
+  expect(second).toContain('6000 字以内');
   expect(second.endsWith(`【摘要】\n${long}`)).toBe(true);
   expect(second).not.toContain('【要压缩的新对话】');
 });
 
 it('compact：删减后还超长，不再调第三次，原样返回第二次的结果', async () => {
-  const second = '仍'.repeat(12_500);
-  const s = scripted('长'.repeat(13_000), second, '不该出现');
+  const second = '仍'.repeat(8_500);
+  const s = scripted('长'.repeat(9_000), second, '不该出现');
   expect(await compact({ prior: '', fold: folded(), complete: s.complete })).toBe(second);
   expect(s.calls).toHaveLength(2);
 });
@@ -235,16 +236,16 @@ it('边界只落在回复上：末尾那条没人引用的工人回报不丢也�
   expect(planCompaction(first, HISTORY_BUDGET - tokens(first))).toBeNull();
 });
 
-it('最旧那一组自己就超过 6 万也折它；后面不够 2k 原文就不折', () => {
+it('最旧那一组自己就超过 6 万也折它；后面不够 1 万原文就不折', () => {
   const huge = [user(0, '丙'.repeat(FOLD_MAX + 10)), reply(1, [0]), user(2, '丁'.repeat(KEEP_RAW)), reply(3, [2])];
   expect(planCompaction(huge, 0)?.uptoEventId).toBe('evt-1');
   const tight = [user(0, '丙'.repeat(HISTORY_BUDGET)), reply(1, [0]), user(2, '丁'.repeat(KEEP_RAW - 10)), reply(3, [2])];
   expect(planCompaction(tight, 0)).toBeNull();
 });
 
-it('摘要写超 1.2 万按 1.2 万算：2 万的摘要不让原文 1.7 万被折；原文 1.9 万照折，和摘要正好 1.2 万一个结论', () => {
-  const pairs = (chars: number) => [user(0, '丙'.repeat(chars - 4000)), reply(1, [0]), user(2, '丁'.repeat(4000)), reply(3, [2])];
-  const small = pairs(17_000); const large = pairs(19_000);
+it('摘要写超 8 千按 8 千算：2 万的摘要不让原文 2.1 万被折；原文 2.3 万照折，和摘要正好 8 千一个结论', () => {
+  const pairs = (chars: number) => [user(0, '丙'.repeat(chars - KEEP_RAW)), reply(1, [0]), user(2, '丁'.repeat(KEEP_RAW)), reply(3, [2])];
+  const small = pairs(21_000); const large = pairs(23_000);
   expect(planCompaction(small, 20_000)).toBeNull();
   expect(planCompaction(large, 20_000)?.uptoEventId).toBeTruthy();
   expect(planCompaction(large, SUMMARY_CAP)?.uptoEventId).toBe(planCompaction(large, 20_000)?.uptoEventId);

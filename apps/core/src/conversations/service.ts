@@ -14,7 +14,7 @@ import type { Catalogs } from '../workers/models.ts';
 import type { DirectAgents } from '../direct/run.ts';
 import type { Bots } from '../bots/service.ts';
 import { liveBots, type Bot } from '../bots/store.ts';
-import { agentRoot, archiveRow, archivedConvs, autoTitle, byYuan, convThread, eventsOf, getArchived, getConv, insertConv, liveConvs, restoreRow, seedOf, type ConvRow } from './store.ts';
+import { agentRoot, archivedConvs, archiveTree, autoTitle, byYuan, convThread, eventsOf, getArchived, getConv, insertConv, liveConvs, restoreRow, seedOf, type ConvRow } from './store.ts';
 import { conclude } from './side.ts';
 
 export type ConversationsDeps = { ledger: Ledger; writer: MemoryWriter; config: Config; dataDir: string; yuan: Yuan; direct: DirectAgents; bots: Bots; catalogs: Catalogs; emit: (e: CoreEvent) => void; now?: () => Date };
@@ -107,8 +107,9 @@ export class Conversations {
     return this.list().conversations.find((c) => c.id === row.id) as ConversationView;
   }
 
-  /** 元应主人的话在 parent（主线或 bot 的对话）下面开一条旁聊：名字元起，种子后面接上主人要在那边说的事。元在那边不先开口。 */
-  openSide(parent: string, title: string, about: string): string {
+  /** 元应主人的话在 parent（主线或 bot 的对话）下面开一条旁聊：名字元起，种子后面接上主人要在那边说的事。元在那边不先开口。上面那条正好收起了就开不了。 */
+  openSide(parent: string, title: string, about: string): string | undefined {
+    if (!this.has(parent)) return undefined;
     const row = insertConv(this.deps.ledger.db, { kind: 'side', parent, title, seed: this.sideSeed(parent, about), at: this.now().toISOString() });
     this.changed();
     return row.id;
@@ -148,16 +149,17 @@ export class Conversations {
     const row = getConv(ledger.db, conv);
     if (!row) return { error: '没有这条对话', status: 404 };
     if (row.kind === 'bot') return this.deps.bots.retire(row.bot_id as string);
-    if (row.kind === 'side') await this.bringBack(row);
-    const sides = row.kind === 'agent' ? (ledger.db.prepare('SELECT id FROM conversations WHERE parent_id=? AND archived_at IS NULL').all(conv) as { id: string }[]).map((r) => r.id) : [];
-    // 一批用同一刻：恢复时靠它认出哪些旁聊是跟着这条一起收的。
-    const at = this.now().toISOString();
-    for (const id of [...sides, conv]) {
-      if (!this.direct(id)) await this.deps.yuan.stop('web', id);
-      else await this.deps.direct.reap(id);
-      archiveRow(ledger.db, id, at);
+    if (row.kind === 'side') {
+      const text = await this.conclusionOf(row);
+      // 等结论的时候它已经被收走了（连点两下、上面那条收起）：结论归先收的那次。
+      if (!getConv(ledger.db, conv)) return undefined;
+      if (text !== undefined) this.bringBack(row, text);
     }
+    // 收起以后就认不出它归谁答了，先记下。
+    const direct = this.direct(conv);
+    const closed = archiveTree(ledger.db, conv, this.now().toISOString());
     this.changed();
+    for (const id of closed) await (direct ? this.deps.direct.reap(id) : this.deps.yuan.stop('web', id));
     return undefined;
   }
 
@@ -208,13 +210,16 @@ export class Conversations {
     return this.deps.config.agent.name;
   }
 
+  private conclusionOf(row: ConvRow): Promise<string | undefined> {
+    const { ledger, config, dataDir, yuan } = this.deps;
+    const other = this.otherOf(row.parent_id === MAIN_CONV ? undefined : getConv(ledger.db, row.parent_id as string));
+    return conclude(eventsOf(readArchive(dataDir, config.agent.device_id), row.id), other, (system, prompt) => yuan.conclusionModel(system, prompt));
+  }
+
   /** 旁聊的一句结论落进父对话：不起一轮、不发渠道。 */
-  private async bringBack(row: ConvRow): Promise<void> {
-    const { ledger, writer, config, dataDir, yuan, emit } = this.deps;
+  private bringBack(row: ConvRow, text: string): void {
+    const { ledger, writer, emit } = this.deps;
     const parent = row.parent_id as string;
-    const other = this.otherOf(parent === MAIN_CONV ? undefined : getConv(ledger.db, parent));
-    const text = await conclude(eventsOf(readArchive(dataDir, config.agent.device_id), row.id), other, (system, prompt) => yuan.conclusionModel(system, prompt));
-    if (text === undefined) return;
     const thread = parent === MAIN_CONV ? 'thr-main' : convThread(parent);
     // 回复要挂一条来话：记一条已处理的，来源是 side，不叫醒谁。
     const id = newId('inb');

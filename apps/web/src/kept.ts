@@ -1,84 +1,61 @@
 import { useEffect, useRef } from 'react';
 import type { Dispatch } from 'react';
 import type { Action, LocalMessage } from './chat-state.ts';
-import type { HeldFolder } from './attach.tsx';
-import type { Reply } from './msg-actions.tsx';
-import { readLocal, writeLocal } from './ui-state.ts';
+import { dropFiles, loadFiles, storeFiles } from './kept-files.ts';
+import { localKeys, readLocal, removeLocal, writeLocal } from './ui-state.ts';
 
-// 刷新页面还要在的东西：没发成的话、草稿挂的文件夹和引用记在 localStorage；附件内容太大，放 IndexedDB。
-const OUTBOX_KEY = 'yuan.outbox';
-const FOLDERS_KEY = 'yuan.draft-folders';
-const REPLY_KEY = 'yuan.draft-reply';
+// 没发成的话刷新页面还要在：每条一个键，附件在 IndexedDB 的 sent:<localId>。
+// 几个窗口共用这些键，每个窗口只写自己这里变过的、只删自己这里发成或移除的，不整份重写。
+const SENT = 'yuan.sent:';
+/** 以前是整份一个键。 */
+const OLD_KEY = 'yuan.outbox';
 
-type Kept = Omit<LocalMessage, 'files' | 'missing'> & { fileNames?: string[] };
-const isObject = (v: unknown): v is object => typeof v === 'object' && v !== null;
-const isKept = (v: unknown): v is Kept[] => Array.isArray(v) && v.every(x => isObject(x) && 'localId' in x && 'text' in x);
-const isFolders = (v: unknown): v is Record<string, HeldFolder[]> => isObject(v) && Object.values(v).every(Array.isArray);
-const isReply = (v: unknown): v is { conv: string; reply: Reply } | null => v === null || (isObject(v) && 'conv' in v && 'reply' in v);
+type Kept = Omit<LocalMessage, 'files' | 'missing'> & { fileNames?: string[]; at?: number };
+const isKept = (v: unknown): v is Kept => typeof v === 'object' && v !== null && 'localId' in v && 'text' in v;
+const isOld = (v: unknown): v is Kept[] => Array.isArray(v) && v.every(isKept);
 
-/** 上次没发成的话。关页面时还在发的，结果不知道，当「没收到确认」；附件读回来之前先记作没存下。 */
-export const readOutbox = (): LocalMessage[] => readLocal(OUTBOX_KEY, [], isKept).map(({ fileNames, ...item }) =>
-  ({ ...item, state: item.state === 'sending' ? 'unconfirmed' : item.state, ...(fileNames && { missing: fileNames }) }));
-
-/** core 已经收下的不记。 */
-const writeOutbox = (outbox: LocalMessage[]) => writeLocal(OUTBOX_KEY, outbox.flatMap(({ files, missing, ...item }) => {
-  if (item.state === 'recorded') return [];
-  const fileNames = files?.map(f => f.name) ?? missing;
-  return [{ ...item, ...(fileNames && { fileNames }) }];
-}));
-
-export const readFolders = (conv: string): HeldFolder[] => readLocal(FOLDERS_KEY, {}, isFolders)[conv] ?? [];
-/** 还在认的（没有 ref）不记。 */
-export const writeFolders = (conv: string, folders: HeldFolder[]) => {
-  const all = { ...readLocal(FOLDERS_KEY, {}, isFolders), [conv]: folders.filter(f => f.ref) };
-  writeLocal(FOLDERS_KEY, Object.fromEntries(Object.entries(all).filter(([, held]) => held.length > 0)));
-};
-
-export const readReply = (conv: string): Reply | null => { const kept = readLocal(REPLY_KEY, null, isReply); return kept?.conv === conv ? kept.reply : null; };
-export const writeReply = (conv: string, reply: Reply | null) => writeLocal(REPLY_KEY, reply && { conv, reply });
-
-let opened: Promise<IDBDatabase> | undefined;
-const database = () => opened ??= new Promise<IDBDatabase>((resolve, reject) => {
-  const request = indexedDB.open('yuan', 1);
-  request.onupgradeneeded = () => { request.result.createObjectStore('files'); };
-  request.onsuccess = () => resolve(request.result);
-  request.onerror = () => reject(request.error);
-});
-async function files<T>(mode: IDBTransactionMode, run: (store: IDBObjectStore) => () => T): Promise<T> {
-  const tx = (await database()).transaction('files', mode);
-  const result = run(tx.objectStore('files'));
-  return new Promise((resolve, reject) => { tx.oncomplete = () => resolve(result()); tx.onabort = () => reject(tx.error); });
+/** 上次没发成的话，先发的在前。关页面时还在发的，结果不知道，当「没收到确认」；附件读回来之前先记作没存下。 */
+export function readOutbox(): LocalMessage[] {
+  const old = readLocal(OLD_KEY, [], isOld);
+  if (old.every((item, at) => writeLocal(SENT + item.localId, { ...item, at }))) removeLocal(OLD_KEY);
+  return localKeys(SENT).flatMap(key => readLocal<Kept | null>(key, null, (v): v is Kept => isKept(v)) ?? [])
+    .sort((a, b) => (a.at ?? 0) - (b.at ?? 0))
+    .map(({ fileNames, ...item }) => {
+      delete item.at;
+      return { ...item, state: item.state === 'sending' ? 'unconfirmed' : item.state, ...(fileNames && { missing: fileNames }) };
+    });
 }
-/** 空列表就是清掉。存不下（配额、隐私模式）不影响发送，只是刷新后这份附件没了。 */
-const keepFiles = (key: string, list: File[]) => void files('readwrite', store => {
-  if (list.length > 0) store.put(list, key); else store.delete(key);
-  return () => undefined;
-}).catch(() => undefined);
-export const keepDraftFiles = (conv: string, list: File[]) => keepFiles(`draft:${conv}`, list);
-const readFiles = () => files('readonly', store => {
-  const keys = store.getAllKeys(); const values = store.getAll();
-  return () => new Map(keys.result.map((key, i) => [String(key), values.result[i] as File[]]));
-}).catch(() => new Map<string, File[]>());
 
-/** 开机把存着的附件读回来（草稿的交给 onDrafts），之后发件列表一变就照着记。 */
-export function useKept(outbox: LocalMessage[], dispatch: Dispatch<Action>, onDrafts: (drafts: [string, File[]][]) => void) {
-  const stored = useRef(new Map(outbox.map(item => [item.localId, item.files])));
+const keptOf = ({ files, missing, ...item }: LocalMessage): Kept => {
+  const fileNames = files?.map(f => f.name) ?? missing;
+  return { ...item, ...(fileNames && { fileNames }) };
+};
+/** core 已经收下的不记。 */
+const unsent = (outbox: LocalMessage[]) => outbox.filter(item => item.state !== 'recorded');
+
+/** 开机把没发成的那几条的附件读回来，之后发件列表一变就照着记。 */
+export function useKept(outbox: LocalMessage[], dispatch: Dispatch<Action>) {
+  // 这个窗口眼里每一条现在记着的样子；照着它比，没变过的一条都不写，免得把别的窗口已经发成的又写回来。
+  const stored = useRef(new Map(unsent(outbox).map(item => [item.localId, { row: JSON.stringify(keptOf(item)), files: item.files, held: Boolean(item.files ?? item.missing), at: undefined as number | undefined }])));
   useEffect(() => {
-    void readFiles().then(all => {
-      const sent = new Map<string, File[]>(); const drafts: [string, File[]][] = [];
-      for (const [key, list] of all) {
-        if (key.startsWith('sent:')) sent.set(key.slice(5), list); else drafts.push([key.slice(6), list]);
-      }
-      if (sent.size > 0) dispatch({ type: 'restoreFiles', files: sent });
-      if (drafts.length > 0) onDrafts(drafts);
+    const waiting = unsent(outbox).filter(item => item.missing).map(item => item.localId);
+    if (waiting.length === 0) return;
+    void loadFiles(waiting.map(id => `sent:${id}`)).then(all => {
+      const files = new Map([...all].map(([key, list]) => [key.slice(5), list]));
+      for (const [id, list] of files) { const was = stored.current.get(id); if (was) was.files = list; }
+      if (files.size > 0) dispatch({ type: 'restoreFiles', files });
     });
   }, []);
   useEffect(() => {
-    writeOutbox(outbox);
-    const now = new Map(outbox.flatMap(item => item.state === 'recorded' ? [] : [[item.localId, item.files] as const]));
-    // 只动这一页自己记过的：别的窗口存的不碰。
-    for (const [id, list] of now) if (list && stored.current.get(id) !== list) keepFiles(`sent:${id}`, list);
-    for (const id of stored.current.keys()) if (!now.has(id)) keepFiles(`sent:${id}`, []);
-    stored.current = now;
+    const now = new Map(unsent(outbox).map(item => [item.localId, item]));
+    for (const [id, item] of now) {
+      const was = stored.current.get(id);
+      const kept = keptOf(item); const row = JSON.stringify(kept);
+      const at = was?.at ?? readLocal<Kept | null>(SENT + id, null, (v): v is Kept => isKept(v))?.at ?? Date.now();
+      if (was?.row !== row) writeLocal(SENT + id, { ...kept, at });
+      if (item.files && was?.files !== item.files) void storeFiles(`sent:${id}`, item.files);
+      stored.current.set(id, { row, files: item.files, held: Boolean(item.files ?? item.missing), at });
+    }
+    for (const [id, was] of stored.current) if (!now.has(id)) { removeLocal(SENT + id); if (was.held) dropFiles(`sent:${id}`); stored.current.delete(id); }
   }, [outbox]);
 }

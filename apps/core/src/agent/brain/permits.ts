@@ -13,7 +13,12 @@ export type Permit = { id: string; short_code: string; brain: string; channel: V
 
 // 批的得是看见的那条：卡上给全文，长到一条消息放不下才切，切了要说。
 const DETAIL_MAX = 3000;
-const shown = (detail: string) => detail.length > DETAIL_MAX ? `${detail.slice(0, DETAIL_MAX)}\n…（后面还有 ${detail.length - DETAIL_MAX} 字没显示）` : detail;
+function shown(detail: string): string {
+  if (detail.length <= DETAIL_MAX) return detail;
+  // 表情占两个编码单位，正好卡在中间就整个留到后面。
+  const head = detail.slice(0, DETAIL_MAX).replace(/[\uD800-\uDBFF]$/, '');
+  return `${head}\n…（后面还有 ${detail.length - head.length} 字没显示）`;
+}
 
 const SHELL = /bash|shell|command|exec/i;
 const EDIT = /edit|write|patch|file/i;

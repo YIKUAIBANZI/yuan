@@ -54,7 +54,8 @@ async function fixture(check: Check, opts: { judge?: boolean } = {}) {
   const { ticket_id: id, task_dir: taskDir } = (await tool.execute('call', { title: '做网页', goal: '做成网页' })).details as { ticket_id: string; task_dir: string };
   cleanup.push(async () => { await runner.close(); rmSync(ticketTmpPath(id), { recursive: true, force: true }); ledger.close(); rmSync(d, { recursive: true, force: true }); });
   const lastEffect = () => ledger.db.prepare('SELECT * FROM effects ORDER BY rowid DESC LIMIT 1').get() as Effect;
-  const start = async () => { await runner.execute(lastEffect()); return present(inputs.at(-1)); };
+  // 成品要在开工之后写：开工前就在目录里的不算这一轮的。
+  const start = async () => { await runner.execute(lastEffect()); if (inputs.length === 1) writeFileSync(join(taskDir, 'a.html'), '<p>v1</p>'); return present(inputs.at(-1)); };
   const latest = () => present(tickets.latest(id));
   const settled = async (assignmentId: string) => { await waitFor(() => !runner.settling(assignmentId)); };
   /** 这一轮正常收工，等收尾做完。 */
@@ -68,7 +69,6 @@ async function fixture(check: Check, opts: { judge?: boolean } = {}) {
   const said = () => { stageReports(ledger, Date.now()); return (ledger.db.prepare("SELECT body FROM inbound WHERE source='report' ORDER BY rowid DESC LIMIT 1").get() as { body: string } | undefined)?.body ?? ''; };
   const card = () => present(resultCard(ledger, id)).plain?.checks;
   const log = () => readdirSync(join(d, 'logs')).map((f) => readFileSync(join(d, 'logs', f), 'utf8')).join('');
-  writeFileSync(join(taskDir, 'a.html'), '<p>v1</p>');
   return { d, ledger, tickets, runner, id, taskDir, inputs, turns, checked, lastEffect, start, latest, end, crash, disconnect, count, body, facts, said, card, log };
 }
 
@@ -134,8 +134,7 @@ it('每一轮查都带着这张票之前查出来的；成品里报过的死链�
   const dead = 'https://a.com/dead';
   // 链接照真的查，网络换成替身。
   const f = await fixture((input) => checkDelivery({ ...input, openPages: async (_dir, rels) => rels.map(() => ({ missing: [], backend: false, offsite: false, error: null, blank: false })), fetch: async (url) => new Response(null, { status: url === dead ? 404 : 200 }) }));
-  writeFileSync(join(f.taskDir, 'report.md'), dead);
-  await f.start(); await f.end('第一版。');
+  await f.start(); writeFileSync(join(f.taskDir, 'report.md'), dead); await f.end('第一版。');
   await f.start();
   writeFileSync(join(f.taskDir, 'report.md'), '没有链接了');
   await f.end(`已删掉 ${dead}`);
@@ -251,10 +250,11 @@ it('交付判官看得到成品正文：只给标了的那几份', async () => {
   const spy = vi.spyOn(globalThis, 'fetch').mockImplementation(async (input, init) => { sent.push(await new Request(input, init).text()); throw new Error('只看请求'); });
   cleanup.push(async () => { spy.mockRestore(); });
   const f = await fixture(rounds([fine]), { judge: true });
+  await f.start();
   writeFileSync(join(f.taskDir, 'report.md'), '结论是用方案乙');
   writeFileSync(join(f.taskDir, 'draft.md'), '没标的草稿内容');
   writeFileSync(join(f.taskDir, 'a.html'), '<!doctype html><html><body><p>网页里的话</p></body></html>');
-  await f.start(); await f.end('写好了。\nYUAN_DELIVERABLES: ["report.md", "a.html"]');
+  await f.end('写好了。\nYUAN_DELIVERABLES: ["report.md", "a.html"]');
   await waitFor(() => sent.length > 0);
   expect(sent[0]).toContain('结论是用方案乙');
   expect(sent[0]).toContain('网页里的话');

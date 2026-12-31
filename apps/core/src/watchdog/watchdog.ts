@@ -112,7 +112,7 @@ export class Watchdog {
     }, 0) : null;
     const usd = cost.currency === 'USD' && typeof cost.amount === 'number' && Number.isFinite(cost.amount) && cost.amount >= 0 ? cost.amount : null;
     const metering = tokens === null && usd === null ? '未计用量' : `用量：${tokens === null ? '未计词元' : `${tokens} 词元`}，${usd === null ? '未计费用' : `${usd} 美元`}`;
-    const alert = (rule: string, title: string, text: string, cancel = false) => this.alert(a, rule, title, text, last, metering, cancel);
+    const alert = (rule: string, title: string, text: string, stop?: 'cancel' | 'pause') => this.alert(a, rule, title, text, last, metering, stop);
     // runner 握着句柄时，适配器要先杀干净进程组才交结果，进程已死只说明结果在路上；真崩溃也由 runner 的错误路径恢复。
     if (a.pid && !held && !processAlive(a.pid)) {
       if (!confirmProcessExit(a, true)) throw new Error('无法清理已消失工人的进程组');
@@ -126,11 +126,11 @@ export class Watchdog {
     });
     for (const p of pending) if (now - time(p.at) >= config.permission_wait_min * 60000) alert('permission_wait', '权限请求还在等你', `${actionLabel(typeof p.detail.action === 'string' ? p.detail.action : 'worker_permission')}还在等你处理，未自动批准`);
     const calls = callsIn(events);
-    if (repeated(calls, config.repeat_tool_calls)) { alert('tool_loop', '可能打转', '工人在重复同一操作，已请求打断，尚未确认停止', true); return; }
-    if (testsFail(calls, this.options.bashAllow ?? [], config.test_failures)) { alert('test_failures', '可能打转', '同一测试连续失败，已请求打断，尚未确认停止', true); return; }
-    const budget = config.budget;
-    if ((budget.tokens !== null && tokens !== null && tokens > budget.tokens) || (budget.cost_usd !== null && usd !== null && usd > budget.cost_usd)) {
-      alert('budget', '任务超过预算', '用量超过上限，已请求暂停；请决定是否继续', true); return;
+    if (repeated(calls, config.repeat_tool_calls)) { alert('tool_loop', '可能打转', '工人在重复同一操作，已请求打断，尚未确认停止', 'cancel'); return; }
+    if (testsFail(calls, this.options.bashAllow ?? [], config.test_failures)) { alert('test_failures', '可能打转', '同一测试连续失败，已请求打断，尚未确认停止', 'cancel'); return; }
+    const budget = config.budget; const before = this.beforeBudgetStop(a);
+    if ((budget.tokens !== null && tokens !== null && tokens - before.tokens > budget.tokens) || (budget.cost_usd !== null && usd !== null && usd - before.usd > budget.cost_usd)) {
+      alert('budget', '任务超过预算', '用量超过上限，已请求暂停；请决定是否继续', 'pause'); return;
     }
     if ((budget.tokens !== null && tokens === null) || (budget.cost_usd !== null && usd === null)) alert('usage_unavailable', '任务用量无法核对', '未计用量，无法核对预算，请检查任务');
     if (!pending.length && now - (last ? time(last) : start) >= config.no_events_min * 60000) {
@@ -144,24 +144,34 @@ export class Watchdog {
     }
     if (now - start >= config.timeout_min * 60000) alert('timeout', '任务运行太久', '任务已达到运行时限，请决定继续还是停止');
   }
-  private alert(a: { id: string; ticket_id: string | null }, rule: string, title: string, text: string, last: string | null, metering: string, cancel = false): void {
+  /** 这张票上次因为超预算停下时已经用掉的：主人点了继续，从那以后重新量一份，不然一接着做又立刻停。 */
+  private beforeBudgetStop(a: Assignment): { tokens: number; usd: number } {
+    return this.options.ledger.db.prepare(`WITH stop(at) AS (SELECT MAX(x.rowid) FROM watchdog_alerts w JOIN assignments x ON x.id=w.assignment_id WHERE x.ticket_id=? AND x.id<>? AND w.rule='budget')
+      SELECT COALESCE((SELECT SUM(json_extract(e.payload,'$.tokens')) FROM worker_events e JOIN assignments x ON x.id=e.assignment_id WHERE x.ticket_id=? AND x.rowid<=stop.at AND e.kind='usage'),0) AS tokens,
+        COALESCE((SELECT json_extract(e.payload,'$.cost.amount') FROM worker_events e JOIN assignments x ON x.id=e.assignment_id WHERE x.rowid=stop.at AND e.kind='usage_update' ORDER BY e.id DESC LIMIT 1),0) AS usd FROM stop`)
+      .get(a.ticket_id, a.id, a.ticket_id) as { tokens: number; usd: number };
+  }
+  private alert(a: { id: string; ticket_id: string | null }, rule: string, title: string, text: string, last: string | null, metering: string, stop?: 'cancel' | 'pause'): void {
     const { ledger } = this.options; const db = ledger.db; const tickets = new Tickets(ledger);
     const at = new Date((this.options.now ?? Date.now)()).toISOString();
     const body = { type: 'watchdog', assignment_id: a.id, rule, title, text: `${text}；${metering}`, last_event_at: last };
     const changed = db.transaction(() => {
       const inserted = db.prepare('INSERT OR IGNORE INTO watchdog_alerts(id,assignment_id,ticket_id,rule,detail,at) VALUES(?,?,?,?,?,?)').run(newId('wda'), a.id, a.ticket_id, rule, JSON.stringify(body), at).changes;
-      if (!inserted) return false;
       // 同一单接着跑、同一条规则又响：原地改那张还开着的卡，不再加一张、不再推送。
-      const open = a.ticket_id ? db.prepare("SELECT id FROM inbox_items WHERE kind='alert' AND ref_id=? AND status='open' AND json_extract(body,'$.type')='watchdog' AND json_extract(body,'$.rule')=? ORDER BY created_at DESC LIMIT 1").get(a.ticket_id, rule) as { id: string } | undefined : undefined;
+      const open = db.prepare("SELECT id FROM inbox_items WHERE kind='alert' AND ref_id IS ? AND status='open' AND json_extract(body,'$.type')='watchdog' AND json_extract(body,'$.rule')=? ORDER BY created_at DESC LIMIT 1").get(a.ticket_id, rule) as { id: string } | undefined;
+      // 一轮工人同一条规则只报一次。巡检自己读不了账本不属于哪一轮，没有结束的时候：上一张被主人关了又读不了，就是新的一次。
+      if (!inserted && (a.ticket_id !== null || open)) return false;
       if (open) db.prepare('UPDATE inbox_items SET body=?,created_at=? WHERE id=?').run(JSON.stringify(body), at, open.id);
       else {
         const id = newId('inb');
         db.prepare("INSERT INTO inbox_items(id,kind,ref_id,body,status,created_at) VALUES(?,'alert',?,?,'open',?)").run(id, a.ticket_id, JSON.stringify(body), at);
-        tickets.effect(`watchdog:${a.id}:${rule}`, 'notify', { assignmentId: a.id, ticketId: a.ticket_id, inboxId: id });
+        tickets.effect(`watchdog:${a.ticket_id === null ? id : a.id}:${rule}`, 'notify', { assignmentId: a.id, ticketId: a.ticket_id, inboxId: id });
       }
-      if (cancel && a.ticket_id && tickets.assignment(a.id).status === 'running') {
+      const op = `watchdog-cancel:${a.id}:${rule}`;
+      if (stop === 'pause' && a.ticket_id) tickets.pause(op, a.ticket_id);
+      if (stop === 'cancel' && a.ticket_id && tickets.assignment(a.id).status === 'running') {
         tickets.transition(a.id, 'stop_requested');
-        tickets.effect(`watchdog-cancel:${a.id}:${rule}`, 'send_cancel', { assignmentId: a.id, ticketId: a.ticket_id });
+        tickets.effect(op, 'send_cancel', { assignmentId: a.id, ticketId: a.ticket_id });
       }
       return true;
     })();

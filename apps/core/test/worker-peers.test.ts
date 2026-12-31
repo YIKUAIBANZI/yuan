@@ -201,8 +201,8 @@ it('「工人」块：停了的那行写出水平相近的是谁、用哪个型�
 it('「最近怎么派的」：标题 → 工人 型号，主人点名的标出来；专岗内部派的和接手票不算，没有票就不出这段', async () => {
   const f = fixture();
   expect(f.blocks()).not.toContain('最近怎么派的');
-  await f.run({ title: '重名', worker: 'antigravity' });
-  await f.run({ title: '重名', worker: 'claude', model: 'claude-sonnet-5-6' });
+  const earlier = (await f.run({ title: '重名', worker: 'antigravity' })).reply.ticket_id;
+  await f.run({ title: '重名', worker: 'claude', model: 'claude-sonnet-5-6', apart_from: [earlier] });
   f.owner.pin = { worker: 'codex', model: 'gpt-6-astra' };
   const failed = (await f.run({ title: '一张标题特别特别特别特别特别特别特别特别长的那张票子' })).reply.ticket_id;
   await f.finish(failed, 'max_tokens'); delete f.owner.pin;

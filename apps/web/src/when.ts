@@ -2,7 +2,6 @@
 export type Wall = string;
 export const WEEKDAYS = ['日', '一', '二', '三', '四', '五', '六'] as const;
 const DAY = 86_400_000;
-const two = (n: number) => String(n).padStart(2, '0');
 const utc = (date: string) => Date.parse(`${date}T00:00:00Z`);
 const minutesOf = (at: Wall) => Date.parse(`${at}:00Z`) / 60_000;
 const wallOf = (minutes: number): Wall => new Date(minutes * 60_000).toISOString().slice(0, 16);
@@ -59,8 +58,5 @@ export function untilText(at: Wall, now: Wall): string | null {
   if (min < 48 * 60) { const h = Math.floor(min / 60); const m = min % 60; return m ? `${h} 小时 ${m} 分钟后` : `${h} 小时后`; }
   return `${Math.floor(min / 1440)} 天后`;
 }
-export const shiftTime = (time: string, step: number): string => {
-  const [h, m] = time.split(':').map(Number) as [number, number];
-  const total = (h * 60 + m + step + 1440) % 1440;
-  return `${two(Math.floor(total / 60))}:${two(total % 60)}`;
-};
+/** 往前往后挪几分钟，跨过午夜日期跟着走。 */
+export const shiftWall = (at: Wall, step: number): Wall => wallOf(minutesOf(at) + step);

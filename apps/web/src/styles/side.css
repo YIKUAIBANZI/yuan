@@ -106,6 +106,7 @@ html[data-mac-vibrant] .board[data-side="open"]::after { transform: translateX(v
 .chief { flex: none; margin-top: var(--s3); }
 .chief > .side-row { height: auto; padding: var(--s3) var(--s25) calc(var(--s2) * 2 + var(--s05) + var(--h-m)); border-radius: var(--r-chief); background: var(--chief); }
 .chief > .side-row:hover { background: var(--chief-hover); }
+.chief > .side-row:active { background: linear-gradient(var(--pressed), var(--pressed)) var(--chief-hover); }
 .chief > .side-row[aria-current] { background: var(--side-on); }
 .chief .side-row-main { gap: var(--s1); }
 .chief .side-row-name { font-size: var(--f-xl); }
@@ -117,8 +118,8 @@ html[data-mac-vibrant] .board[data-side="open"]::after { transform: translateX(v
   transition: background-color var(--t-1) ease, color var(--t-1) ease;
 }
 .chief-team:hover { background: var(--chief-bar-hover); color: var(--ink); }
-.side-row[aria-current] ~ .chief-team { background: var(--chief); }
-.side-row[aria-current] ~ .chief-team:hover { background: var(--chief-hover); }
+.side-row[aria-current] ~ .chief-team { background-color: var(--chief); }
+.side-row[aria-current] ~ .chief-team:hover { background-color: var(--chief-hover); }
 .chief-team:active { background-image: linear-gradient(var(--pressed), var(--pressed)); }
 .chief-count { flex: 1 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; }
 .chief-count > b { color: var(--ink); font-family: var(--round); font-weight: 600; font-variant-numeric: tabular-nums; }
@@ -236,7 +237,6 @@ html[data-mac-vibrant] .board[data-side="open"]::after { transform: translateX(v
 [data-tint="rose"] { --shell: var(--look-rose); --disc: var(--look-rose-bg); }
 .look-disc { fill: var(--disc); }
 .look-ink { fill: var(--look-ink); }
-.look-blush { fill: var(--look-blush); }
 .look-ring, .look-line { fill: none; }
 .look-shell { fill: var(--shell); }
 .look-screen { fill: var(--look-screen); }

@@ -1,5 +1,6 @@
 import { useCallback, useState } from 'react';
 import type { BotPatch, BotView, BotsResponse, NewBot, ProposalState, RoutineState } from '@yuan/shared';
+import { getJson } from './get-json.ts';
 import type { BoardRead } from './task-thread.tsx';
 
 export type Bots = ReturnType<typeof useBots>;
@@ -10,10 +11,10 @@ const EMPTY: BotsResponse = { bots: [], proposals: [], routines: [] };
 export function useBots(read: BoardRead) {
   const [data, setData] = useState<BotsResponse | 'missing' | null>(null);
   const refresh = useCallback(() => {
-    void read('/api/bots').then(async r => {
-      if (r.status === 404) setData('missing');
+    void getJson<Partial<BotsResponse> & Pick<BotsResponse, 'bots'>>(read, '/api/bots').then(got => {
       // 旧 core 不给 proposals、routines。
-      else if (r.ok) { const body = await r.json() as Partial<BotsResponse> & Pick<BotsResponse, 'bots'>; setData({ bots: body.bots, proposals: body.proposals ?? [], routines: body.routines ?? [] }); }
+      if (got.ok) setData({ bots: got.value.bots, proposals: got.value.proposals ?? [], routines: got.value.routines ?? [] });
+      else if (got.status === 404) setData('missing');
     });
   }, [read]);
   // core 拒了就抛它那句话；成了先就地改掉这一个，bots.changed 到了再整份重读。

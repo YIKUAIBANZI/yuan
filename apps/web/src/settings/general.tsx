@@ -1,15 +1,17 @@
-// 设置 → 通用：称呼；外观；对话里显示什么；这台电脑（开机自启、防休眠、快捷键、通知）；哪些设备登着；哪一版。
+// 设置 → 通用：称呼；外观；对话里显示什么；任务怎么汇报；这台电脑（开机自启、防休眠、快捷键、通知）；哪些设备登着；哪一版。
 import { useEffect, useState } from 'react';
 import type { KeyboardEvent } from 'react';
 import type { HealthResponse, MacResponse, UpdateResponse } from '@yuan/shared';
 import { Icon } from '../icon.tsx';
 import { noticeBridge } from '../notices.ts';
 import { shellOf } from '../shell.ts';
-import type { ThemeChoice } from '../ui-state.ts';
+import { COLORS } from '../ui-state.ts';
+import type { ColorChoice, ThemeChoice } from '../ui-state.ts';
 import { DEVICES_LABEL, Devices } from './devices.tsx';
 import { NOTICES_LABEL, NoticesRow } from './notices.tsx';
 import { OWNER_LABEL, OwnerRow } from './owner.tsx';
 import { Group, Row, Switch, Why } from './parts.tsx';
+import { REPORTS_LABEL, Reports } from './reports.tsx';
 import type { SettingsContext } from './sheet.tsx';
 import { SpeechPermissions } from './speech.tsx';
 import { useFlash, useSettings } from './use-settings.ts';
@@ -18,7 +20,8 @@ const MAC = '/api/settings/mac';
 // 和 core 的心跳同拍。
 const POLL_MS = 15000;
 const THEMES: [ThemeChoice, string][] = [['light', '日间'], ['dark', '夜间'], ['system', '跟随系统']];
-const LABELS = { theme: '外观', brain: '显示回复来源模型', steps: '显示对话中的工具调用', autostart: '开机时自动启动', awake: '执行任务时防止休眠', 'awake-plugged': '接通电源时防止休眠', hotkey: '全局快捷键', version: '版本' };
+const COLOR_NAMES: Record<ColorChoice, string> = { lilac: '淡紫', mono: '黑白', blue: '蓝', cyan: '青', pink: '粉' };
+const LABELS = { theme: '外观', color: '颜色', brain: '显示回复来源模型', steps: '显示对话中的工具调用', report: REPORTS_LABEL, autostart: '开机时自动启动', awake: '执行任务时防止休眠', 'awake-plugged': '接通电源时防止休眠', hotkey: '全局快捷键', version: '版本' };
 
 /** 搜得到的几条；快捷键和通知只有元.app 里有。 */
 export const generalItems = (): Record<string, string> => {
@@ -35,6 +38,7 @@ export function GeneralSection({ ctx }: { ctx: SettingsContext }) {
       <Row setting="brain" label={LABELS.brain} htmlFor="show-brain"><Switch id="show-brain" on={ctx.showBrain} onToggle={() => ctx.setShowBrain(!ctx.showBrain)} /></Row>
       <Row setting="steps" label={LABELS.steps} htmlFor="show-steps"><Switch id="show-steps" on={ctx.showSteps} onToggle={() => ctx.setShowSteps(!ctx.showSteps)} /></Row>
     </Group>
+    <Reports ctx={ctx} />
     <Mac ctx={ctx} />
     <SpeechPermissions />
     <Devices ctx={ctx} />
@@ -48,7 +52,7 @@ function Trouble({ ctx }: { ctx: SettingsContext }) {
   // 不健康时 core 回 503，身上照样是这份 JSON。
   useEffect(() => {
     let live = true;
-    const pull = () => void ctx.read('/api/health').then(async r => { if (r.status !== 200 && r.status !== 503) return; const body = await r.json() as HealthResponse; if (live) setHealth(body); });
+    const pull = () => void ctx.read('/api/health').then(async r => { if (r.status !== 200 && r.status !== 503) return; const body = await r.json() as HealthResponse; if (live) setHealth(body); }).catch(() => undefined);
     pull();
     const timer = window.setInterval(pull, POLL_MS);
     return () => { live = false; window.clearInterval(timer); };
@@ -57,7 +61,7 @@ function Trouble({ ctx }: { ctx: SettingsContext }) {
   return <p className="set-trouble" role="alert">{health.db_writable ? '后台无响应' : '数据库无法写入'}</p>;
 }
 
-/** 三张小样，点哪张就是哪种。 */
+/** 三张小样，点哪张就是哪种；下面一排圆点换颜色，小样跟着变。 */
 function Themes({ ctx }: { ctx: SettingsContext }) {
   return <section className="set-group" aria-label={LABELS.theme} data-setting="theme">
     <div className="set-group-head"><h3 className="set-group-title">{LABELS.theme}</h3></div>
@@ -68,6 +72,16 @@ function Themes({ ctx }: { ctx: SettingsContext }) {
         </span>)}</span>
         <span className="theme-label"><span className="pick-check"><Icon name="check" /></span>{label}</span>
       </button>)}
+    </div>
+    <div className="set-card">
+      <Row setting="color" label={LABELS.color}>
+        <span className="set-row-value">{COLOR_NAMES[ctx.color]}</span>
+        <div className="swatches" role="radiogroup" aria-label={LABELS.color}>
+          {COLORS.map(id => <button key={id} type="button" className="swatch" role="radio" aria-checked={ctx.color === id} aria-label={COLOR_NAMES[id]} title={COLOR_NAMES[id]} data-color={id} onClick={() => ctx.setColor(id)}>
+            <span className="swatch-dot"><Icon name="check" /></span>
+          </button>)}
+        </div>
+      </Row>
     </div>
   </section>;
 }

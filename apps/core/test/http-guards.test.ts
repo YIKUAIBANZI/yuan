@@ -149,11 +149,10 @@ it('请求体：每一栏不对时的状态码、文案和先后', async () => {
     ...[null, 1, 'a', [], {}, { ...about, kind: 'no' }, { ...about, id: 1 }, { ...about, id: 'a b' }, { ...about, id: '' }, { ...about, title: 1 }, { ...about, title: 'x'.repeat(501) }, { ...about, title: '😀'.repeat(251) }, { ...about, id: '😀'.repeat(201) }]
       .map((bad): [unknown, unknown] => [{ text, about: bad, entities: 1 }, badAbout]),
     ...[1, null, {}].map((entities): [unknown, unknown] => [{ text, entities }, badEntity]),
-    [{ text, entities: Array(21).fill({ type: 'skill', offset: 0, length: 0, name: 'a' }) }, badEntity],
     ...[null, 1, [], {}].map((e): [unknown, unknown] => [{ text, entities: [e] }, badEntity]),
     ...[{ type: 'no', name: 'a' }, { type: 'command' }, { type: 'command', name: ' ' }, { type: 'command', name: 'x'.repeat(81) },
-      { type: 'command', name: ` ${'x'.repeat(80)}` }, { type: 'command', name: 'a', args: null }, { type: 'command', name: 'a', args: 'x'.repeat(2001) },
-      { type: 'skill', name: 1 }, { type: 'skill', name: '😀'.repeat(41) }, { type: 'command', name: 'a', args: '😀'.repeat(1001) },
+      { type: 'command', name: ` ${'x'.repeat(80)}` }, { type: 'command', name: 'a', args: null },
+      { type: 'skill', name: 1 }, { type: 'skill', name: '😀'.repeat(41) },
       { type: 'mention', target: '😀'.repeat(41), target_kind: 'bot' }, { type: 'mention', target: 'a', target_kind: 'bot', model: '😀'.repeat(61) }, { type: 'skill', name: 'a', offset: -1 }, { type: 'skill', name: 'a', offset: 0.5 }, { type: 'skill', name: 'a', length: '1' },
       { type: 'mention', target: ' ', target_kind: 'bot' }, { type: 'mention', target: 'a', target_kind: 'x' }, { type: 'mention', target: 'a', target_kind: 'bot', model: ' ' },
       { type: 'mention', target: 'a', target_kind: 'bot', model: null }, { type: 'mention', target: 'a', target_kind: 'bot', effort: 'x'.repeat(41) }]

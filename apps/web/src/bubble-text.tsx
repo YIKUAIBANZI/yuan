@@ -6,13 +6,13 @@ export function BubbleText({ text, fresh, tagged = false }: { text: string; fres
   const split = bubbles(text);
   const mark = tagged ? '' : undefined;
   if (split.length > 1) return <div className="msg-bubbles" data-message-text={mark}>
-    {split.map((b, n) => <div key={n} className="msg-text"><Markdown text={b.text} fresh={fresh && within(fresh, b.at, b.at + b.text.length)} /></div>)}
+    {split.map((b, n) => <div key={n} className="msg-text"><Markdown reply text={b.text} fresh={fresh && within(fresh, b.at, b.at + b.text.length)} /></div>)}
   </div>;
   // 一段但首尾挂着横线：横线不画。
   const one = split[0];
   const body = one && one.text !== text.trim() ? one : null;
   return <div className="msg-text" data-message-text={mark}>
-    <Markdown text={body ? body.text : text} fresh={body && fresh ? within(fresh, body.at, body.at + body.text.length) : fresh} />
+    <Markdown reply text={body ? body.text : text} fresh={body && fresh ? within(fresh, body.at, body.at + body.text.length) : fresh} />
   </div>;
 }
 

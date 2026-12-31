@@ -9,7 +9,7 @@ import { clock } from '../scheduler/timing.ts';
 import { getSetting } from '../settings/store.ts';
 import { oneLine } from '../suggest/generate.ts';
 import { judge, type PulseDo } from './judge.ts';
-import { countedSince, DAY_MAX, endPulse, finishPulse, HOURS, insertPulse, lastPulseAt, localMidnight, night, pulseView, setPulseInbound, stamp, type PulseKind } from './store.ts';
+import { DAY_MAX, endPulse, finishPulse, HOURS, insertPulse, lastPulseAt, localMidnight, night, pulseView, setPulseInbound, stamp, takenSince, type PulseKind } from './store.ts';
 import { look, type WatchHit } from './watch.ts';
 
 // 元的主动除了定时，还有这一拍：每小时判一次，有主人说了要做的就先做起来，否则隔一阵去看他说过要看的消息。一拍最多起一轮。
@@ -73,7 +73,7 @@ export function startPulse(deps: {
     const last = lastPulseAt(ledger);
     if (last && now.getTime() - Date.parse(last) < PULSE_EVERY_MS) return false;
     // 今天的几条用完了就不判了，省得白调模型。
-    if (countedSince(ledger, localMidnight(now, timezone)) >= DAY_MAX) return false;
+    if (takenSince(ledger, localMidnight(now, timezone)) >= DAY_MAX) return false;
     return !!ledger.db.prepare("SELECT 1 FROM inbound WHERE source='chat' AND julianday(created_at)>=julianday(?)").get(new Date(now.getTime() - OWNER_QUIET_MS).toISOString());
   }
 

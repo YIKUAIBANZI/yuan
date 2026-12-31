@@ -23,25 +23,58 @@ real=$(PATH=$rest; command -v "$name")
 
 quote() { printf "'%s' " "$(printf '%s' "$1" | sed "s/'/'\\\\''/g")"; }
 
+# 绝对路径去掉 .. 和软链后真正指着哪；还不存在的那截照原样接上。认不出就失败。
+real_path() {
+  p=$1 tail=
+  case $p in /*) ;; *) return 1 ;; esac
+  while [ ! -d "$p" ]; do
+    [ ! -L "$p" ] || return 1
+    case ${p##*/} in .|..) return 1 ;; esac
+    tail=/${p##*/}$tail; p=${p%/*}; p=${p:-/}
+  done
+  at=$(cd "$p" && pwd -P) || return 1
+  printf '%s%s' "${at%/}" "$tail"
+}
+
 # 推送的每个目标都在临时目录里（测试造的假远端、临时裸仓库）就不算推送：地板管的是推出这台机器的提交。
+# 选项照 git push -h 列全，不认得的（缩写、会连子模块一起推的）一律当真推送。
 temp_push() {
   [ -n "$real" ] || return 1
-  pre= remote= seen=
+  pre= remote= seen= next=
   for a in "$@"; do
     if [ -z "$seen" ]; then
       if [ "$a" = push ]; then seen=1; else pre="$pre$(quote "$a")"; fi
       continue
     fi
-    case $a in --repo=*) remote=${a#--repo=}; break ;; -*) ;; *) remote=$a; break ;; esac
+    case $next in value) next=; continue ;; repo) remote=$a; next=; continue ;; where) remote=$a; break ;; esac
+    case $a in
+      --) next=where ;;
+      --repo) next=repo ;;
+      --repo=*) remote=${a#--repo=} ;;
+      --push-option|--receive-pack|--exec) next=value ;;
+      --push-option=*|--receive-pack=*|--exec=*|--force-with-lease=*|--signed=*|--recurse-submodules=no|--recurse-submodules=check) ;;
+      --verbose|--quiet|--all|--branches|--mirror|--delete|--tags|--dry-run|--porcelain|--force|--force-with-lease|--force-if-includes|--thin|--set-upstream|--progress|--prune|--verify|--follow-tags|--signed|--atomic|--ipv4|--ipv6) ;;
+      --no-verbose|--no-quiet|--no-force|--no-force-with-lease|--no-thin|--no-progress|--no-verify|--no-follow-tags|--no-signed|--no-atomic|--no-recurse-submodules) ;;
+      -[!-]*)
+        flags=${a%%o*}
+        case $flags in *[!-vqdnfu46]*) return 1 ;; esac
+        # -o 后面贴着字就是它的值，没贴才吃下一个词。
+        [ "$a" = "${flags}o" ] && next=value ;;
+      -*) return 1 ;;
+      *) remote=$a; break ;;
+    esac
   done
+  [ -z "$next" ] || [ "$next" = where ] || return 1
   if [ -z "$remote" ]; then
     branch=$(eval "\"\$real\" $pre symbolic-ref --quiet --short HEAD" 2>/dev/null)
     remote=$(eval "\"\$real\" $pre config branch.\"\$branch\".pushRemote || \"\$real\" $pre config remote.pushDefault || \"\$real\" $pre config branch.\"\$branch\".remote" 2>/dev/null) || remote=origin
   fi
   urls=$(eval "\"\$real\" $pre remote get-url --push --all \"\$remote\"" 2>/dev/null) || urls=$remote
-  tmp=${TMPDIR:-/tmp}; tmp=${tmp%/}
+  tmp=$(real_path "${TMPDIR:-/tmp}") || tmp=/tmp
   for url in $urls; do
-    url=${url#file://}
+    # file:// 里的 %2e 会被 git 还原成点。
+    case $url in file://*%*) return 1 ;; esac
+    url=$(real_path "${url#file://}") || return 1
     case $url in "$tmp"/*|/tmp/*|/private/tmp/*|/var/folders/*|/private/var/folders/*) ;; *) return 1 ;; esac
   done
 }
@@ -82,14 +115,37 @@ runner_after_dlx() {
   runner "$@"
 }
 
-# 命令要读写的是不是 Claude Code 自己的登录。
+# 要读写的是不是只有 Claude Code 自己的登录：每个 -s 都得是它，贴着写的不认。
+# 带 -- 时看参数，不带时看标准输入每一行；切词照 security -i 实测的来：引号只在词首算数，两种引号里反斜杠都转义，引号一合上词就断。
 claude_item() {
-  next=
-  for a in "$@"; do
-    if [ -n "$next" ]; then case $a in 'Claude Code'*) return 0 ;; *) return 1 ;; esac; fi
-    [ "$a" = -s ] && next=1
-  done
-  return 1
+  LC_ALL=C /usr/bin/awk '
+    function ours(words, n,   i, seen) {
+      for (i = 1; i <= n; i++) {
+        if (words[i] == "-s") { if (index(words[++i], "Claude Code") != 1) return 0; seen = 1 }
+        else if (words[i] ~ /^-[^-]*s/) return 0
+      }
+      return seen
+    }
+    function split_line(line, words,   n, i, c, quote, on) {
+      n = 0; on = 0; quote = ""
+      for (i = 1; i <= length(line); i++) {
+        c = substr(line, i, 1)
+        if (!on) {
+          if (c ~ /[ \t\r\v\f]/) continue
+          on = 1; words[++n] = ""
+          if (c == "\"" || c == "\047") { quote = c; continue }
+        }
+        if (c == "\\") words[n] = words[n] substr(line, ++i, 1)
+        else if (quote == "" ? c ~ /[ \t\r\v\f]/ : c == quote) { on = 0; quote = "" }
+        else words[n] = words[n] c
+      }
+      return n
+    }
+    BEGIN {
+      if (ARGC > 1) { for (i = 2; i < ARGC; i++) words[i - 1] = ARGV[i]; bad = !ours(words, ARGC - 2); exit }
+    }
+    { split("", words); n = split_line($0, words); if (n && !ours(words, n)) bad = 1 }
+    END { exit bad }' "$@"
 }
 
 shared='--registry --tag --access --otp'
@@ -98,14 +154,14 @@ case $name in
   security)
     category=credentials
     case ",${YUAN_FLOOR_LOGIN-}," in *,claude,*) login=1 ;; *) login= ;; esac
-    if claude_item "$@"; then
+    if claude_item -- "$@"; then
       # claude 一启动就探自己的登录，看帮助、列配置也探：没放开就读不到，不算工人要动凭据，不记账。
       [ -n "$login" ] || { echo 'Claude Code 的登录没放给这一单：真要用就按 YUAN_ACCESS 那一行申请。' >&2; exit 1; }
       category=
     elif [ -n "$login" ] && [ "${1-}" = -i ]; then
       # 续登录时新令牌从标准输入写回；这里拦了，主人自己的登录会跟着失效。
       input=$(cat)
-      if ! printf '%s\n' "$input" | grep -v '^$' | grep -qv ' -s "Claude Code'; then
+      if printf '%s\n' "$input" | claude_item; then
         printf '%s\n' "$input" | "$real" -i
         exit
       fi
@@ -115,7 +171,7 @@ case $name in
     for a in "$@"; do
       if [ -n "$skip" ]; then skip=; continue; fi
       case $a in
-        -C|-c|--git-dir|--work-tree|--namespace) skip=1 ;;
+        -C|-c|--git-dir|--work-tree|--namespace|--config-env|--attr-source|--shallow-file) skip=1 ;;
         -*) ;;
         *) sub=$a; break ;;
       esac
@@ -140,11 +196,11 @@ case $name in
     words '-R --repo' "$@"
     case $w1 in
       pr|issue)
-        case $w2 in create|comment) category=external_send ;; esac
+        case $w2 in create|new|comment) category=external_send ;; esac
         [ "$w1 $w2" = 'pr merge' ] && category=merge ;;
-      release) [ "$w2" = create ] && category=publish ;;
+      release) case $w2 in create|new) category=publish ;; esac ;;
       # 只建远端仓库不拦；带 --push 会把本地提交推上去，按推送算。
-      repo) if [ "$w2" = create ]; then for a in "$@"; do [ "$a" = --push ] && category=push; done; fi ;;
+      repo) case $w2 in create|new) for a in "$@"; do case $a in --push|--push=*) category=push ;; esac; done ;; esac ;;
     esac ;;
   # 远端那层引号 sh 拆不准，交给 pdp.ts 判。标准输入是工人要送过去的数据，不能让 node 吃掉。
   ssh|scp|sftp|rsync)

@@ -34,8 +34,8 @@ function setup() {
   const repo = (name: string) => { const dir = join(root, name); mkdirSync(dir, { recursive: true }); spawnSync('git', ['init', '-q', dir]); return dir; };
   const workers = testWorkers({ 'claude-code': { adapter: 'claude-agent-acp', executable: process.execPath } });
   const dispatchTool = present(taskTools({ status: { env: {}, apiModels: () => [] }, ledger: f.ledger, writer: f.writer, workers, dataDir: f.dataDir, deviceId: 'mac', turnId: 'turn-1', threadId: 'thr-main', srcEventIds: [], wake() {}, updated() {} }).find(t => t.name === 'dispatch_task'));
-  const dispatch = async (repoDir: string) => {
-    const d = (await dispatchTool.execute('call', { title: '改点东西', goal: '在仓库里改点东西', repo: repoDir })).details as { ok: boolean; ticket_id: string; reason?: string };
+  const dispatch = async (repoDir: string, title = '改点东西') => {
+    const d = (await dispatchTool.execute('call', { title, goal: '在仓库里改点东西', repo: repoDir })).details as { ok: boolean; ticket_id: string; reason?: string };
     expect(d.ok, d.reason).toBe(true);
     return d.ticket_id;
   };
@@ -103,7 +103,7 @@ it('同一个仓库的下一张任务书带上这条经验并标明没经主人�
   const first = await f.dispatch(repoA); f.finish(first);
   f.fake.plan.push({ text: answer(add('部署前必须先跑 make seed')) });
   await f.tick();
-  const same = await f.dispatch(repoA); const other = await f.dispatch(repoB);
+  const same = await f.dispatch(repoA, '补一个导出按钮'); const other = await f.dispatch(repoB);
   const text = f.brief(same);
   expect(text).toContain('没经主人确认');
   expect(text).toContain('部署前必须先跑 make seed');

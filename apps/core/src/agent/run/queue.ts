@@ -1,14 +1,16 @@
 import { MAIN_CONV } from '@yuan/shared';
+import { choices } from '@yuan/shared/choices';
 import type { Via } from '@yuan/shared';
 import type { Inbound } from '../../ledger/db.ts';
 import { stageReports } from '../../ledger/reports.ts';
+import { isChoice } from '../../ledger/worker-choices.ts';
 import { logMemory } from '../../log.ts';
 import { monthFull } from '../../metrics/month.ts';
 import { readArchive } from '../../memory/archive.ts';
 import { inboundEpisode } from '../../episodes/episodes.ts';
 import { heldReport } from '../../pulse/store.ts';
 import { byYuan, getConv, pendingConvs } from '../../conversations/store.ts';
-import { archiveInbound } from '../../bots/assign.ts';
+import { archiveInbound, isSteer, steerHeld } from '../../bots/assign.ts';
 import { reportWork } from '../../bots/work.ts';
 import { reportWake } from '../prompt.ts';
 import { reportPrompt } from '../voice.ts';
@@ -44,6 +46,8 @@ export class Queue {
   private readonly toolDeps: ToolDeps;
   // 没答成的来话歇到几点再自动重试，n 是连着没成几次；只在内存里，重启后马上试一次。
   private readonly rests = new Map<string, { n: number; until: number }>();
+  // 正在跑的只看汇报、叫醒的那几趟；值是跑的时候有没有人叫过：它不接主人的话和定时，收尾后要补一趟全的。
+  private readonly asides = new Map<string, boolean>();
   constructor(publisher: Publisher, toolDeps: ToolDeps) {
     this.state = publisher.state;
     this.publisher = publisher;
@@ -57,7 +61,7 @@ export class Queue {
       // 保留完整工人事实流水；不因定时器重试失败的用户模型回合。清单叫醒也在这条路上跑。
       const { ledger, config } = this.state.options;
       // 压着的先做结果不算：不然每秒都 pump 一次。
-      const wakes = (p: Inbound) => !this.resting(p.id) && (((p.source === 'report' || p.source === 'bot') && !heldReport(ledger, p.id, this.state.now(), config.timezone)) || p.source === 'plan' || p.source === 'assign' || managedWorker(p));
+      const wakes = (p: Inbound) => !this.resting(p.id) && (((p.source === 'report' || p.source === 'bot') && !heldReport(ledger, p.id, this.state.now(), config.timezone)) || p.source === 'plan' || (p.source === 'assign' && !this.parked(p)) || managedWorker(p));
       if (ledger.pending().some(wakes)) this.pumpPending(false);
       // 旁聊里派的活在旁聊里汇报、叫醒。
       for (const row of pendingConvs(ledger.db)) if (byYuan(ledger.db, row) && ledger.pendingIn(row.id).some(wakes)) this.pumpPending(false, row.id);
@@ -124,21 +128,34 @@ export class Queue {
     for (const id of ids) this.rests.set(id, { n, until });
   }
   private pumpPending(processInputs = true, conv?: string): void {
+    const home = conv ?? MAIN_CONV;
+    if (processInputs && this.asides.has(home)) this.asides.set(home, true);
     // 这条对话正忙，又来了一件元交的活：另开一道做，不排在后面等。
-    const lane = conv !== undefined && this.tasks.has(conv) && this.state.pendingOf(conv).some((p) => p.source === 'assign' && !this.inHand(p.id));
-    const key = lane ? laneOf(conv) : conv ?? MAIN_CONV;
+    const lane = conv !== undefined && this.tasks.has(conv) && this.state.pendingOf(conv).some((p) => p.source === 'assign' && !this.inHand(p.id) && !this.parked(p));
+    const key = lane ? laneOf(conv) : home;
     if (this.tasks.has(key) || this.state.stopping.signal.aborted) return;
+    if (!processInputs && !lane) this.asides.set(key, false);
     this.tasks.set(key, this.pump(processInputs, conv, lane).catch((error: unknown) => {
       if (this.state.stopping.signal.aborted) return;
       const text = `消息没处理成：${this.state.logError('pump_failed', error, { conv: key })}`;
       if (conv !== undefined) { this.state.failedConvs.set(conv, text); return; }
       this.state.status = 'failed'; this.state.failureText = text;
-    }).finally(() => { this.tasks.delete(key); }));
+    }).finally(() => {
+      this.tasks.delete(key);
+      const kicked = this.asides.get(key);
+      this.asides.delete(key);
+      if (!kicked) return;
+      this.pumpPending(true, conv);
+      // 等这一趟的人（stop、settled）连补的那趟一起等。
+      return this.tasks.get(key);
+    }));
   }
   /** 建它的那一轮元还没说完：先不开口，元后面可能还在替它建定时。那一轮收尾时会再叫醒（finish.ts）。 */
   private beingMade(conv?: string): boolean { return [...this.state.turns.values()].some((t) => t.made !== undefined && t.made.conv === conv); }
   /** 派工人的那一轮还没说完话（在另一道上）：它的汇报等那一轮收了再看，同一件活不两轮同时做。 */
   private stillOn(report: Inbound): boolean { const id = reportWork(this.state.options.ledger, report)?.id; return id !== undefined && [...this.state.turns.values()].some((t) => t.ticket?.id === id); }
+  /** 元补的话现在不另开一轮：票在等回答，或者有一轮正在做这张票（那一轮收了再接）。 */
+  private parked(p: Inbound): boolean { return isSteer(p) && (steerHeld(this.state.options.ledger, p) || [...this.state.turns.values()].some((t) => t.ticket?.id === p.ticket_id)); }
   /** 正在某一轮手里。 */
   private inHand(id: string): boolean { return [...this.state.turns.values()].some((t) => t.batch.some((b) => b.id === id)); }
   private async pump(processInputs: boolean, conv?: string, lane = false): Promise<void> {
@@ -153,7 +170,7 @@ export class Queue {
         writer.taskEvent(inbound.body, inbound.id, inbound.ticket_id ?? 'unknown', conv); known.add(inbound.id);
       }
       // 压着的专岗来话等放出来那一刻才进流水：先进的话，这中间说过话的会话会当成已经看过。
-      const held = new Set(this.state.pendingOf(conv).filter((p) => heldReport(ledger, p.id, this.state.now(), config.timezone)).map((p) => p.id));
+      const held = new Set(this.state.pendingOf(conv).filter((p) => this.parked(p) || heldReport(ledger, p.id, this.state.now(), config.timezone)).map((p) => p.id));
       for (const inbound of this.state.pendingOf(conv)) if (['assign', 'bot', 'opener'].includes(inbound.source) && !held.has(inbound.id) && !known.has(inbound.id)) { archiveInbound(ledger, writer, inbound); known.add(inbound.id); }
       // Runner 的事实包仍完整存档，但汇报只由账本确定性路径生成。
       for (const inbound of this.state.pendingOf(conv)) if (managedWorker(inbound)) ledger.db.prepare('UPDATE inbound SET processed=1 WHERE id=?').run(inbound.id);
@@ -174,7 +191,10 @@ export class Queue {
             if (outcome === 'failed') { failed.add(report.id); this.rest([report]); }
             continue;
           }
-          const text = await this.state.voice({ prompt: reportPrompt(row.text), fallback: row.text, turnId, episodeId: report.episode_id });
+          // 先做了的选择是 core 拼好的话，照原样说。别的由模型改口，选项不经过它，原样接在后面。
+          const { text: fact, options } = choices(row.text);
+          const text = isChoice(report.id) ? row.text
+            : [await this.state.voice({ prompt: reportPrompt(fact), fallback: fact, turnId, episodeId: report.episode_id }), options.map((o) => `[[${o}]]`).join(' ')].filter(Boolean).join('\n');
           this.publisher.publishReply({ turnId, text, inboundIds: [report.id], threadId: report.thread_id ?? 'thr-main', via: this.state.proactiveVia(conv), proactive: true, files: [], conv });
         } catch (error) {
           const why = this.state.logError('report_failed', error, { turn_id: turnId });
@@ -185,9 +205,9 @@ export class Queue {
       }
       const inputs = pending.filter(p => p.source !== 'report' && !held.has(p.id) && (!lane || p.source === 'assign') && !this.inHand(p.id) && !(p.source === 'opener' && this.beingMade(conv)) && (processInputs || ['plan', 'bot', 'assign'].includes(p.source))).sort((a, b) => (sequence.get(a.id) ?? 0) - (sequence.get(b.id) ?? 0));
       const head = inputs.find((p) => !failed.has(p.id) && !this.resting(p.id));
-      // 定时、元交来的活、到岗各自单独成一轮；chat 和工人数据、专岗交回的话一起成批。
+      // 定时、元交来的活、到岗各自单独成一轮；chat 和工人数据、专岗交回的话一起成批。同一张票攒下的补话和回答跟着一起做。
       const solo = (p: Inbound) => p.source === 'schedule' || p.source === 'assign' || p.source === 'opener';
-      const batch = !head ? [] : solo(head) ? [head] : inputs.filter((p) => !solo(p));
+      const batch = !head ? [] : solo(head) ? inputs.filter((p) => p === head || (head.source === 'assign' && p.ticket_id === head.ticket_id && /^(steer|answer):/.test(p.id))) : inputs.filter((p) => !solo(p));
       const first = batch[0];
       if (!first) { if (conv === undefined && this.state.status !== 'failed') this.state.status = 'idle'; this.state.refreshStatus(conv); return; }
       const turnId = `turn-${first.id}`;

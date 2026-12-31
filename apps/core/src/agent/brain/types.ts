@@ -19,9 +19,10 @@ export type BrainLogin = { url?: string; done: Promise<boolean>; error?: () => s
 /** 只来自各家自己报的列表，界面不写死。hidden：上游标为隐藏的型号。 */
 export type BrainModel = { id: string; label: string; efforts: string[]; defaultEffort?: string; hidden?: true };
 
-/** id 是事件号，seq 是它的落盘序号；turnId 是这条属于哪一轮：元说的话、那一轮的工具回执、那一轮答过的来话。
- * CLI 会话靠 seq 和 turnId 知道自己看到哪了。images：主人这句话带的图。 */
-export type BrainMessage = { id: string; role: 'user' | 'assistant'; text: string; at: number; seq: number; turnId?: string; images?: BrainImage[] };
+/** id 是事件号，seq 是它的落盘序号；turnId 是这条属于这家自己答的哪一轮（别家答的不带）：元说的话、那一轮的工具回执、那一轮答过的来话。
+ * CLI 会话靠 seq 和 turnId 知道自己看到哪了。images：主人这句话带的图。
+ * did：元说这句话的那一轮做过什么，一行；只在从头喂新会话时带上。 */
+export type BrainMessage = { id: string; role: 'user' | 'assistant'; text: string; at: number; seq: number; turnId?: string; images?: BrainImage[]; did?: string };
 
 export type BrainEvent =
   | { type: 'message_start'; role: 'user' | 'assistant' }

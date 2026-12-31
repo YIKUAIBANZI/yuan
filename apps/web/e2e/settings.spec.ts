@@ -78,7 +78,7 @@ test('聊天里改设置：回话下面有「撤销」；撤销后那一行写�
   await closeSettings(page);
   await yuan.send(page, '以后全做完再跟我说');
   const change = page.locator('ul.set-changes li.set-change');
-  await expect(change).toContainText('汇报方式已改为：仅完成时', { timeout: 20000 });
+  await expect(change).toContainText('汇报方式已改为：全部做完才说', { timeout: 20000 });
   await change.getByRole('button', { name: '撤销', exact: true }).click();
   await expect(change).toContainText('已撤销');
   await page.reload();

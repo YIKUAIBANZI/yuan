@@ -92,3 +92,57 @@ describe('选项钮', () => {
     expect(out).not.toContain('[[');
   });
 });
+
+// 工人先做了再说一声的那几句：改法一直挂在它自己下面，点了算回这一句。
+describe('先做了再说一声的选项钮', () => {
+  const task = (ticket_status: 'running' | 'ended') => ({ id: 'a', title: '下载页', ticket_status });
+  const choice = (id: string, seq: number) => yuan(id, `「下载页」：列表按时间排了。\n[[改成按名称]]`, seq, { report_about: [{ id: 'a', kind: 'choice' }] });
+  const withTask = (state: ChatState, ticket_status: 'running' | 'ended' = 'running') => ({ ...props(state), tasks: [task(ticket_status)] }) as unknown as Parameters<typeof ChatLog>[0];
+  const later = [user('u1', '周六天气怎么样', 2), yuan('y2', '多云。\n[[记一下]]', 3)];
+  const out = (state: ChatState, status?: 'ended') => renderToStaticMarkup(createElement(ChatLog, withTask(state, status)));
+  const labels = (html: string) => [...html.matchAll(/class="pill msg-choice"[^>]*>([^<]*)</g)].map(m => m[1]);
+
+  it('不是最后一条也在，和最新那句自己的钮各挂各的', () => {
+    const html = out(stateOf([choice('c1', 1), ...later]));
+    expect(labels(html)).toEqual(['改成按名称', '记一下']);
+    expect(html).not.toContain('[[');
+  });
+
+  it('点了带着那一句交出去；最新那句的普通选项不带', () => {
+    onChoice.mockClear();
+    const messages = [choice('c1', 1), ...later];
+    const buttons = nodes(ChatLog(withTask(stateOf(messages))) as ReactNode).filter(e => e.type === 'button' && String(e.props.className).includes('msg-choice'));
+    for (const b of buttons) (b.props.onClick as () => void)();
+    expect(onChoice.mock.calls).toEqual([['改成按名称', expect.objectContaining({ event_id: 'c1' })], ['记一下']]);
+  });
+
+  it('任务名挂在上面、不带状态，气泡里不再说一遍', () => {
+    const html = out(stateOf([choice('c1', 1)]));
+    expect(html).toMatch(/<button[^>]*class="msg-ticket"[^>]*><span class="msg-ticket-title">下载页<\/span><\/button>/);
+    expect(html.match(/下载页/g)).toHaveLength(2);
+    expect(html).toContain('data-lead="「下载页」："');
+  });
+
+  it('回过（正在发的也算）或票结束了：钮收起，气泡那句还在', () => {
+    const answered = stateOf([choice('c1', 1), user('u1', '改成按名称', 2, { reply_to: 'c1' })]);
+    const sending = run([{ type: 'sendStart', localId: 'l1', text: '改成按名称', replyTo: 'c1' }], stateOf([choice('c1', 1)]));
+    for (const html of [out(answered), out(sending)]) {
+      expect(labels(html)).toEqual([]);
+      expect(html).toContain('id="message-c1"');
+      expect(html).toContain('列表按时间排了');
+    }
+    expect(labels(out(stateOf([choice('c1', 1), ...later]), 'ended'))).toEqual(['记一下']);
+  });
+});
+
+describe('做完的汇报挂的图', () => {
+  const report = (cover?: { id: string; name: string; size: number }) => stateOf([yuan('y1', '首页改好了。', 1, { report_tickets: [{ id: 'a', title: '首页', state: 'awaiting', ...(cover && { cover }) }] })]);
+
+  it('带 cover 的气泡下面画这张图；没有 cover 就没有；下面没有验收和质疑', () => {
+    const withCover = html(report({ id: 'f1', name: '首页.png', size: 1 }));
+    expect(withCover).toMatch(/<div class="msg-cover">.*aria-label="首页\.png".*src="\/api\/files\/f1\/raw"/s);
+    expect(withCover.indexOf('msg-cover')).toBeGreaterThan(withCover.indexOf('首页改好了'));
+    expect(html(report())).not.toContain('msg-cover');
+    for (const out of [withCover, html(report())]) expect(out).not.toMatch(/>(验收|质疑)</);
+  });
+});

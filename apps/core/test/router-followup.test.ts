@@ -108,7 +108,7 @@ it('129 实际 Router 请求将已结束票压成任务名+结果的一行摘要
   const wire = JSON.parse(present(f.fake.requests.at(-1)).body) as { messages: { content: string }[] };
   const text = wire.messages.map(m => m.content).join('\n');
   expect(text).not.toContain('长核实内容'); expect(text).not.toContain('旧派工详细内容');
-  expect(text.split('\n').filter(line => line.includes('已结束的测试') && !line.startsWith('2 个任务：'))).toEqual([`任务 ${old.id}「已结束的测试」：已完成`, '已结束的测试：已完成', '- 已结束的测试 → fake']);
+  expect(text.split('\n').filter(line => line.includes('已结束的测试') && !line.startsWith('1 个任务：'))).toEqual([`任务 ${old.id}「已结束的测试」：已完成`, '已结束的测试：已完成', '- 已结束的测试 → fake']);
   expect(text).toContain('当前任务'); expect(text).toContain('进行中');
   expect(readArchive(f.d, 'mac').some(e => e.text.includes('长核实内容'))).toBe(true);
 });

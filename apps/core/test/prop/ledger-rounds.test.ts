@@ -174,7 +174,7 @@ test('会话被忘掉的做完任务：再叫它接着做，验收和结局原�
   forget(r);
   const steer = requestSteer(r.f.ledger, { ticketId: r.id, source: 'router', text: '再改一下', op: 'again', reopen: true });
   await r.f.execute('send_steer');
-  expect(steer.wording).toContain('重新派一单');
+  expect(steer.wording).toContain('要接着做得新开一单接它');
   expect(r.ticket()).toMatchObject({ status: 'ended', outcome: 'done', accepted_at: '2026-01-01' });
   expect(r.rounds).toHaveLength(1);
 });

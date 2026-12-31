@@ -128,6 +128,19 @@ describe('ClaudeCodeBrain', () => {
     const argv = required(required(f.logs()[0]).argv);
     expect(argv[argv.indexOf('--system-prompt') + 1]).toBe(CLAUDE_SYSTEM_PROMPT);
   });
+  it('元自带里少用的工具也用到再加载，其余常驻', async () => {
+    const rare = ['change_setting', 'undo_setting', 'propose_skill', 'read_activity', 'delegate_external_ai', 'track_external_ai', 'intro', 'accept_task', 'land_task',
+      'list_origins', 'consolidate_now', 'propose_forget', 'read_memory', 'list_learned', 'undo_learned', 'cancel_plan', 'list_worker_tools'];
+    const often = ['bash', 'read_file', 'write_file', 'web_fetch', 'web_search', 'skill', 'recall', 'remember', 'dispatch_task', 'list_tasks', 'get_task', 'steer_task', 'send_file'];
+    const f = fixture('tool');
+    f.input.tools = [echo, ...[...rare, ...often].map((name) => ({ ...echo, name }))];
+    await f.brain.startTurn(f.input).done;
+    const listed = f.logs().flatMap((l) => l.stdin ? [JSON.parse(l.stdin)] : []).find((m) => m.response?.request_id === 'req-2')
+      .response.response.mcp_response.result.tools as { name: string; _meta?: Record<string, unknown> }[];
+    const resident = (want: boolean) => listed.filter((t) => (t._meta?.['anthropic/alwaysLoad'] === true) === want).map((t) => t.name);
+    expect(resident(false)).toEqual(rare);
+    expect(resident(true)).toEqual(['echo', ...often]);
+  });
   it.each(['stop', 'hang'])('打断 %s，保留未完成轮游标，进程退出', async (scenario) => {
     const f = fixture(scenario); const turn = f.brain.startTurn(f.input);
     await waitFor(() => f.events.some((e) => e.type === 'text')); const pid = required(required(f.store.get('web')).pid);

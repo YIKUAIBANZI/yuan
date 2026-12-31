@@ -4,6 +4,7 @@ import type { ConversationView, InboxItem, NoticeCommand, NoticePermission, Noti
 import { convTitle } from './conversations.ts';
 import { planCount } from './plan-page.tsx';
 import { taskText, waitWord } from './task-thread.tsx';
+import { workerIdLabel, type WorkerLabel } from './workers.ts';
 import { readLocal, statusOf, ticketOf, writeLocal, type Grouped } from './ui-state.ts';
 
 export type NoticeBridge = { postMessage: (command: NoticeCommand) => Promise<unknown> };
@@ -21,9 +22,9 @@ export type Found = { open: Notice[]; live: string[]; over: Notice[] };
 
 const line = (...parts: (string | null | undefined)[]) => parts.filter(Boolean).join(' · ');
 
-export function findNotices({ grouped, plans, taskConvs }: { grouped: Grouped; plans: readonly PlanView[]; taskConvs: readonly ConversationView[] }): Found {
+export function findNotices({ grouped, plans, taskConvs, workerLabel = workerIdLabel }: { grouped: Grouped; plans: readonly PlanView[]; taskConvs: readonly ConversationView[]; workerLabel?: WorkerLabel }): Found {
   const open: Notice[] = [];
-  const item = (i: InboxItem, title: string, target: NoticeTarget) => { open.push({ key: `inbox:${i.id}`, title, body: line(waitWord(i), inboxSentence(i)), open: target }); };
+  const item = (i: InboxItem, title: string, target: NoticeTarget) => { open.push({ key: `inbox:${i.id}`, title, body: line(waitWord(i), inboxSentence(i, workerLabel)), open: target }); };
   for (const i of grouped.loose) {
     if (i.wait) open.push({ key: `inbox:${i.id}`, title: i.wait.title, body: line('待回复', i.wait.missing), open: { kind: 'wait', id: i.wait.id } });
     else item(i, ticketOf(i) === null ? '提醒' : taskText(i.context?.task_title ?? '提醒', '任务'), { kind: 'inbox', id: i.id });

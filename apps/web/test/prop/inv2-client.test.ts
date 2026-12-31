@@ -1,4 +1,4 @@
-import { afterEach, beforeEach, expect, it, test, vi } from 'vitest';
+import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 
 vi.mock('react', async original => {
   const actual = await original<typeof import('react')>();
@@ -87,7 +87,7 @@ it('事件来过之后新发出的请求不再取首屏那份', async () => {
   expect(Object.values(bootstrapPaths(MAIN_CONV)).filter((path) => boot.take(path, undefined, net) !== null)).toEqual([]);
 });
 
-test.fails('事件流来过事之后，晚到的首屏那份不会盖掉事件说的状态', async () => {
+it('事件流来过事之后，晚到的首屏那份不会盖掉事件说的状态', async () => {
   expect(await eventBeforeBoot('event-first')).toEqual(['done']);
 });
 

@@ -14,6 +14,8 @@ import { snapshotRefs } from '../refs-snapshot.ts';
 import { openGitTrace } from '../git-trace.ts';
 import { touchedBefore } from './refs-touched.ts';
 import { openEnv } from './open-env.ts';
+import { deniedByPolicy } from './permissions.ts';
+import { recordBaseline } from './round.ts';
 import type { RunnerState } from './state.ts';
 // 坏基线原样带过去，由 reconcileRefs 判 fail closed。
 const carriedSnapshot = (payload: string): unknown => { try { return JSON.parse(payload); } catch { return payload; } };
@@ -49,6 +51,7 @@ export function prepareWorkspace(run: RunnerState, turn: { id: string; ticket: T
   } else {
     // 没仓库：没有 worktree、分支和基线，工人直接在任务目录里干活。
     run.options.ledger.db.prepare('UPDATE sessions SET cwd=?,branch=NULL,baseline=NULL WHERE id=?').run(taskDir, s.id);
+    recordBaseline(run, id, ticket, taskDir);
     tier = looseTier(run.options.workers); cwd = taskDir;
     tmp = prepareTicketTmp(ticket.id);
     env = workerEnvironment(tmp,run.options.identity ?? { name: 'YUAN Worker', email: 'yuan-worker@localhost' }, tier === 'open' ? home : undefined);
@@ -58,9 +61,10 @@ export function prepareWorkspace(run: RunnerState, turn: { id: string; ticket: T
   }
   if (native) sandbox?.filesystem.allowRead.push(...native.read);
   const floorLog = join(tmp, 'yuan-floor.log');
-  const { tools: allow, floor_allowed: floorAllowed = [] } = JSON.parse(ticket.mandate) as { tools?: string[]; floor_allowed?: string[] };
-  // 主人派活时明说了的地板动作：垫片放行，权限请求也放行。
+  const { tools: allow, floor_allowed: saidAllowed = [] } = JSON.parse(ticket.mandate) as { tools?: string[]; floor_allowed?: string[] };
   const livePolicy = run.options.policy?.() ?? getPermissionPolicy(run.options.ledger);
+  // 主人派活时明说了的地板动作：垫片放行，权限请求也放行；权限里设成「禁止」的，说过也不放。
+  const floorAllowed = saidAllowed.filter((a) => !deniedByPolicy(livePolicy, a));
   const shimAllow = [...new Set([...floorAllowed, ...policyFloorAllowList(livePolicy)])];
   // 主人给这一单放开的登录：垫片认这个变量，工人起来以后改不了，所以批了是重起一轮。
   const logins = liveGrants(run.options.ledger, ticket.id, id).flatMap(({ target: g }) => (g.can === 'login' ? [g.app] : []));

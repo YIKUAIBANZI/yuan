@@ -25,7 +25,7 @@ function ledger() {
   return { d, l };
 }
 
-test.fails('巡检读取每次新故障，主人都看到一张开着的卡', () => {
+test('巡检读取每次新故障，主人都看到一张开着的卡', () => {
   const { l } = ledger();
   let failures = 0;
   const broken = { db: new Proxy(l.db, { get: (db, key) => {
@@ -52,25 +52,28 @@ test('逐块判提问的结果和切块方式无关', async () => {
   expect(multi).toBeGreaterThan(200);
 });
 
-test.fails('逐块判提问和整段判提问结论一致', async () => {
+test('逐块判提问和整段判提问结论一致', async () => {
   const text = '```\r\ncode?\r\n```\r\nDone.';
   expect([streamed([text]), looksLikeUnmarkedQuestion(text)]).toEqual([false, false]);
 });
 
-test.fails('问号后面跟很长的空白时逐块判提问不漏', () => {
+test('问号后面跟很长的空白时逐块判提问不漏', () => {
   const text = `要继续吗？${' '.repeat(300)}`;
   expect([streamed([text]), looksLikeUnmarkedQuestion(text)]).toEqual([true, true]);
 });
 
-test.fails('推给看板的事件号在账本里查得到同一条', async () => {
-  const r = rig();
-  await r.startWorker();
-  r.f.ledger.db.exec("CREATE TEMP TRIGGER boom BEFORE INSERT ON inbound WHEN NEW.source='worker' BEGIN SELECT RAISE(ABORT,'写汇报失败'); END");
-  r.rounds[0]?.end();
-  await waitFor(() => r.rows("SELECT id FROM inbox_items WHERE id LIKE 'worker-finish:%'").length === 1);
-  const pushed = r.f.events.flatMap((e) => e.type === 'worker.event' ? [e.data] : []);
-  expect(pushed.map((e) => e.kind)).toContain('stop');
-  expect(pushed.filter((e) => r.rows('SELECT 1 FROM worker_events WHERE id=? AND kind=?', e.id, e.kind).length === 0).map((e) => e.kind)).toEqual([]);
+test('收尾整个回滚时，没落账的事件不推给看板；收得了尾的照推', async () => {
+  for (const broken of [true, false]) {
+    const r = rig();
+    await r.startWorker();
+    if (broken) r.f.ledger.db.exec("CREATE TEMP TRIGGER boom BEFORE INSERT ON inbound WHEN NEW.source='worker' BEGIN SELECT RAISE(ABORT,'写汇报失败'); END");
+    r.rounds[0]?.end();
+    await waitFor(() => r.rows(broken ? "SELECT id FROM inbox_items WHERE id LIKE 'worker-finish:%'" : "SELECT id FROM worker_events WHERE kind='stop'").length === 1);
+    const pushed = r.f.events.flatMap((e) => e.type === 'worker.event' ? [e.data] : []);
+    expect(pushed.map((e) => e.kind)).toContain('init_verified');
+    expect(pushed.some((e) => e.kind === 'stop')).toBe(!broken);
+    expect(pushed.filter((e) => r.rows('SELECT 1 FROM worker_events WHERE id=? AND kind=?', e.id, e.kind).length === 0).map((e) => e.kind)).toEqual([]);
+  }
 });
 
 test('线索列表按真实时刻从新到旧排', async () => {
@@ -117,7 +120,7 @@ test('只剩一个空短码时一定拿到它', () => {
   expect(everyOne(CODES, (code) => { set.run('denied', code); expect(shortCode(l)).toBe(code); set.run('pending', code); })).toBe(192);
 });
 
-test.fails('短码用光时报错返回，不会卡住进程', () => {
+test('短码用光时报错返回，不会卡住进程', () => {
   const { d } = ledger();
   const child = join(d, 'full.ts');
   // 占用情况用桩回答「都占着」，和真有 192 张在等是同一个返回。

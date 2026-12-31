@@ -1,17 +1,19 @@
-import { closeSync, existsSync, fstatSync, fsyncSync, lstatSync, mkdirSync, openSync, readdirSync, readFileSync, readSync, realpathSync, renameSync, rmSync, unlinkSync, writeSync } from 'node:fs';
+import { closeSync, existsSync, fstatSync, fsyncSync, lstatSync, mkdirSync, openSync, readdirSync, readFileSync, readSync, realpathSync, renameSync, rmdirSync, rmSync, unlinkSync, writeSync } from 'node:fs';
 import { randomBytes } from 'node:crypto';
 import { dirname, isAbsolute, join } from 'node:path';
 import type { AssistantMessage, BotProposal, BrainId, Handoff, MessageAbout, MessageEntity, ReplySplit, RoutineProposal, SkillCard, UserMessage, ToolSummary, TaskEvent } from '@yuan/shared';
 import type { MemoryBatchEdit, MemoryBatchMeta, MemoryChange, MemoryEditMeta, MemoryOp, MemorySnapshot, RedactionHit } from '@yuan/shared/memory';
 import type { ForgetArchiveTombstone, ForgetTombstone } from '@yuan/shared/forget';
-import { readArchiveLines, zonedTimestamp } from './archive.ts';
+import { highestSeq, readArchiveLines, seqMark, zonedTimestamp } from './archive.ts';
 import { clearArchiveIndex } from './search-index.ts';
 import { redact } from './redact.ts';
 import { MemoryRepo } from './repo.ts';
-import { computeForgetScope, ForgetError, forgetCounts, forgetHash, forgetLines, forgetMandate, forgetReferences, forgetScrub, freshForgetProposal, getForgetProposal, relinkConsolidations, type ForgetConfirmation, type ForgetProposal } from './forget.ts';
+import { computeForgetScope, ForgetError, forgetCounts, forgetHash, forgetLines, forgetMandate, forgetReferences, forgetScrub, freshForgetProposal, getForgetProposal, relinkConsolidations, unfinishedForgets, writtenForms, type ForgetConfirmation, type ForgetProposal } from './forget.ts';
 import { deleteCodexThread, forgetWorkerSessions, syncDir } from './worker-sessions.ts';
 import type { Ledger } from '../ledger/db.ts';
 import { newId } from '../ledger/ids.ts';
+import { keptRoot } from '../ledger/kept.ts';
+import { dropRefs } from '../ledger/refs.ts';
 import { logMemory } from '../log.ts';
 import { takeBackupLock } from '../ops/backup-lock.ts';
 export { MemoryConflict, MemoryRejected } from './repo.ts';
@@ -31,9 +33,8 @@ export class MemoryWriter {
   constructor(options: MemoryWriter['options']) {
     this.options = options;
     this.heldoutDir = options.heldoutDir ?? null;
-    const last = readArchiveLines(options.dataDir, options.deviceId).at(-1);
-    this.seq = last?.device_seq ?? 0;
-    this.previous = last?.event_id ?? null;
+    this.seq = highestSeq(options.dataDir, options.deviceId);
+    this.previous = readArchiveLines(options.dataDir, options.deviceId).at(-1)?.event_id ?? null;
     this.now = options.now ?? (() => new Date());
     this.repo = new MemoryRepo(options.dataDir, change => { this.memoryChange(change); }, this.now);
   }
@@ -50,6 +51,7 @@ export class MemoryWriter {
   memoryFiles() { return this.repo.files(); }
   consolidationCommits() { return this.repo.consolidationCommits(); }
   rewrittenCommits() { return this.repo.rewrittenCommits(); }
+  changesItems(commit: string) { return this.repo.changesItems(commit); }
   revertConsolidation(commit: string) { return this.repo.revertConsolidation(commit); }
   writeRepoNotes(file: string, text: string, sources: string[]) { return this.repo.writeRepoNotes(file, text, sources); }
 
@@ -66,7 +68,7 @@ export class MemoryWriter {
       || stored.action_digest !== proposal.digest || proposed.digest !== proposal.digest
       || (Object.keys(stored) as (keyof ForgetConfirmation)[]).some(key => stored[key] !== confirmation[key])) throw new ForgetError('nonce_invalid');
     if (proposal.status !== 'pending' || !proposal.terms) throw new ForgetError('forget_preview_stale');
-    let step = 'preflight'; let partial = false;
+    let step = 'preflight'; let partial = false; const forms = writtenForms(proposal.terms);
     let finalization: { head: string; memoryPath: string; memoryBytes: Buffer | null; archivePath: string; archiveBytes: Buffer | null; previous: string | null } | undefined;
     const atomic = (path: string, bytes: string | Buffer) => {
       const temporary = `${path}.forget-${randomBytes(6).toString('hex')}`;
@@ -81,12 +83,12 @@ export class MemoryWriter {
       }
       finally { if (existsSync(temporary)) unlinkSync(temporary); }
     };
-    const removeLines = (rows: { file: string; line: number }[]) => {
+    const removeLines = (rows: { file: string; line: number }[], mark?: { file: string; text: string }) => {
       const grouped = new Map<string, Set<number>>();
       for (const row of rows) { const lines = grouped.get(row.file) ?? new Set<number>(); lines.add(row.line); grouped.set(row.file, lines); }
       for (const [file, removed] of grouped) {
         const path = join(dataDir, file);
-        atomic(path, forgetLines(readFileSync(path, 'utf8')).filter((_raw, i) => !removed.has(i + 1)).join(''));
+        atomic(path, (mark?.file === file ? mark.text : '') + forgetLines(readFileSync(path, 'utf8')).filter((_raw, i) => !removed.has(i + 1)).join(''));
       }
     };
     let releaseBackups: (() => void) | undefined;
@@ -100,12 +102,17 @@ export class MemoryWriter {
       // 手改提交可能追加一条 memory_change；把这条 Writer 自己新写的派生记录也撤回。
       const scope = computeForgetScope(dataDir, ledger, proposal.terms, this.heldoutDir);
       this.seq = readArchiveLines(dataDir, deviceId).reduce((seq, e) => Math.max(seq, e.device_seq), this.seq);
-      step = 'archive'; partial = true; removeLines(scope.archive_lines);
+      const last = readArchiveLines(dataDir, deviceId).at(-1);
+      const lastGone = scope.archive_lines.findLast(r => last && r.event_id === last.event_id);
+      // 从这里开始动手：先记成没做完，断在哪一步都能凭这份范围接着忘。
+      db.prepare("UPDATE forget_proposals SET status='failed',scope_json=? WHERE id=?").run(JSON.stringify(scope), proposal.id);
+      // 最后一句也要删时留下它的编号：断在后面再重启，新来的话不能用回它的号，不然会被当成收过的。
+      step = 'archive'; removeLines(scope.archive_lines, last && lastGone && { file: lastGone.file, text: seqMark(last.device_seq) });
       step = 'memory'; removeLines(scope.memory_items);
       for (const card of scope.thread_cards) { const path = join(dataDir, card.file); unlinkSync(path); syncDir(dirname(path)); }
       const tombstoneId = newId('tmb'); this.repo.forgetCommit(`forget ${tombstoneId}`);
-      step = 'history'; this.repo.forgetFilterHistory(proposal.terms, scope.event_ids, scope.memory_items.flatMap(i => i.item_id ?? []));
-      relinkConsolidations(ledger, this.repo.rewrittenCommits());
+      step = 'history'; this.repo.forgetFilterHistory(forms, scope.event_ids, scope.item_ids);
+      relinkConsolidations(ledger, this.repo);
       step = 'backups';
       for (const backup of scope.backups) {
         const path = join(dataDir, backup.file);
@@ -115,10 +122,15 @@ export class MemoryWriter {
         renameSync(path, doomed); syncDir(dirname(path)); rmSync(doomed, { recursive: true, force: true }); syncDir(dirname(path));
       }
       step = 'files';
-      for (const { file, attachment } of scope.files) {
+      for (const { file, attachment, kept } of scope.files) {
         const path = isAbsolute(file) ? file : join(dataDir, file);
+        if (kept) {
+          unlinkSync(path); let dir = dirname(path);
+          for (; dir !== keptRoot(dataDir) && !readdirSync(dir).length; dir = dirname(dir)) rmdirSync(dir);
+          syncDir(dir); continue;
+        }
         if (attachment || !file.endsWith('.jsonl')) { unlinkSync(path); syncDir(dirname(path)); continue; }
-        atomic(path, forgetLines(readFileSync(path, 'utf8')).filter(raw => !proposal.terms.some(t => raw.includes(t))).join(''));
+        atomic(path, forgetLines(readFileSync(path, 'utf8')).filter(raw => !forms.some(t => raw.includes(t))).join(''));
       }
       // 订阅 CLI 的会话记得忘掉的话：先清行（行在、文件没了会续接失败），再删各家落盘的会话；全是幂等删，重跑收敛。
       step = 'sessions'; db.prepare('DELETE FROM brain_sessions').run();
@@ -134,7 +146,7 @@ export class MemoryWriter {
       for (const path of sessions) if (existsSync(path)) { rmSync(path, { recursive: true, force: true }); syncDir(dirname(path)); }
       const convOf = db.prepare('SELECT conv FROM inbound WHERE id=? AND conv IS NOT NULL');
       const doomedConvs = new Set(scope.event_ids.flatMap(id => (convOf.get(id) as { conv: string } | undefined)?.conv ?? []));
-      forgetWorkerSessions(db, this.options.dataDir, proposal.terms, new Set(scope.mandates.map(m => m.id)), doomedConvs, home, this.options.deleteCodexThread ?? deleteCodexThread);
+      forgetWorkerSessions(db, this.options.dataDir, forms, new Set(scope.mandates.map(m => m.id)), doomedConvs, home, this.options.deleteCodexThread ?? deleteCodexThread);
       const counts = forgetCounts(scope);
       step = 'ledger'; db.pragma('secure_delete=ON');
       // 全文索引里也存着原话；随后的 VACUUM 让库文件里不留，下次搜之前从擦过的流水重建。
@@ -162,7 +174,9 @@ export class MemoryWriter {
           // 验收是主人的原话（命令、路径、评审标准）：按结构擦；擦到整列都没了就不留验收，runner 只读数组。
           const acceptance = current?.acceptance ? forgetScrub(current.acceptance, proposal.terms, scope.event_ids) : null;
           db.prepare('UPDATE tickets SET title=?,goal=?,mandate=?,acceptance=?,brief=NULL WHERE id=?').run('[已忘掉]', '[已忘掉]', forgetMandate(current?.mandate ?? '{}', proposal.terms, scope.event_ids), acceptance?.startsWith('[') ? acceptance : null, mandate.id);
+          db.prepare("UPDATE ticket_versions SET files='[]' WHERE ticket_id=?").run(mandate.id);
         }
+        dropRefs(db, new Set(scope.mandates.map(m => m.id)));
         // 话忘了、或文件删了，附件那行都不留。
         for (const id of scope.event_ids) db.prepare('DELETE FROM inbound_files WHERE inbound_id=?').run(id);
         // 归纳口味时从这句话里摘的一截，不一定带着关键词。
@@ -170,14 +184,16 @@ export class MemoryWriter {
         // 活动日志的标题和结果是转述，按关键词不一定擦得到：这句话起的那件事整行清空。
         for (const id of scope.event_ids) db.prepare(`UPDATE activities SET title=NULL,result=NULL
           WHERE root_id IN (SELECT a.root_id FROM inbound i JOIN activities a ON a.turn_id=i.turn_id WHERE i.id=?)`).run(id);
-        for (const f of scope.files) if (f.attachment) db.prepare('DELETE FROM inbound_files WHERE path=?').run(f.file);
-        for (const card of scope.thread_cards) db.prepare('UPDATE threads SET card_path=NULL WHERE card_path IN (?,?)').run(card.file, card.file.slice('memory/'.length));
+        // 上次断掉前删掉的附件和线索卡，账本里那行也在这里收。
+        const deleted = unfinishedForgets(ledger, proposal.terms);
+        for (const f of deleted.flatMap(s => s.files)) if (f.attachment && !existsSync(f.file)) db.prepare('DELETE FROM inbound_files WHERE path=?').run(f.file);
+        for (const card of deleted.flatMap(s => s.thread_cards)) if (!existsSync(join(dataDir, card.file))) db.prepare('UPDATE threads SET card_path=NULL WHERE card_path IN (?,?)').run(card.file, card.file.slice('memory/'.length));
         // 摘要里可能写进了要忘的话，分不出是哪句；整表删，下次回话后从擦过的流水重折。
         db.prepare('DELETE FROM history_summaries').run();
         // 其他预览也可能复制了同一原文；撤销并清其载荷，不能从 preview 表恢复原话。
         const others = db.prepare('SELECT id,terms_json,scope_json FROM forget_proposals WHERE id<>?').all(proposal.id) as { id: string; terms_json: string | null; scope_json: string }[];
         const references = forgetReferences(scope.event_ids);
-        for (const other of others) if (proposal.terms.some(term => `${other.terms_json ?? ''}${other.scope_json}`.includes(term)) || references(other.scope_json)) {
+        for (const other of others) if (forms.some(term => `${other.terms_json ?? ''}${other.scope_json}`.includes(term)) || references(other.scope_json)) {
           const oldScope = JSON.parse(other.scope_json) as typeof scope;
           db.prepare("UPDATE forget_proposals SET terms_json=NULL,scope_json=?,status=CASE WHEN status='pending' THEN 'superseded' ELSE status END WHERE id=?").run(JSON.stringify(forgetCounts(oldScope)), other.id);
         }
@@ -240,9 +256,9 @@ export class MemoryWriter {
   }
   /** 来话落盘前叫一下：元要在它前面补一句时用。 */
   beforeUser?: (conv: string | undefined) => void;
-  user(text: string, threadId = 'thr-main', channel?: string, conv?: string, replyTo?: string, about?: MessageAbout, entities?: MessageEntity[]): UserMessage {
+  user(text: string, threadId = 'thr-main', channel?: string, conv?: string, replyTo?: string, about?: MessageAbout, entities?: MessageEntity[], extra: Pick<UserMessage, 'platform_msg_id' | 'folder_lines'> = {}): UserMessage {
     this.beforeUser?.(conv);
-    return this.append({ type: 'user_message', actor: 'banz', text, ...(channel !== undefined && { channel }), ...(conv !== undefined && { conv }), ...(replyTo !== undefined && { reply_to: replyTo }), ...(about !== undefined && { about }), ...(entities?.length ? { entities } : {}), parent_event_id: this.previous }, undefined, threadId);
+    return this.append({ type: 'user_message', actor: 'banz', text, ...(channel !== undefined && { channel }), ...(conv !== undefined && { conv }), ...(replyTo !== undefined && { reply_to: replyTo }), ...(about !== undefined && { about }), ...(entities?.length ? { entities } : {}), ...extra, parent_event_id: this.previous }, undefined, threadId);
   }
   assistant(text: string, turnId: string, inboundIds: string[], threadId = 'thr-main', channel?: string, proactive?: boolean, brain?: BrainId, reactionTo?: string,
     extra: { conv?: string; side?: { conv: string; title: string; task?: true }; bot?: { id: string; name: string; conv: string }; opened?: { conv: string; title: string }; bot_proposal?: BotProposal; routine_proposal?: RoutineProposal; skill_card?: SkillCard; splits?: ReplySplit[] } = {}): AssistantMessage {
@@ -260,7 +276,7 @@ export class MemoryWriter {
   taskEvent(text: string, eventId: string, ticketId: string, conv?: string, threadId?: string, handoff?: Handoff): TaskEvent {
     return this.append({ type: 'task_event', actor: 'worker', text, ticket_id: ticketId, ...(conv !== undefined && { conv }), ...(handoff && { handoff }), parent_event_id: this.previous }, eventId, threadId);
   }
-  private append<T extends { type: 'user_message'; actor: 'banz'; text: string; conv?: string; reply_to?: string; about?: MessageAbout; entities?: MessageEntity[]; parent_event_id: string | null } | {
+  private append<T extends { type: 'user_message'; actor: 'banz'; text: string; conv?: string; reply_to?: string; about?: MessageAbout; entities?: MessageEntity[]; platform_msg_id?: string; folder_lines?: number; parent_event_id: string | null } | {
     type: 'assistant_message'; actor: 'yuan'; text: string; turn_id: string; inbound_ids: string[]; proactive?: true; brain?: BrainId; reaction_to?: string; conv?: string; side?: { conv: string; title: string; task?: true }; bot?: { id: string; name: string; conv: string }; opened?: { conv: string; title: string }; bot_proposal?: BotProposal; routine_proposal?: RoutineProposal; skill_card?: SkillCard; splits?: ReplySplit[]; parent_event_id: string | null;
   } | { type: 'tool_summary'; actor: 'yuan'; text: string; turn_id: string; op_id: string; conv?: string; parent_event_id: string | null } | { type: 'task_event'; actor: 'worker'; text: string; ticket_id: string; conv?: string; handoff?: Handoff; parent_event_id: string | null }
     | Pick<MemoryChange, 'type' | 'actor' | 'text' | 'file' | 'item_ids' | 'commit' | 'src_event_ids' | 'parent_event_id'>

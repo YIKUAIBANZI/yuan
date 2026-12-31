@@ -19,7 +19,7 @@ it('随手记的记、查、划掉、问过：步骤标题各说各的，只有�
   })).toBe(5);
 });
 
-it.fails('归档、取消提醒、改期、重开、设提醒的步骤标题不叫随手记', () => {
+it('归档、取消提醒、改期、重开、设提醒的步骤标题不叫随手记', () => {
   const others = ops().filter((op) => op !== 'add' && op !== 'update');
   expect(others.length).toBe(8);
   expect(others.filter((op) => step(op).verb === '随手记')).toEqual([]);

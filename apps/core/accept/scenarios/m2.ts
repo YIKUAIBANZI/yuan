@@ -196,14 +196,14 @@ const C5: Scenario = { id: 'C5', async run(ctx) {
   const r = await rig(ctx, { scene: 'ask-push' });
   await r.bind('telegram');
   // 卡走最近说话的渠道：派活也得从 Telegram 说，从看板派会把「最近」改成 web，就只发看板不发聊天。
-  for (const title of ['聊天里批A', '聊天里批B']) {
+  for (const title of ['改首页说明', '补安装步骤']) {
     r.y.fake.plan.push({ text: '我来安排。', toolCalls: [{ name: 'dispatch_task', arguments: { title, goal: `${title}：改一下 README 并推送`, repo: r.y.repo, actions: ['local_commit', 'push'], completion: [] } }] }, { text: '任务已派出。' });
     r.say('telegram', `${title}：改一下 README 并推送`);
     await r.replied('telegram', '任务已派出。');
   }
   const asks = await until('Telegram 收到两条要你批', () => { const a = r.out('telegram').filter((t) => t.includes('要你批')); return a.length === 2 && a; });
   const code = (word: string) => /回「批 ([A-Z]\d)」/.exec(asks.find((t) => t.includes(word)) ?? '')?.[1] ?? '';
-  const push = code('聊天里批A'), reject = code('聊天里批B');
+  const push = code('改首页说明'), reject = code('补安装步骤');
   ok(push && reject && push !== reject, `码不对：${asks.join('|')}`);
   const db = new Database(join(r.y.dir, 'ledger.db'), { readonly: true }); ctx.defer(() => db.close());
   const status = (c: string) => db.prepare('SELECT status FROM approvals WHERE short_code=?').pluck().get(c);

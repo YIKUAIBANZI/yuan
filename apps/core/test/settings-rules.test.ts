@@ -51,7 +51,7 @@ it('GET：地板三条在上、提示语，一开始没有主人的规则', asyn
   expect(status).toBe(200);
   expect(json.floor.map((r) => r.id)).toEqual(['floor-1', 'floor-2', 'floor-3']);
   const floor = json.floor.map((r) => r.text).join('\n');
-  for (const word of ['推送', '合并', '发布', '部署', '向他人发送内容', '付款', '永久删除', '看板确认', '密钥', '凭据']) expect(floor).toContain(word);
+  for (const word of ['推送', '合并', '发布', '部署', '对外发帖与评论', '付款', '永久删除', '看板确认', '密钥', '凭据']) expect(floor).toContain(word);
   expect(json.rules).toEqual([]);
   expect(json.hint).toBe('例如：修改 main 分支前先确认');
 });

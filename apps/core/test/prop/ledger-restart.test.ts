@@ -18,7 +18,7 @@ test('开工退避期间补的话随重试那一轮送到工人手里', async ()
   expect({ status: r.f.tickets.view(r.id)?.steers[0]?.status, sent: r.rounds[0]?.input.prompt.includes('记得加日志') }).toEqual({ status: 'delivered', sent: true });
 });
 
-test.fails('主人暂停的票，重启后不会自己叫醒工人', async () => {
+test('主人暂停的票，重启后不会自己叫醒工人', async () => {
   const r = rig({ confirmsCancel: false, cancelGraceMs: 60_000 });
   await r.startWorker();
   await r.steer('换个做法');

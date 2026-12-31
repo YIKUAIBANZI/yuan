@@ -1,10 +1,12 @@
 // 穷举看得见的状态：每块底色上的选中高亮、每个样式类压没压字、每个钮按下去变没变样。
-import type { Page } from '@playwright/test';
+import type { Locator, Page } from '@playwright/test';
 import { test, expect } from './fixture.ts';
 import { openSettings } from './shared.ts';
+import { COLORS, type ColorChoice } from '../src/ui-state.ts';
 import { everyOne } from '../../core/test/prop/kit.ts';
 
-async function highlights(page: Page) {
+async function highlights(page: Page, color: ColorChoice = 'lilac') {
+  await page.evaluate(c => { if (c === 'lilac') delete document.documentElement.dataset.color; else document.documentElement.dataset.color = c; }, color);
   const seen: { scheme: string; token: string; lift: number; delta: number; ink: number }[] = [];
   for (const scheme of ['light', 'dark'] as const) {
     await page.emulateMedia({ colorScheme: scheme, reducedMotion: 'reduce' });
@@ -58,28 +60,30 @@ async function highlights(page: Page) {
 }
 
 // 线、旋钮、头像底、码纸和实心色块上没有可选的字；--hl 是高亮自己。
-const BARE = /^--(hl|brand|side-drop|line|line-2|line-on|knob|on-brand|av-\d|usage-hatch(-mix)?|look-lilac|logo-paper|qr-paper)$/;
-/** 左栏元那条是钮，不是拿来选字的；自己的气泡单列在下面。 */
-const APART = new Set(['--chief', '--bubble-me']);
+const BARE = /^--(hl|brand|side-drop|line|line-2|line-on|knob|on-brand|av-\d|usage-hatch(-mix)?|look-lilac|logo-paper|qr-paper|swatch|ok)$/;
 
 test('日夜每一种写字的底色上，选中高亮都分得出来，字在高亮上仍够 4.5', async ({ page, yuan }) => {
   await yuan.open(page);
-  const seen = (await highlights(page)).filter(s => !BARE.test(s.token));
-  const checked = everyOne(seen, ({ scheme, token, lift, delta, ink }) => {
-    // 夜里的底都暗，靠明暗分；日里高亮是淡紫，靠色相分。
-    if (scheme === 'dark') expect(lift).toBeGreaterThanOrEqual(1.5);
-    else if (!APART.has(token)) expect(delta).toBeGreaterThanOrEqual(5);
-    expect(ink).toBeGreaterThanOrEqual(4.5);
-  });
-  expect(checked).toBeGreaterThanOrEqual(30);
-  expect(new Set(seen.map(s => s.scheme)).size).toBe(2);
+  for (const color of COLORS) {
+    const seen = (await highlights(page, color)).filter(s => !BARE.test(s.token)).map(s => ({ color, ...s }));
+    const checked = everyOne(seen, ({ scheme, lift, delta, ink }) => {
+      // 夜里的底都暗，靠明暗分；日里高亮带色（黑白是深一档的灰），靠色差分。
+      if (scheme === 'dark') expect(lift).toBeGreaterThanOrEqual(1.5);
+      else expect(delta).toBeGreaterThanOrEqual(5);
+      expect(ink).toBeGreaterThanOrEqual(4.5);
+    });
+    expect(checked, color).toBeGreaterThanOrEqual(30);
+    expect(new Set(seen.map(s => s.scheme)).size).toBe(2);
+  }
 });
 
-// 现在就是红的：浅色的气泡底 #E6E7FE 和高亮 #ECEBFF 几乎一个色。
-test.fail('浅色下在自己的气泡里选字，看得出选中了哪几个', async ({ page, yuan }) => {
+// 自己的气泡是选字最多的地方，单列一条：上面那条哪天漏掉这个底色也看得出。
+test('浅色下在自己的气泡里选字，看得出选中了哪几个', async ({ page, yuan }) => {
   await yuan.open(page);
-  const mine = (await highlights(page)).find(s => s.scheme === 'light' && s.token === '--bubble-me');
-  expect(mine?.delta).toBeGreaterThanOrEqual(5);
+  for (const color of COLORS) {
+    const mine = (await highlights(page, color)).find(s => s.scheme === 'light' && s.token === '--bubble-me');
+    expect(mine?.delta, color).toBeGreaterThanOrEqual(5);
+  }
 });
 
 test('样式表里每个类单独挂在字上，要么整个藏着要么不透明，不拿透明度把字压淡', async ({ page, yuan }) => {
@@ -188,22 +192,42 @@ test('主界面、任务、资料、设置每一页上能点的钮，按下去�
   }
   expect([...seen].some(sig => sig.includes('turn-list') || sig.includes('turn-track'))).toBe(true);
   expect(seen.size).toBeGreaterThanOrEqual(30);
-  // 左栏元底下那颗单列在下面。
-  expect(bad.filter(line => !line.endsWith('> chief-team'))).toEqual([]);
+  expect(bad).toEqual([]);
 });
 
-// 现在就是红的：`.side-row[aria-current] ~ .chief-team:hover` 的 background 简写盖掉了按下去的那层底图。
-test.fail('正和元聊着时，按住左栏元底下的团队钮也变样', async ({ page, yuan }) => {
-  await yuan.open(page);
-  const team = page.locator('nav.side .chief-team');
-  await team.hover();
+/** 指着和按住时，这颗钮自己长得有没有不同。松手前先挪开，不触发动作。 */
+async function held(page: Page, target: Locator) {
+  await target.hover();
   await page.waitForTimeout(600);
-  const look = () => team.evaluate(el => { const s = getComputedStyle(el); return [s.backgroundColor, s.backgroundImage, s.color, s.transform, s.opacity, s.filter].join(); });
+  const look = () => target.evaluate(el => { const s = getComputedStyle(el); return [s.backgroundColor, s.backgroundImage, s.color, s.transform, s.opacity, s.filter].join(); });
   const rest = await look();
   await page.mouse.down();
   await page.waitForTimeout(600);
   const down = await look();
   await page.mouse.move(700, 400);
   await page.mouse.up();
-  expect(down).not.toBe(rest);
+  return down !== rest;
+}
+
+test('正和元聊着时，按住左栏元底下的团队钮也变样', async ({ page, yuan }) => {
+  await yuan.open(page);
+  expect(await held(page, page.locator('nav.side .chief-team'))).toBe(true);
+});
+
+test('停在别的对话时，按住左栏「元」那一行也变样', async ({ page, yuan }) => {
+  await yuan.open(page);
+  await page.keyboard.press('ControlOrMeta+n');
+  const chief = page.locator('nav.side .chief > .side-row');
+  // 旁聊的输入框也写着「写给元」，换没换过去看左栏哪一行亮着。
+  await expect(chief).not.toHaveAttribute('aria-current', /.*/);
+  expect(await held(page, chief)).toBe(true);
+});
+
+test('任务右键菜单里红色的那一项，按住也变样', async ({ page, yuan }) => {
+  await yuan.open(page);
+  await yuan.dispatch(page, '长活');
+  await page.locator('#workspace [data-row-task]').first().click({ button: 'right' });
+  const danger = page.locator('.task-panel-menu .menu-item[data-danger]').first();
+  await expect(danger).toBeVisible();
+  expect(await held(page, danger)).toBe(true);
 });

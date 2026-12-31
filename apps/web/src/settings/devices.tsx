@@ -7,13 +7,13 @@ import { formatThreadTime } from '../thread-state.ts';
 import { Fold, Group } from './parts.tsx';
 import { PhoneInvite } from './phone-invite.tsx';
 import type { SettingsContext } from './sheet.tsx';
-import { useSettings } from './use-settings.ts';
+import { tryWrite, useSettings } from './use-settings.ts';
 
 const API = '/api/settings/devices';
 export const DEVICES_LABEL = '设备';
 // 每配对一次就多一台，攒多了先收着：正用着的和最近用过的几台够看。
 const RECENT = 4;
-const cutOf = (read: SettingsContext['read'], id: string) => read(`/api/privileged/sessions/${encodeURIComponent(id)}/revoke`, { method: 'POST', body: '{}' });
+const cutOf = (read: SettingsContext['read'], id: string) => tryWrite(read, `/api/privileged/sessions/${encodeURIComponent(id)}/revoke`, 'POST');
 /** 点了撤销以后能收回多久；和样式里那条从满到空的线同长（tokens.css 的 --undo）。 */
 const undoMs = () => Number.parseFloat(getComputedStyle(document.documentElement).getPropertyValue('--undo')) * 1000;
 

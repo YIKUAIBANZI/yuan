@@ -5,7 +5,7 @@ import { DEFAULT_PERMISSION_POLICY } from '@yuan/shared';
 import { describeHits, scanCommits } from '../../ops/secret-scan.ts';
 import { WORKER_ENV_KEYS } from '../../workers/env.ts';
 import { git } from '../../workers/worktree.ts';
-import type { ToolEnv, YuanTool } from '../types.ts';
+import { NotRun, type ToolEnv, type YuanTool } from '../types.ts';
 import { createBash } from './pi-files.ts';
 import { runDirect, runSandboxed } from './sandbox.ts';
 
@@ -18,7 +18,7 @@ const DESCRIPTION = '在主人的电脑上跑一条 shell 命令，回 stdout �
   + '往外推、合并、发布、部署、对外发评论这几类命令会被拦下；只有主人这次明说要做时，才把他那句原话一字不差地填进 asked 再跑，他没说就别填、先问他。建 GitHub 仓库默认私有，他说公开才公开。';
 
 const ASK = '这条命令要往外推。主人这次明说要做的话，把他那句原话原样填进 asked 再跑；他没说就先问他。';
-const NOT_FOUND = 'asked 里这句在主人这件事说过的话里找不到。照他的原话一字不差地抄；他没这么说就先问他。';
+const NOT_FOUND = 'asked 里这句在主人这件事说过的话里找不到。照他的原话一字不差地抄；他没这么说就先问他。原话不到 4 个字（比如「推吧」）也不算点头，照抄没用，请他说完整要做什么。';
 
 export function bashSandbox(env: ToolEnv) {
   const tmp = join(env.dataDir, 'run/hands-tmp');
@@ -40,12 +40,12 @@ export function bashSandbox(env: ToolEnv) {
 
 // 和 core 推送前一样扫密钥（ops/push.ts）：扫每个要推的仓库里还没上远端的提交；扫不了就不推。
 async function scanBeforePush(dirs: string[] | null): Promise<void> {
-  if (!dirs) throw new Error('推之前要扫密钥，没认出这条命令在哪个仓库推。先 cd 到仓库，再单独跑推送那条命令。');
+  if (!dirs) throw new NotRun('推之前要扫密钥，没认出这条命令在哪个仓库推。先 cd 到仓库，再单独跑推送那条命令。');
   for (const dir of dirs) {
     let top: string;
-    try { top = git(dir, ['rev-parse', '--show-toplevel']); } catch { throw new Error(`推之前要扫密钥，${dir} 不是 git 仓库，没推。`); }
+    try { top = git(dir, ['rev-parse', '--show-toplevel']); } catch { throw new NotRun(`推之前要扫密钥，${dir} 不是 git 仓库，没推。`); }
     const scan = await scanCommits({ worktree: top, logOpts: 'HEAD --branches --not --remotes' });
-    if (!scan.ok) throw new Error(scan.hits.length ? `扫到疑似密钥，没推：${describeHits(scan.hits)}` : `${scan.reason}，没推。`);
+    if (!scan.ok) throw new NotRun(scan.hits.length ? `扫到疑似密钥，没推：${describeHits(scan.hits)}` : `${scan.reason}，没推。`);
   }
 }
 
@@ -82,22 +82,22 @@ export function bashTool(env: ToolEnv): YuanTool {
       const { command, asked } = params;
       const verdict = evaluateCommand(command, env.policy, { cwd: box.cwd, home: env.hands.home });
       if (verdict.effect === 'deny') {
-        if (verdict.action === 'credentials') throw new Error('碰凭据的命令元不跑，凭据只有主人自己处理。');
-        throw new Error(`权限策略禁止执行：${verdict.reason}。`);
+        if (verdict.action === 'credentials') throw new NotRun('碰凭据的命令元不跑，凭据只有主人自己处理。');
+        throw new NotRun(`权限策略禁止执行：${verdict.reason}。`);
       }
       const dirs = verdict.actions.includes('push') ? pushDirs(command, box.cwd, env.hands.home) : [];
       // 主人点头了也扫不了，所以赶在问他之前说。
-      if (dirs === 'remote') throw new Error('这是在别的电脑上推，推之前没法扫密钥，没推。把那边的提交取回这台 Mac，再从这里推。');
+      if (dirs === 'remote') throw new NotRun('这是在别的电脑上推，推之前没法扫密钥，没推。把那边的提交取回这台 Mac，再从这里推。');
       if (verdict.effect === 'ask') {
         const rules = (env.policy ?? DEFAULT_PERMISSION_POLICY).rules;
         const floorAsk = verdict.actions.some((a) => ['push', 'merge', 'publish', 'deploy', 'external_send'].includes(a) && rules[a] === 'ask');
         const interactiveAsk = verdict.actions.some((a) => ['delete', 'privilege', 'write_cmd', 'read_cmd'].includes(a) && rules[a] === 'ask');
         if (floorAsk) {
-          if (!asked) throw new Error(ASK);
-          if (!env.ownerAsked?.(asked)) throw new Error(NOT_FOUND);
+          if (!asked) throw new NotRun(ASK);
+          if (!env.ownerAsked?.(asked)) throw new NotRun(NOT_FOUND);
         }
         if (interactiveAsk) {
-          if (!env.approve) throw new Error(`需要主人批准后才能执行：${verdict.reason}。`);
+          if (!env.approve) throw new NotRun(`需要主人批准后才能执行：${verdict.reason}。`);
           const answer = await env.approve({
             brain: env.config.agent.name || '元',
             channel: env.turn.conv ?? env.turn.via,
@@ -105,7 +105,7 @@ export function bashTool(env: ToolEnv): YuanTool {
             tool: 'Bash',
             detail: command,
           }, signal ?? env.turn.signal);
-          if (!answer.allow) throw new Error(answer.reason || '主人拒绝了这条命令。');
+          if (!answer.allow) throw new NotRun(answer.reason || '主人拒绝了这条命令。');
         }
       }
       await scanBeforePush(dirs);

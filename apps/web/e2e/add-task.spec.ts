@@ -55,7 +55,7 @@ test('点「标记为已完成」：这一行消失，主线里出一张做完�
   const card = page.locator('[role=log] [data-side-task]');
   await expect(card).toHaveCount(1, { timeout: 15000 });
   await expect(card).toContainText(TASK);
-  await expect(card).toContainText('已交付');
+  await expect(card).toContainText('已归档');
 });
 
 test('元问了没回：点「去回话」，输入框上挂着元问的那句', async ({ page, yuan }) => {

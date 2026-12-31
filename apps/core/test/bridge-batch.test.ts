@@ -59,6 +59,22 @@ test('隔离对话和轮次，缺失证据不得通过',async()=>{
   expect(links('https://127.0.0.1/ https://u:p@example.org/ https://localhost/ https://a.org:8080/')).toEqual([]);
 });
 
+test('派活的那一轮被停了：不汇总，两封回信各自单独验收',async()=>{
+  const {dir,box,send,answer,deps}=fixture();
+  send('muse');send('dots');answer('muse');answer('dots');
+  await reviewPair(dir,{...deps,ready:()=>'stopped'});
+  expect(deps.publish).not.toHaveBeenCalled();
+  const judged = () => {
+    const id = box.nextReview()?.message_id;
+    if (id) box.review(id,'accepted','好');
+    return id !== undefined;
+  };
+  expect([judged(),judged(),judged()]).toEqual([true,true,false]);
+  await reviewPair(dir,deps);
+  expect(deps.publish).not.toHaveBeenCalled();
+  box.close();
+});
+
 test('代理保留地址须重新解析并再次检查公网地址',async()=>{
   const dns = vi.fn(async()=>Response.json({Answer:[{type:1,data:'127.0.0.1'}]}));
   vi.stubGlobal('fetch',dns);

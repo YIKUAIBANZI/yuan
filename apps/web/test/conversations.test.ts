@@ -3,6 +3,8 @@ import type { BotView, ConversationView, ScheduleView } from '@yuan/shared';
 import { layout, placeChanges, visibleOrder } from '../src/conversations.ts';
 import { botOf } from '../src/schedules-pane.tsx';
 import { stackTop } from '../src/workspace.tsx';
+import { mainLastSaid } from '../src/board/view.ts';
+import { initialState } from '../src/chat-state.ts';
 
 const conv = (o: Partial<ConversationView> & Pick<ConversationView, 'id' | 'kind'>): ConversationView =>
   ({ title: '', parent: null, pinned: false, position: 0, status: 'idle', doing: null, last: null, ...o });
@@ -78,4 +80,10 @@ describe('bot 的定时', () => {
     expect(stackTop(stack.slice(0, 1), tasks)).toEqual({ depth: 0, detail: { kind: 'bot-schedules', id: 'bot1' } });
     expect(stackTop(stack, { ...tasks, bots: [] })).toEqual({ depth: -1, detail: null });
   });
+});
+
+it('左栏元那行：汇报和气泡同一句、不露 [[…]]；主人回某句的只露自己说的', () => {
+  const last = (actor: 'yuan' | 'banz', text: string) => mainLastSaid({ ...initialState, messages: [{ event_id: 'm', actor, text }] }, true, null, ['下载页'])?.text;
+  expect(last('yuan', '1 个任务：下载页 工人在问你问题，等你回答；问的是：要改吗？\n[[改]] [[保持原样]]')).toBe('下载页 工人在问：要改吗？');
+  expect(last('banz', '\n> 「下载页」：按时间排了。\n\n改成按名称')).toBe('改成按名称');
 });

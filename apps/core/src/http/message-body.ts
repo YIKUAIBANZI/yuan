@@ -8,8 +8,9 @@ const atMost = (max: number) => z.string().refine((s) => s.length <= max);
 const word = (max: number) => atMost(max).refine((s) => s.trim() !== '').transform((s) => s.trim());
 const count = z.number().refine((n) => Number.isInteger(n) && n >= 0);
 const at = { offset: count, length: count };
+// 命令参数、指派和技能都是从正文里切出来的：正文有总长的上限，这里不再另设长度和个数，不然正文能发的话会被这一栏拒掉。
 const entity = z.discriminatedUnion('type', [
-  z.object({ type: z.literal('command'), ...at, name: word(80), args: atMost(2000).optional() }),
+  z.object({ type: z.literal('command'), ...at, name: word(80), args: z.string().optional() }),
   z.object({ type: z.literal('skill'), ...at, name: word(80) }),
   z.object({ type: z.literal('mention'), ...at, target: word(80), target_kind: z.enum(['bot', 'worker']), model: word(120).optional(), effort: word(40).optional() }),
 ]);
@@ -26,5 +27,5 @@ export const messageFields = {
   conv: z.string().optional(),
   reply_to: id.optional(),
   about: z.object({ kind: z.enum(ABOUT_KINDS), id, title: atMost(500) }).optional(),
-  entities: z.array(entity).max(20).optional(),
+  entities: z.array(entity).optional(),
 };

@@ -23,7 +23,8 @@ export function panelCatalog(ledger: Ledger, timezone: string, convs?: Conversat
   const needsAccept = (t: typeof tasks[number]) => !t.bot && !t.plan?.held && (t.outcome==='done' || t.outcome==='end') && !t.accepted_at && !t.branch_discarded_at && !t.used_by;
   const scope = (at:string|null,settled:boolean) => `ended:${at ? panelDayKey(at,timezone) : 'unknown'}:${settled ? 'settled' : 'open'}`;
   for(const t of tasks) {
-    const waits=inbox.filter(i=>i.status==='open' && (i.approval?.ticket_id ?? i.context?.ticket_id ?? i.recovery?.ticket_id)===t.id && (t.ticket_status!=='ended' || !i.recovery));
+    // 换人接手以后等的是接手的那张，旧票上没答的卡不再算；看板的列表也只列接手的那张。
+    const waits=t.taken_over_by ? [] : inbox.filter(i=>i.status==='open' && (i.approval?.ticket_id ?? i.context?.ticket_id ?? i.recovery?.ticket_id)===t.id && (t.ticket_status!=='ended' || !i.recovery));
     // 主人暂停的不算等他，还挂着审批卡也照进行中摆；元在替他答工人的也不算。
     const group=t.waiting_on==='paused' || (t.waiting_on==='delegating' && !waits.length) ? 'running' : waits.length || (t.ticket_status!=='ended' && !t.bot && !['queued','starting','running','stop_requested'].includes(t.status)) ? 'waiting' : t.ticket_status==='ended' ? 'ended' : 'running';
     groupOf.set(t.id,group);

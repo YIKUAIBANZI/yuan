@@ -41,27 +41,47 @@ const LOGIN_MS = 10 * 60_000;
 // Codex 把 mcp__ 开头的动态工具名留给自己，名字也只认字母数字、下划线、横线；有一个不合规整个 thread/start 就被拒。
 // 外接工具换成 ext__ 前缀发过去，调用回来按同一规则在本轮工具里认回原名。
 const codexName = (name: string) => name.startsWith('mcp__') ? `ext__${name.slice(5)}`.replace(/[^a-zA-Z0-9_-]/g, '_') : name;
+/** 原名 → 发过去的名字。x.y 和 x_y 换完字符会撞，后来的加序号；本来就合规的先占名，再按名字排，同一份清单每轮结果一样。 */
+function codexNames(tools: YuanTool[]): Map<string, string> {
+  const legal = (name: string) => /^[\w-]+$/.test(name);
+  const names = [...new Set(tools.map((t) => t.name))].sort((a, b) => Number(legal(b)) - Number(legal(a)) || (a < b ? -1 : 1));
+  const plain = new Set(names.map(codexName));
+  const taken = new Set<string>();
+  return new Map(names.map((name) => {
+    let sent = codexName(name);
+    for (let i = 2; taken.has(sent); i++) if (!plain.has(`${codexName(name)}_${i}`)) sent = `${codexName(name)}_${i}`;
+    taken.add(sent);
+    return [name, sent];
+  }));
+}
 const functionTool = (name: string, t: YuanTool) => ({ type: 'function', name, description: t.description, inputSchema: t.parameters });
 type FunctionTool = ReturnType<typeof functionTool>;
 type NamespaceTool = { type: 'namespace'; name: string; description: string; tools: (FunctionTool & { deferLoading: true })[] };
-// 不常驻的说明留到用时再加载；Codex 只收挂在命名空间下的延后工具，所以按服务分组。
+// 外接服务的命名空间都带 ext__ 前缀，撞不上这个。
+const OWN = 'yuan';
+// 不常驻的说明留到用时再加载；Codex 只收挂在命名空间下的延后工具，所以外接的按服务分组，元自带的归一组。
 function deferredTools(tools: YuanTool[]): NamespaceTool[] {
   const groups = new Map<string, NamespaceTool>();
+  const sent = codexNames(tools);
   for (const t of tools.filter((x) => !alwaysLoad(x.name))) {
-    const [, server = '', ...rest] = t.name.split('__');
-    const name = codexName(`mcp__${server}`);
-    const group = groups.get(name) ?? { type: 'namespace', name, description: `外部服务 ${server} 的工具。`, tools: [] };
-    group.tools.push({ ...functionTool(rest.join('__').replace(/[^a-zA-Z0-9_-]/g, '_'), t), deferLoading: true });
+    const [, server = ''] = t.name.split('__');
+    const own = !t.name.startsWith('mcp__');
+    const name = own ? OWN : codexName(`mcp__${server}`);
+    const group = groups.get(name) ?? { type: 'namespace', name, tools: [],
+      description: own ? '元自己少用的工具：改设置、存技能、翻记忆和忘掉、验收和合并、查来历和活动、派外部 AI。' : `外部服务 ${server} 的工具。` };
+    group.tools.push({ ...functionTool(own ? t.name : (sent.get(t.name) as string).slice(name.length + 2), t), deferLoading: true });
     groups.set(name, group);
   }
   return [...groups.values()];
 }
-const dynamicTools = (tools: YuanTool[]): (FunctionTool | NamespaceTool)[] =>
-  [...tools.filter((t) => alwaysLoad(t.name)).map((t) => functionTool(codexName(t.name), t)), ...deferredTools(tools)];
+function dynamicTools(tools: YuanTool[]): (FunctionTool | NamespaceTool)[] {
+  const sent = codexNames(tools);
+  return [...tools.filter((t) => alwaysLoad(t.name)).map((t) => functionTool(sent.get(t.name) as string, t)), ...deferredTools(tools)];
+}
 // 命名空间的说明进不进请求随 Codex 版本变，不在这里列名字，它会当自己没有这些工具。
 function codexSystem(stable: string, tools: YuanTool[]): string {
   const groups = deferredTools(tools).map((g) => `- ${g.name}：${g.tools.map((t) => t.name).join('、')}`);
-  const listed = groups.length ? ['外部服务的工具没有全列出来，下面是名字，要用时先用 tool_search 找到再调；没找过，别说没有这个工具。', ...groups].join('\n') : '';
+  const listed = groups.length ? [`外部服务的工具和你自己少用的（${OWN} 那一组）没带说明，下面是名字，要用时先用 tool_search 找到再调；没找过，别说没有这个工具。`, ...groups].join('\n') : '';
   return cliSystem([listed, stable].filter(Boolean).join('\n\n'));
 }
 const textInput = (text: string) => [{ type: 'text', text, text_elements: [] }];
@@ -341,9 +361,9 @@ export class CodexBrain implements BrainProvider {
       const p = m.params, method = m.method ?? '';
       let result: unknown;
       if (method === 'item/tool/call') {
-        // 旧会话的外接工具是平铺的，没有命名空间；拼起来两种是同一个名字。
-        const called = p.namespace ? `${p.namespace}__${p.tool}` : p.tool;
-        const r = await runTool(input, p.callId, input.tools.find((t) => codexName(t.name) === called)?.name ?? called, p.arguments, controller.signal);
+        // 旧会话的外接工具是平铺的，没有命名空间；拼起来两种是同一个名字。元自带的挂在命名空间下也还是原名。
+        const called = p.namespace && p.namespace !== OWN ? `${p.namespace}__${p.tool}` : p.tool;
+        const r = await runTool(input, p.callId, [...codexNames(input.tools)].find(([, sent]) => sent === called)?.[0] ?? called, p.arguments, controller.signal);
         result = { contentItems: [{ type: 'inputText', text: r.text }, ...(r.images ?? []).map((i) => ({ type: 'inputImage', imageUrl: `data:${i.mimeType};base64,${i.data}` }))], success: !r.isError };
       } else if (['item/commandExecution/requestApproval', 'item/fileChange/requestApproval', 'item/permissions/requestApproval', 'execCommandApproval', 'applyPatchApproval'].includes(method)) {
         const commandText = Array.isArray(p.command) ? p.command.join(' ') : p.command;

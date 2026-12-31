@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { addMonths, dayPresets, dayShort, dayText, monthGrid, nextHour, shiftTime, timePresets, untilText, wallNow, weekday } from '../src/when.ts';
+import { addMonths, dayPresets, dayShort, dayText, monthGrid, nextHour, shiftWall, timePresets, untilText, wallNow, weekday } from '../src/when.ts';
 
 const labels = (now: string) => timePresets(now).map(p => p.label);
 
@@ -60,9 +60,12 @@ describe('读法', () => {
     expect(untilText(at, '2026-12-23T10:00')).toBe(said);
   });
 
-  it('调时间过零点绕回来', () => {
-    expect(shiftTime('23:30', 60)).toBe('00:30');
-    expect(shiftTime('00:00', -15)).toBe('23:45');
+  it.each([
+    ['2026-12-23T23:30', 30, '2026-12-24T00:00'], ['2026-12-24T00:00', -30, '2026-12-23T23:30'],
+    ['2026-11-30T23:55', 5, '2026-12-01T00:00'], ['2027-03-01T00:00', -30, '2027-02-28T23:30'],
+    ['2026-12-31T23:30', 60, '2027-01-01T00:30'], ['2027-01-01T00:00', -5, '2026-12-31T23:55'],
+  ])('%s 挪 %i 分钟，日期跟着走', (at, step, to) => {
+    expect(shiftWall(at, step)).toBe(to);
   });
 
   it('现在几点按给的时区算', () => {

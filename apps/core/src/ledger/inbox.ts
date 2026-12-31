@@ -106,11 +106,13 @@ const CODE_LETTERS = 'ABCDEFGHJKLMNPQRSTUVWXYZ';
 const CODE_DIGITS = '23456789';
 // 工人审批和前台权限卡共用一个码池：主人回「批 K7」时两边不能有同一个码在等。
 export function shortCode(ledger: Ledger): string {
-  for (;;) {
-    const code = CODE_LETTERS.charAt(randomInt(CODE_LETTERS.length)) + CODE_DIGITS.charAt(randomInt(CODE_DIGITS.length));
+  const codes = [...CODE_LETTERS].flatMap(letter => [...CODE_DIGITS].map(digit => letter + digit));
+  while (codes.length) {
+    const code = codes.splice(randomInt(codes.length), 1)[0] as string;
     if (!ledger.db.prepare("SELECT 1 FROM approvals WHERE short_code=? AND status='pending'").get(code)
       && !ledger.db.prepare("SELECT 1 FROM brain_permissions WHERE short_code=? AND status='pending'").get(code)) return code;
   }
+  throw new Error('待批的短码用完了，先处理几张等你批的');
 }
 export function resolveApprovalCards(ledger: Ledger, id: string, reason: string): void {
   ledger.db.prepare("UPDATE inbox_items SET status='resolved',body=? WHERE kind='approval' AND ref_id=? AND status='open'").run(JSON.stringify({
@@ -145,14 +147,20 @@ export function resolveQuestionCards(ledger: Ledger, ticketId: string): void {
   ledger.db.prepare("UPDATE inbox_items SET status='resolved' WHERE kind='question' AND status='open' AND ref_id IN (SELECT id FROM delegations WHERE ticket_id=?)").run(ticketId);
 }
 
-// 票结束了，看门狗那几张「可能卡住」「超预算」就过时了，留下结束那张交代。
-export function resolveWatchdogCards(ledger: Ledger, ticketId: string): void {
-  ledger.db.prepare("UPDATE inbox_items SET status='resolved' WHERE kind='alert' AND ref_id=? AND status='open' AND json_extract(body,'$.type')='watchdog'").run(ticketId);
+// 票结束了，看门狗那几张「可能卡住」「超预算」就过时了，留下结束那张交代。停在暂停时「超预算」留着：是它停的，等主人决定继不继续。
+export function resolveWatchdogCards(ledger: Ledger, ticketId: string, paused = false): void {
+  ledger.db.prepare("UPDATE inbox_items SET status='resolved' WHERE kind='alert' AND ref_id=? AND status='open' AND json_extract(body,'$.type')='watchdog' AND NOT (? AND json_extract(body,'$.rule')='budget')").run(ticketId, paused ? 1 : 0);
 }
 
-// 票被补充恢复、切离 waiting_user 或进入终态时，旧的核实失败卡、额度卡已失效，随事务一并收口。
+// 票被补充恢复、切离 waiting_user 或进入终态时，旧的核实失败卡、额度卡、超预算卡已失效，随事务一并收口。
 export function resolveRecoveryCards(ledger: Ledger, ticketId: string): void {
-  ledger.db.prepare("UPDATE inbox_items SET status='resolved' WHERE (id LIKE 'completion:%' OR id LIKE 'worker-quota:%') AND status='open' AND ref_id=?").run(ticketId);
+  ledger.db.prepare("UPDATE inbox_items SET status='resolved' WHERE (id LIKE 'completion:%' OR id LIKE 'worker-quota:%' OR (kind='alert' AND json_extract(body,'$.type')='watchdog' AND json_extract(body,'$.rule')='budget')) AND status='open' AND ref_id=?").run(ticketId);
+}
+
+// 补充没转成、票还停在原来那一轮：记下补充时收走的卡再打开，不然停着却没有东西等他。
+export function reopenRecoveryCards(ledger: Ledger, ticketId: string): void {
+  ledger.db.prepare(`UPDATE inbox_items SET status='open' WHERE status='resolved' AND EXISTS (SELECT 1 FROM tickets WHERE id=? AND status='waiting_user')
+    AND id IN (SELECT p.value||a.id FROM json_each('["completion:","worker-quota:"]') p, (SELECT id FROM assignments WHERE ticket_id=? ORDER BY rowid DESC LIMIT 1) a)`).run(ticketId, ticketId);
 }
 
 // 读前/广播前自愈：任何已脱离 waiting_user 或落后的旧代际 completion:* 恢复卡自动标成 resolved，防止僵尸毒丸卡堵死队列。

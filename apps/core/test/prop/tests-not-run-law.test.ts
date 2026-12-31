@@ -25,7 +25,7 @@ it('仓库没配测试命令时，结果卡、汇报、元读到的摘要是同�
   })).toBe(2);
 });
 
-test.fails('仓库豁免测试时三处是同一句（现在结果卡写「核实没跑测试」，汇报写「未跑测试」，原因长了结果卡还截掉）', () => {
+test('仓库豁免测试时三处是同一句', () => {
   const f = fixture();
   everyOne(product(['端口（沙盒）不可用', '要连真实设备'.repeat(10)]), ([reason]) => {
     const mandate = { tests_not_run: 'repo_exempt', tests_not_run_reason: reason };

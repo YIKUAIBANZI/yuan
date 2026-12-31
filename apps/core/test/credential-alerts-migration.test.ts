@@ -10,7 +10,7 @@ it('0076：旧账本升上来，还开着的凭据提醒卡收掉，别的提醒
   new Ledger(d).close();
   const old = new Database(join(d, 'ledger.db'));
   for (const id of ['credentials:asg-1', 'completion:asg-1']) old.prepare("INSERT INTO inbox_items VALUES(?,'alert','tkt-1','{}','open','now')").run(id);
-  old.exec('DROP INDEX events_quota; DROP INDEX tickets_bot; DROP INDEX inbound_assign; DROP INDEX tickets_uses; ALTER TABLE bots DROP COLUMN folder; ALTER TABLE plans DROP COLUMN project_dir'); old.pragma('user_version = 75'); old.close();
+  old.exec('DROP TABLE ticket_versions; DROP INDEX events_quota; DROP INDEX tickets_bot; DROP INDEX inbound_assign; DROP INDEX tickets_uses; ALTER TABLE bots DROP COLUMN folder; ALTER TABLE plans DROP COLUMN project_dir'); old.pragma('user_version = 75'); old.close();
 
   const ledger = new Ledger(d);
   expect(ledger.db.prepare('SELECT id,status FROM inbox_items ORDER BY id').all()).toEqual([{ id: 'completion:asg-1', status: 'open' }, { id: 'credentials:asg-1', status: 'resolved' }]);

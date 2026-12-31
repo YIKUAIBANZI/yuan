@@ -1,4 +1,4 @@
-import { markedDeliverables, selectDeliverables, withoutNotes, workerNotes } from '../deliverables.ts';
+import { IMAGE, markedDeliverables, selectDeliverables, withoutNotes, workerNotes } from '../deliverables.ts';
 import type { DeliveryCheck, PushTarget, TaskGrantDetail } from '@yuan/shared';
 import { parseWorkerQuestion, stageDelegation, escalateDelegation } from '../../ledger/delegations.ts';
 import type { Delegation } from '@yuan/shared';
@@ -26,14 +26,21 @@ import { memoryModelReady } from '../../memory/llm.ts';
 import { peersOf, usedModel } from '../peers.ts';
 import { looseTier, repoPush, workerTier } from '../registry.ts';
 import { homedir } from 'node:os';
+import { resolve } from 'node:path';
 import { grantDetail } from '../../ledger/task-grants.ts';
 import { requestSteer } from '../../ledger/steers.ts';
+import { fileSha } from '../../ledger/kept.ts';
+import { refsOf } from '../../ledger/refs.ts';
 import { accessLine, checkAccess } from '../access.ts';
 import { looksLikeUnmarkedQuestion } from '../question.ts';
 import { markFile } from '../../feedback/index.ts';
 import { logMemory } from '../../log.ts';
 import { monthFull } from '../../metrics/month.ts';
 import { completionBlockers, passed, reviewLines, shouldForwardQuestion, shouldNudgeQuestion, type Evidence } from './completion-gate.ts';
+import { changedSince, handedByOthers, roundBaseline } from './round.ts';
+import { choicesOf, forBot } from '../../ledger/worker-choices.ts';
+import { ticketTmpPath } from '../sandbox.ts';
+import { keepPictures } from './pictures.ts';
 import { dbSteersPending } from './steer.ts';
 import type { RunnerState } from './state.ts';
 function chunkText(ledger: Ledger, assignmentId: string): string {
@@ -48,15 +55,31 @@ function beforeRedo(run: RunnerState, ticketId: string, assignmentId: string): {
   return row && JSON.parse(row.payload) as { checks: DeliveryCheck[]; said: string };
 }
 /** 没仓库的票这一轮交了什么；有仓库的是 null。核实和汇报看同一份。催着改的那一轮没留话，就用催之前的交代。 */
-export function handedIn(run: RunnerState, ticket: Ticket, assignmentId: string, lastMessage: string): { dir: string; artifacts: Artifact[]; lastMessage: string } | null {
+export function handedIn(run: RunnerState, ticket: Ticket, assignmentId: string, lastMessage: string): { dir: string; artifacts: Artifact[]; lastMessage: string; /** 借来参考、却在这一轮里被改了的原件。 */ touched: string[] } | null {
   const dir = plainTaskDir(ticket.mandate);
   if (dir === null) return null;
-  // 共用项目目录时只交这一单新建或改过的：开票前就在的文件、别的票的子目录都不算。
-  // 新建的目录不按时间筛：解压、cp -p 出来的文件带着旧的修改时间，也是这一单的成品。
+  const refs = new Map(refsOf(ticket.mandate).flatMap((r) => r.files ?? []).map((f) => [f.from, f]));
+  const handed = (files: Artifact[], said: string) => ({ dir, lastMessage: said, artifacts: files.filter((f) => !refs.has(f.path)), touched: files.flatMap((f) => {
+    const ref = refs.get(f.path);
+    return ref && fileSha(f.path) !== ref.sha256 ? [`参考用的「${ref.name}」在做这单期间被改了，没算进交付；取用时的那份在 ${ref.path}`] : [];
+  }) });
+  // 只交这一轮新建或改过的：开工前就在的文件、别的票的子目录都不算。
   const siblings = (run.options.ledger.db.prepare("SELECT DISTINCT json_extract(mandate,'$.task_dir') AS dir FROM tickets WHERE id<>? AND json_extract(mandate,'$.project_dir')=json_extract(?,'$.project_dir') AND json_extract(mandate,'$.task_dir')<>?").all(ticket.id, ticket.mandate, dir) as { dir: string }[]).map((r) => r.dir);
+  const said = lastMessage.trim() ? lastMessage : beforeRedo(run, ticket.id, assignmentId)?.said || chunkText(run.options.ledger, assignmentId);
+  const unreadable = (path: string, error: unknown) => run.note('artifact_dir_unreadable', error, { ticket_id: ticket.id, path });
+  const baseline = roundBaseline(run.options.ledger, ticket);
+  if (baseline) {
+    // 工人点名要交的旧文件，这张票自己交过的才认。
+    const marked = new Set((markedDeliverables(said) ?? []).map((p) => resolve(dir, p)));
+    const own = new Set(run.options.ledger.db.prepare('SELECT path FROM agent_files WHERE ticket_id=?').pluck().all(ticket.id) as string[]);
+    const others = handedByOthers(run.options.ledger, ticket);
+    const mine = (f: Artifact) => changedSince(baseline, f) && !(f.mtimeMs <= (others.get(f.path) ?? 0));
+    return handed(listArtifacts(dir, { skip: siblings, unreadable }).filter((f) => mine(f) || (marked.has(f.path) && own.has(f.path))), said);
+  }
+  // 升级前开工的没记基线，按开票时间筛；新建的目录不筛：解压、cp -p 出来的文件带着旧的修改时间，也是这一单的成品。
   const m = JSON.parse(ticket.mandate) as { project_joined?: boolean; project_dir?: string };
   const joined = m.project_joined === true && m.project_dir === dir;
-  return { dir, artifacts: listArtifacts(dir, { ...(joined && { since: Date.parse(ticket.created_at) }), skip: siblings }), lastMessage: lastMessage.trim() ? lastMessage : beforeRedo(run, ticket.id, assignmentId)?.said || chunkText(run.options.ledger, assignmentId) };
+  return handed(listArtifacts(dir, { ...(joined && { since: Date.parse(ticket.created_at) }), skip: siblings, unreadable }), said);
 }
 // 预先授权要两头都对上：派活时记进任务授权，现在 workers.yaml 里仍是预批、远端没换。主人派活时明说了要推的，不再看 workers.yaml。
 function preapprovedPush(run: RunnerState, ticket: Ticket): boolean {
@@ -118,7 +141,7 @@ export function report(run: RunnerState, assignmentId: string, text: string, las
       allow: (JSON.parse(ticket.mandate) as { tools?: string[] }).tools ?? [], catalog: run.options.externalTools?.()?.catalog() ?? [],
     });
     if (access !== null && typeof access !== 'string') askAccess(run.options.ledger, ticket.id, grantDetail(a.id, access));
-    const { denied, pending, mandate, needs, attempted, drift, elsewhere, pendingApproval, approvedOpen, unused, done } = completionBlockers(run, a,ticket);
+    const { denied, pending, mandate, needs, attempted, drift, elsewhere, pendingApproval, approvedOpen, unused, done, pushHeld } = completionBlockers(run, a,ticket);
     const criteria = criteriaOf(ticket.mandate);
     // 推送要等核实全过才出卡或自动推（D51）；核实没过先走核实那条路。
     const verified = !criteria.length || passed(criteria, evidence);
@@ -239,12 +262,15 @@ export function report(run: RunnerState, assignmentId: string, text: string, las
           return;
         } else { state = 'waiting_user'; outcome = null; const lines = evidence ? doubtLines(evidence) : []; text += lines.length ? `；核实未通过（${lines.join('；')}），等主人处理` : '；核实未通过，等主人处理'; }
       }
+      // 活交上来了才说：还在问、还在改的那几轮，推不推轮不到。
+      if (pushHeld && (outcome === 'done' || outcome === 'end' || (a.status === 'completed' && !quota && evidence && reviewLines(evidence).length))) text += `；推送在权限里设成了「禁止」，没推${s.branch ? `，改动在分支 ${s.branch}` : ''}`;
+      if (handed?.touched.length) text += `；${handed.touched.join('；')}`;
       if (unused.length) text += `；你批过的 ${unused.join('、')} 没有做成：批的那一下没发出去，工人后来也没再传`;
       t.setState(ticket.id, state, outcome);
     }
     if (eventKey.startsWith('approval-exec:')) {
       const done = db.prepare('SELECT exec_result FROM approvals WHERE id=?').get(eventKey.slice('approval-exec:'.length)) as { exec_result: string | null } | undefined;
-      try { const r = done?.exec_result ? JSON.parse(done.exec_result) as { ok?: boolean | null; text?: string; reason?: string; expired?: boolean } : null; if (r?.ok === true && r.text) text += `；${r.text}`; else if (r?.expired && r.reason) text += `；${r.reason}`; } catch { /* 读不出就只报状态。 */ }
+      try { const r = done?.exec_result ? JSON.parse(done.exec_result) as { ok?: boolean | null; text?: string; reason?: string; expired?: boolean } : null; if (r?.ok === true && r.text) text += `；${r.text}`; else if (r?.expired && r.reason && !pushHeld) text += `；${r.reason}`; } catch { /* 读不出就只报状态。 */ }
     }
     const current = t.get(ticket.id);
     const decisions = deniedActions(run.options.ledger,ticket.id,true);
@@ -256,17 +282,27 @@ export function report(run: RunnerState, assignmentId: string, text: string, las
     // 交了活（做完或停在核实）就让元看一遍交付，只在结果卡上写提醒；同一轮重报不再看。
     if ((a.status === 'completed' || unfinished) && !delegated && !question && access === null && (outcome === 'done' || current?.status === 'waiting_user') && !db.prepare("SELECT 1 FROM worker_events WHERE assignment_id=? AND kind='judge'").get(a.id))
       judge = handed ? { lastMessage, changes: artifacts.map(f => f.name).join('\n'), deliverables: pickDeliverables(artifacts, markedDeliverables(lastMessage), handed.dir) } : { lastMessage, changes: stat };
-    if (plainDir !== null && outcome === 'done') {
+    const marks = markedDeliverables(lastMessage);
+    const pictures = plainDir === null && s.cwd && marks && a.status === 'completed' && !question && access === null
+      ? keepPictures({ dataDir: run.options.dataDir, ticketId: ticket.id, cwd: s.cwd, tmp: ticketTmpPath(ticket.id), marked: marks }) : [];
+    const handedFiles = plainDir === null ? pictures : outcome === 'done' ? artifacts : [];
+    if (handedFiles.length) {
       const at = new Date().toISOString();
       // 同一任务再交一次按相对路径覆盖，结果卡只看最新的那份。
-      for (const f of artifacts) {
+      for (const f of handedFiles) {
         const { id: fileId } = db.prepare('INSERT INTO agent_files (id,turn_id,ticket_id,path,name,rel_path,size,created_at) VALUES (?,NULL,?,?,?,?,?,?) ON CONFLICT(ticket_id,rel_path) WHERE ticket_id IS NOT NULL AND rel_path IS NOT NULL DO UPDATE SET path=excluded.path,name=excluded.name,size=excluded.size,created_at=excluded.created_at RETURNING id').get(newId('file'), ticket.id, f.path, f.name, f.rel, f.size, at) as { id: string };
         markFile(run.options.ledger, fileId, f.path);
       }
     }
+    // 主人要看的先后照工人标的来。
+    const order = (path: string) => { const at = marks?.findIndex(m => resolve(plainDir ?? '', m) === path) ?? -1; return at < 0 ? Infinity : at; };
+    const choices = forBot(ticket) ? choicesOf(run.options.ledger, ticket.id) : [];
     const facts = plainDir !== null
-      ? { report_managed: true, ticket_id: ticket.id, assignment_id: a.id, status: a.status, outcome, result: text, ...(notes.length && { notes }), task_dir: plainDir, deliverables: selectDeliverables(artifacts, markedDeliverables(lastMessage), plainDir).map(f => f.path), ...(markedDeliverables(lastMessage) !== undefined && { deliverables_marked: true }), artifacts: artifacts.map(({ path, name, size }) => ({ path, name, size })), ...(delivery && { delivery }), ...(unfinished && { redo_failed: unfinished.reason }), worker_said: lastMessage.replace(/^YUAN_DELIVERABLES:.*$/gm, '').trim().slice(0, 4000) || null, denied_actions: denied, pending_approvals: pending, criteria, verification: [], test_output_tail: '', test_files_changed: [], tests_not_run: testsNotRunText(mandate), blocked_actions, nudged, worker_claim: workerClaim(lastMessage.slice(-16000)), executed_actions: done }
-      : { report_managed: true, ticket_id: ticket.id, assignment_id: a.id, status: a.status, outcome: t.get(ticket.id)?.outcome ?? null, result: text, ...(notes.length && { notes }), branch: s.branch, baseline: s.baseline, git_log: log, diff_stat: stat, uncommitted_files: uncommitted, git_status: evidence?.git_status ?? null, denied_actions: denied, pending_approvals: pending, criteria, verification: evidence?.verification ?? criteria.map((criterion) => ({ criterion, status: 'skipped', reason: '工人未正常完成，未运行核实' })), test_output_tail: evidence?.test_output_tail ?? '', test_files_changed: changedTests, tests_not_run: testsNotRunText(mandate), blocked_actions, refs_drift: drift, nudged, test_result: evidence?.test_result, checks: evidence?.checks, tamper: evidence?.tamper, test_edits: evidence?.test_edits, verdict: evidence?.verdict, worker_claim: workerClaim(lastMessage.slice(-16000)), executed_actions: done };
+      ? { report_managed: true, ticket_id: ticket.id, assignment_id: a.id, status: a.status, outcome, result: text, ...(notes.length && { notes }), ...(choices.length && { choices }), task_dir: plainDir, deliverables: selectDeliverables(artifacts, marks, plainDir).map(f => f.path).sort((x, y) => order(x) === order(y) ? 0 : order(x) - order(y)), ...(marks !== undefined && { deliverables_marked: true }), artifacts: artifacts.map(({ path, name, size }) => ({ path, name, size })), ...(delivery && { delivery }), ...(handed?.touched.length && { refs_touched: handed.touched }), ...(unfinished && { redo_failed: unfinished.reason }), worker_said: lastMessage.replace(/^YUAN_DELIVERABLES:.*$/gm, '').trim().slice(0, 4000) || null, denied_actions: denied, pending_approvals: pending, criteria, verification: [], test_output_tail: '', test_files_changed: [], tests_not_run: testsNotRunText(mandate), blocked_actions, nudged, worker_claim: workerClaim(lastMessage.slice(-16000)), executed_actions: done }
+      : { report_managed: true, ticket_id: ticket.id, assignment_id: a.id, status: a.status, outcome: t.get(ticket.id)?.outcome ?? null, result: text, ...(notes.length && { notes }), branch: s.branch, baseline: s.baseline, git_log: log, diff_stat: stat, uncommitted_files: uncommitted, git_status: evidence?.git_status ?? null, denied_actions: denied, pending_approvals: pending, criteria, verification: evidence?.verification ?? criteria.map((criterion) => ({ criterion, status: 'skipped', reason: '工人未正常完成，未运行核实' })), test_output_tail: evidence?.test_output_tail ?? '', test_files_changed: changedTests, tests_not_run: testsNotRunText(mandate), blocked_actions, refs_drift: drift, nudged, test_result: evidence?.test_result, checks: evidence?.checks, tamper: evidence?.tamper, test_edits: evidence?.test_edits, verdict: evidence?.verdict, ...(choices.length && { choices }),
+        // 标了图却一张都没找到，当没标。
+        ...(marks && (pictures.length || !marks.some(m => IMAGE.test(m))) && { deliverables: pictures.map(f => f.path), deliverables_marked: true }),
+        worker_claim: workerClaim(lastMessage.replace(/^YUAN_DELIVERABLES:.*$/gm, '').trimEnd().slice(-16000)), executed_actions: done };
     db.prepare('INSERT INTO inbound (id,source,thread_id,ticket_id,body,created_at) VALUES (?,?,?,?,?,?)').run(id, 'worker', ticket.origin_thread_id, ticket.id, JSON.stringify(facts), new Date().toISOString());
   })();
   if (judge) reviewDelivery(run, a.id, ticket.id, judge);
