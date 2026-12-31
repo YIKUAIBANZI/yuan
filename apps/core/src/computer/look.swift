@@ -87,7 +87,8 @@ func recognize(_ image: CGImage) throws -> [(text: String, x: Double, y: Double)
   try VNImageRequestHandler(cgImage: image).perform([request])
   let found = (request.results ?? []).compactMap { line -> (text: String, x: Double, y: Double, height: Double)? in
     guard let best = line.topCandidates(1).first, best.confidence >= 0.3 else { return nil }
-    return (best.string, line.boundingBox.midX, 1 - line.boundingBox.midY, line.boundingBox.height)
+    // 旧一点的编译器不会在元组里自动转。
+    return (best.string, Double(line.boundingBox.midX), Double(1 - line.boundingBox.midY), Double(line.boundingBox.height))
   }.sorted { $0.y < $1.y }
   // 同一行的字高低会差几个像素，差不到半个字高的算一行。
   var rows: [[(text: String, x: Double, y: Double, height: Double)]] = []
